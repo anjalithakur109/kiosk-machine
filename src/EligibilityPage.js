@@ -5,7 +5,7 @@ import slide1 from './assets/slide1.png';
 import slide3 from './assets/slide3.png';
 import slide4 from './assets/slide4.png';
 import slide5 from './assets/slide5.png';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 
 const slides = [
     { image: slide3, text: "Instant Eligibility Check" },
@@ -24,7 +24,7 @@ const EligibilityPage = () => {
 
     const [otpSent, setOtpSent] = useState(false);
 
-    const navigate = useNavigate();
+    // const navigate = useNavigate(); // Unused
 
     const handleChange = (e) => {
         let { name, value } = e.target;

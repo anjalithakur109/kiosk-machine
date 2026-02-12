@@ -1,38 +1,291 @@
-.App {
-  text-align: center;
+:root {
+  --bg-1: #0f172a;
+  /* Deep Slate */
+  --bg-2: #1e293b;
+  /* Darker Slate */
+  --ink: #f8fafc;
+  --muted: #94a3b8;
+  --accent: #10b981;
+  /* Emerald */
+  --accent-glow: rgba(16, 185, 129, 0.5);
+  --glass: rgba(255, 255, 255, 0.05);
+  --glass-border: rgba(255, 255, 255, 0.1);
+  --surface-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
 }
 
-.App-logo {
-  height: 40vmin;
-  pointer-events: none;
+* {
+  box-sizing: border-box;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .App-logo {
-    animation: App-logo-spin infinite 20s linear;
-  }
+body {
+  margin: 0;
+  font-family: 'Inter', sans-serif;
+  overflow: hidden;
+  background: #fff7ed;
+  /* Light Cream - Matches theme */
+  color: #1e293b;
 }
 
-.App-header {
-  background-color: #282c34;
-  min-height: 100vh;
+/* Kiosk Layout */
+.kiosk-container {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  font-size: calc(10px + 2vmin);
-  color: white;
+  height: 100vh;
+  width: 100vw;
 }
 
-.App-link {
-  color: #61dafb;
-}
-
-@keyframes App-logo-spin {
+/* Animations */
+@keyframes fadeIn {
   from {
-    transform: rotate(0deg);
+    opacity: 0;
+    transform: translateY(20px);
   }
+
   to {
-    transform: rotate(360deg);
+    opacity: 1;
+    transform: translateY(0);
   }
+}
+
+@keyframes pulse {
+  0% {
+    box-shadow: 0 0 0 0 var(--accent-glow);
+  }
+
+  70% {
+    box-shadow: 0 0 0 15px rgba(16, 185, 129, 0);
+  }
+
+  100% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+  }
+}
+
+@keyframes float {
+  0% {
+    transform: translateY(0px);
+  }
+
+  50% {
+    transform: translateY(-5px);
+  }
+
+  100% {
+    transform: translateY(0px);
+  }
+}
+
+/* Top Section: Carousel (45%) */
+.kiosk-top {
+  height: 45%;
+  width: 100%;
+  position: relative;
+  overflow: hidden;
+  border-bottom: 4px solid var(--accent);
+  box-shadow: 0 10px 40px rgba(249, 115, 22, 0.4);
+  z-index: 10;
+}
+
+/* Bottom Section: Action Area (55%) */
+.kiosk-bottom {
+  height: 55%;
+  width: 100%;
+  padding: 20px 40px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: center;
+  /* Light Orange Gradient */
+  background: linear-gradient(180deg, #fff7ed 0%, #fed7aa 100%);
+  position: relative;
+  overflow-y: auto;
+}
+
+.hero-card {
+  width: 100%;
+  max-width: 800px;
+  text-align: center;
+  animation: fadeIn 0.8s ease-out;
+  padding-top: 20px;
+}
+
+.hero-logo {
+  height: 120px;
+  /* Made bigger */
+  width: auto;
+  margin-bottom: 20px;
+  filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.1));
+}
+
+.brand-tag {
+  display: none;
+  /* Hidden in favor of logo */
+}
+
+h1 {
+  margin: 5px 0 15px;
+  color: #1e293b;
+  /* Dark Slate for contrast on light bg */
+  font-size: clamp(2.5rem, 5vw, 4rem);
+  line-height: 1.1;
+  text-shadow: none;
+  letter-spacing: -0.02em;
+  background: none;
+  -webkit-text-fill-color: initial;
+}
+
+.subtitle {
+  margin: 0 0 30px;
+  color: #475569;
+  /* Slate 600 */
+  font-size: clamp(1.4rem, 2vw, 1.8rem);
+  line-height: 1.5;
+  font-weight: 400;
+}
+
+/* Steps Grid */
+.steps {
+  display: grid;
+  gap: 20px;
+  width: 100%;
+  margin-bottom: 30px;
+}
+
+.step {
+  background: rgba(255, 255, 255, 0.6);
+  /* White glass */
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  border-radius: 20px;
+  padding: 20px 25px;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  box-shadow: 0 4px 12px rgba(251, 146, 60, 0.15);
+  /* Orange shadow */
+  transition: transform 0.3s ease, border-color 0.3s ease;
+  animation: fadeIn 0.8s ease-out backwards;
+}
+
+.step:nth-child(1) {
+  animation-delay: 0.1s;
+}
+
+.step:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.step:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+.step:hover {
+  transform: translateY(-5px);
+  border-color: #f97316;
+  /* Orange 500 */
+  background: rgba(255, 255, 255, 0.8);
+}
+
+.step-number {
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, #f97316, #ea580c);
+  /* Orange Gradient */
+  color: #fff;
+  font-weight: 800;
+  font-size: 1.5rem;
+  box-shadow: 0 4px 10px rgba(249, 115, 22, 0.4);
+  flex-shrink: 0;
+}
+
+.step div {
+  text-align: left;
+}
+
+.step p {
+  margin: 0;
+  color: #1e293b;
+  /* Dark text */
+  font-size: clamp(1.4rem, 1.8vw, 1.8rem);
+  font-weight: 700;
+}
+
+.step small {
+  color: #64748b;
+  font-size: clamp(0.9rem, 1.2vw, 1.1rem);
+  display: block;
+  margin-top: 4px;
+}
+
+/* Action Group */
+.action-group {
+  display: grid;
+  gap: 20px;
+  width: 100%;
+  animation: fadeIn 0.8s ease-out 0.4s backwards;
+}
+
+button {
+  border: 0;
+  border-radius: 16px;
+  padding: 25px;
+  font-size: clamp(1.5rem, 2.5vw, 2rem);
+  font-weight: 700;
+  cursor: pointer;
+  width: 100%;
+  transition: all 0.2s ease;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.primary-btn {
+  background: linear-gradient(135deg, #f97316 0%, #ea580c 100%);
+  /* Orange theme */
+  color: #fff;
+  box-shadow: 0 10px 30px rgba(249, 115, 22, 0.4);
+  animation: pulse 2s infinite;
+}
+
+.primary-btn:hover {
+  transform: scale(1.02);
+  box-shadow: 0 15px 40px rgba(249, 115, 22, 0.6);
+}
+
+.secondary-btn {
+  background: rgba(255, 255, 255, 0.5);
+  color: #1e293b;
+  border: 2px solid #fdba74;
+  /* Light orange border */
+}
+
+.secondary-btn:hover {
+  background: #fff;
+  border-color: #f97316;
+}
+
+.footer-note {
+  margin-top: 30px;
+  color: #64748b;
+  font-size: clamp(0.9rem, 1.2vw, 1.1rem);
+  opacity: 0.8;
+  letter-spacing: 0.05em;
+}
+
+/* Carousel Override - Removed to restore original clear visibility */
+/* .carousel-overlay {
+  background: linear-gradient(to top, #fff7ed 0%, transparent 60%);
+  padding-bottom: 30px;
+} */
+/* Instead, just adjust text position if needed, but keep dark overlay for contrast */
+
+.carousel-text {
+  font-size: clamp(2.2rem, 4vw, 3.5rem);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  text-shadow: 0 4px 10px rgba(0, 0, 0, 0.9);
+  /* Stronger shadow */
+  margin-bottom: 20px;
 }

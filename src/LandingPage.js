@@ -1,0 +1,98 @@
+import React from 'react';
+import './App.css';
+import Carousel from './Carousel';
+import slide1 from './assets/slide1.png';
+import slide3 from './assets/slide3.png';
+import slide4 from './assets/slide4.png';
+import slide5 from './assets/slide5.png';
+import { useNavigate } from 'react-router-dom';
+
+const slides = [
+  {
+    image: slide3, // IT Guy
+    text: "Instant Loans for IT Professionals"
+  },
+  {
+    image: slide4, // Corp Woman
+    text: "Minimal Documentation for Salaried Employees"
+  },
+  {
+    image: slide5, // Salaryman
+    text: "Salary Credited? Get a Top-up instantly!"
+  },
+  {
+    image: slide1, // Office Woman
+    text: "Upgrade Your Lifestyle Today"
+  },
+  {
+    image: slide3, // Repeat IT Guy for 5th slide
+    text: "Funds Disbursed in 5 Minutes!"
+  }
+];
+
+function LandingPage() {
+  const navigate = useNavigate();
+
+  const handleApplyNow = () => {
+    navigate('/login');
+  };
+
+
+
+  return (
+    <div className="kiosk-container">
+      {/* Top Half: Carousel */}
+      <div className="kiosk-top">
+        <Carousel slides={slides} interval={4000} />
+      </div>
+
+      {/* Bottom Half: Action Area */}
+      <div className="kiosk-bottom">
+        <div className="hero-card">
+          <img src={process.env.PUBLIC_URL + '/fintech_cloud_logo.jpeg'} alt="Fintech Cloud" className="hero-logo" />
+          <h1>Loan in 5 Minutes</h1>
+          <p className="subtitle">
+            Zero Paperwork. 100% Digital.
+          </p>
+
+          <div className="steps" role="list">
+            <div className="step" role="listitem">
+              <span className="step-number">1</span>
+              <div>
+                <p>Verify Mobile</p>
+                <small>Link your salary account</small>
+              </div>
+            </div>
+            <div className="step" role="listitem">
+              <span className="step-number">2</span>
+              <div>
+                <p>e-KYC</p>
+                <small>Aadhaar & PAN check</small>
+              </div>
+            </div>
+            <div className="step" role="listitem">
+              <span className="step-number">3</span>
+              <div>
+                <p>Disbursal</p>
+                <small>Money in your bank</small>
+              </div>
+            </div>
+          </div>
+
+          <div className="action-group">
+            <button type="button" className="primary-btn" onClick={handleApplyNow}>APPLY NOW</button>
+            <button type="button" className="secondary-btn" onClick={() => navigate('/check-eligibility')}>CHECK ELIGIBILITY</button>
+          </div>
+
+          <div style={{ marginTop: '20px', textAlign: 'center' }}>
+            <a href="https://example.com" target="_blank" rel="noopener noreferrer" style={{ color: '#94a3b8', fontSize: '1.2rem', textDecoration: 'none', borderBottom: '1px solid #94a3b8' }}>Check our Website</a>
+          </div>
+
+          <p className="footer-note">Designed for Salaried & IT Professionals</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default LandingPage;

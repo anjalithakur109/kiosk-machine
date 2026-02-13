@@ -21,8 +21,8 @@ body {
   margin: 0;
   font-family: 'Inter', sans-serif;
   overflow: hidden;
-  background: #fff7ed;
-  /* Light Cream - Matches theme */
+  background: linear-gradient(135deg, #fffbeb 0%, #fcd34d 100%);
+  /* Yellow Gradient */
   color: #1e293b;
 }
 
@@ -95,8 +95,8 @@ body {
   flex-direction: column;
   justify-content: flex-start;
   align-items: center;
-  /* Light Orange Gradient */
-  background: linear-gradient(180deg, #fff7ed 0%, #fed7aa 100%);
+  /* Transparent to show body gradient */
+  background: transparent;
   position: relative;
   overflow-y: auto;
 }

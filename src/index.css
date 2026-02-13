@@ -3,4 +3,7 @@ body {
   font-family: 'Avenir Next', 'Montserrat', 'Trebuchet MS', sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  background: linear-gradient(135deg, #fffbeb 0%, #fcd34d 100%);
+  /* Yellow Gradient */
+  min-height: 100vh;
 }

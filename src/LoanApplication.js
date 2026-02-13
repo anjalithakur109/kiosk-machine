@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import './LoanApplication.css';
 import { useNavigate } from 'react-router-dom';
+import KioskConfig from './KioskConfig';
 
 function LoanApplication() {
     const navigate = useNavigate();
@@ -53,7 +54,20 @@ function LoanApplication() {
         if (stream) stream.getTracks().forEach(track => track.stop());
     };
 
-    const handleSubmit = () => {
+    const handleSubmit = async () => {
+        // Example API call readiness:
+        const payload = {
+            userId: 1, // Mock user ID
+            kioskId: KioskConfig.KIOSK_ID, // Send Kiosk ID
+            amount: 500000, // Mock selected amount, should come from state
+            interest: 10.5,
+            tenure: 60,
+            bankName: "HDFC Bank"
+        };
+        console.log("Submitting Loan Application:", payload);
+
+        // TODO: Call fetch('/api/apply-loan', ...)
+
         setStep(4);
         setTimeout(() => navigate('/dashboard'), 3000);
     };

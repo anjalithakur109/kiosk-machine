@@ -1,0 +1,73 @@
+-- Database Schema for Fintech Cloud Application
+
+CREATE DATABASE IF NOT EXISTS fintech_cloud;
+USE fintech_cloud;
+
+-- 1. Kiosks Table (New)
+-- Stores information about each physical kiosk machine
+CREATE TABLE IF NOT EXISTS kiosks (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    kiosk_uuid VARCHAR(50) UNIQUE NOT NULL, -- Unique hardware ID or logical ID
+    location_name VARCHAR(100),
+    branch_code VARCHAR(20),
+    is_active BOOLEAN DEFAULT TRUE,
+    installed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 2. Users Table
+-- Stores basic user information collected during Signup/Login
+CREATE TABLE IF NOT EXISTS users (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    full_name VARCHAR(100) NOT NULL,
+    mobile_number VARCHAR(15) UNIQUE NOT NULL,
+    email VARCHAR(100) UNIQUE,
+    password_hash VARCHAR(255),
+    registered_at_kiosk_id INT, -- Track where the user registered
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (registered_at_kiosk_id) REFERENCES kiosks(id) ON DELETE SET NULL
+);
+
+-- 3. Eligibility Checks Table (Remains same, linked to user)
+CREATE TABLE IF NOT EXISTS eligibility_checks (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT,
+    aadhaar_number VARCHAR(20) NOT NULL,
+    pan_number VARCHAR(10) NOT NULL,
+    cibil_score INT,
+    is_eligible BOOLEAN DEFAULT FALSE,
+    checked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+);
+
+-- 4. Loan Applications Table
+-- Stores details of the loan application and the selected offer
+CREATE TABLE IF NOT EXISTS loan_applications (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    initiated_at_kiosk_id INT, -- CRITICAL: Track which kiosk initiated the loan
+    loan_amount DECIMAL(15, 2) NOT NULL,
+    interest_rate DECIMAL(5, 2) NOT NULL,
+    tenure_months INT NOT NULL,
+    bank_name VARCHAR(100) NOT NULL,
+    application_status ENUM('PENDING', 'APPROVED', 'REJECTED', 'DISBURSED') DEFAULT 'PENDING',
+    applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (initiated_at_kiosk_id) REFERENCES kiosks(id) ON DELETE SET NULL
+);
+
+-- 4. Documents Table
+-- Stores references to uploaded documents (Salary Slips, Photos)
+CREATE TABLE IF NOT EXISTS documents (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    application_id INT NOT NULL,
+    document_type ENUM('SALARY_SLIP', 'LIVE_PHOTO', 'AADHAAR_FRONT', 'AADHAAR_BACK', 'PAN_CARD', 'OTHER') NOT NULL,
+    file_path VARCHAR(255) NOT NULL, -- Path to the file storage (e.g., S3 or local uploads)
+    uploaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (application_id) REFERENCES loan_applications(id) ON DELETE CASCADE
+);
+
+-- Indexes for performance
+CREATE INDEX idx_mobile ON users(mobile_number);
+CREATE INDEX idx_user_applications ON loan_applications(user_id);

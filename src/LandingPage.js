@@ -25,8 +25,16 @@ const slides = [
     text: "Upgrade Your Lifestyle Today"
   },
   {
-    image: slide3, // Repeat IT Guy for 5th slide
-    text: "Funds Disbursed in 5 Minutes!"
+    image: process.env.PUBLIC_URL + '/travling.jpg',
+    text: "Fund Your Dream Vacation"
+  },
+  {
+    image: process.env.PUBLIC_URL + '/anversery.jpg',
+    text: "Celebrate Special Moments"
+  },
+  {
+    image: process.env.PUBLIC_URL + '/Dating+blog.webp',
+    text: "Plan the Perfect Date Night"
   }
 ];
 
@@ -49,8 +57,7 @@ function LandingPage() {
       {/* Bottom Half: Action Area */}
       <div className="kiosk-bottom">
         <div className="hero-card">
-          <img src={process.env.PUBLIC_URL + '/fintech_cloud_logo.jpeg'} alt="Fintech Cloud" className="hero-logo" />
-          <h1>Loan in 5 Minutes</h1>
+          <h1>Instant Loans to Professionals</h1>
           <p className="subtitle">
             Zero Paperwork. 100% Digital.
           </p>

@@ -2,8 +2,6 @@ import React from 'react';
 import './App.css';
 import Carousel from './Carousel';
 import slide1 from './assets/slide1.png';
-import slide3 from './assets/slide3.png';
-import slide4 from './assets/slide4.png';
 import slide5 from './assets/slide5.png';
 import { useNavigate } from 'react-router-dom';
 

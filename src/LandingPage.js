@@ -10,7 +10,7 @@ import { useNavigate } from 'react-router-dom';
 const slides = [
   {
     image: slide3, // IT Guy
-    text: "Instant Loans for IT Professionals"
+    text: "Instant Loans for Salaried Professionals"
   },
   {
     image: slide4, // Corp Woman
@@ -26,15 +26,15 @@ const slides = [
   },
   {
     image: process.env.PUBLIC_URL + '/travling.jpg',
-    text: "Fund Your Dream Vacation"
+    text: "Salary khatam ho gayi,Pahado pe jana hai \n Apply now"
   },
   {
     image: process.env.PUBLIC_URL + '/anversery.jpg',
-    text: "Celebrate Special Moments"
+    text: "Salary khatam ho gayi Mummy papa ko anniversary gift Dena hai \n Apply now"
   },
   {
     image: process.env.PUBLIC_URL + '/Dating+blog.webp',
-    text: "Plan the Perfect Date Night"
+    text: "Salary khatam ho gayi Date pe jana hai \n Apply now"
   }
 ];
 
@@ -57,7 +57,7 @@ function LandingPage() {
       {/* Bottom Half: Action Area */}
       <div className="kiosk-bottom">
         <div className="hero-card">
-          <h1>Instant Loans to Professionals</h1>
+          <h1>Instant Loans for Salaried Professionals</h1>
           <p className="subtitle">
             Zero Paperwork. 100% Digital.
           </p>
@@ -95,7 +95,7 @@ function LandingPage() {
             <a href="https://example.com" target="_blank" rel="noopener noreferrer" style={{ color: '#94a3b8', fontSize: '1.2rem', textDecoration: 'none', borderBottom: '1px solid #94a3b8' }}>Check our Website</a>
           </div>
 
-          <p className="footer-note">Designed for Salaried & IT Professionals</p>
+          <p className="footer-note">Designed for Salaried Professionals</p>
         </div>
       </div>
     </div>

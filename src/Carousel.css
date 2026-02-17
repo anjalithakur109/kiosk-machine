@@ -41,6 +41,33 @@
   font-weight: 700;
 }
 
+/* Make "Apply now" more visible */
+.carousel-cta {
+  color: #ffd700;
+  font-size: clamp(2.5rem, 5vw, 4.5rem);
+  font-weight: 900;
+  text-shadow: 0 0 10px rgba(255, 215, 0, 0.8),
+    2px 2px 8px rgba(0, 0, 0, 0.9);
+  margin-top: 10px;
+  animation: pulse 2s ease-in-out infinite;
+}
+
+@keyframes pulse {
+
+  0%,
+  100% {
+    transform: scale(1);
+    text-shadow: 0 0 10px rgba(255, 215, 0, 0.8),
+      2px 2px 8px rgba(0, 0, 0, 0.9);
+  }
+
+  50% {
+    transform: scale(1.05);
+    text-shadow: 0 0 20px rgba(255, 215, 0, 1),
+      2px 2px 8px rgba(0, 0, 0, 0.9);
+  }
+}
+
 /* Logo Overlay */
 .carousel-logo {
   position: absolute;

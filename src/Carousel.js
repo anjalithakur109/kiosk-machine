@@ -21,7 +21,16 @@ const Carousel = ({ slides, interval = 5000 }) => {
                     style={{ backgroundImage: `url(${slide.image})` }}
                 >
                     <div className="carousel-overlay">
-                        <h2 className="carousel-text">{slide.text}</h2>
+                        <h2 className="carousel-text">
+                            {slide.text.split('\n').map((line, i) => (
+                                <div
+                                    key={i}
+                                    className={line.toLowerCase().includes('apply now') ? 'carousel-cta' : ''}
+                                >
+                                    {line}
+                                </div>
+                            ))}
+                        </h2>
                     </div>
                 </div>
             ))}

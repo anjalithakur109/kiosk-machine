@@ -9,11 +9,11 @@ import { useNavigate } from 'react-router-dom';
 
 const slides = [
   {
-    image: slide3, // IT Guy
+    image: process.env.PUBLIC_URL + '/rahul%20bhaiya.jpeg',
     text: "Instant Loans for Salaried Professionals"
   },
   {
-    image: slide4, // Corp Woman
+    image: process.env.PUBLIC_URL + '/image3.png',
     text: "Minimal Documentation for Salaried Employees"
   },
   {
@@ -35,6 +35,10 @@ const slides = [
   {
     image: process.env.PUBLIC_URL + '/Dating+blog.webp',
     text: "Salary khatam ho gayi Date pe jana hai \n Apply now"
+  },
+  {
+    image: process.env.PUBLIC_URL + '/birthday%20.jpg',
+    text: "Apke bacche ka birthday hai \n Salary khatam ho gayi \n Apply now"
   }
 ];
 

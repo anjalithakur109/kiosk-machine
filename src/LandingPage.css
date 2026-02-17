@@ -159,9 +159,13 @@ button:active {
 }
 
 .primary-btn {
-  background: var(--accent);
-  color: #fff;
-  box-shadow: 0 10px 30px rgba(16, 185, 129, 0.4);
+  background: #f59e0b !important;
+  /* Dark yellow/amber */
+  color: #000000 !important;
+  /* Black text */
+  border: 3px solid #f97316 !important;
+  /* Orange border */
+  box-shadow: none !important;
 }
 
 .secondary-btn {

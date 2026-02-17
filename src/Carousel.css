@@ -26,6 +26,15 @@
   opacity: 1;
 }
 
+/* Special positioning for image3 to show only upper part */
+.carousel-slide.image3-slide {
+  background-position: center center;
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-color: #ffd700;
+  /* Yellow background for empty space */
+}
+
 .carousel-overlay {
   background: linear-gradient(to top, rgba(0, 0, 0, 0.8), transparent);
   width: 100%;

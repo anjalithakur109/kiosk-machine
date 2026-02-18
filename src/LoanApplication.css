@@ -93,6 +93,7 @@
 
 .offer-card {
     display: flex;
+    flex-wrap: nowrap;
     justify-content: space-between;
     align-items: center;
     padding: 20px;
@@ -100,6 +101,7 @@
     border-radius: 16px;
     cursor: pointer;
     transition: all 0.2s;
+    gap: 12px;
 }
 
 .offer-card:hover {
@@ -107,6 +109,11 @@
     background: #fff7ed;
     transform: translateY(-2px);
     box-shadow: 0 4px 12px rgba(249, 115, 22, 0.1);
+}
+
+.bank-info {
+    flex: 1;
+    min-width: 0;
 }
 
 .bank-info h3 {
@@ -118,16 +125,42 @@
     display: flex;
     gap: 30px;
     margin-top: 5px;
-    color: #475569;
+    flex-wrap: nowrap;
+}
+
+.loan-spec-item {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.spec-label {
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: #94a3b8;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.spec-value {
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: #1e293b;
+    white-space: nowrap;
 }
 
 .select-btn {
+    flex-shrink: 0;
     background: white;
     color: #f97316;
-    border: 1px solid #f97316;
-    padding: 8px 20px;
+    border: 1.5px solid #f97316;
+    padding: 6px 16px;
     border-radius: 8px;
     font-weight: 600;
+    font-size: 0.85rem;
+    cursor: pointer;
+    white-space: nowrap;
 }
 
 .offer-card:hover .select-btn {

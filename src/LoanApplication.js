@@ -176,7 +176,7 @@ function LoanApplication() {
         if (!selectedOffer) return null;
         const principalStr = selectedOffer.amount.replace(/[^\d.-]/g, '');
         const principal = parseFloat(principalStr);
-        const processingFee = principal * 0.02; // 2% fee
+        const processingFee = principal * 0.10; // 10% fee
         const gst = processingFee * 0.18; // 18% GST
         const finalDisbursement = principal - (processingFee + gst);
 
@@ -300,13 +300,18 @@ function LoanApplication() {
                     {offers.map((offer, index) => (
                         <div className="offer-card" key={index} onClick={() => handleSelectOffer(offer)}>
                             <div className="bank-info">
-                                <h3>{offer.bank}</h3>
                                 <div className="loan-specs">
-                                    <span>{offer.amount}</span>
-                                    <span>{offer.tenure}</span>
+                                    <div className="loan-spec-item">
+                                        <span className="spec-label">Amount</span>
+                                        <span className="spec-value">{offer.amount}</span>
+                                    </div>
+                                    <div className="loan-spec-item">
+                                        <span className="spec-label">Tenure</span>
+                                        <span className="spec-value">{offer.tenure}</span>
+                                    </div>
                                 </div>
                             </div>
-                            <button className="select-btn">Select</button>
+                            <button className="select-btn">Proceed</button>
                         </div>
                     ))}
                 </div>
@@ -480,7 +485,7 @@ function LoanApplication() {
                                 <strong style={{ color: '#1e293b' }}>{formatINR(breakdown.principal)}</strong>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
-                                <span>Processing Fee (2%)</span>
+                                <span>Processing Fee (10%)</span>
                                 <strong>- {formatINR(breakdown.processingFee)}</strong>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '20px', paddingBottom: '15px', borderBottom: '1px solid #e2e8f0' }}>

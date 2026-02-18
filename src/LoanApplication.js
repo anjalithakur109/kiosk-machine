@@ -317,10 +317,8 @@ function LoanApplication() {
 
             {step === 3 && (
                 <div className="bank-details-section">
-                    <div className="selected-bank-card">
-                        <label>Selected Lending Partner</label>
-                        <h3>{selectedOffer?.bank}</h3>
-                    </div>
+
+
                     <form className="bank-form" onSubmit={handleBankDetailsSubmit}>
                         <div className="form-group">
                             <label htmlFor="accountNumber">Account Number</label>

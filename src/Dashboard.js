@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 
 function Dashboard() {
     const navigate = useNavigate();
-    const [user, setUser] = useState({
+    const [user] = useState({
         name: 'Rahul Sharma',
         loanTarget: 500000
     });

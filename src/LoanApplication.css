@@ -208,3 +208,81 @@
     cursor: pointer;
     margin-top: 20px;
 }
+
+.secondary-btn {
+    padding: 15px;
+    background: white;
+    color: #475569;
+    border: 1px solid #cbd5e1;
+    border-radius: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+/* Bank Details Step */
+.bank-details-section {
+    display: flex;
+    flex-direction: column;
+    gap: 30px;
+}
+
+.selected-bank-card {
+    background: #fff7ed;
+    border: 1px solid #fed7aa;
+    padding: 20px;
+    border-radius: 16px;
+    text-align: center;
+}
+
+.selected-bank-card label {
+    display: block;
+    color: #9a3412;
+    font-size: 0.9rem;
+    font-weight: 600;
+    margin-bottom: 5px;
+}
+
+.selected-bank-card h3 {
+    margin: 0;
+    color: #1e293b;
+    font-size: 1.5rem;
+}
+
+.bank-form .form-group {
+    margin-bottom: 20px;
+}
+
+.bank-form label {
+    display: block;
+    margin-bottom: 8px;
+    color: #475569;
+    font-weight: 600;
+}
+
+.bank-form input {
+    width: 100%;
+    padding: 14px 16px;
+    border: 2px solid #e2e8f0;
+    border-radius: 12px;
+    background: #f8fafc;
+    font-size: 1rem;
+    transition: all 0.2s;
+}
+
+.bank-form input:focus {
+    outline: none;
+    border-color: #f97316;
+    background: white;
+    box-shadow: 0 0 0 4px rgba(249, 115, 22, 0.1);
+}
+
+.back-btn {
+    width: 100%;
+    background: none;
+    border: none;
+    color: #64748b;
+    margin-top: 15px;
+    cursor: pointer;
+    font-weight: 600;
+    text-decoration: underline;
+}

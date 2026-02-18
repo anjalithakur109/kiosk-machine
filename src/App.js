@@ -6,6 +6,7 @@ import EligibilityPage from './EligibilityPage';
 import Dashboard from './Dashboard';
 import LoanApplication from './LoanApplication';
 import TroubleLoginPage from './TroubleLoginPage';
+import CreditScorePage from './CreditScorePage';
 import './App.css';
 
 function App() {
@@ -15,6 +16,7 @@ function App() {
         <Route path="/" element={<LandingPage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/check-eligibility" element={<EligibilityPage />} />
+        <Route path="/check-credit-score" element={<CreditScorePage />} />
         <Route path="/dashboard" element={<Dashboard />} />
         <Route path="/apply-loan" element={<LoanApplication />} />
         <Route path="/trouble-login" element={<TroubleLoginPage />} />

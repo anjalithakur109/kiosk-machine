@@ -1,14 +1,22 @@
 import React, { useState, useEffect, useRef } from 'react';
 import './LoanApplication.css';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import KioskConfig from './KioskConfig';
 
 function LoanApplication() {
     const navigate = useNavigate();
+    const location = useLocation();
+    const requestedAmount = location.state?.requestedAmount || 500000;
+
     const [step, setStep] = useState(1);
     const [loading, setLoading] = useState(false);
     const [livePhoto, setLivePhoto] = useState(null);
     const [fetchedData, setFetchedData] = useState(null);
+    const [selectedOffer, setSelectedOffer] = useState(null);
+    const [bankDetails, setBankDetails] = useState({
+        accountNumber: '',
+        ifscCode: ''
+    });
     const videoRef = useRef(null);
 
     // Mock Data Fetching
@@ -30,7 +38,7 @@ function LoanApplication() {
 
     // Camera Access
     useEffect(() => {
-        if (step === 3 && videoRef.current) {
+        if (step === 4 && videoRef.current) {
             navigator.mediaDevices.getUserMedia({ video: true })
                 .then(stream => {
                     videoRef.current.srcObject = stream;
@@ -40,7 +48,17 @@ function LoanApplication() {
     }, [step]);
 
     const handleSelectOffer = (offer) => {
-        setStep(3);
+        setSelectedOffer(offer);
+        setStep(3); // Now goes to Bank Details
+    };
+
+    const handleBankDetailsSubmit = (e) => {
+        e.preventDefault();
+        if (bankDetails.accountNumber.length < 10 || bankDetails.ifscCode.length !== 11) {
+            alert("Please enter valid account number and 11-digit IFSC code.");
+            return;
+        }
+        setStep(4); // Now goes to KYC
     };
 
     const handleCapture = () => {
@@ -55,32 +73,30 @@ function LoanApplication() {
     };
 
     const handleSubmit = async () => {
-        // Example API call readiness:
         const payload = {
-            userId: 1, // Mock user ID
-            kioskId: KioskConfig.KIOSK_ID, // Send Kiosk ID
-            amount: 500000, // Mock selected amount, should come from state
-            interest: 10.5,
-            tenure: 60,
-            bankName: "HDFC Bank"
+            userId: 1,
+            kioskId: KioskConfig.KIOSK_ID,
+            amount: selectedOffer?.amount,
+            bankName: selectedOffer?.bank,
+            accountNumber: bankDetails.accountNumber,
+            ifsc: bankDetails.ifscCode
         };
         console.log("Submitting Loan Application:", payload);
-
-        // TODO: Call fetch('/api/apply-loan', ...)
-
-        setStep(4);
+        setStep(5);
         setTimeout(() => navigate('/dashboard'), 3000);
     };
 
+    const formatINR = (amt) => `₹${Number(amt).toLocaleString('en-IN')}`;
+
     const offers = [
-        { bank: 'HDFC Bank', amount: '₹5,00,000', interest: '10.5%', tenure: '60 Months' },
-        { bank: 'ICICI Bank', amount: '₹4,50,000', interest: '10.2%', tenure: '48 Months' },
-        { bank: 'SBI', amount: '₹5,20,000', interest: '9.8%', tenure: '72 Months' },
-        { bank: 'Axis Bank', amount: '₹4,80,000', interest: '11.0%', tenure: '36 Months' },
-        { bank: 'Kotak', amount: '₹5,00,000', interest: '10.0%', tenure: '60 Months' }
+        { bank: 'HDFC Bank', amount: formatINR(requestedAmount), interest: '10.5%', tenure: '60 Months' },
+        { bank: 'ICICI Bank', amount: formatINR(requestedAmount * 0.9), interest: '10.2%', tenure: '48 Months' },
+        { bank: 'SBI', amount: formatINR(requestedAmount), interest: '9.8%', tenure: '72 Months' },
+        { bank: 'Axis Bank', amount: formatINR(requestedAmount * 0.95), interest: '11.0%', tenure: '36 Months' },
+        { bank: 'Kotak', amount: formatINR(requestedAmount), interest: '10.0%', tenure: '60 Months' }
     ];
 
-    if (step === 4) {
+    if (step === 5) {
         return (
             <div className="loan-app-container" style={{ textAlign: 'center', padding: '60px' }}>
                 <div style={{ fontSize: '4rem', marginBottom: '20px' }}>🎉</div>
@@ -93,9 +109,13 @@ function LoanApplication() {
     return (
         <div className="loan-app-container">
             <div className="loan-app-header">
-                <h2>{step === 1 ? 'Fetching Details...' : step === 2 ? 'Select Your Offer' : 'Complete Verification'}</h2>
+                <h2>
+                    {step === 1 ? 'Fetching Details...' :
+                        step === 2 ? 'Select Your Offer' :
+                            step === 3 ? 'Disbursement Bank' : 'Complete Verification'}
+                </h2>
                 <div className="progress-bar">
-                    <div className="progress-fill" style={{ width: `${(step / 3) * 100}%` }}></div>
+                    <div className="progress-fill" style={{ width: `${(step / 4) * 100}%` }}></div>
                 </div>
             </div>
 
@@ -120,6 +140,10 @@ function LoanApplication() {
                             <div className="detail-card">
                                 <label>PAN Number</label>
                                 <strong>{fetchedData?.pan}</strong>
+                            </div>
+                            <div className="detail-card" style={{ background: '#fff7ed', borderColor: '#fed7aa' }}>
+                                <label style={{ color: '#ea580c' }}>Requested Amount</label>
+                                <strong style={{ color: '#c2410c' }}>{formatINR(requestedAmount)}</strong>
                             </div>
                             <div className="detail-card" style={{ gridColumn: '1 / -1', background: '#ecfdf5', borderColor: '#10b981' }}>
                                 <label style={{ color: '#047857' }}>CIBIL Score</label>
@@ -150,6 +174,41 @@ function LoanApplication() {
             )}
 
             {step === 3 && (
+                <div className="bank-details-section">
+                    <div className="selected-bank-card">
+                        <label>Selected Lending Partner</label>
+                        <h3>{selectedOffer?.bank}</h3>
+                    </div>
+                    <form className="bank-form" onSubmit={handleBankDetailsSubmit}>
+                        <div className="form-group">
+                            <label htmlFor="accountNumber">Account Number</label>
+                            <input
+                                type="text"
+                                id="accountNumber"
+                                placeholder="Enter your bank account number"
+                                value={bankDetails.accountNumber}
+                                onChange={(e) => setBankDetails({ ...bankDetails, accountNumber: e.target.value.replace(/\D/g, '') })}
+                                required
+                            />
+                        </div>
+                        <div className="form-group">
+                            <label htmlFor="ifscCode">IFSC Code</label>
+                            <input
+                                type="text"
+                                id="ifscCode"
+                                placeholder="e.g. HDFC0001234"
+                                value={bankDetails.ifscCode}
+                                onChange={(e) => setBankDetails({ ...bankDetails, ifscCode: e.target.value.toUpperCase().slice(0, 11) })}
+                                required
+                            />
+                        </div>
+                        <button type="submit" className="action-btn">Next Step: Verification →</button>
+                        <button type="button" className="back-btn" onClick={() => setStep(2)}>Change Bank</button>
+                    </form>
+                </div>
+            )}
+
+            {step === 4 && (
                 <div className="kyc-section">
                     <div className="live-photo-container">
                         {livePhoto ? (
@@ -162,17 +221,12 @@ function LoanApplication() {
                         )}
                     </div>
 
-                    <div className="doc-uploads">
-                        <div className="upload-box" onClick={() => document.getElementById('salary-upload').click()}>
-                            <p>📄 Upload Last 3 Months Salary Slips</p>
-                            <small>(PDF or Images allowed)</small>
-                            <input type="file" id="salary-upload" hidden multiple accept="image/*,application/pdf" />
-                        </div>
+                    <div style={{ display: 'flex', gap: '15px' }}>
+                        <button className="secondary-btn" onClick={() => setStep(3)} style={{ flex: 0.3 }}>Back</button>
+                        <button className="action-btn" onClick={handleSubmit} disabled={!livePhoto} style={{ flex: 1, marginTop: 0 }}>
+                            Submit Application
+                        </button>
                     </div>
-
-                    <button className="action-btn" onClick={handleSubmit} disabled={!livePhoto}>
-                        Submit Application
-                    </button>
                 </div>
             )}
         </div>

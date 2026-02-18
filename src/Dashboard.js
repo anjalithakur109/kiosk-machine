@@ -4,11 +4,38 @@ import { useNavigate } from 'react-router-dom';
 
 function Dashboard() {
     const navigate = useNavigate();
-    const [user] = useState({ name: 'Rahul Sharma', loanTarget: 500000 });
+    const [user, setUser] = useState({
+        name: 'Rahul Sharma',
+        loanTarget: 500000,
+        aadhar: '' // Initially empty
+    });
     const [activeTab, setActiveTab] = useState('dashboard');
+    const [showAadharPopup, setShowAadharPopup] = useState(false);
+    const [showAmountPopup, setShowAmountPopup] = useState(false);
+    const [tempAadhar, setTempAadhar] = useState('');
+    const [selectedAmount, setSelectedAmount] = useState(user.loanTarget);
 
     const handleApplyLoan = () => {
-        navigate('/apply-loan');
+        if (!user.aadhar) {
+            setShowAadharPopup(true);
+        } else {
+            setShowAmountPopup(true);
+        }
+    };
+
+    const handleAadharSubmit = (e) => {
+        e.preventDefault();
+        if (tempAadhar.length !== 12) {
+            alert("Please enter a valid 12-digit Aadhaar number.");
+            return;
+        }
+        setUser({ ...user, aadhar: tempAadhar });
+        setShowAadharPopup(false);
+        setShowAmountPopup(true); // Show amount selection next
+    };
+
+    const handleAmountConfirm = () => {
+        navigate('/apply-loan', { state: { requestedAmount: selectedAmount } });
     };
 
     const handleLogout = () => {
@@ -98,8 +125,9 @@ function Dashboard() {
                     <div className="placeholder-content">
                         <h2>User Profile</h2>
                         <p>Name: {user.name}</p>
+                        <p>Aadhaar: {user.aadhar ? `XXXX-XXXX-${user.aadhar.slice(-4)}` : 'Not Linked'}</p>
                         <p>Mobile: +91 9998887776</p>
-                        <p>KYC Status: Verified</p>
+                        <p>KYC Status: {user.aadhar ? 'Verified' : 'Pending'}</p>
                     </div>
                 );
             case 'settings':
@@ -117,6 +145,93 @@ function Dashboard() {
 
     return (
         <div className="dashboard-wrapper">
+            {/* Aadhaar Verification Popup */}
+            {showAadharPopup && (
+                <div className="popup-overlay">
+                    <div className="popup-box info">
+                        <div className="popup-icon">🛡️</div>
+                        <h3>Identity Verification</h3>
+                        <p>To proceed with your pre-approved loan, please enter your 12-digit Aadhaar number.</p>
+                        <form onSubmit={handleAadharSubmit}>
+                            <input
+                                type="text"
+                                placeholder="1234 5678 9012"
+                                value={tempAadhar}
+                                onChange={(e) => setTempAadhar(e.target.value.replace(/\D/g, '').slice(0, 12))}
+                                required
+                                style={{ textAlign: 'center', fontSize: '1.2rem', padding: '12px', marginBottom: '20px', border: '2px solid #e2e8f0' }}
+                            />
+                            <div style={{ display: 'flex', gap: '10px' }}>
+                                <button type="button" onClick={() => setShowAadharPopup(false)} style={{ background: '#f1f5f9', color: '#475569' }}>Cancel</button>
+                                <button type="submit">Verify & Continue</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+
+            {/* Amount Selection Popup */}
+            {showAmountPopup && (
+                <div className="popup-overlay">
+                    <div className="popup-box info">
+                        <div className="popup-icon">💰</div>
+                        <h3>Loan Customization</h3>
+                        <p>Customize your loan amount based on your maximum eligibility of <strong>₹{user.loanTarget.toLocaleString()}</strong></p>
+
+                        <div className="amount-selector-container" style={{ margin: '30px 0' }}>
+                            <div className="amount-display-box" style={{ marginBottom: '20px' }}>
+                                <label style={{ display: 'block', color: '#64748b', fontSize: '0.9rem', marginBottom: '8px' }}>Amount Needed (₹)</label>
+                                <input
+                                    type="number"
+                                    value={selectedAmount}
+                                    onChange={(e) => {
+                                        const val = Math.min(Number(e.target.value), user.loanTarget);
+                                        setSelectedAmount(val);
+                                    }}
+                                    style={{
+                                        width: '100%',
+                                        fontSize: '2rem',
+                                        textAlign: 'center',
+                                        fontWeight: '800',
+                                        color: '#ea580c',
+                                        border: 'none',
+                                        background: '#fff7ed',
+                                        padding: '15px',
+                                        borderRadius: '16px'
+                                    }}
+                                />
+                            </div>
+
+                            <input
+                                type="range"
+                                min="10000"
+                                max={user.loanTarget}
+                                step="5000"
+                                value={selectedAmount}
+                                onChange={(e) => setSelectedAmount(Number(e.target.value))}
+                                style={{
+                                    width: '100%',
+                                    accentColor: '#ea580c',
+                                    height: '8px',
+                                    borderRadius: '4px',
+                                    cursor: 'pointer'
+                                }}
+                            />
+                            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', color: '#94a3b8', marginTop: '10px' }}>
+                                <span>Min: ₹10,000</span>
+                                <span>Max: ₹{user.loanTarget.toLocaleString()}</span>
+                            </div>
+                        </div>
+
+                        <div style={{ display: 'flex', gap: '10px' }}>
+                            <button type="button" onClick={() => setShowAmountPopup(false)} style={{ background: '#f1f5f9', color: '#475569' }}>Back</button>
+                            <button type="button" onClick={handleAmountConfirm} style={{ background: '#ea580c', color: 'white' }}>Proceed to Offers</button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+
             {/* Floating Sidebar */}
             <nav className="sidebar">
                 <div
@@ -155,7 +270,6 @@ function Dashboard() {
                         <h2>Welcome back, {user.name}!</h2>
                         <p>Financial freedom is just a click away.</p>
                     </div>
-                    <button className="logout-btn header-logout" onClick={handleLogout}>Log Out</button>
                 </header>
 
                 {/* Dynamic Content */}

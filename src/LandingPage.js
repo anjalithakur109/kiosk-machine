@@ -99,7 +99,7 @@ function LandingPage() {
 
           <div className="action-group">
             <button type="button" className="primary-btn" onClick={handleApplyNow}>APPLY NOW</button>
-            <button type="button" className="secondary-btn" onClick={() => navigate('/check-eligibility')}>CHECK ELIGIBILITY</button>
+            <button type="button" className="secondary-btn" onClick={() => navigate('/check-credit-score')}>CHECK CREDIT SCORE</button>
           </div>
 
           <div style={{ marginTop: '20px', textAlign: 'center' }}>

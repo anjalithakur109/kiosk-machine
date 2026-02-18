@@ -22,15 +22,11 @@ const LoginPage = () => {
         name: '',
         panNumber: '',
         mobile: '',
-        email: '',
-        mobileOtp: '',
-        emailOtp: '',
-        salary: ''
+        mobileOtp: ''
     });
 
     const [otpSent, setOtpSent] = useState({
-        mobile: false,
-        email: false
+        mobile: false
     });
 
     const [popup, setPopup] = useState({
@@ -55,7 +51,7 @@ const LoginPage = () => {
 
         if (name === 'panNumber') {
             setFormData({ ...formData, [name]: value.toUpperCase().slice(0, 10) });
-        } else if (name === 'mobile' || name === 'mobileOtp' || name === 'emailOtp') {
+        } else if (name === 'mobile' || name === 'mobileOtp') {
             const val = value.replace(/\D/g, '');
             if (name === 'mobile') {
                 setFormData({ ...formData, [name]: val.slice(0, 10) });
@@ -67,21 +63,13 @@ const LoginPage = () => {
         }
     };
 
-    const handleSendOtp = (type) => {
-        if (type === 'mobile') {
-            if (formData.mobile.length !== 10) {
-                showPopup("Please enter a valid 10-digit mobile number first.", "error");
-                return;
-            }
-            showPopup(`OTP sent to mobile: ${formData.mobile}`, "success");
-        } else {
-            if (!formData.email || !formData.email.includes('@')) {
-                showPopup("Please enter a valid email address first.", "error");
-                return;
-            }
-            showPopup(`OTP sent to email: ${formData.email}`, "success");
+    const handleSendOtp = () => {
+        if (formData.mobile.length !== 10) {
+            showPopup("Please enter a valid 10-digit mobile number first.", "error");
+            return;
         }
-        setOtpSent({ ...otpSent, [type]: true });
+        showPopup(`OTP sent to mobile: ${formData.mobile}`, "success");
+        setOtpSent({ ...otpSent, mobile: true });
     };
 
     const handleSubmit = (e) => {
@@ -107,7 +95,7 @@ const LoginPage = () => {
         }
 
         // New User Flow
-        if (!formData.name || !formData.panNumber || !formData.mobile || !formData.email || !formData.salary) {
+        if (!formData.name || !formData.panNumber || !formData.mobile) {
             showPopup("Please fill in all required fields.", "error");
             return;
         }
@@ -124,11 +112,6 @@ const LoginPage = () => {
 
         if (!otpSent.mobile || !formData.mobileOtp) {
             showPopup("Please verify Mobile OTP first.", "error");
-            return;
-        }
-
-        if (!otpSent.email || !formData.emailOtp) {
-            showPopup("Please verify Email OTP first.", "error");
             return;
         }
 
@@ -248,7 +231,7 @@ const LoginPage = () => {
                                     type="button"
                                     className="secondary-btn"
                                     style={{ padding: '0 15px', fontSize: '0.85rem', whiteSpace: 'nowrap', borderRadius: '12px', width: 'auto' }}
-                                    onClick={() => handleSendOtp('mobile')}
+                                    onClick={handleSendOtp}
                                 >
                                     {otpSent.mobile ? 'Resend' : 'Send OTP'}
                                 </button>
@@ -270,66 +253,6 @@ const LoginPage = () => {
                                 />
                             </div>
                         )}
-
-                        {!isExistingUser ? (
-                            <>
-                                {/* New User Only: Email & OTP */}
-                                <div className="form-group">
-                                    <label htmlFor="email">
-                                        {formData.employmentType === 'Salaried' ? 'Official email address' : 'Email address'} <span className="required">*</span>
-                                    </label>
-                                    <div style={{ display: 'flex', gap: '10px' }}>
-                                        <input
-                                            type="email"
-                                            id="email"
-                                            name="email"
-                                            placeholder={formData.employmentType === 'Salaried' ? "name@company.com" : "yourname@email.com"}
-                                            value={formData.email}
-                                            onChange={handleChange}
-                                            required
-                                            style={{ flex: 1 }}
-                                        />
-                                        <button
-                                            type="button"
-                                            className="secondary-btn"
-                                            style={{ padding: '0 15px', fontSize: '0.85rem', whiteSpace: 'nowrap', borderRadius: '12px', width: 'auto' }}
-                                            onClick={() => handleSendOtp('email')}
-                                        >
-                                            {otpSent.email ? 'Resend' : 'Send OTP'}
-                                        </button>
-                                    </div>
-                                </div>
-
-                                {otpSent.email && (
-                                    <div className="form-group slide-down">
-                                        <label htmlFor="emailOtp">Verify Email OTP <span className="required">*</span></label>
-                                        <input
-                                            type="text"
-                                            id="emailOtp"
-                                            name="emailOtp"
-                                            placeholder="Enter 6-digit OTP"
-                                            value={formData.emailOtp}
-                                            onChange={handleChange}
-                                            required
-                                            maxLength="6"
-                                        />
-                                    </div>
-                                )}
-
-                                <div className="form-group">
-                                    <label htmlFor="salary">Salary as per Document (Rs.) <span className="required">*</span></label>
-                                    <input
-                                        type="number"
-                                        id="salary"
-                                        name="salary"
-                                        placeholder="Enter your monthly salary"
-                                        value={formData.salary}
-                                        onChange={handleChange}
-                                        required
-                                    />
-                                </div>
-                            </>
-                        ) : null}
 
                         <button type="submit" className="login-btn" style={{ marginTop: '10px' }} disabled={isSubmitting}>
                             {isSubmitting ? 'Verifying...' : (isExistingUser ? 'Login' : 'Continue')}

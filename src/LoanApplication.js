@@ -11,6 +11,7 @@ function LoanApplication() {
     const [loading, setLoading] = useState(false);
     const [livePhoto, setLivePhoto] = useState(null);
     const [fetchedData, setFetchedData] = useState(null);
+    const [aadhaarNumber, setAadhaarNumber] = useState('');
     const [selectedOffer, setSelectedOffer] = useState(null);
     const [bankDetails, setBankDetails] = useState({
         accountNumber: '',
@@ -25,7 +26,6 @@ function LoanApplication() {
             setTimeout(() => {
                 setFetchedData({
                     name: 'Rahul Sharma',
-                    aadhaar: 'XXXX XXXX 1234',
                     pan: 'ABCDE1234F',
                     mobile: '9998887776',
                     cibil: 785
@@ -86,11 +86,24 @@ function LoanApplication() {
         setStep(5); // Advance to Penny Drop
     };
 
+    const handleAadhaarSubmit = (e) => {
+        e.preventDefault();
+        if (aadhaarNumber.length !== 12) {
+            alert("Please enter a valid 12-digit Aadhaar number.");
+            return;
+        }
+        setLoading(true);
+        setTimeout(() => {
+            setLoading(false);
+            setStep(7); // Advance to Disbursement Summary
+        }, 1500);
+    };
+
     const handleDisburse = () => {
         setLoading(true);
         setTimeout(() => {
             setLoading(false);
-            setStep(7); // Final Success
+            setStep(8); // Final Success
             setTimeout(() => navigate('/dashboard'), 3000);
         }, 2000);
     };
@@ -105,7 +118,7 @@ function LoanApplication() {
         { bank: 'Kotak', amount: formatINR(requestedAmount), interest: '10.0%', tenure: '60 Months' }
     ];
 
-    if (step === 7) {
+    if (step === 8) {
         return (
             <div className="loan-app-container" style={{ textAlign: 'center', padding: '60px' }}>
                 <div style={{ fontSize: '4rem', marginBottom: '20px' }}>🎉</div>
@@ -123,10 +136,11 @@ function LoanApplication() {
                         step === 2 ? 'Select Your Offer' :
                             step === 3 ? 'Disbursement Bank' :
                                 step === 4 ? 'Complete Verification' :
-                                    step === 5 ? 'Penny Drop Verification' : 'Disburse Funds'}
+                                    step === 5 ? 'Penny Drop Verification' :
+                                        step === 6 ? 'Identity Verification' : 'Disburse Funds'}
                 </h2>
                 <div className="progress-bar">
-                    <div className="progress-fill" style={{ width: `${(step / 6) * 100}%` }}></div>
+                    <div className="progress-fill" style={{ width: `${(step / 7) * 100}%` }}></div>
                 </div>
             </div>
 
@@ -143,10 +157,6 @@ function LoanApplication() {
                             <div className="detail-card">
                                 <label>Mobile Number</label>
                                 <strong>{fetchedData?.mobile}</strong>
-                            </div>
-                            <div className="detail-card">
-                                <label>Aadhaar Number</label>
-                                <strong>{fetchedData?.aadhaar}</strong>
                             </div>
                             <div className="detail-card">
                                 <label>PAN Number</label>
@@ -257,6 +267,41 @@ function LoanApplication() {
             )}
 
             {step === 6 && (
+                <div className="aadhaar-section" style={{ textAlign: 'center' }}>
+                    <div className="aadhaar-hero" style={{ background: '#f8fafc', padding: '30px', borderRadius: '24px', marginBottom: '30px', border: '2px solid #e2e8f0' }}>
+                        <div style={{ fontSize: '3rem', marginBottom: '15px' }}>🆔</div>
+                        <h3 style={{ fontSize: '1.5rem', color: '#1e293b' }}>Identity Verification</h3>
+                        <p style={{ color: '#64748b', marginBottom: '25px' }}>
+                            To proceed with your pre-approved loan, please enter your 12-digit Aadhaar number.
+                        </p>
+
+                        <form onSubmit={handleAadhaarSubmit}>
+                            <div className="form-group" style={{ textAlign: 'left' }}>
+                                <label htmlFor="finalAadhaar">Aadhaar Number (12 Digits)</label>
+                                <input
+                                    type="text"
+                                    id="finalAadhaar"
+                                    placeholder="XXXX XXXX XXXX"
+                                    value={aadhaarNumber}
+                                    onChange={(e) => setAadhaarNumber(e.target.value.replace(/\D/g, '').slice(0, 12))}
+                                    required
+                                    style={{ letterSpacing: '2px', fontSize: '1.2rem', textAlign: 'center' }}
+                                />
+                            </div>
+                            <button
+                                type="submit"
+                                className="action-btn"
+                                style={{ width: '100%', padding: '18px', fontSize: '1.1rem', marginTop: '20px' }}
+                                disabled={loading}
+                            >
+                                {loading ? 'Verifying Aadhaar...' : 'Verify \u0026 Proceed →'}
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            )}
+
+            {step === 7 && (
                 <div className="disbursement-section" style={{ textAlign: 'center' }}>
                     <div className="disbursement-hero" style={{ background: '#f8fafc', padding: '30px', borderRadius: '24px', marginBottom: '30px', border: '2px dashed #e2e8f0' }}>
                         <div style={{ fontSize: '3rem', marginBottom: '15px' }}>💸</div>

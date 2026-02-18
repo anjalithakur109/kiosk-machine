@@ -18,12 +18,9 @@ const slides = [
 const LoginPage = () => {
     const [isExistingUser, setIsExistingUser] = useState(false);
     const [formData, setFormData] = useState({
-        employmentType: 'Salaried',
-        name: '',
         panNumber: '',
         mobile: '',
-        mobileOtp: '',
-        officialEmail: ''
+        mobileOtp: ''
     });
 
     const [otpSent, setOtpSent] = useState({
@@ -76,57 +73,26 @@ const LoginPage = () => {
     const handleSubmit = (e) => {
         e.preventDefault();
 
-        if (isExistingUser) {
-            // Existing User Login Logic
-            if (!formData.panNumber || !formData.mobile || !formData.mobileOtp) {
-                showPopup("Please fill in PAN, Mobile and Verify OTP.", "error");
-                return;
-            }
-            if (formData.panNumber.length !== 10) {
-                showPopup("Please enter a valid 10-digit PAN Number.", "error");
-                return;
-            }
-            setIsSubmitting(true);
-            setTimeout(() => {
-                showPopup(`Welcome back! You are now logged in.`, "success");
-                setIsSubmitting(false);
-                setTimeout(() => navigate('/dashboard'), 1500);
-            }, 1000);
+        // Common Validation
+        if (!formData.panNumber || !formData.mobile || !formData.mobileOtp) {
+            showPopup("Please fill in PAN, Mobile and Verify OTP.", "error");
             return;
         }
-
-        // New User Flow
-        if (!formData.name || !formData.officialEmail || !formData.panNumber || !formData.mobile) {
-            showPopup("Please fill in all required fields.", "error");
-            return;
-        }
-
-        if (!formData.officialEmail.includes('@') || !formData.officialEmail.includes('.')) {
-            showPopup("Please enter a valid official email address.", "error");
-            return;
-        }
-
         if (formData.panNumber.length !== 10) {
             showPopup("Please enter a valid 10-digit PAN Number.", "error");
             return;
         }
-
         if (formData.mobile.length !== 10) {
             showPopup("Please enter a valid 10-digit Mobile Number.", "error");
             return;
         }
 
-        if (!otpSent.mobile || !formData.mobileOtp) {
-            showPopup("Please verify Mobile OTP first.", "error");
-            return;
-        }
-
         setIsSubmitting(true);
         setTimeout(() => {
-            showPopup(`Welcome ${formData.name}! Your account has been created.`, "success");
+            showPopup(isExistingUser ? `Welcome back! Logged in successfully.` : `Profile verified! Redirecting...`, "success");
             setIsSubmitting(false);
             setTimeout(() => navigate('/dashboard'), 1500);
-        }, 1500);
+        }, 1200);
     };
 
     return (
@@ -153,71 +119,12 @@ const LoginPage = () => {
                     <p className="brand-tag">Fintect Cloud</p>
                     <h2>{isExistingUser ? 'Welcome Back' : 'Get Started'}</h2>
                     <p className="subtitle">
-                        {isExistingUser ? 'Login with your credentials' : 'Enter your details to continue.'}
+                        {isExistingUser ? 'Login with your credentials' : 'Quick verify to check your limit.'}
                     </p>
 
                     <form onSubmit={handleSubmit}>
-                        {!isExistingUser ? (
-                            <>
-                                {/* New User Fields */}
-                                <div className="form-group">
-                                    <label>Employment type <span className="required">*</span></label>
-                                    <div className="radio-group">
-                                        <label className={`radio-label ${formData.employmentType === 'Salaried' ? 'active' : ''}`}>
-                                            <input
-                                                type="radio"
-                                                name="employmentType"
-                                                value="Salaried"
-                                                checked={formData.employmentType === 'Salaried'}
-                                                onChange={handleChange}
-                                                required
-                                            />
-                                            <span>Salaried</span>
-                                        </label>
-                                        <label className={`radio-label ${formData.employmentType === 'Self-Employed' ? 'active' : ''}`}>
-                                            <input
-                                                type="radio"
-                                                name="employmentType"
-                                                value="Self-Employed"
-                                                checked={formData.employmentType === 'Self-Employed'}
-                                                onChange={handleChange}
-                                                required
-                                            />
-                                            <span>Self Employed</span>
-                                        </label>
-                                    </div>
-                                </div>
-
-                                <div className="form-group">
-                                    <label htmlFor="name">Name <span className="required">*</span></label>
-                                    <input
-                                        type="text"
-                                        id="name"
-                                        name="name"
-                                        placeholder="Enter your full name"
-                                        value={formData.name}
-                                        onChange={handleChange}
-                                        required
-                                    />
-                                </div>
-
-                                <div className="form-group">
-                                    <label htmlFor="officialEmail">Official Email Address <span className="required">*</span></label>
-                                    <input
-                                        type="email"
-                                        id="officialEmail"
-                                        name="officialEmail"
-                                        placeholder="name@company.com"
-                                        value={formData.officialEmail}
-                                        onChange={handleChange}
-                                        required
-                                    />
-                                </div>
-                            </>
-                        ) : null}
-
                         {/* Common Fields: PAN Number */}
-                        <div className="form-group">
+                        <div className="form-group" style={{ marginTop: '20px' }}>
                             <label htmlFor="panNumber">PAN Number <span className="required">*</span></label>
                             <input
                                 type="text"

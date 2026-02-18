@@ -6,32 +6,14 @@ function Dashboard() {
     const navigate = useNavigate();
     const [user, setUser] = useState({
         name: 'Rahul Sharma',
-        loanTarget: 500000,
-        aadhar: '' // Initially empty
+        loanTarget: 500000
     });
     const [activeTab, setActiveTab] = useState('dashboard');
-    const [showAadharPopup, setShowAadharPopup] = useState(false);
     const [showAmountPopup, setShowAmountPopup] = useState(false);
-    const [tempAadhar, setTempAadhar] = useState('');
     const [selectedAmount, setSelectedAmount] = useState(user.loanTarget);
 
     const handleApplyLoan = () => {
-        if (!user.aadhar) {
-            setShowAadharPopup(true);
-        } else {
-            setShowAmountPopup(true);
-        }
-    };
-
-    const handleAadharSubmit = (e) => {
-        e.preventDefault();
-        if (tempAadhar.length !== 12) {
-            alert("Please enter a valid 12-digit Aadhaar number.");
-            return;
-        }
-        setUser({ ...user, aadhar: tempAadhar });
-        setShowAadharPopup(false);
-        setShowAmountPopup(true); // Show amount selection next
+        setShowAmountPopup(true);
     };
 
     const handleAmountConfirm = () => {
@@ -125,9 +107,8 @@ function Dashboard() {
                     <div className="placeholder-content">
                         <h2>User Profile</h2>
                         <p>Name: {user.name}</p>
-                        <p>Aadhaar: {user.aadhar ? `XXXX-XXXX-${user.aadhar.slice(-4)}` : 'Not Linked'}</p>
                         <p>Mobile: +91 9998887776</p>
-                        <p>KYC Status: {user.aadhar ? 'Verified' : 'Pending'}</p>
+                        <p>KYC Status: Completed</p>
                     </div>
                 );
             case 'settings':
@@ -145,31 +126,6 @@ function Dashboard() {
 
     return (
         <div className="dashboard-wrapper">
-            {/* Aadhaar Verification Popup */}
-            {showAadharPopup && (
-                <div className="popup-overlay">
-                    <div className="popup-box info">
-                        <div className="popup-icon">🛡️</div>
-                        <h3>Identity Verification</h3>
-                        <p>To proceed with your pre-approved loan, please enter your 12-digit Aadhaar number.</p>
-                        <form onSubmit={handleAadharSubmit}>
-                            <input
-                                type="text"
-                                placeholder="1234 5678 9012"
-                                value={tempAadhar}
-                                onChange={(e) => setTempAadhar(e.target.value.replace(/\D/g, '').slice(0, 12))}
-                                required
-                                style={{ textAlign: 'center', fontSize: '1.2rem', padding: '12px', marginBottom: '20px', border: '2px solid #e2e8f0' }}
-                            />
-                            <div style={{ display: 'flex', gap: '10px' }}>
-                                <button type="button" onClick={() => setShowAadharPopup(false)} style={{ background: '#f1f5f9', color: '#475569' }}>Cancel</button>
-                                <button type="submit">Verify & Continue</button>
-                            </div>
-                        </form>
-                    </div>
-                </div>
-            )}
-
             {/* Amount Selection Popup */}
             {showAmountPopup && (
                 <div className="popup-overlay">

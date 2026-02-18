@@ -12,8 +12,8 @@ const slides = [
     text: "Instant Loans for Salaried Professionals"
   },
   {
-    image: process.env.PUBLIC_URL + '/image3_cropped.png',
-    text: "Minimal Documentation for Salaried Employees"
+    image: process.env.PUBLIC_URL + '/image3_corporate_final.png',
+    text: "Zero Paperwork for Salaried Employees"
   },
   {
     image: slide5, // Salaryman

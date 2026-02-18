@@ -17,7 +17,7 @@ const Carousel = ({ slides, interval = 5000 }) => {
             {slides.map((slide, index) => (
                 <div
                     key={index}
-                    className={`carousel-slide ${index === currentIndex ? 'active' : ''}`}
+                    className={`carousel-slide ${index === currentIndex ? 'active' : ''} ${slide.className || ''}`}
                     style={{ backgroundImage: `url(${slide.image})` }}
                 >
                     <div className="carousel-overlay">

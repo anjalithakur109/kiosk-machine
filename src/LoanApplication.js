@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import './LoanApplication.css';
 import { useNavigate, useLocation } from 'react-router-dom';
-import KioskConfig from './KioskConfig';
 
 function LoanApplication() {
     const navigate = useNavigate();

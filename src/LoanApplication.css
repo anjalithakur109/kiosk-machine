@@ -93,15 +93,14 @@
 
 .offer-card {
     display: flex;
-    flex-wrap: nowrap;
-    justify-content: space-between;
-    align-items: center;
+    flex-direction: column;
+    align-items: stretch;
     padding: 20px;
     border: 1px solid #e2e8f0;
     border-radius: 16px;
     cursor: pointer;
     transition: all 0.2s;
-    gap: 12px;
+    gap: 16px;
 }
 
 .offer-card:hover {
@@ -151,16 +150,16 @@
 }
 
 .select-btn {
-    flex-shrink: 0;
+    width: 100%;
     background: white;
     color: #f97316;
     border: 1.5px solid #f97316;
-    padding: 6px 16px;
-    border-radius: 8px;
-    font-weight: 600;
-    font-size: 0.85rem;
+    padding: 10px 16px;
+    border-radius: 10px;
+    font-weight: 700;
+    font-size: 0.95rem;
     cursor: pointer;
-    white-space: nowrap;
+    transition: all 0.2s;
 }
 
 .offer-card:hover .select-btn {

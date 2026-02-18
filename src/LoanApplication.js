@@ -299,16 +299,14 @@ function LoanApplication() {
                 <div className="offers-grid">
                     {offers.map((offer, index) => (
                         <div className="offer-card" key={index} onClick={() => handleSelectOffer(offer)}>
-                            <div className="bank-info">
-                                <div className="loan-specs">
-                                    <div className="loan-spec-item">
-                                        <span className="spec-label">Amount</span>
-                                        <span className="spec-value">{offer.amount}</span>
-                                    </div>
-                                    <div className="loan-spec-item">
-                                        <span className="spec-label">Tenure</span>
-                                        <span className="spec-value">{offer.tenure}</span>
-                                    </div>
+                            <div className="loan-specs">
+                                <div className="loan-spec-item">
+                                    <span className="spec-label">Amount</span>
+                                    <span className="spec-value">{offer.amount}</span>
+                                </div>
+                                <div className="loan-spec-item">
+                                    <span className="spec-label">Tenure</span>
+                                    <span className="spec-value">{offer.tenure}</span>
                                 </div>
                             </div>
                             <button className="select-btn">Proceed</button>

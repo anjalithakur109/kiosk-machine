@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import './Dashboard.css';
 import { useNavigate } from 'react-router-dom';
 
@@ -10,7 +10,29 @@ function Dashboard() {
     });
     const [activeTab, setActiveTab] = useState('dashboard');
     const [showAmountPopup, setShowAmountPopup] = useState(false);
+    const [showCongrats, setShowCongrats] = useState(true);
     const [selectedAmount, setSelectedAmount] = useState(user.loanTarget);
+    const [confetti, setConfetti] = useState([]);
+
+    // Generate confetti particles
+    useEffect(() => {
+        if (showCongrats) {
+            const colors = ['#f59e0b', '#fb923c', '#ef4444', '#ec4899', '#f43f5e', '#8b5cf6'];
+            const pieces = Array.from({ length: 50 }).map((_, i) => ({
+                id: i,
+                left: Math.random() * 100,
+                delay: Math.random() * 3,
+                duration: 2 + Math.random() * 3,
+                color: colors[Math.floor(Math.random() * colors.length)],
+                rotate: Math.random() * 360
+            }));
+            setConfetti(pieces);
+
+            // Auto hide confetti after 6 seconds to save performance
+            const timer = setTimeout(() => setConfetti([]), 8000);
+            return () => clearTimeout(timer);
+        }
+    }, [showCongrats]);
 
     const handleApplyLoan = () => {
         setShowAmountPopup(true);
@@ -126,6 +148,45 @@ function Dashboard() {
 
     return (
         <div className="dashboard-wrapper">
+            {/* Confetti / Flower Effect */}
+            {confetti.length > 0 && (
+                <div className="confetti-container">
+                    {confetti.map(p => (
+                        <div
+                            key={p.id}
+                            className="confetti-piece"
+                            style={{
+                                left: `${p.left}%`,
+                                backgroundColor: p.color,
+                                animationDelay: `${p.delay}s`,
+                                animationDuration: `${p.duration}s`,
+                                transform: `rotate(${p.rotate}deg)`
+                            }}
+                        />
+                    ))}
+                </div>
+            )}
+
+            {/* Congratulations Modal */}
+            {showCongrats && (
+                <div className="popup-overlay">
+                    <div className="popup-box congrats-modal">
+                        <div style={{ fontSize: '4rem', marginBottom: '10px' }}>🎊</div>
+                        <h2 className="congrats-title">Congratulations, {user.name.split(' ')[0]}!</h2>
+                        <p style={{ fontSize: '1.2rem', margin: '10px 0' }}>We have something special for you.</p>
+                        <div style={{ padding: '20px', background: '#fff7ed', borderRadius: '20px', border: '1px dashed #f97316', margin: '20px 0' }}>
+                            <span style={{ color: '#94a3b8', fontSize: '0.9rem', textTransform: 'uppercase', letterSpacing: '1px' }}>Pre-approved Loan Limit</span>
+                            <span className="congrats-amount">₹{user.loanTarget.toLocaleString()}</span>
+                            <p style={{ color: '#10b981', fontWeight: '700', margin: 0 }}>✓ Instant Disbursement Available</p>
+                        </div>
+                        <button className="celebrate-btn" onClick={() => setShowCongrats(false)}>
+                            Awesome! Check My Offer →
+                        </button>
+                    </div>
+                </div>
+            )}
+
+
             {/* Amount Selection Popup */}
             {showAmountPopup && (
                 <div className="popup-overlay">

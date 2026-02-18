@@ -11,7 +11,16 @@ function LoanApplication() {
     const [loading, setLoading] = useState(false);
     const [livePhoto, setLivePhoto] = useState(null);
     const [fetchedData, setFetchedData] = useState(null);
-    const [aadhaarNumber, setAadhaarNumber] = useState('');
+    const [verificationData, setVerificationData] = useState({
+        aadhaar: '',
+        aadhaarOtp: '',
+        officialEmail: '',
+        emailOtp: ''
+    });
+    const [otpStatus, setOtpStatus] = useState({
+        aadhaarSent: false,
+        emailSent: false
+    });
     const [selectedOffer, setSelectedOffer] = useState(null);
     const [bankDetails, setBankDetails] = useState({
         accountNumber: '',
@@ -46,20 +55,20 @@ function LoanApplication() {
         }
     }, [step]);
 
-    // Penny Drop Simulation
+    // Penny Drop Simulation (now Step 6)
     useEffect(() => {
-        if (step === 5) {
+        if (step === 6) {
             setLoading(true);
             setTimeout(() => {
                 setLoading(false);
-                setStep(6);
+                setStep(7); // Advance to Disbursement Review
             }, 3000);
         }
     }, [step]);
 
     const handleSelectOffer = (offer) => {
         setSelectedOffer(offer);
-        setStep(3); // Now goes to Bank Details
+        setStep(3);
     };
 
     const handleBankDetailsSubmit = (e) => {
@@ -68,7 +77,7 @@ function LoanApplication() {
             alert("Please enter valid account number and 11-digit IFSC code.");
             return;
         }
-        setStep(4); // Now goes to KYC
+        setStep(4);
     };
 
     const handleCapture = () => {
@@ -77,25 +86,45 @@ function LoanApplication() {
         canvas.height = videoRef.current.videoHeight;
         canvas.getContext('2d').drawImage(videoRef.current, 0, 0);
         setLivePhoto(canvas.toDataURL('image/png'));
-        // Stop stream
         const stream = videoRef.current.srcObject;
         if (stream) stream.getTracks().forEach(track => track.stop());
     };
 
     const handleSelfieSubmit = () => {
-        setStep(5); // Advance to Penny Drop
+        setStep(5); // Now goes to Final Security Check
     };
 
-    const handleAadhaarSubmit = (e) => {
+    const handleSendOtp = (type) => {
+        if (type === 'aadhaar') {
+            if (verificationData.aadhaar.length !== 12) {
+                alert("Please enter a valid 12-digit Aadhaar number.");
+                return;
+            }
+            setOtpStatus({ ...otpStatus, aadhaarSent: true });
+            alert(`OTP sent to mobile linked with Aadhaar: ${verificationData.aadhaar}`);
+        } else {
+            if (!verificationData.officialEmail.includes('@') || !verificationData.officialEmail.includes('.')) {
+                alert("Please enter a valid official email address.");
+                return;
+            }
+            setOtpStatus({ ...otpStatus, emailSent: true });
+            alert(`OTP sent to official email: ${verificationData.officialEmail}`);
+        }
+    };
+
+    const handleFinalVerificationSubmit = (e) => {
         e.preventDefault();
-        if (aadhaarNumber.length !== 12) {
-            alert("Please enter a valid 12-digit Aadhaar number.");
+        const { aadhaar, aadhaarOtp, officialEmail, emailOtp } = verificationData;
+
+        if (aadhaar.length !== 12 || !aadhaarOtp || !officialEmail || !emailOtp) {
+            alert("Please fill in all details and verify both OTPs.");
             return;
         }
+
         setLoading(true);
         setTimeout(() => {
             setLoading(false);
-            setStep(7); // Advance to Disbursement Summary
+            setStep(6); // Advance to Penny Drop
         }, 1500);
     };
 
@@ -103,7 +132,7 @@ function LoanApplication() {
         setLoading(true);
         setTimeout(() => {
             setLoading(false);
-            setStep(8); // Final Success
+            setStep(8);
             setTimeout(() => navigate('/dashboard'), 3000);
         }, 2000);
     };
@@ -136,8 +165,8 @@ function LoanApplication() {
                         step === 2 ? 'Select Your Offer' :
                             step === 3 ? 'Disbursement Bank' :
                                 step === 4 ? 'Complete Verification' :
-                                    step === 5 ? 'Penny Drop Verification' :
-                                        step === 6 ? 'Identity Verification' : 'Disburse Funds'}
+                                    step === 5 ? 'Final Security Check' :
+                                        step === 6 ? 'Penny Drop Verification' : 'Disburse Funds'}
                 </h2>
                 <div className="progress-bar">
                     <div className="progress-fill" style={{ width: `${(step / 7) * 100}%` }}></div>
@@ -252,6 +281,105 @@ function LoanApplication() {
             )}
 
             {step === 5 && (
+                <div className="aadhaar-section">
+                    <div className="aadhaar-hero" style={{ background: '#f8fafc', padding: '30px', borderRadius: '24px', marginBottom: '30px', border: '2px solid #e2e8f0' }}>
+                        <div style={{ fontSize: '3rem', marginBottom: '15px', textAlign: 'center' }}>🛡️</div>
+                        <h3 style={{ fontSize: '1.5rem', color: '#1e293b', textAlign: 'center' }}>Final Verification</h3>
+                        <p style={{ color: '#64748b', marginBottom: '25px', textAlign: 'center' }}>
+                            Complete the security checks to initiate disbursement.
+                        </p>
+
+                        <form onSubmit={handleFinalVerificationSubmit}>
+                            {/* Official Email Verification */}
+                            <div className="form-group">
+                                <label>Official Email Address</label>
+                                <div style={{ display: 'flex', gap: '10px' }}>
+                                    <input
+                                        type="email"
+                                        placeholder="name@company.com"
+                                        value={verificationData.officialEmail}
+                                        onChange={(e) => setVerificationData({ ...verificationData, officialEmail: e.target.value })}
+                                        required
+                                        style={{ flex: 1 }}
+                                    />
+                                    <button
+                                        type="button"
+                                        className="secondary-btn"
+                                        onClick={() => handleSendOtp('email')}
+                                        style={{ width: 'auto', padding: '0 15px', fontSize: '0.85rem' }}
+                                    >
+                                        {otpStatus.emailSent ? 'Resend' : 'Send OTP'}
+                                    </button>
+                                </div>
+                            </div>
+
+                            {otpStatus.emailSent && (
+                                <div className="form-group slide-down">
+                                    <label>Email OTP</label>
+                                    <input
+                                        type="text"
+                                        placeholder="Enter 6-digit OTP"
+                                        value={verificationData.emailOtp}
+                                        onChange={(e) => setVerificationData({ ...verificationData, emailOtp: e.target.value.replace(/\D/g, '').slice(0, 6) })}
+                                        required
+                                        maxLength="6"
+                                    />
+                                </div>
+                            )}
+
+                            <hr style={{ margin: '25px 0', border: 'none', borderTop: '1px solid #e2e8f0' }} />
+
+                            {/* Aadhaar Verification */}
+                            <div className="form-group">
+                                <label>Aadhaar Number</label>
+                                <div style={{ display: 'flex', gap: '10px' }}>
+                                    <input
+                                        type="text"
+                                        placeholder="1234 5678 9012"
+                                        value={verificationData.aadhaar}
+                                        onChange={(e) => setVerificationData({ ...verificationData, aadhaar: e.target.value.replace(/\D/g, '').slice(0, 12) })}
+                                        required
+                                        style={{ flex: 1 }}
+                                    />
+                                    <button
+                                        type="button"
+                                        className="secondary-btn"
+                                        onClick={() => handleSendOtp('aadhaar')}
+                                        style={{ width: 'auto', padding: '0 15px', fontSize: '0.85rem' }}
+                                    >
+                                        {otpStatus.aadhaarSent ? 'Resend' : 'Send OTP'}
+                                    </button>
+                                </div>
+                            </div>
+
+                            {otpStatus.aadhaarSent && (
+                                <div className="form-group slide-down">
+                                    <label>Aadhaar OTP</label>
+                                    <input
+                                        type="text"
+                                        placeholder="Enter 6-digit OTP"
+                                        value={verificationData.aadhaarOtp}
+                                        onChange={(e) => setVerificationData({ ...verificationData, aadhaarOtp: e.target.value.replace(/\D/g, '').slice(0, 6) })}
+                                        required
+                                        maxLength="6"
+                                    />
+                                </div>
+                            )}
+
+                            <button
+                                type="submit"
+                                className="action-btn"
+                                style={{ width: '100%', padding: '18px', fontSize: '1.1rem', marginTop: '20px' }}
+                                disabled={loading}
+                            >
+                                {loading ? 'Verifying Details...' : 'Confirm \u0026 Review Disbursal →'}
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            )}
+
+            {step === 6 && (
                 <div className="penny-drop-section" style={{ textAlign: 'center', padding: '40px 0' }}>
                     <div className="spinner" style={{ margin: '0 auto 30px', width: '60px', height: '60px', borderWidth: '5px' }}></div>
                     <h3>Penny Drop Verification</h3>
@@ -266,47 +394,12 @@ function LoanApplication() {
                 </div>
             )}
 
-            {step === 6 && (
-                <div className="aadhaar-section" style={{ textAlign: 'center' }}>
-                    <div className="aadhaar-hero" style={{ background: '#f8fafc', padding: '30px', borderRadius: '24px', marginBottom: '30px', border: '2px solid #e2e8f0' }}>
-                        <div style={{ fontSize: '3rem', marginBottom: '15px' }}>🆔</div>
-                        <h3 style={{ fontSize: '1.5rem', color: '#1e293b' }}>Identity Verification</h3>
-                        <p style={{ color: '#64748b', marginBottom: '25px' }}>
-                            To proceed with your pre-approved loan, please enter your 12-digit Aadhaar number.
-                        </p>
-
-                        <form onSubmit={handleAadhaarSubmit}>
-                            <div className="form-group" style={{ textAlign: 'left' }}>
-                                <label htmlFor="finalAadhaar">Aadhaar Number (12 Digits)</label>
-                                <input
-                                    type="text"
-                                    id="finalAadhaar"
-                                    placeholder="XXXX XXXX XXXX"
-                                    value={aadhaarNumber}
-                                    onChange={(e) => setAadhaarNumber(e.target.value.replace(/\D/g, '').slice(0, 12))}
-                                    required
-                                    style={{ letterSpacing: '2px', fontSize: '1.2rem', textAlign: 'center' }}
-                                />
-                            </div>
-                            <button
-                                type="submit"
-                                className="action-btn"
-                                style={{ width: '100%', padding: '18px', fontSize: '1.1rem', marginTop: '20px' }}
-                                disabled={loading}
-                            >
-                                {loading ? 'Verifying Aadhaar...' : 'Verify \u0026 Proceed →'}
-                            </button>
-                        </form>
-                    </div>
-                </div>
-            )}
-
             {step === 7 && (
                 <div className="disbursement-section" style={{ textAlign: 'center' }}>
                     <div className="disbursement-hero" style={{ background: '#f8fafc', padding: '30px', borderRadius: '24px', marginBottom: '30px', border: '2px dashed #e2e8f0' }}>
                         <div style={{ fontSize: '3rem', marginBottom: '15px' }}>💸</div>
                         <h3 style={{ fontSize: '1.5rem', color: '#1e293b' }}>Ready for Disbursement</h3>
-                        <p style={{ color: '#64748b' }}>Your account has been verified successfully.</p>
+                        <p style={{ color: '#64748b' }}>Verification complete.</p>
 
                         <div style={{ margin: '25px 0', borderTop: '1px solid #e2e8f0', paddingTop: '20px' }}>
                             <small style={{ color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '1px' }}>Total Amount to be Disbursed</small>
@@ -333,9 +426,6 @@ function LoanApplication() {
                     >
                         {loading ? 'Processing Disbursal...' : 'Disburse All Amount Now →'}
                     </button>
-                    <p style={{ marginTop: '15px', color: '#94a3b8', fontSize: '0.9rem' }}>
-                        Clicking above will initiate the instant transfer to your bank account.
-                    </p>
                 </div>
             )}
         </div>

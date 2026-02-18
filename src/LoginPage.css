@@ -116,8 +116,8 @@
 
 .form-wrapper {
     width: 100%;
-    max-width: 700px;
-    padding: 40px;
+    max-width: 850px;
+    padding: 60px;
     background: transparent;
     border-radius: 24px;
 }
@@ -127,16 +127,16 @@
     font-weight: 800;
     text-transform: uppercase;
     letter-spacing: 0.15em;
-    margin-bottom: 20px;
+    margin-bottom: 25px;
     display: block;
     text-align: center;
-    font-size: 1.2rem;
+    font-size: 1.5rem;
 }
 
 h2 {
-    font-size: 3rem;
+    font-size: 4rem;
     text-align: center;
-    margin-bottom: 12px;
+    margin-bottom: 15px;
     color: #1e293b;
     font-weight: 800;
 }
@@ -144,8 +144,8 @@ h2 {
 .subtitle {
     text-align: center;
     color: #64748b;
-    margin-bottom: 40px;
-    font-size: 1.6rem;
+    margin-bottom: 50px;
+    font-size: 2.2rem;
 }
 
 .required {
@@ -154,27 +154,27 @@ h2 {
 }
 
 .form-group {
-    margin-bottom: 30px;
+    margin-bottom: 40px;
 }
 
 label {
     display: block;
-    margin-bottom: 12px;
+    margin-bottom: 15px;
     color: #334155;
     font-weight: 700;
-    font-size: 1.4rem;
+    font-size: 1.8rem;
 }
 
 input,
 textarea,
 select {
     width: 100%;
-    padding: 22px 24px;
-    border-radius: 16px;
-    border: 3px solid #e2e8f0;
+    padding: 28px 30px;
+    border-radius: 20px;
+    border: 4px solid #e2e8f0;
     background: #f8fafc;
     color: #1e293b;
-    font-size: 1.5rem;
+    font-size: 1.8rem;
     transition: all 0.2s ease;
     font-family: inherit;
 }
@@ -205,11 +205,11 @@ select:focus {
 
 .login-btn {
     width: 100%;
-    padding: 25px;
-    border-radius: 18px;
-    font-size: 1.8rem;
+    padding: 30px;
+    border-radius: 22px;
+    font-size: 2.2rem;
     font-weight: 800;
-    margin-top: 20px;
+    margin-top: 30px;
     border: none;
     cursor: pointer;
     background: #f59e0b;
@@ -241,13 +241,13 @@ select:focus {
 
 .toggle-user-btn {
     background: transparent;
-    border: 2px solid #f59e0b;
+    border: 3px solid #f59e0b;
     color: #b45309;
-    padding: 18px;
-    border-radius: 16px;
+    padding: 22px;
+    border-radius: 20px;
     font-weight: 700;
     cursor: pointer;
-    font-size: 1.3rem;
+    font-size: 1.5rem;
     transition: all 0.2s ease;
 }
 
@@ -260,7 +260,7 @@ select:focus {
     color: #64748b;
     text-decoration: none;
     font-weight: 600;
-    font-size: 1.2rem;
+    font-size: 1.4rem;
 }
 
 .trouble-link:hover {
@@ -271,7 +271,7 @@ select:focus {
 .back-link {
     color: #94a3b8;
     text-decoration: none;
-    font-size: 1.2rem;
+    font-size: 1.4rem;
     font-weight: 600;
 }
 

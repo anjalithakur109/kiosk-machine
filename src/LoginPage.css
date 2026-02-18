@@ -333,8 +333,42 @@ select:focus {
     }
 }
 
-@media (max-width: 1024px) {
+@media (max-width: 768px) {
+    .login-page {
+        flex-direction: column;
+    }
+
     .login-carousel-container {
-        display: none;
+        flex: none;
+        height: 45%;
+        width: 100%;
+        border-right: none;
+        border-bottom: 4px solid #f59e0b;
+    }
+
+    .login-form-container {
+        flex: none;
+        height: 55%;
+        width: 100%;
+        padding: 20px;
+        align-items: center;
+        overflow-y: auto;
+    }
+
+    .form-wrapper {
+        padding: 25px;
+        max-width: 100%;
+        box-shadow: none;
+        background: transparent;
+        border: none;
+    }
+
+    h2 {
+        font-size: 1.8rem;
+    }
+
+    .login-btn {
+        padding: 20px;
+        font-size: 1.1rem;
     }
 }

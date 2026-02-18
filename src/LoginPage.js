@@ -8,11 +8,26 @@ import slide5 from './assets/slide5.png';
 import { Link, useNavigate } from 'react-router-dom';
 
 const slides = [
-    { image: slide3, text: "Empower Your Career" },
-    { image: slide4, text: "Financial Freedom" },
-    { image: slide5, text: "Achieve Your Dreams" },
-    { image: slide1, text: "Secure Your Future" },
-    { image: slide3, text: "Instant Approval" }
+    {
+        image: slide3,
+        text: "Instant Loans for Salaried Professionals"
+    },
+    {
+        image: process.env.PUBLIC_URL + '/image3_corporate_final.png',
+        text: "Zero Paperwork for Salaried Employees"
+    },
+    {
+        image: slide5,
+        text: "Salary Credited? Get a Top-up instantly!"
+    },
+    {
+        image: slide1,
+        text: "Upgrade Your Lifestyle Today"
+    },
+    {
+        image: process.env.PUBLIC_URL + '/travling.jpg',
+        text: "Travel Now, Pay Later"
+    }
 ];
 
 const LoginPage = () => {

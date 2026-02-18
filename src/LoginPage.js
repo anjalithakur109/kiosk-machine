@@ -151,7 +151,7 @@ const LoginPage = () => {
                         <div className="form-footer">
                             <p>Don't have an account? <Link to="/signup">Sign up</Link></p>
                             <div className="forgot-password">
-                                <Link to="/forgot-password">Trouble Logging in?</Link>
+                                <Link to="/trouble-login">Trouble Logging in?</Link>
                             </div>
                         </div>
 

@@ -6,6 +6,7 @@ import SignupPage from './SignupPage'; // Import the new page
 import EligibilityPage from './EligibilityPage';
 import Dashboard from './Dashboard';
 import LoanApplication from './LoanApplication';
+import TroubleLoginPage from './TroubleLoginPage';
 import './App.css';
 
 function App() {
@@ -18,6 +19,7 @@ function App() {
         <Route path="/check-eligibility" element={<EligibilityPage />} />
         <Route path="/dashboard" element={<Dashboard />} />
         <Route path="/apply-loan" element={<LoanApplication />} />
+        <Route path="/trouble-login" element={<TroubleLoginPage />} />
       </Routes>
     </Router>
   );

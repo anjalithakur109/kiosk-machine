@@ -76,7 +76,8 @@ label {
     font-size: 1rem;
 }
 
-input {
+input,
+textarea {
     width: 100%;
     padding: 16px;
     border-radius: 12px;
@@ -85,9 +86,11 @@ input {
     color: #fff;
     font-size: 1.1rem;
     transition: border-color 0.2s;
+    font-family: inherit;
 }
 
-input:focus {
+input:focus,
+textarea:focus {
     outline: none;
     border-color: var(--accent, #10b981);
     background: rgba(0, 0, 0, 0.4);

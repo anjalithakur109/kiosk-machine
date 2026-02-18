@@ -22,7 +22,8 @@ const LoginPage = () => {
         name: '',
         panNumber: '',
         mobile: '',
-        mobileOtp: ''
+        mobileOtp: '',
+        officialEmail: ''
     });
 
     const [otpSent, setOtpSent] = useState({
@@ -95,8 +96,13 @@ const LoginPage = () => {
         }
 
         // New User Flow
-        if (!formData.name || !formData.panNumber || !formData.mobile) {
+        if (!formData.name || !formData.officialEmail || !formData.panNumber || !formData.mobile) {
             showPopup("Please fill in all required fields.", "error");
+            return;
+        }
+
+        if (!formData.officialEmail.includes('@') || !formData.officialEmail.includes('.')) {
+            showPopup("Please enter a valid official email address.", "error");
             return;
         }
 
@@ -190,6 +196,19 @@ const LoginPage = () => {
                                         name="name"
                                         placeholder="Enter your full name"
                                         value={formData.name}
+                                        onChange={handleChange}
+                                        required
+                                    />
+                                </div>
+
+                                <div className="form-group">
+                                    <label htmlFor="officialEmail">Official Email Address <span className="required">*</span></label>
+                                    <input
+                                        type="email"
+                                        id="officialEmail"
+                                        name="officialEmail"
+                                        placeholder="name@company.com"
+                                        value={formData.officialEmail}
                                         onChange={handleChange}
                                         required
                                     />

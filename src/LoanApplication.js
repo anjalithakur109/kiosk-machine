@@ -47,6 +47,17 @@ function LoanApplication() {
         }
     }, [step]);
 
+    // Penny Drop Simulation
+    useEffect(() => {
+        if (step === 5) {
+            setLoading(true);
+            setTimeout(() => {
+                setLoading(false);
+                setStep(6);
+            }, 3000);
+        }
+    }, [step]);
+
     const handleSelectOffer = (offer) => {
         setSelectedOffer(offer);
         setStep(3); // Now goes to Bank Details
@@ -72,18 +83,17 @@ function LoanApplication() {
         if (stream) stream.getTracks().forEach(track => track.stop());
     };
 
-    const handleSubmit = async () => {
-        const payload = {
-            userId: 1,
-            kioskId: KioskConfig.KIOSK_ID,
-            amount: selectedOffer?.amount,
-            bankName: selectedOffer?.bank,
-            accountNumber: bankDetails.accountNumber,
-            ifsc: bankDetails.ifscCode
-        };
-        console.log("Submitting Loan Application:", payload);
-        setStep(5);
-        setTimeout(() => navigate('/dashboard'), 3000);
+    const handleSelfieSubmit = () => {
+        setStep(5); // Advance to Penny Drop
+    };
+
+    const handleDisburse = () => {
+        setLoading(true);
+        setTimeout(() => {
+            setLoading(false);
+            setStep(7); // Final Success
+            setTimeout(() => navigate('/dashboard'), 3000);
+        }, 2000);
     };
 
     const formatINR = (amt) => `₹${Number(amt).toLocaleString('en-IN')}`;
@@ -96,12 +106,12 @@ function LoanApplication() {
         { bank: 'Kotak', amount: formatINR(requestedAmount), interest: '10.0%', tenure: '60 Months' }
     ];
 
-    if (step === 5) {
+    if (step === 7) {
         return (
             <div className="loan-app-container" style={{ textAlign: 'center', padding: '60px' }}>
                 <div style={{ fontSize: '4rem', marginBottom: '20px' }}>🎉</div>
-                <h2 style={{ color: '#1e293b' }}>Application Submitted!</h2>
-                <p style={{ color: '#64748b' }}>Your loan is being processed. Redirecting to dashboard...</p>
+                <h2 style={{ color: '#1e293b' }}>Money Disbursed Successfully!</h2>
+                <p style={{ color: '#64748b' }}>Your loan amount of {selectedOffer?.amount} has been credited to your account. Redirecting to dashboard...</p>
             </div>
         );
     }
@@ -112,10 +122,12 @@ function LoanApplication() {
                 <h2>
                     {step === 1 ? 'Fetching Details...' :
                         step === 2 ? 'Select Your Offer' :
-                            step === 3 ? 'Disbursement Bank' : 'Complete Verification'}
+                            step === 3 ? 'Disbursement Bank' :
+                                step === 4 ? 'Complete Verification' :
+                                    step === 5 ? 'Penny Drop Verification' : 'Disburse Funds'}
                 </h2>
                 <div className="progress-bar">
-                    <div className="progress-fill" style={{ width: `${(step / 4) * 100}%` }}></div>
+                    <div className="progress-fill" style={{ width: `${(step / 6) * 100}%` }}></div>
                 </div>
             </div>
 
@@ -223,10 +235,63 @@ function LoanApplication() {
 
                     <div style={{ display: 'flex', gap: '15px' }}>
                         <button className="secondary-btn" onClick={() => setStep(3)} style={{ flex: 0.3 }}>Back</button>
-                        <button className="action-btn" onClick={handleSubmit} disabled={!livePhoto} style={{ flex: 1, marginTop: 0 }}>
-                            Submit Application
+                        <button className="action-btn" onClick={handleSelfieSubmit} disabled={!livePhoto} style={{ flex: 1, marginTop: 0 }}>
+                            Verify Selfie →
                         </button>
                     </div>
+                </div>
+            )}
+
+            {step === 5 && (
+                <div className="penny-drop-section" style={{ textAlign: 'center', padding: '40px 0' }}>
+                    <div className="spinner" style={{ margin: '0 auto 30px', width: '60px', height: '60px', borderWidth: '5px' }}></div>
+                    <h3>Penny Drop Verification</h3>
+                    <p style={{ color: '#64748b', maxWidth: '400px', margin: '15px auto' }}>
+                        We are transferring ₹1 to <strong>{bankDetails.accountNumber.slice(-4).padStart(bankDetails.accountNumber.length, 'X')}</strong> to verify your account.
+                    </p>
+                    <div className="verification-steps">
+                        <div className="v-step active">Checking Bank Status...</div>
+                        <div className="v-step">Initiating ₹1 Transfer...</div>
+                        <div className="v-step">Verifying Account Name...</div>
+                    </div>
+                </div>
+            )}
+
+            {step === 6 && (
+                <div className="disbursement-section" style={{ textAlign: 'center' }}>
+                    <div className="disbursement-hero" style={{ background: '#f8fafc', padding: '30px', borderRadius: '24px', marginBottom: '30px', border: '2px dashed #e2e8f0' }}>
+                        <div style={{ fontSize: '3rem', marginBottom: '15px' }}>💸</div>
+                        <h3 style={{ fontSize: '1.5rem', color: '#1e293b' }}>Ready for Disbursement</h3>
+                        <p style={{ color: '#64748b' }}>Your account has been verified successfully.</p>
+
+                        <div style={{ margin: '25px 0', borderTop: '1px solid #e2e8f0', paddingTop: '20px' }}>
+                            <small style={{ color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '1px' }}>Total Amount to be Disbursed</small>
+                            <div style={{ fontSize: '2.5rem', fontWeight: '800', color: '#10b981', marginTop: '5px' }}>{selectedOffer?.amount}</div>
+                        </div>
+
+                        <div style={{ background: 'white', padding: '15px', borderRadius: '16px', textAlign: 'left', border: '1px solid #e2e8f0' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
+                                <span style={{ color: '#64748b' }}>Bank</span>
+                                <strong style={{ color: '#1e293b' }}>{selectedOffer?.bank}</strong>
+                            </div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                                <span style={{ color: '#64748b' }}>Account</span>
+                                <strong style={{ color: '#1e293b' }}>{bankDetails.accountNumber.slice(-4).padStart(12, 'X')}</strong>
+                            </div>
+                        </div>
+                    </div>
+
+                    <button
+                        className="action-btn"
+                        onClick={handleDisburse}
+                        style={{ width: '100%', padding: '20px', fontSize: '1.2rem', background: '#10b981' }}
+                        disabled={loading}
+                    >
+                        {loading ? 'Processing Disbursal...' : 'Disburse All Amount Now →'}
+                    </button>
+                    <p style={{ marginTop: '15px', color: '#94a3b8', fontSize: '0.9rem' }}>
+                        Clicking above will initiate the instant transfer to your bank account.
+                    </p>
                 </div>
             )}
         </div>

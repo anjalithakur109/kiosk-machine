@@ -343,7 +343,7 @@ function LoanApplication() {
                             />
                         </div>
                         <button type="submit" className="action-btn">Next Step: Verification →</button>
-                        <button type="button" className="back-btn" onClick={() => setStep(2)}>Change Bank</button>
+
                     </form>
                 </div>
             )}

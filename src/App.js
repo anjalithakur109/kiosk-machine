@@ -7,11 +7,13 @@ import Dashboard from './Dashboard';
 import LoanApplication from './LoanApplication';
 import TroubleLoginPage from './TroubleLoginPage';
 import CreditScorePage from './CreditScorePage';
+import SessionManager from './SessionManager';
 import './App.css';
 
 function App() {
   return (
     <Router>
+      <SessionManager />
       <Routes>
         <Route path="/" element={<LandingPage />} />
         <Route path="/login" element={<LoginPage />} />

@@ -21,6 +21,8 @@ const SignupPage = () => {
         mobile: '',
         email: '',
         password: '',
+        employmentType: 'Salaried',
+        monthlySalary: '',
         mobileOtp: '',
         emailOtp: ''
     });
@@ -156,6 +158,49 @@ const SignupPage = () => {
                                 />
                             </div>
                         )}
+
+                        {/* Employment Type */}
+                        <div className="form-group">
+                            <label>Employment Type</label>
+                            <div className="radio-group">
+                                <label className="radio-label">
+                                    <input
+                                        type="radio"
+                                        name="employmentType"
+                                        value="Salaried"
+                                        checked={formData.employmentType === 'Salaried'}
+                                        onChange={handleChange}
+                                        required
+                                    />
+                                    <span>Salaried</span>
+                                </label>
+                                <label className="radio-label">
+                                    <input
+                                        type="radio"
+                                        name="employmentType"
+                                        value="Self-Employed"
+                                        checked={formData.employmentType === 'Self-Employed'}
+                                        onChange={handleChange}
+                                        required
+                                    />
+                                    <span>Self-Employed</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        {/* Monthly Salary */}
+                        <div className="form-group">
+                            <label htmlFor="monthlySalary">Monthly Salary</label>
+                            <input
+                                type="number"
+                                id="monthlySalary"
+                                name="monthlySalary"
+                                placeholder="Enter your monthly in-hand salary"
+                                value={formData.monthlySalary}
+                                onChange={handleChange}
+                                required
+                            />
+                        </div>
 
                         {/* Set Password */}
                         <div className="form-group">

@@ -29,11 +29,11 @@ const slides = [
   },
   {
     image: process.env.PUBLIC_URL + '/indian_parents.png',
-    text: "Salary khatam ho gayi Mummy papa ko anniversary gift Dena hai \n Apply now"
+    text: "Salary khatam ho gayi! \n Mummy papa ko anniversary gift Dena hai? \n Apply now"
   },
   {
     image: process.env.PUBLIC_URL + '/Dating+blog.webp',
-    text: "Salary khatam ho gayi Date pe jana hai \n Apply now"
+    text: "Salary khatam ho gayi! \n Date pe jana hai \n Apply now"
   },
   {
     image: process.env.PUBLIC_URL + '/birthday%20.jpg',

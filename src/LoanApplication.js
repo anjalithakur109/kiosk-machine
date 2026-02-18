@@ -26,6 +26,7 @@ function LoanApplication() {
         accountNumber: '',
         ifscCode: ''
     });
+    const [confetti, setConfetti] = useState([]);
     const videoRef = useRef(null);
 
     // Mock Data Fetching
@@ -55,16 +56,39 @@ function LoanApplication() {
         }
     }, [step]);
 
-    // Penny Drop Simulation (now Step 6)
+    // Penny Drop Simulation (now Step 7)
     useEffect(() => {
-        if (step === 6) {
+        if (step === 7) {
             setLoading(true);
             setTimeout(() => {
                 setLoading(false);
-                setStep(7); // Advance to Disbursement Review
+                setStep(8); // Advance to Disbursement Review
             }, 3000);
         }
     }, [step]);
+
+    // Celebration effect for final step
+    useEffect(() => {
+        if (step === 9) {
+            // Generate confetti
+            const colors = ['#f59e0b', '#fb923c', '#ef4444', '#ec4899', '#f43f5e', '#8b5cf6'];
+            const pieces = Array.from({ length: 60 }).map((_, i) => ({
+                id: i,
+                left: Math.random() * 100,
+                delay: Math.random() * 3,
+                duration: 2 + Math.random() * 3,
+                color: colors[Math.floor(Math.random() * colors.length)],
+                rotate: Math.random() * 360
+            }));
+            setConfetti(pieces);
+
+            // Auto logout after 6 seconds
+            const timer = setTimeout(() => {
+                navigate('/');
+            }, 6000);
+            return () => clearTimeout(timer);
+        }
+    }, [step, navigate]);
 
     const handleSelectOffer = (offer) => {
         setSelectedOffer(offer);
@@ -91,7 +115,7 @@ function LoanApplication() {
     };
 
     const handleSelfieSubmit = () => {
-        setStep(5); // Now goes to Final Security Check
+        setStep(5);
     };
 
     const handleSendOtp = (type) => {
@@ -124,7 +148,7 @@ function LoanApplication() {
         setLoading(true);
         setTimeout(() => {
             setLoading(false);
-            setStep(6); // Advance to Penny Drop
+            setStep(6); // Advance to Loan Summary
         }, 1500);
     };
 
@@ -132,8 +156,7 @@ function LoanApplication() {
         setLoading(true);
         setTimeout(() => {
             setLoading(false);
-            setStep(8);
-            setTimeout(() => navigate('/dashboard'), 3000);
+            setStep(9);
         }, 2000);
     };
 
@@ -147,12 +170,65 @@ function LoanApplication() {
         { bank: 'Kotak', amount: formatINR(requestedAmount), interest: '10.0%', tenure: '60 Months' }
     ];
 
-    if (step === 8) {
+    // Calculate Loan Numbers
+    const calculateBreakdown = () => {
+        if (!selectedOffer) return null;
+        const principalStr = selectedOffer.amount.replace(/[^\d.-]/g, '');
+        const principal = parseFloat(principalStr);
+        const processingFee = principal * 0.02; // 2% fee
+        const gst = processingFee * 0.18; // 18% GST
+        const finalDisbursement = principal - (processingFee + gst);
+
+        return {
+            principal,
+            processingFee,
+            gst,
+            finalDisbursement
+        };
+    };
+
+    const breakdown = calculateBreakdown();
+
+    if (step === 9) {
         return (
-            <div className="loan-app-container" style={{ textAlign: 'center', padding: '60px' }}>
-                <div style={{ fontSize: '4rem', marginBottom: '20px' }}>🎉</div>
-                <h2 style={{ color: '#1e293b' }}>Money Disbursed Successfully!</h2>
-                <p style={{ color: '#64748b' }}>Your loan amount of {selectedOffer?.amount} has been credited to your account. Redirecting to dashboard...</p>
+            <div className="loan-app-container" style={{ textAlign: 'center', padding: '100px 40px', background: 'white', minHeight: '100vh' }}>
+                {/* Confetti Effect */}
+                {confetti.length > 0 && (
+                    <div className="confetti-container">
+                        {confetti.map(p => (
+                            <div
+                                key={p.id}
+                                className="confetti-piece"
+                                style={{
+                                    left: `${p.left}%`,
+                                    backgroundColor: p.color,
+                                    animationDelay: `${p.delay}s`,
+                                    animationDuration: `${p.duration}s`,
+                                    transform: `rotate(${p.rotate}deg)`
+                                }}
+                            />
+                        ))}
+                    </div>
+                )}
+
+                <div className="success-content slide-down" style={{ position: 'relative', zIndex: 10 }}>
+                    <div style={{ fontSize: '6rem', marginBottom: '30px' }}>🎊</div>
+                    <h1 className="congrats-title" style={{ fontSize: '3rem', marginBottom: '20px' }}>Congratulations, Rahul!</h1>
+                    <h2 style={{ color: '#10b981', fontSize: '2rem', marginBottom: '20px' }}>Money Disbursed Successfully!</h2>
+
+                    <div style={{ background: '#ecfdf5', padding: '30px', borderRadius: '24px', display: 'inline-block', border: '2px dashed #10b981', margin: '20px 0' }}>
+                        <p style={{ color: '#047857', fontSize: '1.2rem', margin: 0 }}>Amount Credited to Account:</p>
+                        <strong style={{ fontSize: '3.5rem', color: '#065f46' }}>{formatINR(breakdown?.finalDisbursement || 0)}</strong>
+                    </div>
+
+                    <p style={{ color: '#64748b', fontSize: '1.1rem', marginTop: '40px' }}>
+                        Your transaction is complete. You will be automatically logged out for security.
+                    </p>
+                    <div style={{ marginTop: '20px' }}>
+                        <div className="spinner" style={{ width: '40px', height: '40px', margin: '0 auto', borderTopColor: '#f59e0b' }}></div>
+                        <p style={{ color: '#94a3b8', fontSize: '0.9rem', marginTop: '10px' }}>Redirecting to home...</p>
+                    </div>
+                </div>
             </div>
         );
     }
@@ -166,10 +242,11 @@ function LoanApplication() {
                             step === 3 ? 'Disbursement Bank' :
                                 step === 4 ? 'Complete Verification' :
                                     step === 5 ? 'Final Security Check' :
-                                        step === 6 ? 'Penny Drop Verification' : 'Disburse Funds'}
+                                        step === 6 ? 'Loan Summary' :
+                                            step === 7 ? 'Penny Drop Verification' : 'Disburse Funds'}
                 </h2>
                 <div className="progress-bar">
-                    <div className="progress-fill" style={{ width: `${(step / 7) * 100}%` }}></div>
+                    <div className="progress-fill" style={{ width: `${(step / 8) * 100}%` }}></div>
                 </div>
             </div>
 
@@ -380,6 +457,46 @@ function LoanApplication() {
             )}
 
             {step === 6 && (
+                <div className="loan-breakdown-section">
+                    <div className="summary-card" style={{ background: '#f8fafc', padding: '30px', borderRadius: '24px', border: '2px solid #e2e8f0' }}>
+                        <div style={{ fontSize: '3rem', marginBottom: '15px', textAlign: 'center' }}>📄</div>
+                        <h3 style={{ fontSize: '1.5rem', color: '#1e293b', textAlign: 'center', marginBottom: '25px' }}>Loan Summary</h3>
+
+                        <div className="breakdown-list" style={{ color: '#475569' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '15px', fontSize: '1.1rem' }}>
+                                <span>Sanctioned Loan Amount</span>
+                                <strong style={{ color: '#1e293b' }}>{formatINR(breakdown.principal)}</strong>
+                            </div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
+                                <span>Processing Fee (2%)</span>
+                                <strong>- {formatINR(breakdown.processingFee)}</strong>
+                            </div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '20px', paddingBottom: '15px', borderBottom: '1px solid #e2e8f0' }}>
+                                <span>GST on Processing Fee (18%)</span>
+                                <strong>- {formatINR(breakdown.gst)}</strong>
+                            </div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '1.4rem' }}>
+                                <span style={{ fontWeight: '600', color: '#1e293b' }}>Final Disbursement Amount</span>
+                                <strong style={{ color: '#10b981' }}>{formatINR(breakdown.finalDisbursement)}</strong>
+                            </div>
+                        </div>
+
+                        <p style={{ marginTop: '25px', fontSize: '0.85rem', color: '#64748b', textAlign: 'center', fontStyle: 'italic' }}>
+                            *By clicking next, you agree to the loan terms and conditions and initiate the account verification transfer.
+                        </p>
+
+                        <button
+                            className="action-btn"
+                            style={{ width: '100%', marginTop: '30px' }}
+                            onClick={() => setStep(7)}
+                        >
+                            Confirm \u0026 Verify Account →
+                        </button>
+                    </div>
+                </div>
+            )}
+
+            {step === 7 && (
                 <div className="penny-drop-section" style={{ textAlign: 'center', padding: '40px 0' }}>
                     <div className="spinner" style={{ margin: '0 auto 30px', width: '60px', height: '60px', borderWidth: '5px' }}></div>
                     <h3>Penny Drop Verification</h3>
@@ -394,7 +511,7 @@ function LoanApplication() {
                 </div>
             )}
 
-            {step === 7 && (
+            {step === 8 && (
                 <div className="disbursement-section" style={{ textAlign: 'center' }}>
                     <div className="disbursement-hero" style={{ background: '#f8fafc', padding: '30px', borderRadius: '24px', marginBottom: '30px', border: '2px dashed #e2e8f0' }}>
                         <div style={{ fontSize: '3rem', marginBottom: '15px' }}>💸</div>
@@ -403,7 +520,7 @@ function LoanApplication() {
 
                         <div style={{ margin: '25px 0', borderTop: '1px solid #e2e8f0', paddingTop: '20px' }}>
                             <small style={{ color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '1px' }}>Total Amount to be Disbursed</small>
-                            <div style={{ fontSize: '2.5rem', fontWeight: '800', color: '#10b981', marginTop: '5px' }}>{selectedOffer?.amount}</div>
+                            <div style={{ fontSize: '2.5rem', fontWeight: '800', color: '#10b981', marginTop: '5px' }}>{formatINR(breakdown?.finalDisbursement || 0)}</div>
                         </div>
 
                         <div style={{ background: 'white', padding: '15px', borderRadius: '16px', textAlign: 'left', border: '1px solid #e2e8f0' }}>

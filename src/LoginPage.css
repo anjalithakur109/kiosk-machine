@@ -2,6 +2,7 @@
 
 .login-page {
     display: flex;
+    flex-direction: column;
     height: 100vh;
     width: 100vw;
     background: linear-gradient(135deg, #fffbeb 0%, #fcd34d 100%);
@@ -94,31 +95,31 @@
 }
 
 .login-carousel-container {
-    flex: 1.2;
-    height: 100%;
+    flex: none;
+    height: 45%;
+    width: 100%;
     position: relative;
     overflow: hidden;
-    border-right: 4px solid #f59e0b;
+    border-bottom: 4px solid #f59e0b;
 }
 
 .login-form-container {
-    flex: 1;
-    height: 100%;
+    flex: none;
+    height: 55%;
+    width: 100%;
     display: flex;
     justify-content: center;
     align-items: center;
-    padding: 40px;
+    padding: 20px;
     overflow-y: auto;
 }
 
 .form-wrapper {
     width: 100%;
     max-width: 500px;
-    background: #ffffff;
-    padding: 40px;
+    padding: 25px;
+    background: transparent;
     border-radius: 24px;
-    box-shadow: 0 20px 40px rgba(0, 0, 0, 0.1);
-    border: 1px solid rgba(0, 0, 0, 0.05);
 }
 
 .brand-tag {
@@ -133,7 +134,7 @@
 }
 
 h2 {
-    font-size: 2.2rem;
+    font-size: 1.85rem;
     text-align: center;
     margin-bottom: 8px;
     color: #1e293b;
@@ -144,7 +145,7 @@ h2 {
     text-align: center;
     color: #64748b;
     margin-bottom: 30px;
-    font-size: 1.1rem;
+    font-size: 1rem;
 }
 
 .required {
@@ -204,9 +205,9 @@ select:focus {
 
 .login-btn {
     width: 100%;
-    padding: 18px;
+    padding: 20px;
     border-radius: 14px;
-    font-size: 1.25rem;
+    font-size: 1.2rem;
     font-weight: 800;
     margin-top: 10px;
     border: none;
@@ -228,48 +229,6 @@ select:focus {
 .login-btn:disabled {
     background: #cbd5e1;
     cursor: not-allowed;
-}
-
-.radio-group {
-    display: flex;
-    gap: 15px;
-    margin-top: 8px;
-}
-
-.radio-label {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    cursor: pointer;
-    background: #f1f5f9;
-    padding: 12px 18px;
-    border-radius: 12px;
-    border: 2px solid #e2e8f0;
-    transition: all 0.2s ease;
-    flex: 1;
-    justify-content: center;
-}
-
-.radio-label:hover {
-    border-color: #f59e0b;
-}
-
-.radio-label input[type="radio"] {
-    width: 18px;
-    height: 18px;
-    margin: 0;
-    accent-color: #f59e0b;
-}
-
-.radio-label span {
-    font-size: 1rem;
-    font-weight: 700;
-    color: #475569;
-}
-
-.radio-label.active {
-    background: rgba(245, 158, 11, 0.1);
-    border-color: #f59e0b;
 }
 
 .form-footer {
@@ -330,45 +289,5 @@ select:focus {
     to {
         opacity: 1;
         transform: translateY(0);
-    }
-}
-
-@media (max-width: 768px) {
-    .login-page {
-        flex-direction: column;
-    }
-
-    .login-carousel-container {
-        flex: none;
-        height: 45%;
-        width: 100%;
-        border-right: none;
-        border-bottom: 4px solid #f59e0b;
-    }
-
-    .login-form-container {
-        flex: none;
-        height: 55%;
-        width: 100%;
-        padding: 20px;
-        align-items: center;
-        overflow-y: auto;
-    }
-
-    .form-wrapper {
-        padding: 25px;
-        max-width: 100%;
-        box-shadow: none;
-        background: transparent;
-        border: none;
-    }
-
-    h2 {
-        font-size: 1.8rem;
-    }
-
-    .login-btn {
-        padding: 20px;
-        font-size: 1.1rem;
     }
 }

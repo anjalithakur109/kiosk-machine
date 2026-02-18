@@ -166,7 +166,7 @@ const CreditScorePage = () => {
                                 display: 'inline-block',
                                 width: '100%'
                             }}>
-                                ₹5,00,000
+                                ₹50,000
                             </div>
 
                             <button

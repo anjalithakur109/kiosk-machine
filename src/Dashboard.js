@@ -6,7 +6,7 @@ function Dashboard() {
     const navigate = useNavigate();
     const [user] = useState({
         name: 'Rahul Sharma',
-        loanTarget: 500000
+        loanTarget: 50000
     });
     const [activeTab, setActiveTab] = useState('dashboard');
     const [showAmountPopup, setShowAmountPopup] = useState(false);

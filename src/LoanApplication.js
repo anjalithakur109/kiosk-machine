@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
 import './LoanApplication.css';
+import './LoginPage.css';
 import { useNavigate, useLocation } from 'react-router-dom';
 
 function LoanApplication() {
     const navigate = useNavigate();
     const location = useLocation();
-    const requestedAmount = location.state?.requestedAmount || 500000;
+    const requestedAmount = location.state?.requestedAmount || 50000;
 
     const [step, setStep] = useState(1);
     const [loading, setLoading] = useState(false);
@@ -27,7 +28,11 @@ function LoanApplication() {
         ifscCode: ''
     });
     const [confetti, setConfetti] = useState([]);
+    const [popup, setPopup] = useState({ show: false, message: '', type: 'info' });
     const videoRef = useRef(null);
+
+    const showPopup = (message, type = 'info') => setPopup({ show: true, message, type });
+    const closePopup = () => setPopup(p => ({ ...p, show: false }));
 
     // Mock Data Fetching
     useEffect(() => {
@@ -98,7 +103,7 @@ function LoanApplication() {
     const handleBankDetailsSubmit = (e) => {
         e.preventDefault();
         if (bankDetails.accountNumber.length < 10 || bankDetails.ifscCode.length !== 11) {
-            alert("Please enter valid account number and 11-digit IFSC code.");
+            showPopup("Please enter valid account number and 11-digit IFSC code.", "error");
             return;
         }
         setStep(4);
@@ -121,18 +126,18 @@ function LoanApplication() {
     const handleSendOtp = (type) => {
         if (type === 'aadhaar') {
             if (verificationData.aadhaar.length !== 12) {
-                alert("Please enter a valid 12-digit Aadhaar number.");
+                showPopup("Please enter a valid 12-digit Aadhaar number.", "error");
                 return;
             }
             setOtpStatus({ ...otpStatus, aadhaarSent: true });
-            alert(`OTP sent to mobile linked with Aadhaar: ${verificationData.aadhaar}`);
+            showPopup(`OTP sent to mobile linked with Aadhaar: ${verificationData.aadhaar}`, "success");
         } else {
             if (!verificationData.officialEmail.includes('@') || !verificationData.officialEmail.includes('.')) {
-                alert("Please enter a valid official email address.");
+                showPopup("Please enter a valid official email address.", "error");
                 return;
             }
             setOtpStatus({ ...otpStatus, emailSent: true });
-            alert(`OTP sent to official email: ${verificationData.officialEmail}`);
+            showPopup(`OTP sent to official email: ${verificationData.officialEmail}`, "success");
         }
     };
 
@@ -141,7 +146,7 @@ function LoanApplication() {
         const { aadhaar, aadhaarOtp, officialEmail, emailOtp } = verificationData;
 
         if (aadhaar.length !== 12 || !aadhaarOtp || !officialEmail || !emailOtp) {
-            alert("Please fill in all details and verify both OTPs.");
+            showPopup("Please fill in all details and verify both OTPs.", "error");
             return;
         }
 
@@ -163,11 +168,7 @@ function LoanApplication() {
     const formatINR = (amt) => `₹${Number(amt).toLocaleString('en-IN')}`;
 
     const offers = [
-        { bank: 'HDFC Bank', amount: formatINR(requestedAmount), interest: '10.5%', tenure: '60 Months' },
-        { bank: 'ICICI Bank', amount: formatINR(requestedAmount * 0.9), interest: '10.2%', tenure: '48 Months' },
-        { bank: 'SBI', amount: formatINR(requestedAmount), interest: '9.8%', tenure: '72 Months' },
-        { bank: 'Axis Bank', amount: formatINR(requestedAmount * 0.95), interest: '11.0%', tenure: '36 Months' },
-        { bank: 'Kotak', amount: formatINR(requestedAmount), interest: '10.0%', tenure: '60 Months' }
+        { bank: 'IDFC First Bank', amount: formatINR(requestedAmount), tenure: '30 Days' }
     ];
 
     // Calculate Loan Numbers
@@ -235,6 +236,18 @@ function LoanApplication() {
 
     return (
         <div className="loan-app-container">
+            {/* Custom Popup Modal */}
+            {popup.show && (
+                <div className="popup-overlay">
+                    <div className={`popup-box ${popup.type}`}>
+                        <div className="popup-icon">
+                            {popup.type === 'success' ? '✓' : popup.type === 'error' ? '✕' : '!'}
+                        </div>
+                        <p>{popup.message}</p>
+                        <button onClick={closePopup}>OK</button>
+                    </div>
+                </div>
+            )}
             <div className="loan-app-header">
                 <h2>
                     {step === 1 ? 'Fetching Details...' :
@@ -290,7 +303,6 @@ function LoanApplication() {
                                 <h3>{offer.bank}</h3>
                                 <div className="loan-specs">
                                     <span>{offer.amount}</span>
-                                    <span>{offer.interest}</span>
                                     <span>{offer.tenure}</span>
                                 </div>
                             </div>

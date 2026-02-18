@@ -22,7 +22,6 @@ const TroubleLoginPage = () => {
         issueDescription: ''
     });
 
-    const [submitted, setSubmitted] = useState(false);
     const navigate = useNavigate();
 
     const handleChange = (e) => {
@@ -45,7 +44,6 @@ const TroubleLoginPage = () => {
             return;
         }
 
-        setSubmitted(true);
         // In a real app, you'd send this to your backend
         setTimeout(() => {
             alert("Thank you! Your complaint has been registered. Our team will contact you soon.");

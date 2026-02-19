@@ -1,4 +1,4 @@
-const mysql = require('mysql2');
+const mysql = require('mysql2/promise');
 const path = require('path');
 const fs = require('fs');
 
@@ -20,29 +20,30 @@ function getPool() {
             waitForConnections: true,
             connectionLimit: 10,
             queueLimit: 0,
-            connectTimeout: 15000 // 15 seconds
-        });
-
-        // Basic pool error handling
-        pool.on('error', (err) => {
-            console.error('Unexpected error on idle database client', err);
-            process.exit(-1);
+            connectTimeout: 8000
         });
     }
     return pool;
 }
 
-// Initial connection test (optional)
-getPool().query('SELECT 1', (err) => {
-    if (err) {
-        console.error('Initial database connection failed. Re-trying on demand...', err.message);
-    } else {
-        console.log('Database pool initialized successfully.');
-    }
-});
-
 module.exports = {
-    query: (sql, params, callback) => {
-        return getPool().query(sql, params, callback);
-    }
+    execute: async (sql, params) => {
+        try {
+            const [results] = await getPool().execute(sql, params);
+            return results;
+        } catch (error) {
+            console.error('Database Execute Error:', error.message);
+            throw error;
+        }
+    },
+    query: async (sql, params) => {
+        try {
+            const [results] = await getPool().query(sql, params);
+            return results;
+        } catch (error) {
+            console.error('Database Query Error:', error.message);
+            throw error;
+        }
+    },
+    getPool
 };

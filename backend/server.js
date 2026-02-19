@@ -36,11 +36,13 @@ app.use('/uploads', express.static(uploadDir));
 // 1. Root and Health Checks
 app.get('/', (req, res) => res.json({ status: 'ok', message: 'Fintech Cloud API' }));
 
-app.get('/api/health', (req, res) => {
-    db.query('SELECT 1 AS ok', (err) => {
-        if (err) return res.status(500).json({ status: 'error', database: 'disconnected', error: err.message });
+app.get('/api/health', async (req, res) => {
+    try {
+        await db.query('SELECT 1 AS ok');
         res.json({ status: 'ok', database: 'connected' });
-    });
+    } catch (err) {
+        res.status(500).json({ status: 'error', database: 'disconnected', error: err.message });
+    }
 });
 
 // Configure Multer for file uploads
@@ -124,179 +126,142 @@ app.post('/api/send-otp', async (req, res) => {
 
     const otp = Math.floor(1000 + Math.random() * 9000).toString();
 
-    // Store OTP in database with 10-minute expiry
-    const sqlInsert = `INSERT INTO otps (mobile_number, otp_code, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 10 MINUTE))`;
-    db.query(sqlInsert, [mobile, otp], async (err) => {
-        if (err) {
-            console.error('Database error storing OTP:', err);
-            return res.status(500).json({
-                message: 'Database error storing OTP',
-                error: err.message,
-                sql: sqlInsert
-            });
-        }
+    try {
+        // Store OTP in database with 10-minute expiry
+        const sqlInsert = `INSERT INTO otps (mobile_number, otp_code, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 10 MINUTE))`;
+        await db.execute(sqlInsert, [mobile, otp]);
 
         const user = process.env.SMS_USER || 'namanfinlenet';
         const authkey = process.env.SMS_AUTH_KEY || '921qXFE2k8z';
         const sender = process.env.SMS_SENDER_ID || 'ZEPTFI';
         const entityid = process.env.SMS_ENTITY_ID || '1201159134511282286';
         const templateid = process.env.SMS_TEMPLATE_ID || '1707176260792756276';
-        const allowMockOtp = process.env.ALLOW_MOCK_OTP
-            ? process.env.ALLOW_MOCK_OTP === 'true'
-            : true;
+        const allowMockOtp = process.env.ALLOW_MOCK_OTP === 'true' || true;
 
-        // The text must match the approved template exactly
         const text = `Dear customer, ${otp} is the OTP for your login at Zepto Finance. If you have not requested this, please contact us at info@zeptofinance.com`;
-
-        const recipient = mobile.length === 10 ? `91${mobile}` : mobile;
-        const query = `user=${user}&authkey=${authkey}&password=${authkey}&sender=${sender}&sid=${sender}&mobile=${recipient}&msisdn=${recipient}&text=${encodeURIComponent(text)}&entityid=${entityid}&pe_id=${entityid}&templateid=${templateid}&template_id=${templateid}&rpt=1`;
+        const recipient = `91${mobile}`;
+        const query = `user=${user}&authkey=${authkey}&sender=${sender}&mobile=${recipient}&text=${encodeURIComponent(text)}&entityid=${entityid}&templateid=${templateid}&rpt=1`;
 
         const urls = [
             `https://nimbusit.net/api/pushsms?${query}`,
-            `http://nimbusit.net/api/pushsms?${query}`,
-            `http://api.nimbusit.net/api/pushsms?${query}`,
-            `http://nimbusit.info/api/pushsms?${query}`
+            `http://nimbusit.net/api/pushsms?${query}`
         ];
 
-        try {
-            let sent = false;
-            let lastError = null;
+        let sent = false;
+        let lastError = null;
 
-            for (const url of urls) {
-                try {
-                    let response = await sendSmsRequest(url);
-                    // Curl fallback removed for Vercel stability
-
-                    console.log(`SMS API Response for ${mobile} on ${url.split('?')[0]}:`, response.body);
-
-                    try {
-                        const jsonResp = JSON.parse(response.body);
-                        if (jsonResp.STATUS === 'ERROR' || jsonResp.status === 'error' || jsonResp.RESPONSE?.CODE === '700') {
-                            throw new Error(jsonResp.RESPONSE?.INFO || jsonResp.message || 'SMS Provider Error');
-                        }
-                    } catch (e) {
-                        if (e.message.includes('SMS Provider Error') || e.message.includes('FOUND')) throw e;
-                        if (response.body.toLowerCase().includes('error') || response.body.toLowerCase().includes('fail')) {
-                            throw new Error(`SMS Provider error in body: ${response.body}`);
-                        }
-                    }
-
-                    if (response.statusCode >= 400) throw new Error(`SMS provider returned ${response.statusCode}`);
+        for (const url of urls) {
+            try {
+                const response = await sendSmsRequest(url);
+                if (response.body.includes('OK') || response.body.includes('100') || response.body.includes('SUBMITTED')) {
                     sent = true;
                     break;
-                } catch (requestError) {
-                    lastError = requestError;
-                    console.error(`SMS failed on ${url.split('?')[0]}:`, requestError.message);
                 }
+            } catch (smsErr) {
+                lastError = smsErr;
             }
+        }
 
-            if (!sent) throw lastError || new Error('SMS request could not be completed on any endpoint');
+        if (sent) {
             return res.json({ success: true, message: 'OTP sent successfully' });
-        } catch (error) {
-            console.error('Final SMS Error:', error.message);
-            if (allowMockOtp) {
-                console.warn(`Using mock OTP for ${mobile} because SMS delivery failed: ${error.message}`);
-                return res.json({
-                    success: false,
-                    message: 'SMS service temporarily unavailable. Using test OTP.',
-                    devOtp: otp,
-                    error: error.message
-                });
-            }
-            return res.status(500).json({
+        } else {
+            throw lastError || new Error('SMS Request Failed');
+        }
+    } catch (error) {
+        console.error('OTP Send Error:', error.message);
+        if (process.env.ALLOW_MOCK_OTP === 'true' || !process.env.VERCEL) {
+            return res.json({
                 success: false,
-                message: 'Failed to send OTP. Please try again.',
+                message: 'SMS service unavailable. Using test OTP.',
+                devOtp: otp,
                 error: error.message
             });
         }
-    });
+        res.status(500).json({ success: false, message: 'Failed to send OTP', error: error.message });
+    }
 });
 
 // 3. Login Route (OTP Verification)
-app.post('/api/login', (req, res) => {
+app.post('/api/login', async (req, res) => {
     const { mobile, otp } = req.body;
-    console.log(`Login attempt for ${mobile} with OTP: ${otp}`);
+    if (!mobile || !otp) return res.status(400).json({ message: 'Mobile and OTP are required' });
 
-    if (!mobile || !otp) {
-        return res.status(400).json({ message: 'Mobile and OTP are required' });
-    }
-
-    // Verify OTP from database
-    const sqlSearch = `SELECT * FROM otps WHERE mobile_number = ? AND otp_code = ? AND is_used = FALSE AND expires_at > NOW() ORDER BY created_at DESC LIMIT 1`;
-    db.query(sqlSearch, [mobile, otp], (err, results) => {
-        if (err) {
-            console.error('Database error verifying OTP:', err);
-            return res.status(500).json({
-                error: 'Database error verifying OTP',
-                details: err.message
-            });
-        }
+    try {
+        const sqlSearch = `SELECT * FROM otps WHERE mobile_number = ? AND otp_code = ? AND is_used = FALSE AND expires_at > NOW() ORDER BY created_at DESC LIMIT 1`;
+        const results = await db.query(sqlSearch, [mobile, otp]);
 
         if (results.length === 0) {
-            console.warn(`Invalid or expired OTP for ${mobile}: ${otp}`);
-            return res.status(401).json({ message: 'Invalid or expired OTP' });
+            return res.status(401).json({ success: false, message: 'Invalid or expired OTP' });
         }
 
-        console.log(`OTP verified successfully for ${mobile}`);
-
         // Mark OTP as used
-        db.query('UPDATE otps SET is_used = TRUE WHERE id = ?', [results[0].id]);
+        await db.execute('UPDATE otps SET is_used = TRUE WHERE id = ?', [results[0].id]);
 
-        const sqlUser = `SELECT * FROM users WHERE mobile_number = ?`;
-        db.query(sqlUser, [mobile], (userErr, userResults) => {
-            if (userErr) {
-                console.error('Database error fetching user:', userErr);
-                return res.status(500).json({ error: userErr.message });
-            }
-
-            if (userResults.length > 0) {
-                return res.json({ message: 'Login successful', user: userResults[0], isNewUser: false });
-            } else {
-                return res.json({ message: 'Mobile verified', mobile, isNewUser: true });
-            }
-        });
-    });
+        const userResults = await db.query(`SELECT * FROM users WHERE mobile_number = ?`, [mobile]);
+        if (userResults.length > 0) {
+            res.json({ success: true, message: 'Login successful', user: userResults[0], isNewUser: false });
+        } else {
+            res.json({ success: true, message: 'Mobile verified', mobile, isNewUser: true });
+        }
+    } catch (error) {
+        res.status(500).json({ success: false, error: 'Database error', details: error.message });
+    }
 });
 
-// 3. Check Eligibility Route
-app.post('/api/check-eligibility', (req, res) => {
+// 4. Check Eligibility Route
+app.post('/api/check-eligibility', async (req, res) => {
     const { userId, aadhaar, pan, mobile } = req.body;
-    // Simulate CIBIL fetch
-    const cibilScore = Math.floor(Math.random() * (900 - 600) + 600); // Random 600-900
-    const isEligible = cibilScore > 700;
+    try {
+        const cibilScore = Math.floor(Math.random() * (900 - 600) + 600);
+        const isEligible = cibilScore > 700;
 
-    const sql = `INSERT INTO eligibility_checks (user_id, aadhaar_number, pan_number, cibil_score, is_eligible) VALUES (?, ?, ?, ?, ?)`;
-    db.query(sql, [userId, aadhaar, pan, cibilScore, isEligible], (err, result) => {
-        if (err) return res.status(500).json({ error: err.message });
+        const sql = `INSERT INTO eligibility_checks (user_id, aadhaar_number, pan_number, cibil_score, is_eligible) VALUES (?, ?, ?, ?, ?)`;
+        const result = await db.execute(sql, [userId, aadhaar, pan, cibilScore, isEligible]);
+
         res.json({
+            success: true,
             message: 'Eligibility checked',
             cibil: cibilScore,
             isEligible,
             checkId: result.insertId
         });
-    });
+    } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+    }
 });
 
-// 4. Apply Loan Route
-app.post('/api/apply-loan', (req, res) => {
+// 5. Apply Loan Route
+app.post('/api/apply-loan', async (req, res) => {
     const { userId, kioskId, amount, interest, tenure, bankName } = req.body;
-    // kioskId is optional (might be null if applying from personal device, but required for kiosk tracking)
-    const sql = `INSERT INTO loan_applications (user_id, initiated_at_kiosk_id, loan_amount, interest_rate, tenure_months, bank_name) VALUES (?, ?, ?, ?, ?, ?)`;
-    db.query(sql, [userId, kioskId, amount, interest, tenure, bankName], (err, result) => {
-        if (err) return res.status(500).json({ error: err.message });
-        res.status(201).json({ message: 'Loan application submitted', applicationId: result.insertId });
-    });
+    try {
+        const sql = `INSERT INTO loan_applications (user_id, initiated_at_kiosk_id, loan_amount, interest_rate, tenure_months, bank_name) VALUES (?, ?, ?, ?, ?, ?)`;
+        const result = await db.execute(sql, [userId, kioskId, amount, interest, tenure, bankName]);
+        res.status(201).json({ success: true, message: 'Loan application submitted', applicationId: result.insertId });
+    } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+    }
 });
 
-// 5. Upload Document Route (Salary Slips, Photos)
-app.post('/api/upload-document', upload.single('document'), (req, res) => {
+// 6. Upload Document Route (Salary Slips, Photos)
+app.post('/api/upload-document', upload.single('document'), async (req, res) => {
     const { applicationId, documentType } = req.body;
-    const filePath = req.file.path;
+    try {
+        const filePath = req.file.path;
+        const sql = `INSERT INTO documents (application_id, document_type, file_path) VALUES (?, ?, ?)`;
+        const result = await db.execute(sql, [applicationId, documentType, filePath]);
+        res.status(201).json({ success: true, message: 'Document uploaded successfully', documentId: result.insertId });
+    } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+    }
+});
 
-    const sql = `INSERT INTO documents (application_id, document_type, file_path) VALUES (?, ?, ?)`;
-    db.query(sql, [applicationId, documentType, filePath], (err, result) => {
-        if (err) return res.status(500).json({ error: err.message });
-        res.status(201).json({ message: 'Document uploaded successfully', documentId: result.insertId });
+// Global Error Handler
+app.use((err, req, res, next) => {
+    console.error('SERVER FATAL ERROR:', err.stack);
+    res.status(500).json({
+        success: false,
+        message: 'A critical server error occurred',
+        error: err.message
     });
 });
 

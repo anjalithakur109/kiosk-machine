@@ -7,7 +7,11 @@ const path = require('path');
 const http = require('http');
 const https = require('https');
 const { execFile } = require('child_process');
-require('dotenv').config({ path: path.join(__dirname, '../.env') });
+// Only try to load .env if it actually exists (local dev)
+const envPath = path.join(__dirname, '../.env');
+if (fs.existsSync(envPath)) {
+    require('dotenv').config({ path: envPath });
+}
 
 // Temporary in-memory store for OTPs (In production, use Redis or a DB table)
 const otps = {};
@@ -25,7 +29,7 @@ app.use('/uploads', express.static('uploads'));
 // Configure Multer for file uploads
 const storage = multer.diskStorage({
     destination: (req, file, cb) => {
-        cb(null, 'uploads/');
+        cb(null, uploadDir);
     },
     filename: (req, file, cb) => {
         cb(null, Date.now() + '-' + file.originalname);
@@ -33,10 +37,14 @@ const storage = multer.diskStorage({
 });
 const upload = multer({ storage: storage });
 
-// Ensure uploads directory exists
-const fs = require('fs');
-if (!fs.existsSync('uploads')) {
-    fs.mkdirSync('uploads');
+// Ensure uploads directory exists - safer for serverless
+const uploadDir = process.env.VERCEL ? '/tmp/uploads' : path.join(__dirname, 'uploads');
+if (!fs.existsSync(uploadDir)) {
+    try {
+        fs.mkdirSync(uploadDir, { recursive: true });
+    } catch (e) {
+        console.warn('Could not create uploads directory:', e.message);
+    }
 }
 
 const SMS_TIMEOUT_MS = Number(process.env.SMS_TIMEOUT_MS || 25000);
@@ -281,8 +289,10 @@ app.post('/api/upload-document', upload.single('document'), (req, res) => {
     });
 });
 
-app.listen(port, () => {
-    console.log(`Server running on port ${port}`);
-});
+if (!process.env.VERCEL) {
+    app.listen(port, () => {
+        console.log(`Server running on port ${port}`);
+    });
+}
 
 module.exports = app;

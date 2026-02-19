@@ -39,9 +39,9 @@ app.get('/', (req, res) => res.json({ status: 'ok', message: 'Fintech Cloud API'
 app.get('/api/health', async (req, res) => {
     try {
         await db.query('SELECT 1 AS ok');
-        res.json({ status: 'ok', database: 'connected' });
+        res.json({ backend: 'ok', db: 'ok', status: 'ok', database: process.env.DB_NAME || 'livekiosk' });
     } catch (err) {
-        res.status(500).json({ status: 'error', database: 'disconnected', error: err.message });
+        res.status(500).json({ backend: 'ok', db: 'error', status: 'error', error: err.message });
     }
 });
 

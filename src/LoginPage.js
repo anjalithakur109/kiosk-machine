@@ -120,7 +120,6 @@ const LoginPage = () => {
     const handleSubmit = async (e) => {
         e.preventDefault();
 
-        // Common Validation
         if (!formData.panNumber || !formData.mobile || !formData.mobileOtp) {
             showPopup("Please fill in PAN, Mobile and Verify OTP.", "error");
             return;
@@ -162,8 +161,6 @@ const LoginPage = () => {
                     navigate('/dashboard');
                 } else if (data.isNewUser) {
                     showPopup("Mobile number verified. Please complete your profile.", "info");
-                    // Optionally navigate to a signup/profile completion page
-                    // For now, let's just go to dashboard as it's a demo
                     navigate('/dashboard');
                 }
             } else {

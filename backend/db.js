@@ -12,11 +12,32 @@ let pool;
 
 function getPool() {
     if (!pool) {
+        const dbHost = process.env.DB_HOST || 'localhost';
+        const dbUser = process.env.DB_USER || 'root';
+        let dbPass = process.env.DB_PASSWORD || '';
+        const dbName = process.env.DB_NAME || 'livekiosk';
+
+        // SANITIZE: Remove accidental single or double quotes from the password
+        if (dbPass.startsWith("'") && dbPass.endsWith("'")) dbPass = dbPass.slice(1, -1);
+        if (dbPass.startsWith('"') && dbPass.endsWith('"')) dbPass = dbPass.slice(1, -1);
+
+        console.log(`[DB Debug] Attempting connection:`);
+        console.log(`[DB Debug] Host: ${dbHost}`);
+        console.log(`[DB Debug] User: ${dbUser}`);
+        console.log(`[DB Debug] Database: ${dbName}`);
+
+        if (dbPass) {
+            const redactedPass = dbPass.substring(0, 3) + '*'.repeat(Math.max(0, dbPass.length - 3));
+            console.log(`[DB Debug] Password (redacted): ${redactedPass} (Length: ${dbPass.length})`);
+        } else {
+            console.warn('[DB Debug] WARNING: No DB_PASSWORD found!');
+        }
+
         pool = mysql.createPool({
-            host: process.env.DB_HOST || 'localhost',
-            user: process.env.DB_USER || 'root',
-            password: process.env.DB_PASSWORD || '',
-            database: process.env.DB_NAME || 'livekiosk',
+            host: dbHost,
+            user: dbUser,
+            password: dbPass,
+            database: dbName,
             waitForConnections: true,
             connectionLimit: 10,
             queueLimit: 0,

@@ -68,6 +68,17 @@ CREATE TABLE IF NOT EXISTS documents (
     FOREIGN KEY (application_id) REFERENCES loan_applications(id) ON DELETE CASCADE
 );
 
+-- 5. OTPs Table (Persistent storage for OTPs)
+CREATE TABLE IF NOT EXISTS otps (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    mobile_number VARCHAR(15) NOT NULL,
+    otp_code VARCHAR(10) NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    expires_at TIMESTAMP DEFAULT (CURRENT_TIMESTAMP + INTERVAL 10 MINUTE),
+    is_used BOOLEAN DEFAULT FALSE,
+    INDEX idx_mobile_otp (mobile_number, otp_code)
+);
+
 -- Indexes for performance
 CREATE INDEX idx_mobile ON users(mobile_number);
 CREATE INDEX idx_user_applications ON loan_applications(user_id);

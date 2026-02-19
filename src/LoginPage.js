@@ -68,23 +68,47 @@ const LoginPage = () => {
             if (name === 'mobile') {
                 setFormData({ ...formData, [name]: val.slice(0, 10) });
             } else {
-                setFormData({ ...formData, [name]: val.slice(0, 6) });
+                setFormData({ ...formData, [name]: val.slice(0, 4) });
             }
         } else {
             setFormData({ ...formData, [name]: value });
         }
     };
 
-    const handleSendOtp = () => {
+    const handleSendOtp = async () => {
         if (formData.mobile.length !== 10) {
             showPopup("Please enter a valid 10-digit mobile number first.", "error");
             return;
         }
-        showPopup(`OTP sent to mobile: ${formData.mobile}`, "success");
-        setOtpSent({ ...otpSent, mobile: true });
+
+        setIsSubmitting(true);
+        try {
+            const baseUrl = process.env.REACT_APP_API_BASE_URL || 'http://localhost:5001';
+            const response = await fetch(`${baseUrl}/api/send-otp`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ mobile: formData.mobile })
+            });
+            const data = await response.json();
+
+            if (response.ok) {
+                const message = data.devOtp
+                    ? `OTP generated for testing: ${data.devOtp}`
+                    : "OTP sent successfully to your mobile number.";
+                showPopup(message, "success");
+                setOtpSent({ ...otpSent, mobile: true });
+            } else {
+                showPopup(data.message || "Failed to send OTP.", "error");
+            }
+        } catch (error) {
+            console.error("OTP Error:", error);
+            showPopup("Server error. Please try again later.", "error");
+        } finally {
+            setIsSubmitting(false);
+        }
     };
 
-    const handleSubmit = (e) => {
+    const handleSubmit = async (e) => {
         e.preventDefault();
 
         // Common Validation
@@ -102,10 +126,37 @@ const LoginPage = () => {
         }
 
         setIsSubmitting(true);
-        setTimeout(() => {
+        try {
+            const baseUrl = process.env.REACT_APP_API_BASE_URL || 'http://localhost:5001';
+            const response = await fetch(`${baseUrl}/api/login`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    mobile: formData.mobile,
+                    otp: formData.mobileOtp
+                })
+            });
+            const data = await response.json();
+
+            if (response.ok) {
+                if (data.user) {
+                    localStorage.setItem('user', JSON.stringify(data.user));
+                    navigate('/dashboard');
+                } else if (data.isNewUser) {
+                    showPopup("Mobile number verified. Please complete your profile.", "info");
+                    // Optionally navigate to a signup/profile completion page
+                    // For now, let's just go to dashboard as it's a demo
+                    navigate('/dashboard');
+                }
+            } else {
+                showPopup(data.message || "Login failed.", "error");
+            }
+        } catch (error) {
+            console.error("Login Error:", error);
+            showPopup("Server connection failed.", "error");
+        } finally {
             setIsSubmitting(false);
-            navigate('/dashboard');
-        }, 1200);
+        }
     };
 
     return (
@@ -184,11 +235,11 @@ const LoginPage = () => {
                                     type="text"
                                     id="mobileOtp"
                                     name="mobileOtp"
-                                    placeholder="Enter 6-digit OTP"
+                                    placeholder="Enter 4-digit OTP"
                                     value={formData.mobileOtp}
                                     onChange={handleChange}
                                     required
-                                    maxLength="6"
+                                    maxLength="4"
                                 />
                             </div>
                         )}

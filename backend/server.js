@@ -3,9 +3,17 @@ const cors = require('cors');
 const bodyParser = require('body-parser');
 const db = require('./db');
 const multer = require('multer');
+const path = require('path');
+const http = require('http');
+const https = require('https');
+const { execFile } = require('child_process');
+require('dotenv').config({ path: path.join(__dirname, '../.env') });
+
+// Temporary in-memory store for OTPs (In production, use Redis or a DB table)
+const otps = {};
 
 const app = express();
-const port = 5000;
+const port = 5001;
 
 app.use(cors());
 app.use(bodyParser.json());
@@ -31,6 +39,64 @@ if (!fs.existsSync('uploads')) {
     fs.mkdirSync('uploads');
 }
 
+const SMS_TIMEOUT_MS = Number(process.env.SMS_TIMEOUT_MS || 25000);
+
+function sendSmsRequest(url) {
+    const client = url.startsWith('https') ? https : http;
+    return new Promise((resolve, reject) => {
+        const req = client.get(url, (response) => {
+            let body = '';
+            response.on('data', (chunk) => {
+                body += chunk;
+            });
+            response.on('end', () => {
+                resolve({
+                    statusCode: response.statusCode || 0,
+                    body
+                });
+            });
+        });
+
+        req.setTimeout(SMS_TIMEOUT_MS, () => {
+            req.destroy(new Error('SMS provider request timed out'));
+        });
+        req.on('error', reject);
+    });
+}
+
+function sendSmsViaCurl(url) {
+    return new Promise((resolve, reject) => {
+        execFile('curl', [
+            '-sS',
+            '--retry', '2',
+            '--retry-delay', '1',
+            '--retry-all-errors',
+            '--connect-timeout', '8',
+            '--max-time', String(Math.ceil(SMS_TIMEOUT_MS / 1000)),
+            url
+        ], (error, stdout, stderr) => {
+            if (error) {
+                return reject(new Error(stderr || error.message || 'curl SMS request failed'));
+            }
+
+            resolve({
+                statusCode: 200,
+                body: stdout || ''
+            });
+        });
+    });
+}
+
+app.get('/api/health', (_req, res) => {
+    db.query('SELECT 1 AS ok', (err) => {
+        if (err) {
+            return res.status(500).json({ backend: 'ok', db: 'error', error: err.message });
+        }
+
+        res.json({ backend: 'ok', db: 'ok', database: process.env.DB_NAME || 'fintech_cloud' });
+    });
+});
+
 // 1. Signup Route
 app.post('/api/signup', (req, res) => {
     const { name, mobile, email, password, kioskId } = req.body;
@@ -42,17 +108,134 @@ app.post('/api/signup', (req, res) => {
     });
 });
 
-// 2. Login Route
-app.post('/api/login', (req, res) => {
-    const { mobile, password } = req.body;
-    const sql = `SELECT * FROM users WHERE mobile_number = ? AND password_hash = ?`;
-    db.query(sql, [mobile, password], (err, results) => {
-        if (err) return res.status(500).json({ error: err.message });
-        if (results.length > 0) {
-            res.json({ message: 'Login successful', user: results[0] });
-        } else {
-            res.status(401).json({ message: 'Invalid credentials' });
+// 2. Send OTP Route
+app.post('/api/send-otp', async (req, res) => {
+    const { mobile } = req.body;
+    if (!mobile || mobile.length !== 10) {
+        return res.status(400).json({ message: 'Invalid mobile number' });
+    }
+
+    const otp = Math.floor(1000 + Math.random() * 9000).toString();
+
+    // Store OTP in database with 10-minute expiry
+    const sqlInsert = `INSERT INTO otps (mobile_number, otp_code, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 10 MINUTE))`;
+    db.query(sqlInsert, [mobile, otp], async (err) => {
+        if (err) {
+            console.error('Database error storing OTP:', err);
+            return res.status(500).json({ message: 'Internal server error' });
         }
+
+        const user = process.env.SMS_USER || 'namanfinlenet';
+        const authkey = process.env.SMS_AUTH_KEY || '921qXFE2k8z';
+        const sender = process.env.SMS_SENDER_ID || 'ZEPTFI';
+        const entityid = process.env.SMS_ENTITY_ID || '1201159134511282286';
+        const templateid = process.env.SMS_TEMPLATE_ID || '1707176260792756276';
+        const allowMockOtp = process.env.ALLOW_MOCK_OTP
+            ? process.env.ALLOW_MOCK_OTP === 'true'
+            : true;
+
+        // The text must match the approved template exactly
+        const text = `Dear customer, ${otp} is the OTP for your login at Zepto Finance. If you have not requested this, please contact us at info@zeptofinance.com`;
+
+        const recipient = mobile.length === 10 ? `91${mobile}` : mobile;
+        const query = `user=${user}&authkey=${authkey}&password=${authkey}&sender=${sender}&sid=${sender}&mobile=${recipient}&msisdn=${recipient}&text=${encodeURIComponent(text)}&entityid=${entityid}&pe_id=${entityid}&templateid=${templateid}&template_id=${templateid}&rpt=1`;
+
+        const urls = [
+            `https://nimbusit.net/api/pushsms?${query}`,
+            `http://nimbusit.net/api/pushsms?${query}`,
+            `http://api.nimbusit.net/api/pushsms?${query}`,
+            `http://nimbusit.info/api/pushsms?${query}`
+        ];
+
+        try {
+            let sent = false;
+            let lastError = null;
+
+            for (const url of urls) {
+                try {
+                    let response = await sendSmsRequest(url);
+                    if (!response.body || !response.body.trim()) {
+                        response = await sendSmsViaCurl(url);
+                    }
+                    console.log(`SMS API Response for ${mobile} on ${url.split('?')[0]}:`, response.body);
+
+                    try {
+                        const jsonResp = JSON.parse(response.body);
+                        if (jsonResp.STATUS === 'ERROR' || jsonResp.status === 'error' || jsonResp.RESPONSE?.CODE === '700') {
+                            throw new Error(jsonResp.RESPONSE?.INFO || jsonResp.message || 'SMS Provider Error');
+                        }
+                    } catch (e) {
+                        if (e.message.includes('SMS Provider Error') || e.message.includes('FOUND')) throw e;
+                        if (response.body.toLowerCase().includes('error') || response.body.toLowerCase().includes('fail')) {
+                            throw new Error(`SMS Provider error in body: ${response.body}`);
+                        }
+                    }
+
+                    if (response.statusCode >= 400) throw new Error(`SMS provider returned ${response.statusCode}`);
+                    sent = true;
+                    break;
+                } catch (requestError) {
+                    lastError = requestError;
+                    console.error(`SMS failed on ${url.split('?')[0]}:`, requestError.message);
+                }
+            }
+
+            if (!sent) throw lastError || new Error('SMS request could not be completed on any endpoint');
+            res.json({ message: 'OTP sent successfully' });
+        } catch (error) {
+            console.error('Final SMS Error:', error.message);
+            if (allowMockOtp) {
+                console.warn(`Using mock OTP for ${mobile} because SMS delivery failed: ${error.message}`);
+                return res.json({
+                    message: 'SMS service unavailable. OTP generated for local testing.',
+                    devOtp: otp
+                });
+            }
+            res.status(500).json({ message: 'Failed to send OTP: ' + error.message });
+        }
+    });
+});
+
+// 3. Login Route (OTP Verification)
+app.post('/api/login', (req, res) => {
+    const { mobile, otp } = req.body;
+    console.log(`Login attempt for ${mobile} with OTP: ${otp}`);
+
+    if (!mobile || !otp) {
+        return res.status(400).json({ message: 'Mobile and OTP are required' });
+    }
+
+    // Verify OTP from database
+    const sqlSearch = `SELECT * FROM otps WHERE mobile_number = ? AND otp_code = ? AND is_used = FALSE AND expires_at > NOW() ORDER BY created_at DESC LIMIT 1`;
+    db.query(sqlSearch, [mobile, otp], (err, results) => {
+        if (err) {
+            console.error('Database error verifying OTP:', err);
+            return res.status(500).json({ error: 'Internal server error' });
+        }
+
+        if (results.length === 0) {
+            console.warn(`Invalid or expired OTP for ${mobile}: ${otp}`);
+            return res.status(401).json({ message: 'Invalid or expired OTP' });
+        }
+
+        console.log(`OTP verified successfully for ${mobile}`);
+
+        // Mark OTP as used
+        db.query('UPDATE otps SET is_used = TRUE WHERE id = ?', [results[0].id]);
+
+        const sqlUser = `SELECT * FROM users WHERE mobile_number = ?`;
+        db.query(sqlUser, [mobile], (userErr, userResults) => {
+            if (userErr) {
+                console.error('Database error fetching user:', userErr);
+                return res.status(500).json({ error: userErr.message });
+            }
+
+            if (userResults.length > 0) {
+                return res.json({ message: 'Login successful', user: userResults[0], isNewUser: false });
+            } else {
+                return res.json({ message: 'Mobile verified', mobile, isNewUser: true });
+            }
+        });
     });
 });
 

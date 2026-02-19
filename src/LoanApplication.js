@@ -430,11 +430,11 @@ function LoanApplication() {
                                     <label>Email OTP</label>
                                     <input
                                         type="text"
-                                        placeholder="Enter 6-digit OTP"
+                                        placeholder="Enter 4-digit OTP"
                                         value={verificationData.emailOtp}
-                                        onChange={(e) => setVerificationData({ ...verificationData, emailOtp: e.target.value.replace(/\D/g, '').slice(0, 6) })}
+                                        onChange={(e) => setVerificationData({ ...verificationData, emailOtp: e.target.value.replace(/\D/g, '').slice(0, 4) })}
                                         required
-                                        maxLength="6"
+                                        maxLength="4"
                                     />
                                 </div>
                             )}
@@ -469,11 +469,11 @@ function LoanApplication() {
                                     <label>Aadhaar OTP</label>
                                     <input
                                         type="text"
-                                        placeholder="Enter 6-digit OTP"
+                                        placeholder="Enter 4-digit OTP"
                                         value={verificationData.aadhaarOtp}
-                                        onChange={(e) => setVerificationData({ ...verificationData, aadhaarOtp: e.target.value.replace(/\D/g, '').slice(0, 6) })}
+                                        onChange={(e) => setVerificationData({ ...verificationData, aadhaarOtp: e.target.value.replace(/\D/g, '').slice(0, 4) })}
                                         required
-                                        maxLength="6"
+                                        maxLength="4"
                                     />
                                 </div>
                             )}

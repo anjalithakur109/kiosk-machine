@@ -39,6 +39,9 @@ const EligibilityPage = () => {
         } else if (name === 'mobile') {
             // Numbers only, max 10
             value = value.replace(/\D/g, '').slice(0, 10);
+        } else if (name === 'otp') {
+            // Numbers only, max 4
+            value = value.replace(/\D/g, '').slice(0, 4);
         }
 
         setFormData({ ...formData, [name]: value });
@@ -151,10 +154,11 @@ const EligibilityPage = () => {
                                     type="text"
                                     id="otp"
                                     name="otp"
-                                    placeholder="Enter OTP"
+                                    placeholder="Enter 4-digit OTP"
                                     value={formData.otp}
                                     onChange={handleChange}
                                     required={otpSent}
+                                    maxLength="4"
                                 />
                             </div>
                         )}

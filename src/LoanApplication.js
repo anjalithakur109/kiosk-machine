@@ -95,8 +95,11 @@ function LoanApplication() {
         }
     }, [step, navigate]);
 
-    const handleSelectOffer = (offer) => {
-        setSelectedOffer(offer);
+
+    // Auto-select the only offer and go straight to step 3
+    const handleProceedFromDetails = () => {
+        const defaultOffer = { bank: 'IDFC First Bank', amount: formatINR(requestedAmount), tenure: '30 Days', interest: '1% per day' };
+        setSelectedOffer(defaultOffer);
         setStep(3);
     };
 
@@ -167,9 +170,6 @@ function LoanApplication() {
 
     const formatINR = (amt) => `₹${Number(amt).toLocaleString('en-IN')}`;
 
-    const offers = [
-        { bank: 'IDFC First Bank', amount: formatINR(requestedAmount), tenure: '30 Days' }
-    ];
 
     // Calculate Loan Numbers
     const calculateBreakdown = () => {
@@ -251,15 +251,14 @@ function LoanApplication() {
             <div className="loan-app-header">
                 <h2>
                     {step === 1 ? 'Fetching Details...' :
-                        step === 2 ? 'Select Your Offer' :
-                            step === 3 ? 'Disbursement Bank' :
-                                step === 4 ? 'Complete Verification' :
-                                    step === 5 ? 'Final Security Check' :
-                                        step === 6 ? 'Loan Summary' :
-                                            step === 7 ? 'Penny Drop Verification' : 'Disburse Funds'}
+                        step === 3 ? 'Disbursement Bank' :
+                            step === 4 ? 'Complete Verification' :
+                                step === 5 ? 'Final Security Check' :
+                                    step === 6 ? 'Loan Summary' :
+                                        step === 7 ? 'Penny Drop Verification' : 'Disburse Funds'}
                 </h2>
                 <div className="progress-bar">
-                    <div className="progress-fill" style={{ width: `${(step / 8) * 100}%` }}></div>
+                    <div className="progress-fill" style={{ width: `${(([1, 3, 4, 5, 6, 7, 8].indexOf(step) + 1) / 7) * 100}%` }}></div>
                 </div>
             </div>
 
@@ -289,31 +288,54 @@ function LoanApplication() {
                                 <label style={{ color: '#047857' }}>CIBIL Score</label>
                                 <strong style={{ color: '#065f46', fontSize: '1.5rem' }}>{fetchedData?.cibil}</strong>
                             </div>
-                            <button className="action-btn" onClick={() => setStep(2)}>View Offers →</button>
+
+                            {/* Loan Breakdown Summary */}
+                            {(() => {
+                                const tenure = 30;
+                                const processingFee = requestedAmount * 0.10;
+                                const gst = processingFee * 0.18;
+                                const interest = requestedAmount * 0.01 * tenure;
+                                const youReceive = requestedAmount - processingFee - gst;
+                                const totalRepayable = youReceive + interest;
+                                const fmt = (n) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+                                return (
+                                    <div style={{ gridColumn: '1 / -1', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '20px', fontSize: '0.9rem' }}>
+                                        <p style={{ fontWeight: '700', color: '#1e293b', margin: '0 0 14px', fontSize: '1rem' }}>📋 Loan Breakdown</p>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', color: '#475569' }}>
+                                            <span>Loan Amount</span>
+                                            <strong style={{ color: '#1e293b' }}>{formatINR(requestedAmount)}</strong>
+                                        </div>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
+                                            <span>Processing Fee (10%)</span>
+                                            <strong style={{ color: '#ef4444' }}>− {fmt(processingFee)}</strong>
+                                        </div>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
+                                            <span>GST on Fee (18%)</span>
+                                            <strong style={{ color: '#ef4444' }}>− {fmt(gst)}</strong>
+                                        </div>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '14px', paddingBottom: '14px', borderBottom: '1px dashed #e2e8f0', color: '#475569' }}>
+                                            <span>Interest (1%/day × {tenure} days)</span>
+                                            <strong style={{ color: '#f59e0b' }}>+ {fmt(interest)}</strong>
+                                        </div>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
+                                            <span style={{ fontWeight: '700', color: '#1e293b' }}>You Will Receive</span>
+                                            <strong style={{ color: '#10b981', fontSize: '1.05rem' }}>{fmt(youReceive)}</strong>
+                                        </div>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', background: '#fff7ed', padding: '10px 14px', borderRadius: '10px' }}>
+                                            <span style={{ fontWeight: '700', color: '#ea580c' }}>Total Repayable</span>
+                                            <strong style={{ color: '#ea580c', fontSize: '1.1rem' }}>{fmt(totalRepayable)}</strong>
+                                        </div>
+                                    </div>
+                                );
+                            })()}
+
+                            <button className="action-btn" onClick={handleProceedFromDetails}>Proceed →</button>
                         </div>
                     )}
                 </div>
             )}
 
-            {step === 2 && (
-                <div className="offers-grid">
-                    {offers.map((offer, index) => (
-                        <div className="offer-card" key={index} onClick={() => handleSelectOffer(offer)}>
-                            <div className="loan-specs">
-                                <div className="loan-spec-item">
-                                    <span className="spec-label">Amount</span>
-                                    <span className="spec-value">{offer.amount}</span>
-                                </div>
-                                <div className="loan-spec-item">
-                                    <span className="spec-label">Tenure</span>
-                                    <span className="spec-value">{offer.tenure}</span>
-                                </div>
-                            </div>
-                            <button className="select-btn">Proceed</button>
-                        </div>
-                    ))}
-                </div>
-            )}
+
 
             {step === 3 && (
                 <div className="bank-details-section">

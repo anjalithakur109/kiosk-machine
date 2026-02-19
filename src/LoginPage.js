@@ -103,9 +103,8 @@ const LoginPage = () => {
 
         setIsSubmitting(true);
         setTimeout(() => {
-            showPopup(isExistingUser ? `Welcome back! Logged in successfully.` : `Profile verified! Redirecting...`, "success");
             setIsSubmitting(false);
-            setTimeout(() => navigate('/dashboard'), 1500);
+            navigate('/dashboard');
         }, 1200);
     };
 

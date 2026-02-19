@@ -7,10 +7,22 @@ const path = require('path');
 const http = require('http');
 const https = require('https');
 const { execFile } = require('child_process');
+const fs = require('fs');
+
 // Only try to load .env if it actually exists (local dev)
 const envPath = path.join(__dirname, '../.env');
 if (fs.existsSync(envPath)) {
     require('dotenv').config({ path: envPath });
+}
+
+// Ensure uploads directory exists - safer for serverless
+const uploadDir = process.env.VERCEL ? '/tmp/uploads' : path.join(__dirname, 'uploads');
+if (!fs.existsSync(uploadDir)) {
+    try {
+        fs.mkdirSync(uploadDir, { recursive: true });
+    } catch (e) {
+        console.warn('Could not create uploads directory:', e.message);
+    }
 }
 
 // Temporary in-memory store for OTPs (In production, use Redis or a DB table)
@@ -36,16 +48,6 @@ const storage = multer.diskStorage({
     }
 });
 const upload = multer({ storage: storage });
-
-// Ensure uploads directory exists - safer for serverless
-const uploadDir = process.env.VERCEL ? '/tmp/uploads' : path.join(__dirname, 'uploads');
-if (!fs.existsSync(uploadDir)) {
-    try {
-        fs.mkdirSync(uploadDir, { recursive: true });
-    } catch (e) {
-        console.warn('Could not create uploads directory:', e.message);
-    }
-}
 
 const SMS_TIMEOUT_MS = Number(process.env.SMS_TIMEOUT_MS || 25000);
 

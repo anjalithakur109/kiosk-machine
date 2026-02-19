@@ -89,7 +89,16 @@ const LoginPage = () => {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ mobile: formData.mobile })
             });
-            const data = await response.json();
+
+            let data;
+            const contentType = response.headers.get("content-type");
+            if (contentType && contentType.indexOf("application/json") !== -1) {
+                data = await response.json();
+            } else {
+                const text = await response.text();
+                showPopup(`HTTP ${response.status}: ${text.slice(0, 50)}`, "error");
+                return;
+            }
 
             if (response.ok) {
                 const message = data.devOtp
@@ -136,7 +145,16 @@ const LoginPage = () => {
                     otp: formData.mobileOtp
                 })
             });
-            const data = await response.json();
+
+            let data;
+            const contentType = response.headers.get("content-type");
+            if (contentType && contentType.indexOf("application/json") !== -1) {
+                data = await response.json();
+            } else {
+                const text = await response.text();
+                showPopup(`HTTP ${response.status}: ${text.slice(0, 50)}`, "error");
+                return;
+            }
 
             if (response.ok) {
                 if (data.user) {

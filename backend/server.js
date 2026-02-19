@@ -24,10 +24,6 @@ if (!fs.existsSync(uploadDir)) {
         console.warn('Could not create uploads directory:', e.message);
     }
 }
-
-// Temporary in-memory store for OTPs (In production, use Redis or a DB table)
-const otps = {};
-
 const app = express();
 const port = 5001;
 
@@ -36,7 +32,16 @@ app.use(bodyParser.json());
 app.use(bodyParser.urlencoded({ extended: true }));
 
 // Serve uploaded files
-app.use('/uploads', express.static('uploads'));
+app.use('/uploads', express.static(uploadDir));
+// 1. Root and Health Checks
+app.get('/', (req, res) => res.json({ status: 'ok', message: 'Fintech Cloud API' }));
+
+app.get('/api/health', (req, res) => {
+    db.query('SELECT 1 AS ok', (err) => {
+        if (err) return res.status(500).json({ status: 'error', database: 'disconnected', error: err.message });
+        res.json({ status: 'ok', database: 'connected' });
+    });
+});
 
 // Configure Multer for file uploads
 const storage = multer.diskStorage({
@@ -97,15 +102,7 @@ function sendSmsViaCurl(url) {
     });
 }
 
-app.get('/api/health', (_req, res) => {
-    db.query('SELECT 1 AS ok', (err) => {
-        if (err) {
-            return res.status(500).json({ backend: 'ok', db: 'error', error: err.message });
-        }
-
-        res.json({ backend: 'ok', db: 'ok', database: process.env.DB_NAME || 'fintech_cloud' });
-    });
-});
+// Health endpoint already handled above
 
 // 1. Signup Route
 app.post('/api/signup', (req, res) => {
@@ -132,7 +129,11 @@ app.post('/api/send-otp', async (req, res) => {
     db.query(sqlInsert, [mobile, otp], async (err) => {
         if (err) {
             console.error('Database error storing OTP:', err);
-            return res.status(500).json({ message: 'Internal server error' });
+            return res.status(500).json({
+                message: 'Database error storing OTP',
+                error: err.message,
+                sql: sqlInsert
+            });
         }
 
         const user = process.env.SMS_USER || 'namanfinlenet';
@@ -164,9 +165,8 @@ app.post('/api/send-otp', async (req, res) => {
             for (const url of urls) {
                 try {
                     let response = await sendSmsRequest(url);
-                    if (!response.body || !response.body.trim()) {
-                        response = await sendSmsViaCurl(url);
-                    }
+                    // Curl fallback removed for Vercel stability
+
                     console.log(`SMS API Response for ${mobile} on ${url.split('?')[0]}:`, response.body);
 
                     try {
@@ -191,17 +191,23 @@ app.post('/api/send-otp', async (req, res) => {
             }
 
             if (!sent) throw lastError || new Error('SMS request could not be completed on any endpoint');
-            res.json({ message: 'OTP sent successfully' });
+            return res.json({ success: true, message: 'OTP sent successfully' });
         } catch (error) {
             console.error('Final SMS Error:', error.message);
             if (allowMockOtp) {
                 console.warn(`Using mock OTP for ${mobile} because SMS delivery failed: ${error.message}`);
                 return res.json({
-                    message: 'SMS service unavailable. OTP generated for local testing.',
-                    devOtp: otp
+                    success: false,
+                    message: 'SMS service temporarily unavailable. Using test OTP.',
+                    devOtp: otp,
+                    error: error.message
                 });
             }
-            res.status(500).json({ message: 'Failed to send OTP: ' + error.message });
+            return res.status(500).json({
+                success: false,
+                message: 'Failed to send OTP. Please try again.',
+                error: error.message
+            });
         }
     });
 });
@@ -220,7 +226,10 @@ app.post('/api/login', (req, res) => {
     db.query(sqlSearch, [mobile, otp], (err, results) => {
         if (err) {
             console.error('Database error verifying OTP:', err);
-            return res.status(500).json({ error: 'Internal server error' });
+            return res.status(500).json({
+                error: 'Database error verifying OTP',
+                details: err.message
+            });
         }
 
         if (results.length === 0) {

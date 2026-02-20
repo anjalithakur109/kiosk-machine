@@ -351,9 +351,11 @@ function LoanApplication() {
                                 value={bankDetails.accountNumber}
                                 onChange={(e) => setBankDetails({ ...bankDetails, accountNumber: e.target.value.replace(/\D/g, '') })}
                                 required
-                                inputMode="numeric"
+                                inputMode="none"
+                                data-layout="numeric"
                                 autoComplete="off"
                             />
+
 
                         </div>
                         <div className="form-group">
@@ -367,7 +369,10 @@ function LoanApplication() {
                                 required
                                 autoComplete="off"
                                 spellCheck="false"
+                                inputMode="none"
+                                data-layout="alphanumeric"
                             />
+
 
                         </div>
                         <button type="submit" className="action-btn">Next Step: Verification →</button>
@@ -441,9 +446,11 @@ function LoanApplication() {
                                         onChange={(e) => setVerificationData({ ...verificationData, emailOtp: e.target.value.replace(/\D/g, '').slice(0, 4) })}
                                         required
                                         maxLength="4"
-                                        inputMode="numeric"
+                                        inputMode="none"
+                                        data-layout="numeric"
                                         autoComplete="one-time-code"
                                     />
+
 
                                 </div>
                             )}
@@ -461,9 +468,11 @@ function LoanApplication() {
                                         onChange={(e) => setVerificationData({ ...verificationData, aadhaar: e.target.value.replace(/\D/g, '').slice(0, 12) })}
                                         required
                                         style={{ flex: 1 }}
-                                        inputMode="numeric"
+                                        inputMode="none"
+                                        data-layout="numeric"
                                         autoComplete="off"
                                     />
+
 
                                     <button
                                         type="button"
@@ -486,9 +495,11 @@ function LoanApplication() {
                                         onChange={(e) => setVerificationData({ ...verificationData, aadhaarOtp: e.target.value.replace(/\D/g, '').slice(0, 4) })}
                                         required
                                         maxLength="4"
-                                        inputMode="numeric"
+                                        inputMode="none"
+                                        data-layout="numeric"
                                         autoComplete="one-time-code"
                                     />
+
 
                                 </div>
                             )}

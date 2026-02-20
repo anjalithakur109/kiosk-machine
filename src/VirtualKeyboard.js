@@ -9,55 +9,115 @@ const VirtualKeyboard = () => {
 
     useEffect(() => {
         const handleFocus = (e) => {
-            if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') {
-                setActiveInput(e.target);
+            const target = e.target;
+            if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') {
+                // Nuclear option for Windows: Toggle readonly to kill native keyboard trigger
+                target.readOnly = true;
+
+                setActiveInput(target);
                 setIsOpen(true);
 
                 // Decide layout
-                const mode = e.target.getAttribute('inputmode');
-                const type = e.target.getAttribute('type');
-                const name = e.target.getAttribute('name') || '';
+                const dataLayout = target.getAttribute('data-layout');
+                const mode = target.getAttribute('inputmode');
+                const type = target.getAttribute('type');
+                const name = target.getAttribute('name') || '';
+                const id = target.getAttribute('id') || '';
 
-                if (mode === 'numeric' || mode === 'tel' || type === 'number' || name.toLowerCase().includes('mobile') || name.toLowerCase().includes('otp') || name.toLowerCase().includes('aadhaar')) {
+                // Enhanced layout detection
+                if (dataLayout === 'numeric' ||
+                    mode === 'numeric' ||
+                    mode === 'tel' ||
+                    type === 'number' ||
+                    type === 'tel' ||
+                    name.toLowerCase().includes('mobile') ||
+                    name.toLowerCase().includes('otp') ||
+                    name.toLowerCase().includes('aadhaar') ||
+                    name.toLowerCase().includes('account') ||
+                    id.toLowerCase().includes('mobile') ||
+                    id.toLowerCase().includes('otp') ||
+                    id.toLowerCase().includes('aadhaar')) {
                     setLayout('numeric');
                 } else {
                     setLayout('alphanumeric');
                 }
+
+                // Restore focusable state after a micro-task to keep cursor but block keyboard
+                setTimeout(() => {
+                    target.readOnly = false;
+                }, 50);
             }
         };
+
 
         const handleBlur = (e) => {
             // Delay closing to allow clicking keys
             setTimeout(() => {
-                if (document.activeElement.tagName !== 'INPUT' &&
-                    document.activeElement.tagName !== 'TEXTAREA' &&
-                    !keyboardRef.current?.contains(document.activeElement)) {
+                if (!document.activeElement ||
+                    (document.activeElement.tagName !== 'INPUT' &&
+                        document.activeElement.tagName !== 'TEXTAREA' &&
+                        !keyboardRef.current?.contains(document.activeElement))) {
                     setIsOpen(false);
                 }
-            }, 100);
+            }, 150);
         };
 
-        document.addEventListener('focusin', handleFocus);
-        document.addEventListener('focusout', handleBlur);
+        // Use capture phase for focus and blur for max reliability across browsers/Edge
+        window.addEventListener('focus', handleFocus, true);
+        window.addEventListener('blur', handleBlur, true);
+
+        // Prevent physical keyboard input
+        const preventPhysicalInput = (e) => {
+            if ((e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') && e.isTrusted) {
+                e.preventDefault();
+                e.stopPropagation();
+                return false;
+            }
+        };
+
+        // Aggressive Windows/Edge Touch Keyboard suppression
+        const suppressSystemKeyboard = () => {
+            if (navigator.virtualKeyboard) {
+                navigator.virtualKeyboard.hide();
+            }
+            // Find all inputs and force the manual policy
+            document.querySelectorAll('input, textarea').forEach(el => {
+                if (!el.getAttribute('virtualkeyboardpolicy')) {
+                    el.setAttribute('virtualkeyboardpolicy', 'manual');
+                }
+            });
+        };
+
+        window.addEventListener('keydown', preventPhysicalInput, true);
+        window.addEventListener('mousedown', suppressSystemKeyboard, true);
+        window.addEventListener('touchstart', suppressSystemKeyboard, true);
 
         return () => {
-            document.removeEventListener('focusin', handleFocus);
-            document.removeEventListener('focusout', handleBlur);
+            window.removeEventListener('focus', handleFocus, true);
+            window.removeEventListener('blur', handleBlur, true);
+            window.removeEventListener('keydown', preventPhysicalInput, true);
+            window.removeEventListener('mousedown', suppressSystemKeyboard, true);
+            window.removeEventListener('touchstart', suppressSystemKeyboard, true);
         };
     }, []);
+
+
 
     const handleKeyClick = (key) => {
         if (!activeInput) return;
 
-        const start = activeInput.selectionStart;
-        const end = activeInput.selectionEnd;
+        const start = activeInput.selectionStart ?? activeInput.value.length;
+        const end = activeInput.selectionEnd ?? activeInput.value.length;
         const currentValue = activeInput.value;
 
         let newValue = currentValue;
 
         if (key === 'BACKSPACE') {
-            newValue = currentValue.substring(0, start - 1) + currentValue.substring(end);
-            updateInputValue(activeInput, newValue, start - 1);
+            if (start > 0 || start !== end) {
+                const deleteStart = start === end ? start - 1 : start;
+                newValue = currentValue.substring(0, deleteStart) + currentValue.substring(end);
+                updateInputValue(activeInput, newValue, deleteStart);
+            }
         } else if (key === 'CLEAR') {
             newValue = '';
             updateInputValue(activeInput, newValue, 0);
@@ -74,19 +134,46 @@ const VirtualKeyboard = () => {
     };
 
     const updateInputValue = (input, value, newPos) => {
-        // Handle React's value tracking
-        const nativeInputValueSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
-        nativeInputValueSetter.call(input, value);
+        try {
+            // Temporarily lift readOnly if active to ensure sync works on all browsers
+            const wasReadOnly = input.readOnly;
+            input.readOnly = false;
 
-        const event = new Event('input', { bubbles: true });
-        input.dispatchEvent(event);
+            // Support both Input and Textarea
+            const prototype = input instanceof HTMLTextAreaElement
+                ? window.HTMLTextAreaElement.prototype
+                : window.HTMLInputElement.prototype;
 
-        // Maintain selection
-        setTimeout(() => {
+            const descriptor = Object.getOwnPropertyDescriptor(prototype, "value");
+            if (descriptor && descriptor.set) {
+                descriptor.set.call(input, value);
+            } else {
+                input.value = value;
+            }
+
+            const event = new Event('input', { bubbles: true });
+            input.dispatchEvent(event);
+
+            // Restore readOnly state
+            input.readOnly = wasReadOnly;
+
+            // Maintain focus and set selection
             input.focus();
-            input.setSelectionRange(newPos, newPos);
-        }, 0);
+            if (input.setSelectionRange) {
+                setTimeout(() => {
+                    input.setSelectionRange(newPos, newPos);
+                }, 0);
+            }
+        } catch (err) {
+            console.error("Keyboard SYNC error:", err);
+            // Fallback
+            input.value = value;
+            const event = new Event('input', { bubbles: true });
+            input.dispatchEvent(event);
+        }
     };
+
+
 
     if (!isOpen) return null;
 

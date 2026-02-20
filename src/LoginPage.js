@@ -216,7 +216,10 @@ const LoginPage = () => {
                                 maxLength="10"
                                 autoComplete="off"
                                 spellCheck="false"
+                                inputMode="none"
+                                data-layout="alphanumeric"
                             />
+
 
                         </div>
 
@@ -234,9 +237,11 @@ const LoginPage = () => {
                                     required
                                     maxLength="10"
                                     style={{ flex: 1 }}
-                                    inputMode="tel"
+                                    inputMode="none"
+                                    data-layout="numeric"
                                     autoComplete="tel"
                                 />
+
 
                                 <button
                                     type="button"
@@ -261,9 +266,11 @@ const LoginPage = () => {
                                     onChange={handleChange}
                                     required
                                     maxLength="4"
-                                    inputMode="numeric"
+                                    inputMode="none"
+                                    data-layout="numeric"
                                     autoComplete="one-time-code"
                                 />
+
 
                             </div>
                         )}

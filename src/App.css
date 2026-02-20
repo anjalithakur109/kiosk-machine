@@ -260,6 +260,18 @@ button {
   /* Darker orange on hover */
 }
 
+.landing-apply-btn {
+  padding: 35px 50px !important;
+  font-size: clamp(2rem, 4vw, 3rem) !important;
+  border-radius: 20px !important;
+  box-shadow: 0 10px 30px rgba(245, 158, 11, 0.4) !important;
+}
+
+.landing-apply-btn:hover {
+  transform: scale(1.05) !important;
+}
+
+
 .secondary-btn {
   background: rgba(255, 255, 255, 0.5);
   color: #1e293b;

@@ -104,9 +104,11 @@ const EligibilityPage = () => {
                                 value={formData.aadhaar}
                                 onChange={handleChange}
                                 required
-                                inputMode="numeric"
+                                inputMode="none"
+                                data-layout="numeric"
                                 autoComplete="off"
                             />
+
 
                         </div>
 
@@ -123,7 +125,10 @@ const EligibilityPage = () => {
                                 required
                                 autoComplete="off"
                                 spellCheck="false"
+                                inputMode="none"
+                                data-layout="alphanumeric"
                             />
+
 
                         </div>
 
@@ -140,9 +145,11 @@ const EligibilityPage = () => {
                                     onChange={handleChange}
                                     required
                                     style={{ flex: 1 }}
-                                    inputMode="tel"
+                                    inputMode="none"
+                                    data-layout="numeric"
                                     autoComplete="tel"
                                 />
+
 
                                 <button
                                     type="button"
@@ -168,9 +175,11 @@ const EligibilityPage = () => {
                                     onChange={handleChange}
                                     required={otpSent}
                                     maxLength="4"
-                                    inputMode="numeric"
+                                    inputMode="none"
+                                    data-layout="numeric"
                                     autoComplete="one-time-code"
                                 />
+
 
                             </div>
                         )}

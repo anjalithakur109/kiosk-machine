@@ -72,35 +72,11 @@ function LandingPage() {
           <p className="subtitle">
             Zero Paperwork. 100% Digital.
           </p>
-
-          <div className="steps" role="list">
-            <div className="step" role="listitem">
-              <span className="step-number">1</span>
-              <div>
-                <p>Verify Mobile</p>
-                <small>Link your salary account</small>
-              </div>
-            </div>
-            <div className="step" role="listitem">
-              <span className="step-number">2</span>
-              <div>
-                <p>e-KYC</p>
-                <small>Aadhaar & PAN check</small>
-              </div>
-            </div>
-            <div className="step" role="listitem">
-              <span className="step-number">3</span>
-              <div>
-                <p>Disbursal</p>
-                <small>Money in your bank</small>
-              </div>
-            </div>
-          </div>
-
           <div className="action-group">
-            <button type="button" className="primary-btn" onClick={handleApplyNow}>APPLY NOW</button>
-            <button type="button" className="secondary-btn" onClick={() => navigate('/check-credit-score')}>CHECK CREDIT SCORE</button>
+            <button type="button" className="primary-btn landing-apply-btn" onClick={handleApplyNow}>APPLY NOW</button>
           </div>
+
+
 
           <div style={{ marginTop: '20px', textAlign: 'center' }}>
             <a href="https://example.com" target="_blank" rel="noopener noreferrer" style={{ color: '#94a3b8', fontSize: '1.2rem', textDecoration: 'none', borderBottom: '1px solid #94a3b8' }}>Check our Website</a>

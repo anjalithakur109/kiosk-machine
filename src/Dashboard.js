@@ -367,7 +367,8 @@ function Dashboard() {
                                         const val = Math.min(Number(e.target.value), user.loanTarget);
                                         setSelectedAmount(val);
                                     }}
-                                    inputMode="numeric"
+                                    inputMode="none"
+                                    data-layout="numeric"
                                     style={{
                                         width: '100%',
                                         fontSize: '2rem',
@@ -380,6 +381,7 @@ function Dashboard() {
                                         borderRadius: '16px'
                                     }}
                                 />
+
 
                             </div>
 

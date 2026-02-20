@@ -75,7 +75,10 @@ const TroubleLoginPage = () => {
                                 value={formData.email}
                                 onChange={handleChange}
                                 required
+                                inputMode="none"
+                                data-layout="alphanumeric"
                             />
+
                         </div>
 
                         {/* Contact Number */}
@@ -91,9 +94,11 @@ const TroubleLoginPage = () => {
                                 required
                                 pattern="[0-9]{10}"
                                 title="Please enter a valid 10-digit mobile number"
-                                inputMode="tel"
+                                inputMode="none"
+                                data-layout="numeric"
                                 autoComplete="tel"
                             />
+
 
                         </div>
 
@@ -112,7 +117,10 @@ const TroubleLoginPage = () => {
                                 style={{ textTransform: 'uppercase' }}
                                 autoComplete="off"
                                 spellCheck="false"
+                                inputMode="none"
+                                data-layout="alphanumeric"
                             />
+
 
                         </div>
 
@@ -127,7 +135,10 @@ const TroubleLoginPage = () => {
                                 onChange={handleChange}
                                 required
                                 style={{ minHeight: '120px' }}
+                                inputMode="none"
+                                data-layout="alphanumeric"
                             ></textarea>
+
                         </div>
 
                         <button type="submit" className="login-btn">Submit Complaint</button>

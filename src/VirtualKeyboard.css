@@ -11,8 +11,9 @@
     border-top: 2px solid rgba(245, 158, 11, 0.3);
     z-index: 10000;
     transition: bottom 0.4s cubic-bezier(0.16, 1, 0.3, 1);
-    padding: 20px 10px;
+    padding: 10px 5px;
     box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.1);
+
     user-select: none;
 }
 
@@ -25,8 +26,9 @@
     margin: 0 auto;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 6px;
 }
+
 
 .keyboard-row {
     display: flex;
@@ -37,11 +39,11 @@
 .key {
     background: white;
     border: 1px solid #e2e8f0;
-    border-radius: 12px;
-    padding: 15px;
-    min-width: 60px;
-    height: 70px;
-    font-size: 1.5rem;
+    border-radius: 10px;
+    padding: 10px;
+    min-width: 45px;
+    height: 55px;
+    font-size: 1.2rem;
     font-weight: 700;
     color: #1e293b;
     display: flex;
@@ -53,6 +55,7 @@
     touch-action: manipulation;
 }
 
+
 .key:active {
     transform: translateY(2px);
     box-shadow: 0 0 0 transparent;
@@ -61,11 +64,12 @@
 
 .key.special {
     background: #f1f5f9;
-    min-width: 80px;
-    font-size: 1rem;
+    min-width: 60px;
+    font-size: 0.9rem;
     text-transform: uppercase;
     color: #475569;
 }
+
 
 .key.action {
     background: #f59e0b;
@@ -88,15 +92,16 @@
 .numeric-layout {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    gap: 15px;
-    max-width: 400px;
+    gap: 10px;
+    max-width: 350px;
     margin: 0 auto;
 }
 
 .numeric-layout .key {
-    height: 80px;
-    font-size: 2rem;
+    height: 65px;
+    font-size: 1.8rem;
 }
+
 
 /* Close/Hide Button */
 .keyboard-hide-btn {

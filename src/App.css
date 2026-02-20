@@ -75,9 +75,10 @@ body {
   }
 }
 
-/* Top Section: Carousel (45%) */
+/* Top Section: Carousel (35%) */
 .kiosk-top {
-  height: 45%;
+  height: 35%;
+
   width: 100%;
   position: relative;
   overflow: hidden;
@@ -86,9 +87,10 @@ body {
   z-index: 10;
 }
 
-/* Bottom Section: Action Area (55%) */
+/* Bottom Section: Action Area (65%) */
 .kiosk-bottom {
-  height: 55%;
+  height: 65%;
+
   width: 100%;
   padding: 20px 40px;
   display: flex;

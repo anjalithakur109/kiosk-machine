@@ -33,18 +33,20 @@ body {
   width: 100vw;
 }
 
-/* Top Section: Carousel (45% Height) */
+/* Top Section: Carousel (35% Height) */
 .kiosk-top {
-  height: 45%;
+  height: 35%;
+
   width: 100%;
   position: relative;
   overflow: hidden;
   border-bottom: 4px solid var(--accent);
 }
 
-/* Bottom Section: Action Area (55% Height) */
+/* Bottom Section: Action Area (65% Height) */
 .kiosk-bottom {
-  height: 55%;
+  height: 65%;
+
   width: 100%;
   padding: 40px;
   display: flex;

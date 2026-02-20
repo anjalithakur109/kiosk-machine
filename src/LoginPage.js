@@ -214,7 +214,10 @@ const LoginPage = () => {
                                 onChange={handleChange}
                                 required
                                 maxLength="10"
+                                autoComplete="off"
+                                spellCheck="false"
                             />
+
                         </div>
 
                         {/* Common Fields: Mobile & OTP */}
@@ -231,7 +234,10 @@ const LoginPage = () => {
                                     required
                                     maxLength="10"
                                     style={{ flex: 1 }}
+                                    inputMode="tel"
+                                    autoComplete="tel"
                                 />
+
                                 <button
                                     type="button"
                                     className="secondary-btn"
@@ -255,7 +261,10 @@ const LoginPage = () => {
                                     onChange={handleChange}
                                     required
                                     maxLength="4"
+                                    inputMode="numeric"
+                                    autoComplete="one-time-code"
                                 />
+
                             </div>
                         )}
 

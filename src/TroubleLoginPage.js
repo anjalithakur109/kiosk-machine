@@ -91,7 +91,10 @@ const TroubleLoginPage = () => {
                                 required
                                 pattern="[0-9]{10}"
                                 title="Please enter a valid 10-digit mobile number"
+                                inputMode="tel"
+                                autoComplete="tel"
                             />
+
                         </div>
 
                         {/* PAN Number */}
@@ -107,7 +110,10 @@ const TroubleLoginPage = () => {
                                 required
                                 maxLength="10"
                                 style={{ textTransform: 'uppercase' }}
+                                autoComplete="off"
+                                spellCheck="false"
                             />
+
                         </div>
 
                         {/* Issue Description */}

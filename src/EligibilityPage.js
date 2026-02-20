@@ -104,7 +104,10 @@ const EligibilityPage = () => {
                                 value={formData.aadhaar}
                                 onChange={handleChange}
                                 required
+                                inputMode="numeric"
+                                autoComplete="off"
                             />
+
                         </div>
 
                         {/* PAN Number */}
@@ -118,7 +121,10 @@ const EligibilityPage = () => {
                                 value={formData.pan}
                                 onChange={handleChange}
                                 required
+                                autoComplete="off"
+                                spellCheck="false"
                             />
+
                         </div>
 
                         {/* Mobile Number & Send OTP */}
@@ -134,7 +140,10 @@ const EligibilityPage = () => {
                                     onChange={handleChange}
                                     required
                                     style={{ flex: 1 }}
+                                    inputMode="tel"
+                                    autoComplete="tel"
                                 />
+
                                 <button
                                     type="button"
                                     className="secondary-btn"
@@ -159,7 +168,10 @@ const EligibilityPage = () => {
                                     onChange={handleChange}
                                     required={otpSent}
                                     maxLength="4"
+                                    inputMode="numeric"
+                                    autoComplete="one-time-code"
                                 />
+
                             </div>
                         )}
 

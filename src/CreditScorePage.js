@@ -101,7 +101,10 @@ const CreditScorePage = () => {
                                         onChange={handleChange}
                                         required
                                         maxLength="10"
+                                        autoComplete="off"
+                                        spellCheck="false"
                                     />
+
                                 </div>
 
                                 <div className="form-group">
@@ -115,7 +118,10 @@ const CreditScorePage = () => {
                                         onChange={handleChange}
                                         required
                                         maxLength="10"
+                                        inputMode="tel"
+                                        autoComplete="tel"
                                     />
+
                                 </div>
 
                                 <button

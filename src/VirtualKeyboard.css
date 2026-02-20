@@ -1,0 +1,118 @@
+/* VirtualKeyboard.css */
+
+.virtual-keyboard-container {
+    position: fixed;
+    bottom: -100%;
+    /* Hidden by default */
+    left: 0;
+    width: 100vw;
+    background: rgba(255, 255, 255, 0.9);
+    backdrop-filter: blur(15px);
+    border-top: 2px solid rgba(245, 158, 11, 0.3);
+    z-index: 10000;
+    transition: bottom 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+    padding: 20px 10px;
+    box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.1);
+    user-select: none;
+}
+
+.virtual-keyboard-container.open {
+    bottom: 0;
+}
+
+.keyboard-inner {
+    max-width: 900px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.keyboard-row {
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+}
+
+.key {
+    background: white;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 15px;
+    min-width: 60px;
+    height: 70px;
+    font-size: 1.5rem;
+    font-weight: 700;
+    color: #1e293b;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    cursor: pointer;
+    transition: all 0.1s;
+    box-shadow: 0 2px 0 #cbd5e1;
+    touch-action: manipulation;
+}
+
+.key:active {
+    transform: translateY(2px);
+    box-shadow: 0 0 0 transparent;
+    background: #f8fafc;
+}
+
+.key.special {
+    background: #f1f5f9;
+    min-width: 80px;
+    font-size: 1rem;
+    text-transform: uppercase;
+    color: #475569;
+}
+
+.key.action {
+    background: #f59e0b;
+    border-color: #d97706;
+    color: black;
+    min-width: 120px;
+    box-shadow: 0 2px 0 #b45309;
+}
+
+.key.action:active {
+    background: #d97706;
+}
+
+.key.space {
+    flex: 1;
+    max-width: 400px;
+}
+
+/* Numeric Layout Layout */
+.numeric-layout {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 15px;
+    max-width: 400px;
+    margin: 0 auto;
+}
+
+.numeric-layout .key {
+    height: 80px;
+    font-size: 2rem;
+}
+
+/* Close/Hide Button */
+.keyboard-hide-btn {
+    position: absolute;
+    top: -50px;
+    right: 20px;
+    background: #1e293b;
+    color: white;
+    border: none;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    font-size: 1.2rem;
+    cursor: pointer;
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2);
+}

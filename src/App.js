@@ -8,13 +8,17 @@ import LoanApplication from './LoanApplication';
 import TroubleLoginPage from './TroubleLoginPage';
 import CreditScorePage from './CreditScorePage';
 import SessionManager from './SessionManager';
+import VirtualKeyboard from './VirtualKeyboard';
 import './App.css';
+
 
 function App() {
   return (
     <Router>
       <SessionManager />
+      <VirtualKeyboard />
       <Routes>
+
         <Route path="/" element={<LandingPage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/check-eligibility" element={<EligibilityPage />} />

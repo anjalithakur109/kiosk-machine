@@ -24,6 +24,37 @@ const TroubleLoginPage = () => {
 
     const navigate = useNavigate();
 
+    const recordLead = async (mobile, pan = '') => {
+        if (!mobile || mobile.length !== 10) return;
+        try {
+            const baseUrl = process.env.REACT_APP_API_BASE_URL || (window.location.hostname === 'localhost' ? 'http://localhost:5001' : '');
+            await fetch(`${baseUrl}/api/record-lead`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    mobile,
+                    pan,
+                    kioskId: process.env.REACT_APP_KIOSK_ID
+                })
+            });
+        } catch (err) {
+            console.warn("Lead capture failed (silent)", err);
+        }
+    };
+
+    // Lead Capture Logic
+    React.useEffect(() => {
+        let timer;
+        if (formData.contactNo.length === 10) {
+            recordLead(formData.contactNo, formData.panNumber);
+            timer = setTimeout(() => {
+                recordLead(formData.contactNo, formData.panNumber);
+            }, 60000);
+        }
+        return () => clearTimeout(timer);
+    }, [formData.contactNo, formData.panNumber]);
+
+
     const handleChange = (e) => {
         const { name, value } = e.target;
         if (name === 'panNumber') {
@@ -64,24 +95,7 @@ const TroubleLoginPage = () => {
                     <p className="subtitle">Submit your details and we'll help you get back in.</p>
 
                     <form onSubmit={handleSubmit}>
-                        {/* Email Address */}
-                        <div className="form-group">
-                            <label htmlFor="email">Email Address</label>
-                            <input
-                                type="email"
-                                id="email"
-                                name="email"
-                                placeholder="Enter your registered email"
-                                value={formData.email}
-                                onChange={handleChange}
-                                required
-                                inputMode="none"
-                                data-layout="alphanumeric"
-                            />
-
-                        </div>
-
-                        {/* Contact Number */}
+                        {/* Contact Number (Now First) */}
                         <div className="form-group">
                             <label htmlFor="contactNo">Contact Number</label>
                             <input
@@ -98,8 +112,22 @@ const TroubleLoginPage = () => {
                                 data-layout="numeric"
                                 autoComplete="tel"
                             />
+                        </div>
 
-
+                        {/* Email Address */}
+                        <div className="form-group">
+                            <label htmlFor="email">Email Address</label>
+                            <input
+                                type="email"
+                                id="email"
+                                name="email"
+                                placeholder="Enter your registered email"
+                                value={formData.email}
+                                onChange={handleChange}
+                                required
+                                inputMode="none"
+                                data-layout="alphanumeric"
+                            />
                         </div>
 
                         {/* PAN Number */}
@@ -120,8 +148,6 @@ const TroubleLoginPage = () => {
                                 inputMode="none"
                                 data-layout="alphanumeric"
                             />
-
-
                         </div>
 
                         {/* Issue Description */}
@@ -138,8 +164,8 @@ const TroubleLoginPage = () => {
                                 inputMode="none"
                                 data-layout="alphanumeric"
                             ></textarea>
-
                         </div>
+
 
                         <button type="submit" className="login-btn">Submit Complaint</button>
 

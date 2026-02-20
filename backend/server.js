@@ -45,16 +45,32 @@ app.get('/api/health', async (req, res) => {
     }
 });
 
-// Configure Multer for file uploads
-const storage = multer.diskStorage({
-    destination: (req, file, cb) => {
-        cb(null, uploadDir);
-    },
-    filename: (req, file, cb) => {
-        cb(null, Date.now() + '-' + file.originalname);
+const { S3Client } = require('@aws-sdk/client-s3');
+const multerS3 = require('multer-s3');
+
+// Initialize S3 Client
+const s3 = new S3Client({
+    region: process.env.AWS_REGION || 'ap-south-1',
+    credentials: {
+        accessKeyId: process.env.AWS_ACCESS_KEY_ID,
+        secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY
     }
 });
-const upload = multer({ storage: storage });
+
+// Configure Multer for S3 uploads
+const upload = multer({
+    storage: multerS3({
+        s3: s3,
+        bucket: process.env.AWS_S3_BUCKET,
+        metadata: function (req, file, cb) {
+            cb(null, { fieldName: file.fieldname });
+        },
+        key: function (req, file, cb) {
+            cb(null, `documents/${Date.now()}-${file.originalname}`);
+        }
+    })
+});
+
 
 const SMS_TIMEOUT_MS = Number(process.env.SMS_TIMEOUT_MS || 25000);
 
@@ -105,6 +121,25 @@ function sendSmsViaCurl(url) {
 }
 
 // Health endpoint already handled above
+
+// 0. Record Lead (Partial Capture)
+app.post('/api/record-lead', async (req, res) => {
+    const { mobile, pan, kioskId } = req.body;
+    if (!mobile) return res.status(400).json({ error: 'Mobile is required' });
+
+    try {
+        // Upsert logic: If mobile exists, update PAN, else insert
+        const sql = `INSERT INTO leads (mobile_number, pan_number, kiosk_id) 
+                     VALUES (?, ?, ?) 
+                     ON DUPLICATE KEY UPDATE pan_number = VALUES(pan_number), updated_at = CURRENT_TIMESTAMP`;
+        await db.execute(sql, [mobile, pan || null, kioskId || null]);
+        res.json({ success: true, message: 'Lead recorded' });
+    } catch (err) {
+        console.error('Lead recording error:', err.message);
+        res.status(500).json({ error: err.message });
+    }
+});
+
 
 // 1. Signup Route
 app.post('/api/signup', (req, res) => {
@@ -246,11 +281,12 @@ app.post('/api/apply-loan', async (req, res) => {
 app.post('/api/upload-document', upload.single('document'), async (req, res) => {
     const { applicationId, documentType } = req.body;
     try {
-        const filePath = req.file.path;
+        const filePath = req.file.location; // S3 storage returns URL in location
         const sql = `INSERT INTO documents (application_id, document_type, file_path) VALUES (?, ?, ?)`;
         const result = await db.execute(sql, [applicationId, documentType, filePath]);
-        res.status(201).json({ success: true, message: 'Document uploaded successfully', documentId: result.insertId });
+        res.status(201).json({ success: true, message: 'Document uploaded to cloud', documentId: result.insertId, url: filePath });
     } catch (error) {
+
         res.status(500).json({ success: false, error: error.message });
     }
 });

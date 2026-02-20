@@ -75,13 +75,6 @@ function LandingPage() {
           <div className="action-group">
             <button type="button" className="primary-btn landing-apply-btn" onClick={handleApplyNow}>APPLY NOW</button>
           </div>
-
-
-
-          <div style={{ marginTop: '20px', textAlign: 'center' }}>
-            <a href="https://example.com" target="_blank" rel="noopener noreferrer" style={{ color: '#94a3b8', fontSize: '1.2rem', textDecoration: 'none', borderBottom: '1px solid #94a3b8' }}>Check our Website</a>
-          </div>
-
           <p className="footer-note">Designed for Salaried Professionals</p>
         </div>
       </div>

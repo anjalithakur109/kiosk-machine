@@ -8,6 +8,15 @@ const VirtualKeyboard = () => {
     const keyboardRef = useRef(null);
 
     useEffect(() => {
+        if (isOpen) {
+            document.body.classList.add('keyboard-open');
+        } else {
+            document.body.classList.remove('keyboard-open');
+        }
+    }, [isOpen]);
+
+
+    useEffect(() => {
         const handleFocus = (e) => {
             const target = e.target;
             if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') {
@@ -45,9 +54,12 @@ const VirtualKeyboard = () => {
                 // Restore focusable state after a micro-task to keep cursor but block keyboard
                 setTimeout(() => {
                     target.readOnly = false;
+                    // Auto-scroll input into view with an offset for the keyboard
+                    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 }, 50);
             }
         };
+
 
 
         const handleBlur = (e) => {

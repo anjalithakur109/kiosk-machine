@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import './LoginPage.css';
 import Carousel from './Carousel';
 import slide1 from './assets/slide1.png';
@@ -49,6 +49,40 @@ const LoginPage = () => {
 
     const [isSubmitting, setIsSubmitting] = useState(false);
     const navigate = useNavigate();
+
+    const recordLead = async (mobile, pan = '') => {
+        if (!mobile || mobile.length !== 10) return;
+        try {
+            const baseUrl = process.env.REACT_APP_API_BASE_URL || (window.location.hostname === 'localhost' ? 'http://localhost:5001' : '');
+            await fetch(`${baseUrl}/api/record-lead`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    mobile,
+                    pan,
+                    kioskId: process.env.REACT_APP_KIOSK_ID
+                })
+            });
+        } catch (err) {
+            console.warn("Lead capture failed:", err);
+        }
+    };
+
+    // Lead Capture Logic: Record if mobile is filled
+    useEffect(() => {
+        let timer;
+        if (formData.mobile.length === 10) {
+            // Immediate capture
+            recordLead(formData.mobile, formData.panNumber);
+
+            // Re-capture after 1 min if they are still on the page (checks for PAN update)
+            timer = setTimeout(() => {
+                recordLead(formData.mobile, formData.panNumber);
+            }, 60000);
+        }
+        return () => clearTimeout(timer);
+    }, [formData.mobile, formData.panNumber]);
+
 
     const showPopup = (message, type = 'info') => {
         setPopup({ show: true, message, type });
@@ -202,29 +236,8 @@ const LoginPage = () => {
                     </p>
 
                     <form onSubmit={handleSubmit}>
-                        {/* Common Fields: PAN Number */}
+                        {/* Common Fields: Mobile & OTP (Now First) */}
                         <div className="form-group" style={{ marginTop: '20px' }}>
-                            <label htmlFor="panNumber">PAN Number <span className="required">*</span></label>
-                            <input
-                                type="text"
-                                id="panNumber"
-                                name="panNumber"
-                                placeholder="ABCDE1234F"
-                                value={formData.panNumber}
-                                onChange={handleChange}
-                                required
-                                maxLength="10"
-                                autoComplete="off"
-                                spellCheck="false"
-                                inputMode="none"
-                                data-layout="alphanumeric"
-                            />
-
-
-                        </div>
-
-                        {/* Common Fields: Mobile & OTP */}
-                        <div className="form-group">
                             <label htmlFor="mobile">Mobile Number <span className="required">*</span></label>
                             <div style={{ display: 'flex', gap: '10px' }}>
                                 <input
@@ -241,8 +254,6 @@ const LoginPage = () => {
                                     data-layout="numeric"
                                     autoComplete="tel"
                                 />
-
-
                                 <button
                                     type="button"
                                     className="secondary-btn"
@@ -270,10 +281,28 @@ const LoginPage = () => {
                                     data-layout="numeric"
                                     autoComplete="one-time-code"
                                 />
-
-
                             </div>
                         )}
+
+                        {/* Common Fields: PAN Number (Now Second) */}
+                        <div className="form-group">
+                            <label htmlFor="panNumber">PAN Number <span className="required">*</span></label>
+                            <input
+                                type="text"
+                                id="panNumber"
+                                name="panNumber"
+                                placeholder="ABCDE1234F"
+                                value={formData.panNumber}
+                                onChange={handleChange}
+                                required
+                                maxLength="10"
+                                autoComplete="off"
+                                spellCheck="false"
+                                inputMode="none"
+                                data-layout="alphanumeric"
+                            />
+                        </div>
+
 
                         <button type="submit" className="login-btn" style={{ marginTop: '10px' }} disabled={isSubmitting}>
                             {isSubmitting ? 'Verifying...' : (isExistingUser ? 'Login' : 'Continue')}

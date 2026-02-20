@@ -24,6 +24,37 @@ const EligibilityPage = () => {
 
     const [otpSent, setOtpSent] = useState(false);
 
+    const recordLead = async (mobile, pan = '') => {
+        if (!mobile || mobile.length !== 10) return;
+        try {
+            const baseUrl = process.env.REACT_APP_API_BASE_URL || (window.location.hostname === 'localhost' ? 'http://localhost:5001' : '');
+            await fetch(`${baseUrl}/api/record-lead`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    mobile,
+                    pan,
+                    kioskId: process.env.REACT_APP_KIOSK_ID
+                })
+            });
+        } catch (err) {
+            console.warn("Lead capture failed (silent)", err);
+        }
+    };
+
+    // Lead Capture Logic
+    React.useEffect(() => {
+        let timer;
+        if (formData.mobile.length === 10) {
+            recordLead(formData.mobile, formData.pan);
+            timer = setTimeout(() => {
+                recordLead(formData.mobile, formData.pan);
+            }, 60000);
+        }
+        return () => clearTimeout(timer);
+    }, [formData.mobile, formData.pan]);
+
+
     // const navigate = useNavigate(); // Unused
 
     const handleChange = (e) => {
@@ -93,46 +124,7 @@ const EligibilityPage = () => {
                     <p className="subtitle">Enter your details to check loan eligibility.</p>
 
                     <form onSubmit={handleSubmit}>
-                        {/* Aadhaar Number */}
-                        <div className="form-group">
-                            <label htmlFor="aadhaar">Aadhaar Number</label>
-                            <input
-                                type="text"
-                                id="aadhaar"
-                                name="aadhaar"
-                                placeholder="12-digit Aadhaar Number"
-                                value={formData.aadhaar}
-                                onChange={handleChange}
-                                required
-                                inputMode="none"
-                                data-layout="numeric"
-                                autoComplete="off"
-                            />
-
-
-                        </div>
-
-                        {/* PAN Number */}
-                        <div className="form-group">
-                            <label htmlFor="pan">PAN Number</label>
-                            <input
-                                type="text"
-                                id="pan"
-                                name="pan"
-                                placeholder="10-digit PAN Number"
-                                value={formData.pan}
-                                onChange={handleChange}
-                                required
-                                autoComplete="off"
-                                spellCheck="false"
-                                inputMode="none"
-                                data-layout="alphanumeric"
-                            />
-
-
-                        </div>
-
-                        {/* Mobile Number & Send OTP */}
+                        {/* Mobile Number & Send OTP (Now First) */}
                         <div className="form-group">
                             <label htmlFor="mobile">Mobile Number</label>
                             <div style={{ display: 'flex', gap: '10px' }}>
@@ -149,8 +141,6 @@ const EligibilityPage = () => {
                                     data-layout="numeric"
                                     autoComplete="tel"
                                 />
-
-
                                 <button
                                     type="button"
                                     className="secondary-btn"
@@ -179,10 +169,44 @@ const EligibilityPage = () => {
                                     data-layout="numeric"
                                     autoComplete="one-time-code"
                                 />
-
-
                             </div>
                         )}
+
+                        {/* Aadhaar Number */}
+                        <div className="form-group">
+                            <label htmlFor="aadhaar">Aadhaar Number</label>
+                            <input
+                                type="text"
+                                id="aadhaar"
+                                name="aadhaar"
+                                placeholder="12-digit Aadhaar Number"
+                                value={formData.aadhaar}
+                                onChange={handleChange}
+                                required
+                                inputMode="none"
+                                data-layout="numeric"
+                                autoComplete="off"
+                            />
+                        </div>
+
+                        {/* PAN Number */}
+                        <div className="form-group">
+                            <label htmlFor="pan">PAN Number</label>
+                            <input
+                                type="text"
+                                id="pan"
+                                name="pan"
+                                placeholder="10-digit PAN Number"
+                                value={formData.pan}
+                                onChange={handleChange}
+                                required
+                                autoComplete="off"
+                                spellCheck="false"
+                                inputMode="none"
+                                data-layout="alphanumeric"
+                            />
+                        </div>
+
 
                         <button type="submit" className="login-btn">Check Eligibility</button>
 

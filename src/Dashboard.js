@@ -4,10 +4,16 @@ import { useNavigate } from 'react-router-dom';
 
 function Dashboard() {
     const navigate = useNavigate();
-    const [user] = useState({
-        name: 'Rahul Sharma',
-        loanTarget: 50000
+    const [user] = useState(() => {
+        const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+        return {
+            name: storedUser.full_name || 'User',
+            mobile: storedUser.mobile_number || '--',
+            loanTarget: 50000,
+            profilePic: storedUser.profile_pic_url || null
+        };
     });
+
     const [activeTab, setActiveTab] = useState('dashboard');
     const [showAmountPopup, setShowAmountPopup] = useState(false);
     const [showCongrats, setShowCongrats] = useState(true);
@@ -201,8 +207,13 @@ function Dashboard() {
                         {/* Profile Header Card */}
                         <div className="profile-header-card">
                             <div className="profile-avatar">
-                                {user.name.split(' ').map(n => n[0]).join('')}
+                                {user.profilePic ? (
+                                    <img src={user.profilePic} alt="Profile" style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }} />
+                                ) : (
+                                    user.name.split(' ').map(n => n[0]).join('')
+                                )}
                             </div>
+
                             <div className="profile-header-info">
                                 <h2>{user.name}</h2>
                                 <span className="kyc-badge">✓ KYC Verified</span>
@@ -214,8 +225,9 @@ function Dashboard() {
                         <div className="profile-info-grid">
                             <div className="profile-info-card">
                                 <span className="info-label">📱 Mobile Number</span>
-                                <span className="info-value">+91 9998887776</span>
+                                <span className="info-value">+91 {user.mobile}</span>
                             </div>
+
                             <div className="profile-info-card">
                                 <span className="info-label">🪪 PAN Number</span>
                                 <span className="info-value">ABCDE1234F</span>
@@ -510,7 +522,13 @@ function Dashboard() {
                     className={`sidebar-icon ${activeTab === 'profile' ? 'active' : ''}`}
                     onClick={() => setActiveTab('profile')}
                     title="Profile"
-                >👤</div>
+                    style={user.profilePic ? { overflow: 'hidden', padding: 0 } : {}}
+                >
+                    {user.profilePic ? (
+                        <img src={user.profilePic} alt="Profile" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    ) : '👤'}
+                </div>
+
                 <div
                     className={`sidebar-icon ${activeTab === 'settings' ? 'active' : ''}`}
                     onClick={() => setActiveTab('settings')}

@@ -50,16 +50,23 @@ function LoanApplication() {
         }
     }, [step]);
 
+    useEffect(() => {
+        if (step === 4) {
+            showPopup("Please ensure a clean background and no other people in the frame for your selfie.", "info");
+        }
+    }, [step]);
+
     // Camera Access
     useEffect(() => {
-        if (step === 4 && videoRef.current) {
+        if (step === 4 && !livePhoto && videoRef.current) {
             navigator.mediaDevices.getUserMedia({ video: true })
                 .then(stream => {
-                    videoRef.current.srcObject = stream;
+                    if (videoRef.current) videoRef.current.srcObject = stream;
                 })
                 .catch(err => console.error("Camera Error:", err));
         }
-    }, [step]);
+    }, [step, livePhoto]);
+
 
     // Penny Drop Simulation (now Step 7)
     useEffect(() => {
@@ -122,9 +129,55 @@ function LoanApplication() {
         if (stream) stream.getTracks().forEach(track => track.stop());
     };
 
-    const handleSelfieSubmit = () => {
-        setStep(5);
+    const handleRetake = () => {
+        setLivePhoto(null);
     };
+
+    const handleSelfieSubmit = async () => {
+
+        if (!livePhoto) return;
+
+        setLoading(true);
+        try {
+            // Get user info for pathing
+            const user = JSON.parse(localStorage.getItem('user') || '{}');
+            const mobile = user.mobile_number || fetchedData?.mobile || '9999999999';
+
+            // Convert Base64 to Blob
+            const base64Response = await fetch(livePhoto);
+            const blob = await base64Response.blob();
+
+            const formData = new FormData();
+
+            // IMPORTANT: Append fields BEFORE the file so Multer-S3 can use them for the S3 key
+            formData.append('mobile', mobile);
+            formData.append('documentType', 'LIVE_PHOTO');
+            formData.append('userId', user.id || '');
+            formData.append('applicationId', location.state?.applicationId || 'null'); // might be null in some flows
+
+            formData.append('document', blob, `selfie_${Date.now()}.png`);
+
+            const baseUrl = process.env.REACT_APP_API_BASE_URL || '';
+            const response = await fetch(`${baseUrl}/api/upload-document`, {
+                method: 'POST',
+                body: formData
+            });
+
+            const result = await response.json();
+            if (result.success) {
+                showPopup("Selfie verified and updated as profile picture!", "success");
+                setStep(5);
+            } else {
+                throw new Error(result.error || "Upload failed");
+            }
+        } catch (error) {
+            console.error("Selfie Upload Error:", error);
+            showPopup("Failed to store selfie. Please try again.", "error");
+        } finally {
+            setLoading(false);
+        }
+    };
+
 
     const handleSendOtp = (type) => {
         if (type === 'aadhaar') {
@@ -385,7 +438,31 @@ function LoanApplication() {
                 <div className="kyc-section">
                     <div className="live-photo-container">
                         {livePhoto ? (
-                            <img src={livePhoto} alt="Captured" className="camera-feed" />
+                            <div style={{ position: 'relative', width: '100%', height: '100%' }}>
+                                <img src={livePhoto} alt="Captured" className="camera-feed" />
+                                <button
+                                    onClick={handleRetake}
+                                    style={{
+                                        position: 'absolute',
+                                        top: '20px',
+                                        right: '20px',
+                                        background: 'rgba(0,0,0,0.6)',
+                                        color: 'white',
+                                        border: 'none',
+                                        padding: '10px 20px',
+                                        borderRadius: '12px',
+                                        cursor: 'pointer',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: '8px',
+                                        backdropFilter: 'blur(5px)',
+                                        fontSize: '0.9rem',
+                                        fontWeight: '600'
+                                    }}
+                                >
+                                    <span>🔄</span> Retake
+                                </button>
+                            </div>
                         ) : (
                             <>
                                 <video ref={videoRef} autoPlay playsInline className="camera-feed"></video>
@@ -394,14 +471,32 @@ function LoanApplication() {
                         )}
                     </div>
 
+                    <div style={{
+                        background: '#fef2f2',
+                        border: '1px solid #fee2e2',
+                        padding: '12px 20px',
+                        borderRadius: '16px',
+                        marginBottom: '20px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '12px',
+                        animation: 'fadeIn 0.5s ease-out'
+                    }}>
+                        <span style={{ fontSize: '1.5rem' }}>ℹ️</span>
+                        <p style={{ color: '#991b1b', fontSize: '0.95rem', margin: 0, fontWeight: '500' }}>
+                            Please make sure that the selfie is clean and no other person is present in the frame.
+                        </p>
+                    </div>
+
                     <div style={{ display: 'flex', gap: '15px' }}>
                         <button className="secondary-btn" onClick={() => setStep(3)} style={{ flex: 0.3 }}>Back</button>
                         <button className="action-btn" onClick={handleSelfieSubmit} disabled={!livePhoto} style={{ flex: 1, marginTop: 0 }}>
-                            Verify Selfie →
+                            {livePhoto ? 'Verify Selfie →' : 'Please Capture Selfie'}
                         </button>
                     </div>
                 </div>
             )}
+
 
             {step === 5 && (
                 <div className="aadhaar-section">

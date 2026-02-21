@@ -66,8 +66,13 @@ const upload = multer({
             cb(null, { fieldName: file.fieldname });
         },
         key: function (req, file, cb) {
-            cb(null, `documents/${Date.now()}-${file.originalname}`);
+            // NOTE: Frontend must append mobile and documentType BEFORE the file in FormData
+            const mobile = req.body.mobile || 'anonymous';
+            const docType = req.body.documentType || 'general';
+            const fileName = `${Date.now()}-${file.originalname || 'upload.png'}`;
+            cb(null, `users/${mobile}/${docType}/${fileName}`);
         }
+
     })
 });
 
@@ -236,8 +241,29 @@ app.post('/api/login', async (req, res) => {
         if (userResults.length > 0) {
             res.json({ success: true, message: 'Login successful', user: userResults[0], isNewUser: false });
         } else {
-            res.json({ success: true, message: 'Mobile verified', mobile, isNewUser: true });
+            // New User: Create them instantly so they have an ID
+            // Check if we have lead info for them (name/pan)
+            const leadResults = await db.query(`SELECT * FROM leads WHERE mobile_number = ?`, [mobile]);
+            const fullName = (leadResults.length > 0 && leadResults[0].full_name) ? leadResults[0].full_name : 'New User';
+
+            const insertSql = `INSERT INTO users (full_name, mobile_number, registered_at_kiosk_id) VALUES (?, ?, ?)`;
+            const insertResult = await db.execute(insertSql, [fullName, mobile, process.env.REACT_APP_KIOSK_ID || null]);
+
+            const newUser = {
+                id: insertResult.insertId,
+                full_name: fullName,
+                mobile_number: mobile,
+                profile_pic_url: null
+            };
+
+            res.json({
+                success: true,
+                message: 'Mobile verified and account created',
+                user: newUser,
+                isNewUser: true
+            });
         }
+
     } catch (error) {
         res.status(500).json({ success: false, error: 'Database error', details: error.message });
     }
@@ -279,16 +305,35 @@ app.post('/api/apply-loan', async (req, res) => {
 
 // 6. Upload Document Route (Salary Slips, Photos)
 app.post('/api/upload-document', upload.single('document'), async (req, res) => {
-    const { applicationId, documentType } = req.body;
+    const { applicationId, documentType, userId } = req.body;
     try {
+        if (!req.file) throw new Error('No file uploaded');
         const filePath = req.file.location; // S3 storage returns URL in location
-        const sql = `INSERT INTO documents (application_id, document_type, file_path) VALUES (?, ?, ?)`;
-        const result = await db.execute(sql, [applicationId, documentType, filePath]);
-        res.status(201).json({ success: true, message: 'Document uploaded to cloud', documentId: result.insertId, url: filePath });
-    } catch (error) {
 
+        // 1. Record in documents table (if applicationId exists - might be null during early signup)
+        let documentId = null;
+        if (applicationId && applicationId !== 'null') {
+            const sql = `INSERT INTO documents (application_id, document_type, file_path) VALUES (?, ?, ?)`;
+            const result = await db.execute(sql, [applicationId, documentType, filePath]);
+            documentId = result.insertId;
+        }
+
+        // 2. If LIVE_PHOTO, update user profile pic
+        if (documentType === 'LIVE_PHOTO' && userId) {
+            await db.execute('UPDATE users SET profile_pic_url = ? WHERE id = ?', [filePath, userId]);
+        }
+
+        res.status(201).json({
+            success: true,
+            message: documentType === 'LIVE_PHOTO' ? 'Profile picture updated' : 'Document uploaded to cloud',
+            documentId,
+            url: filePath
+        });
+    } catch (error) {
+        console.error('Upload Error:', error.message);
         res.status(500).json({ success: false, error: error.message });
     }
+
 });
 
 // Global Error Handler

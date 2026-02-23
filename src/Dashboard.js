@@ -1,6 +1,17 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import './Dashboard.css';
 import { useNavigate } from 'react-router-dom';
+
+const SPIN_SEGMENTS = [
+    { label: '5% Off\nFee', color: '#f97316', textColor: '#fff', emoji: '🎉' },
+    { label: '₹100\nCashback', color: '#3b82f6', textColor: '#fff', emoji: '💰' },
+    { label: 'Try\nAgain', color: '#e2e8f0', textColor: '#475569', emoji: '🔄' },
+    { label: '10% Off\nFee', color: '#10b981', textColor: '#fff', emoji: '✨' },
+    { label: '₹50\nCashback', color: '#8b5cf6', textColor: '#fff', emoji: '💸' },
+    { label: 'Free\nEMI Day', color: '#f59e0b', textColor: '#fff', emoji: '🎁' },
+    { label: 'Try\nAgain', color: '#e2e8f0', textColor: '#475569', emoji: '🔄' },
+    { label: '₹200\nCashback', color: '#ef4444', textColor: '#fff', emoji: '🏆' },
+];
 
 function Dashboard() {
     const navigate = useNavigate();
@@ -49,16 +60,6 @@ function Dashboard() {
     const [selectedTenure, setSelectedTenure] = useState(7);
 
     // ── Spin Wheel State ──
-    const SPIN_SEGMENTS = [
-        { label: '5% Off\nFee', color: '#f97316', textColor: '#fff', emoji: '🎉' },
-        { label: '₹100\nCashback', color: '#3b82f6', textColor: '#fff', emoji: '💰' },
-        { label: 'Try\nAgain', color: '#e2e8f0', textColor: '#475569', emoji: '🔄' },
-        { label: '10% Off\nFee', color: '#10b981', textColor: '#fff', emoji: '✨' },
-        { label: '₹50\nCashback', color: '#8b5cf6', textColor: '#fff', emoji: '💸' },
-        { label: 'Free\nEMI Day', color: '#f59e0b', textColor: '#fff', emoji: '🎁' },
-        { label: 'Try\nAgain', color: '#e2e8f0', textColor: '#475569', emoji: '🔄' },
-        { label: '₹200\nCashback', color: '#ef4444', textColor: '#fff', emoji: '🏆' },
-    ];
     const canvasRef = useRef(null);
 
     const [isSpinning, setIsSpinning] = useState(false);
@@ -101,7 +102,7 @@ function Dashboard() {
     };
 
     // ── Spin Wheel Helpers ──
-    const drawWheel = (rotation) => {
+    const drawWheel = useCallback((rotation) => {
         const canvas = canvasRef.current;
         if (!canvas) return;
         const ctx = canvas.getContext('2d');
@@ -181,12 +182,11 @@ function Dashboard() {
         ctx.strokeStyle = '#cbd5e1';
         ctx.lineWidth = 2;
         ctx.stroke();
-    };
+    }, []);
 
     useEffect(() => {
         drawWheel(spinRef.current.rotation);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [activeTab]);
+    }, [activeTab, drawWheel]);
 
     const handleSpin = () => {
         if (isSpinning || hasSpun) return;
@@ -231,7 +231,7 @@ function Dashboard() {
         drawWheel(0);
         const ref = spinRef.current;
         return () => cancelAnimationFrame(ref.rafId);
-    }, []);
+    }, [drawWheel]);
 
     const renderContent = () => {
         switch (activeTab) {

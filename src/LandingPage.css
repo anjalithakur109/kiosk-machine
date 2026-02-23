@@ -19,8 +19,7 @@
 body {
   margin: 0;
   font-family: 'Inter', sans-serif;
-  overflow: hidden;
-  /* Lock scroll */
+  overflow-y: auto;
   background: var(--bg-1);
   color: var(--ink);
 }
@@ -51,8 +50,9 @@ body {
   padding: 40px;
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: flex-start;
   align-items: center;
+  overflow-y: auto;
   background: linear-gradient(180deg, var(--bg-1) 0%, var(--bg-2) 100%);
 }
 
@@ -198,11 +198,11 @@ button:active {
 
 /* Landing split layout */
 .lp-inner {
-  width: min(1200px, 100%);
-  display: grid;
-  grid-template-columns: 1.1fr 0.9fr;
-  gap: 28px;
-  align-items: center;
+  width: min(860px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  align-items: stretch;
 }
 
 .lp-cta {
@@ -217,10 +217,18 @@ button:active {
   margin: 0 0 12px;
   font-size: clamp(2rem, 4vw, 3.4rem);
   line-height: 1.05;
+  text-align: center;
+}
+
+.lp-cta .subtitle {
+  text-align: center;
 }
 
 .landing-apply-btn {
   margin-top: 10px;
+  margin-left: auto;
+  margin-right: auto;
+  display: block;
   width: auto;
   min-width: 240px;
   padding: 16px 28px;
@@ -229,17 +237,23 @@ button:active {
 
 .lp-trust {
   margin-top: 24px;
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 12px;
+  width: 100%;
+  max-width: 360px;
 }
 
 .lp-trust-item {
   display: flex;
-  gap: 12px;
-  align-items: flex-start;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  text-align: center;
   background: rgba(255, 255, 255, 0.06);
   border-radius: 14px;
   padding: 12px 14px;
+  width: 100%;
 }
 
 .lp-trust-item span {
@@ -254,14 +268,12 @@ button:active {
 
 /* Spin wheel card */
 .lp-spin {
-  background: linear-gradient(180deg, rgba(15, 23, 42, 0.9), rgba(30, 41, 59, 0.9));
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 24px;
-  padding: 22px;
+  margin-top: 18px;
+  padding: 0;
   display: grid;
   gap: 14px;
   justify-items: center;
-  box-shadow: var(--surface-shadow);
+  width: 100%;
 }
 
 .lp-spin-header {
@@ -439,8 +451,7 @@ button:active {
   }
 
   .lp-inner {
-    grid-template-columns: 1fr;
-    gap: 16px;
+    gap: 14px;
   }
 
   .lp-cta {

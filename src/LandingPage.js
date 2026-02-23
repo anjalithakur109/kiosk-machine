@@ -181,8 +181,6 @@ function LandingPage() {
       {/* Bottom: Action Area */}
       <div className="kiosk-bottom">
         <div className="lp-inner">
-
-          {/* Left: Hero CTA */}
           <div className="lp-cta">
             <h1>Instant Loans<br />for Salaried Professionals</h1>
             <p className="subtitle">Zero Paperwork. 100% Digital.</p>
@@ -195,61 +193,59 @@ function LandingPage() {
               APPLY NOW
             </button>
 
-            {/* Trust Badges */}
-            <div className="lp-trust">
-              <div className="lp-trust-item">
-                <span>🛡️</span>
-                <div>
-                  <strong>Bank-Grade</strong>
-                  Security Verified
+            {/* Spin Wheel */}
+            <div className="lp-spin">
+              <div className="lp-spin-header">
+                <span className="lp-spin-badge">🎁 Lucky Draw</span>
+                <p className="lp-spin-title">Spin &amp; Win!</p>
+                <p className="lp-spin-sub">Win cashback &amp; fee discounts</p>
+              </div>
+
+              {/* Pointer + Canvas */}
+              <div className="lp-spin-arena">
+                <div className="lp-spin-pointer">▼</div>
+                <div className="lp-spin-ring">
+                  <canvas
+                    ref={canvasRef}
+                    width={260}
+                    height={260}
+                    className="lp-spin-canvas"
+                  />
                 </div>
               </div>
-              <div className="lp-trust-item">
-                <span>⚡</span>
-                <div>
-                  <strong>Instant IMPS</strong>
-                  Real-time Transfers
+
+              <button
+                className={`lp-spin-btn${isSpinning ? ' spinning' : ''}${hasSpun ? ' spun' : ''}`}
+                onClick={handleSpin}
+                disabled={isSpinning || hasSpun}
+              >
+                {isSpinning ? '🌀 Spinning…' : hasSpun ? '✅ Done!' : '🎰 SPIN NOW'}
+              </button>
+
+              {/* Trust Badges */}
+              <div className="lp-trust">
+                <div className="lp-trust-item">
+                  <span>🛡️</span>
+                  <div>
+                    <strong>Bank-Grade</strong>
+                    Security Verified
+                  </div>
+                </div>
+                <div className="lp-trust-item">
+                  <span>⚡</span>
+                  <div>
+                    <strong>Instant IMPS</strong>
+                    Real-time Transfers
+                  </div>
                 </div>
               </div>
+
+              {hasSpun && !showResult && spinResult && (
+                <p className="lp-spin-teaser">
+                  You won: <strong>{spinResult.emoji} {spinResult.label.replace('\n', ' ')}</strong>
+                </p>
+              )}
             </div>
-
-            <p className="footer-note">Designed for Salaried Professionals</p>
-          </div>
-
-          {/* Right: Spin Wheel */}
-          <div className="lp-spin">
-            <div className="lp-spin-header">
-              <span className="lp-spin-badge">🎁 Lucky Draw</span>
-              <p className="lp-spin-title">Spin &amp; Win!</p>
-              <p className="lp-spin-sub">Win cashback &amp; fee discounts</p>
-            </div>
-
-            {/* Pointer + Canvas */}
-            <div className="lp-spin-arena">
-              <div className="lp-spin-pointer">▼</div>
-              <div className="lp-spin-ring">
-                <canvas
-                  ref={canvasRef}
-                  width={260}
-                  height={260}
-                  className="lp-spin-canvas"
-                />
-              </div>
-            </div>
-
-            <button
-              className={`lp-spin-btn${isSpinning ? ' spinning' : ''}${hasSpun ? ' spun' : ''}`}
-              onClick={handleSpin}
-              disabled={isSpinning || hasSpun}
-            >
-              {isSpinning ? '🌀 Spinning…' : hasSpun ? '✅ Done!' : '🎰 SPIN NOW'}
-            </button>
-
-            {hasSpun && !showResult && spinResult && (
-              <p className="lp-spin-teaser">
-                You won: <strong>{spinResult.emoji} {spinResult.label.replace('\n', ' ')}</strong>
-              </p>
-            )}
           </div>
         </div>
       </div>

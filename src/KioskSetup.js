@@ -1,0 +1,231 @@
+import React, { useState } from 'react';
+import './KioskSetup.css';
+import { useNavigate } from 'react-router-dom';
+
+const KioskSetup = () => {
+    const navigate = useNavigate();
+    const [step, setStep] = useState(1); // 1: Login, 2: OTP, 3: Kiosk Info
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState('');
+
+    const [setupData, setSetupData] = useState({
+        username: '',
+        password: '',
+        mobile: '',
+        otp: '',
+        kioskId: '',
+        city: '',
+        state: '',
+        landmark: '',
+        coordinates: ''
+    });
+
+
+    const handleInputChange = (e) => {
+        const { name, value } = e.target;
+        setSetupData(prev => ({ ...prev, [name]: value }));
+    };
+
+    const handleAdminLogin = async (e) => {
+        e.preventDefault();
+        setLoading(true);
+        setError('');
+        try {
+            const baseUrl = process.env.REACT_APP_API_BASE_URL || (window.location.hostname === 'localhost' ? 'http://localhost:5001' : '');
+            const response = await fetch(`${baseUrl}/api/admin/login`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    username: setupData.username,
+                    password: setupData.password
+                })
+            });
+            const data = await response.json();
+            if (data.success) {
+                setSetupData(prev => ({ ...prev, mobile: data.mobile }));
+                // Store Admin Session Info (Role, Name) temporarily for the setup session
+                localStorage.setItem('admin_role', data.role);
+                localStorage.setItem('admin_user', data.username);
+
+                // Trigger OTP send
+                await fetch(`${baseUrl}/api/send-otp`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ mobile: data.mobile })
+                });
+                setStep(2);
+            } else {
+                setError(data.message || 'Login failed');
+            }
+        } catch (err) {
+            setError('Server connection failed');
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const handleVerifyOtp = (e) => {
+        e.preventDefault();
+        if (setupData.otp.length === 4) {
+            setStep(3);
+        } else {
+            setError('Please enter a valid 4-digit OTP');
+        }
+    };
+
+    const captureLocation = () => {
+        if (navigator.geolocation) {
+            navigator.geolocation.getCurrentPosition(
+                (position) => {
+                    const coords = `${position.coords.latitude}, ${position.coords.longitude}`;
+                    setSetupData(prev => ({ ...prev, coordinates: coords }));
+                },
+                (err) => {
+                    setError('Location permission denied');
+                }
+            );
+        }
+    };
+
+    const handleKioskRegister = async (e) => {
+        e.preventDefault();
+        setLoading(true);
+        try {
+            const baseUrl = process.env.REACT_APP_API_BASE_URL || (window.location.hostname === 'localhost' ? 'http://localhost:5001' : '');
+            const response = await fetch(`${baseUrl}/api/kiosk/setup`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(setupData)
+            });
+            const data = await response.json();
+            if (data.success) {
+                // Save to localStorage so App knows this Kiosk ID
+                localStorage.setItem('kiosk_initialized', 'true');
+                localStorage.setItem('kiosk_id', setupData.kioskId);
+                alert('Kiosk Setup Complete!');
+                navigate('/');
+            } else {
+                setError(data.message || 'Setup failed');
+            }
+        } catch (err) {
+            setError('Server connection failed');
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    return (
+        <div className="setup-container">
+            <div className="setup-card">
+                {step === 1 && (
+                    <div className="setup-welcome">
+                        <h2>Kiosk Setup</h2>
+                        <p>Authorized personnel only. Please login to initialize this station.</p>
+                        <form className="setup-form" onSubmit={handleAdminLogin}>
+                            <div className="form-group">
+                                <label>Username</label>
+                                <input
+                                    type="text"
+                                    className="setup-input"
+                                    name="username"
+                                    value={setupData.username}
+                                    onChange={handleInputChange}
+                                    placeholder="Enter admin username"
+                                    required
+                                />
+                            </div>
+                            <div className="form-group">
+                                <label>Password</label>
+                                <input
+                                    type="password"
+                                    className="setup-input"
+                                    name="password"
+                                    value={setupData.password}
+                                    onChange={handleInputChange}
+                                    placeholder="••••••••"
+                                    required
+                                />
+                            </div>
+                            {error && <div style={{ color: '#ef4444', textAlign: 'center' }}>{error}</div>}
+                            <button type="submit" className="setup-btn" disabled={loading}>
+                                {loading ? 'Checking...' : 'Login & Send OTP'}
+                            </button>
+                        </form>
+                    </div>
+                )}
+
+                {step === 2 && (
+                    <div className="setup-otp">
+                        <h2>Verify Mobile</h2>
+                        <p>An OTP has been sent to your registered mobile: <strong>+91 {setupData.mobile}</strong></p>
+                        <form className="setup-form" onSubmit={handleVerifyOtp}>
+                            <div className="form-group">
+                                <label>OTP</label>
+                                <input
+                                    type="text"
+                                    className="setup-input"
+                                    name="otp"
+                                    value={setupData.otp}
+                                    onChange={handleInputChange}
+                                    placeholder="1234"
+                                    maxLength="4"
+                                    style={{ textAlign: 'center', letterSpacing: '10px', fontSize: '2rem' }}
+                                    required
+                                />
+                            </div>
+                            {error && <div style={{ color: '#ef4444', textAlign: 'center' }}>{error}</div>}
+                            <button type="submit" className="setup-btn" disabled={loading}>
+                                Verify & Continue
+                            </button>
+                        </form>
+                    </div>
+                )}
+
+                {step === 3 && (
+                    <div className="setup-info">
+                        <h2>Station Details</h2>
+                        <p>Step 3: Register this Kiosk in the system</p>
+                        <form className="setup-form" onSubmit={handleKioskRegister}>
+                            <div className="form-group">
+                                <label>Kiosk ID (Unique Name)</label>
+                                <input type="text" className="setup-input" name="kioskId" value={setupData.kioskId} onChange={handleInputChange} placeholder="e.g. KSK-MUM-01" required />
+                            </div>
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '15px' }}>
+                                <div className="form-group">
+                                    <label>City</label>
+                                    <input type="text" className="setup-input" name="city" value={setupData.city} onChange={handleInputChange} placeholder="Mumbai" required />
+                                </div>
+                                <div className="form-group">
+                                    <label>State</label>
+                                    <input type="text" className="setup-input" name="state" value={setupData.state} onChange={handleInputChange} placeholder="Maharashtra" required />
+                                </div>
+                            </div>
+                            <div className="form-group">
+                                <label>Landmark / Location</label>
+                                <input type="text" className="setup-input" name="landmark" value={setupData.landmark} onChange={handleInputChange} placeholder="e.g. Phoenix Mall, Ground Floor" required />
+                            </div>
+
+                            <div className="location-box">
+                                <button type="button" className="loc-btn" onClick={captureLocation}>
+                                    📍 {setupData.coordinates ? 'Coordinates Captured' : 'Auto-Capture Location'}
+                                </button>
+                                {setupData.coordinates && (
+                                    <div style={{ fontSize: '0.8rem', color: '#10b981', textAlign: 'center' }}>
+                                        Registered at: {setupData.coordinates}
+                                    </div>
+                                )}
+                            </div>
+
+                            {error && <div style={{ color: '#ef4444', textAlign: 'center' }}>{error}</div>}
+                            <button type="submit" className="setup-btn" disabled={loading || !setupData.coordinates}>
+                                {loading ? 'Registering...' : 'Finalize & Start Kiosk'}
+                            </button>
+                        </form>
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+};
+
+export default KioskSetup;

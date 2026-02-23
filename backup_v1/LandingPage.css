@@ -1,0 +1,197 @@
+:root {
+  --bg-1: #0f172a;
+  /* Darker, more corporate */
+  --bg-2: #1e293b;
+  --ink: #f8fafc;
+  /* Inverted for dark mode on kiosk */
+  --muted: #94a3b8;
+  --accent: #10b981;
+  /* Vivid Green for CTA */
+  --accent-strong: #059669;
+  --surface: #1e293b;
+  --surface-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: 'Inter', sans-serif;
+  overflow: hidden;
+  /* Lock scroll */
+  background: var(--bg-1);
+  color: var(--ink);
+}
+
+.kiosk-container {
+  display: flex;
+  flex-direction: column;
+  /* Vertical Layout */
+  height: 100vh;
+  width: 100vw;
+}
+
+/* Top Section: Carousel (35% Height) */
+.kiosk-top {
+  height: 35%;
+
+  width: 100%;
+  position: relative;
+  overflow: hidden;
+  border-bottom: 4px solid var(--accent);
+}
+
+/* Bottom Section: Action Area (65% Height) */
+.kiosk-bottom {
+  height: 65%;
+
+  width: 100%;
+  padding: 40px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  background: linear-gradient(180deg, var(--bg-1) 0%, var(--bg-2) 100%);
+}
+
+.hero-card {
+  width: 100%;
+  max-width: 800px;
+  /* Wider for better visibility */
+  text-align: center;
+}
+
+.brand-tag {
+  margin: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.15em;
+  color: var(--accent);
+  font-weight: 800;
+  font-size: clamp(1.5rem, 2vw, 2rem);
+}
+
+h1 {
+  margin: 10px 0 20px;
+  color: #fff;
+  font-size: clamp(3.5rem, 6vw, 5rem);
+  line-height: 1;
+  text-shadow: 0 4px 10px rgba(0, 0, 0, 0.3);
+}
+
+.subtitle {
+  margin: 0 0 30px;
+  color: var(--muted);
+  font-size: clamp(1.5rem, 2.5vw, 2rem);
+  line-height: 1.4;
+  font-weight: 300;
+}
+
+.steps {
+  display: grid;
+  gap: 20px;
+  width: 100%;
+  margin-bottom: 40px;
+}
+
+.step {
+  background: rgba(255, 255, 255, 0.05);
+  /* Glassmorphism */
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 24px;
+  padding: 24px;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  box-shadow: 0 8px 16px rgba(0, 0, 0, 0.2);
+}
+
+.step-number {
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 900;
+  font-size: 1.8rem;
+  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3);
+}
+
+.step div {
+  text-align: left;
+}
+
+.step p {
+  margin: 0;
+  color: #fff;
+  font-size: clamp(1.5rem, 2.2vw, 2rem);
+  font-weight: 700;
+}
+
+.step small {
+  color: var(--muted);
+  font-size: clamp(1rem, 1.5vw, 1.3rem);
+  display: block;
+  margin-top: 5px;
+}
+
+.action-group {
+  display: grid;
+  gap: 20px;
+  width: 100%;
+}
+
+button {
+  border: 0;
+  border-radius: 20px;
+  padding: 30px;
+  font-size: clamp(1.8rem, 3vw, 2.5rem);
+  font-weight: 800;
+  cursor: pointer;
+  width: 100%;
+  transition: transform 0.1s;
+  letter-spacing: 0.05em;
+}
+
+button:active {
+  transform: scale(0.96);
+}
+
+.primary-btn {
+  background: #f59e0b !important;
+  /* Dark yellow/amber */
+  color: #000000 !important;
+  /* Black text */
+  border: 3px solid #f97316 !important;
+  /* Orange border */
+  box-shadow: none !important;
+}
+
+.secondary-btn {
+  background: transparent;
+  color: #fff;
+  border: 3px solid rgba(255, 255, 255, 0.2);
+}
+
+.footer-note {
+  margin: 30px 0 0;
+  color: var(--muted);
+  font-size: clamp(1rem, 1.4vw, 1.4rem);
+  opacity: 0.7;
+}
+
+/* Adjust Carousel Text Position for Vertical Layout */
+/* We need to override Carousel.css slightly or rely on its defaults.
+ * Let's ensure the text in the carousel is readable against the images.
+ */
+.carousel-overlay {
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.95), transparent 70%);
+  padding-bottom: 40px;
+}
+
+.carousel-text {
+  font-size: clamp(2.5rem, 4vw, 4rem);
+}

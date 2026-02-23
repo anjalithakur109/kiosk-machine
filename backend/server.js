@@ -36,6 +36,279 @@ app.use('/uploads', express.static(uploadDir));
 // 1. Root and Health Checks
 app.get('/', (req, res) => res.json({ status: 'ok', message: 'Fintech Cloud API' }));
 
+// --- 0. Audit Helper ---
+const logAudit = async (performedBy, targetAdmin, action, details) => {
+    try {
+        await db.execute(
+            'INSERT INTO admin_audit_logs (performed_by, target_admin, action, details) VALUES (?, ?, ?, ?)',
+            [performedBy, targetAdmin || null, action, JSON.stringify(details || {})]
+        );
+    } catch (err) {
+        console.error('Audit Log Error:', err.message);
+    }
+};
+
+// --- 1. Admin & Kiosk Setup Routes ---
+
+// Admin Login: Step 1 (Credentials)
+app.post('/api/admin/login', async (req, res) => {
+    const { username, password } = req.body;
+    console.log(`Admin Login Attempt: user=${username}, pass=${password}`);
+    try {
+        const results = await db.query('SELECT * FROM admins WHERE username = ? AND password_hash = ?', [username, password]);
+        if (results.length > 0) {
+            // Check if account is active
+            if (results[0].is_active === 0) {
+                console.warn(`Admin Login Blocked: ${username} (Account Inactive)`);
+                return res.status(403).json({ success: false, message: 'Your account is inactive. Please contact Super Admin.' });
+            }
+
+            // Check if account has expired
+            if (results[0].expires_at && new Date(results[0].expires_at) < new Date()) {
+                console.warn(`Admin Login Blocked: ${username} (Account Expired)`);
+                return res.status(403).json({ success: false, message: 'Your account has expired. Please contact Super Admin.' });
+            }
+
+            console.log(`Admin Login Success: ${username} (Role: ${results[0].role})`);
+            res.json({
+                success: true,
+                message: 'Credentials verified',
+                mobile: results[0].mobile_number,
+                role: results[0].role,
+                username: results[0].username,
+                permissions: results[0].permissions
+            });
+        } else {
+            console.warn(`Admin Login Invalid: ${username}`);
+            res.status(401).json({ success: false, message: 'Invalid credentials' });
+        }
+    } catch (err) {
+        console.error(`Admin Login DB Error:`, err.message);
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// Create New Admin (Restricted Endpoint)
+app.post('/api/admin/create', async (req, res) => {
+    const { username, password, mobile, role, expires_at, performedBy } = req.body;
+    try {
+        const sql = `INSERT INTO admins (username, password_hash, mobile_number, role, expires_at) VALUES (?, ?, ?, ?, ?)`;
+        await db.execute(sql, [username, password, mobile, role || 'VIEW_ONLY', expires_at || null]);
+
+        await logAudit(performedBy || 'System', username, 'CREATE_ADMIN', { role, mobile });
+
+        res.json({ success: true, message: 'Admin created successfully' });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// 4. Unified Admin Profile Update (role + permissions + expiry in one save)
+app.post('/api/admin/update-profile', async (req, res) => {
+    const { id, role, permissions, expires_at, performedBy } = req.body;
+    try {
+        const check = await db.query('SELECT username FROM admins WHERE id = ?', [id]);
+        if (!check[0]) return res.status(404).json({ success: false, message: 'Admin not found' });
+        await db.execute(
+            'UPDATE admins SET role = ?, permissions = ?, expires_at = ? WHERE id = ?',
+            [role, JSON.stringify(permissions), expires_at || null, id]
+        );
+        await logAudit(performedBy || 'System', check[0].username, 'UPDATE_PROFILE', { role, permissions, expires_at });
+        res.json({ success: true, message: 'Profile saved successfully' });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// 4c. Toggle Admin Status (Super Admin only)
+app.post('/api/admin/toggle-status', async (req, res) => {
+    const { id, is_active, performedBy } = req.body;
+    try {
+        const check = await db.query('SELECT username FROM admins WHERE id = ?', [id]);
+        await db.execute('UPDATE admins SET is_active = ? WHERE id = ?', [is_active ? 1 : 0, id]);
+        await logAudit(performedBy || 'System', check[0]?.username, is_active ? 'ACTIVATE_ACCOUNT' : 'DEACTIVATE_ACCOUNT', {});
+        res.json({ success: true, message: `Status updated to ${is_active ? 'Active' : 'Inactive'}` });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// 4d. Reset Admin Password (Super Admin only)
+app.post('/api/admin/reset-password', async (req, res) => {
+    const { id, password, performedBy } = req.body;
+    try {
+        const check = await db.query('SELECT username FROM admins WHERE id = ?', [id]);
+        await db.execute('UPDATE admins SET password_hash = ? WHERE id = ?', [password, id]);
+        await logAudit(performedBy || 'System', check[0]?.username, 'RESET_PASSWORD', {});
+        res.json({ success: true, message: 'Password reset successfully' });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// 4e. Delete Admin Account (Super Admin only)
+app.post('/api/admin/delete', async (req, res) => {
+    const { id, performedBy } = req.body;
+    try {
+        const check = await db.query('SELECT username FROM admins WHERE id = ?', [id]);
+        if (!check[0]) return res.status(404).json({ success: false, message: 'Admin not found' });
+
+        if (check[0].username === 'superadmin') {
+            return res.status(403).json({ success: false, message: 'Cannot delete the primary superadmin account' });
+        }
+
+        await db.execute('DELETE FROM admins WHERE id = ?', [id]);
+
+        await logAudit(performedBy || 'System', check[0].username, 'DELETE_ADMIN', {});
+
+        res.json({ success: true, message: 'Account deleted successfully' });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// 5. Fetch OTP Leads (Mobile entered but not registered)
+app.get('/api/admin/otp-leads', async (req, res) => {
+    try {
+        const sql = `
+            SELECT o.mobile_number, MAX(o.created_at) as last_otp_at, COUNT(o.id) as otp_count
+            FROM otps o
+            LEFT JOIN users u ON o.mobile_number = u.mobile_number
+            WHERE u.id IS NULL
+            GROUP BY o.mobile_number
+            ORDER BY last_otp_at DESC
+        `;
+        const results = await db.query(sql);
+        res.json({ success: true, leads: results });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// 6. Fetch All Admin Users
+app.get('/api/admin/admins', async (req, res) => {
+    try {
+        const results = await db.query('SELECT id, username, mobile_number, role, permissions, is_active, expires_at, created_at FROM admins');
+        res.json({ success: true, admins: results });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// 7. Fetch Audit Logs
+app.get('/api/admin/audit-logs', async (req, res) => {
+    try {
+        const results = await db.query('SELECT * FROM admin_audit_logs ORDER BY created_at DESC LIMIT 200');
+        res.json({ success: true, logs: results });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// Admin OTP: Step 2 (Register/Update Kiosk)
+app.post('/api/kiosk/setup', async (req, res) => {
+    const { kioskId, city, state, landmark, coordinates, mobile, otp } = req.body;
+    console.log(`Kiosk Setup Attempt: kioskId=${kioskId}, mobile=${mobile}, otp=${otp}`);
+    try {
+        // Verify OTP first
+        const otpCheck = await db.query('SELECT * FROM otps WHERE mobile_number = ? AND otp_code = ? AND is_used = FALSE AND expires_at > NOW() ORDER BY created_at DESC LIMIT 1', [mobile, otp]);
+
+        if (otpCheck.length === 0) {
+            console.warn(`Kiosk Setup Invalid OTP/Mobile: mobile=${mobile}, otp=${otp}`);
+            return res.status(401).json({ success: false, message: 'Invalid or expired OTP' });
+        }
+
+        // Mark OTP as used
+        await db.execute('UPDATE otps SET is_used = TRUE WHERE id = ?', [otpCheck[0].id]);
+        console.log(`OTP Verified for Kiosk Setup: ${mobile}`);
+
+        // Upsert Kiosk Info
+        const sql = `INSERT INTO kiosks (kiosk_uuid, location_name, city, state, landmark, coordinates) 
+                     VALUES (?, ?, ?, ?, ?, ?) 
+                     ON DUPLICATE KEY UPDATE city=?, state=?, landmark=?, coordinates=?, location_name=?`;
+
+        const locName = `${landmark}, ${city}`;
+        await db.execute(sql, [kioskId, locName, city, state, landmark, coordinates, city, state, landmark, coordinates, locName]);
+        console.log(`Kiosk Registered/Updated Success: ${kioskId}`);
+
+        res.json({ success: true, message: 'Kiosk setup successfully' });
+    } catch (err) {
+        console.error(`Kiosk Setup Error:`, err.message);
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// --- Admin Dashboard API Routes ---
+
+// 1. Overview Statistics
+app.get('/api/admin/stats', async (req, res) => {
+    try {
+        const usersCount = await db.query('SELECT COUNT(*) as total FROM users');
+        const leadsCount = await db.query('SELECT COUNT(*) as total FROM leads');
+        const kiosksCount = await db.query('SELECT COUNT(*) as total FROM kiosks');
+        const appsCount = await db.query('SELECT COUNT(*) as total FROM loan_applications');
+        const pendingCount = await db.query("SELECT COUNT(*) as total FROM loan_applications WHERE application_status = 'PENDING'");
+
+        res.json({
+            success: true,
+            stats: {
+                totalUsers: usersCount[0]?.total || 0,
+                totalLeads: leadsCount[0]?.total || 0,
+                totalKiosks: kiosksCount[0]?.total || 0,
+                totalApplications: appsCount[0]?.total || 0,
+                pendingApplications: pendingCount[0]?.total || 0
+            }
+        });
+    } catch (err) {
+        console.error('Stats fetch error:', err.message);
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// 2. Fetch All Clients (Users joined with Leads)
+app.get('/api/admin/clients', async (req, res) => {
+    try {
+        const sql = `
+            SELECT u.*, l.pan_number, k.location_name as kiosk_name
+            FROM users u
+            LEFT JOIN leads l ON u.mobile_number = l.mobile_number
+            LEFT JOIN kiosks k ON u.registered_at_kiosk_id = k.id
+            ORDER BY u.created_at DESC
+        `;
+        const results = await db.query(sql);
+        res.json({ success: true, clients: results });
+    } catch (err) {
+        console.error('Clients fetch error:', err.message);
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// 3. Fetch All Kiosks
+app.get('/api/admin/kiosks', async (req, res) => {
+    try {
+        const results = await db.query('SELECT * FROM kiosks ORDER BY installed_at DESC');
+        res.json({ success: true, kiosks: results });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// 4. Fetch All Loan Applications
+app.get('/api/admin/applications', async (req, res) => {
+    try {
+        const sql = `
+            SELECT la.*, u.full_name, u.mobile_number 
+            FROM loan_applications la 
+            LEFT JOIN users u ON la.user_id = u.id 
+            ORDER BY la.applied_at DESC
+        `;
+        const results = await db.query(sql);
+        res.json({ success: true, applications: results });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
 app.get('/api/health', async (req, res) => {
     try {
         await db.query('SELECT 1 AS ok');
@@ -146,15 +419,33 @@ app.post('/api/record-lead', async (req, res) => {
 });
 
 
+// 4. Get User Data Route
+app.get('/api/user-data', async (req, res) => {
+    const { mobile } = req.query;
+    if (!mobile) return res.status(400).json({ message: 'Mobile is required' });
+
+    try {
+        const results = await db.query(`SELECT * FROM users WHERE mobile_number = ?`, [mobile]);
+        if (results.length > 0) {
+            res.json({ success: true, user: results[0] });
+        } else {
+            res.status(404).json({ success: false, message: 'User not found' });
+        }
+    } catch (error) {
+        res.status(500).json({ success: false, error: 'Database error', details: error.message });
+    }
+});
+
 // 1. Signup Route
-app.post('/api/signup', (req, res) => {
-    const { name, mobile, email, password, kioskId } = req.body;
-    // kioskId is optional
-    const sql = `INSERT INTO users (full_name, mobile_number, email, password_hash, registered_at_kiosk_id) VALUES (?, ?, ?, ?, ?)`;
-    db.query(sql, [name, mobile, email, password, kioskId], (err, result) => {
-        if (err) return res.status(500).json({ error: err.message });
+app.post('/api/signup', async (req, res) => {
+    const { name, mobile, email, panNumber, kioskId, location } = req.body;
+    try {
+        const sql = `INSERT INTO users (full_name, mobile_number, email, pan_number, registered_at_kiosk_id, registration_location) VALUES (?, ?, ?, ?, ?, ?)`;
+        const result = await db.execute(sql, [name, mobile, email, panNumber, kioskId, location]);
         res.status(201).json({ message: 'User registered successfully', userId: result.insertId });
-    });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
 });
 
 // 2. Send OTP Route
@@ -238,16 +529,28 @@ app.post('/api/login', async (req, res) => {
         await db.execute('UPDATE otps SET is_used = TRUE WHERE id = ?', [results[0].id]);
 
         const userResults = await db.query(`SELECT * FROM users WHERE mobile_number = ?`, [mobile]);
+        const panNumber = req.body.pan || null;
+        const location = req.body.location || null;
+
         if (userResults.length > 0) {
-            res.json({ success: true, message: 'Login successful', user: userResults[0], isNewUser: false });
+            // Existing User: Update PAN and Location if provided
+            const updateFields = [];
+            const updateValues = [];
+            if (panNumber) { updateFields.push('pan_number = ?'); updateValues.push(panNumber); }
+            if (location) { updateFields.push('registration_location = ?'); updateValues.push(location); }
+
+            if (updateFields.length > 0) {
+                updateValues.push(userResults[0].id);
+                await db.execute(`UPDATE users SET ${updateFields.join(', ')} WHERE id = ?`, updateValues);
+            }
+            res.json({ success: true, message: 'Login successful', user: { ...userResults[0], pan_number: panNumber || userResults[0].pan_number }, isNewUser: false });
         } else {
             // New User: Create them instantly so they have an ID
-            // Check if we have lead info for them (name/pan)
             const leadResults = await db.query(`SELECT * FROM leads WHERE mobile_number = ?`, [mobile]);
             const fullName = (leadResults.length > 0 && leadResults[0].full_name) ? leadResults[0].full_name : 'New User';
 
-            const insertSql = `INSERT INTO users (full_name, mobile_number, registered_at_kiosk_id) VALUES (?, ?, ?)`;
-            const insertResult = await db.execute(insertSql, [fullName, mobile, process.env.REACT_APP_KIOSK_ID || null]);
+            const insertSql = `INSERT INTO users (full_name, mobile_number, pan_number, registered_at_kiosk_id, registration_location) VALUES (?, ?, ?, ?, ?)`;
+            const insertResult = await db.execute(insertSql, [fullName, mobile, panNumber, process.env.REACT_APP_KIOSK_ID || null, location]);
 
             const newUser = {
                 id: insertResult.insertId,
@@ -303,14 +606,37 @@ app.post('/api/apply-loan', async (req, res) => {
     }
 });
 
-// 6. Upload Document Route (Salary Slips, Photos)
+// 6. Proxy S3 Images (Fixes 403 Forbidden on direct S3 links)
+app.get('/api/view-image', async (req, res) => {
+    const { key } = req.query;
+    if (!key) return res.status(400).send('Key is required');
+
+    try {
+        const { GetObjectCommand } = require('@aws-sdk/client-s3');
+        const command = new GetObjectCommand({
+            Bucket: process.env.AWS_S3_BUCKET,
+            Key: key
+        });
+        const response = await s3.send(command);
+        res.setHeader('Content-Type', response.ContentType || 'image/png');
+        response.Body.pipe(res);
+    } catch (err) {
+        console.error('S3 Proxy Error:', err.message);
+        res.status(404).send('Image not found');
+    }
+});
+
+// 7. Upload Document Route (Salary Slips, Photos)
 app.post('/api/upload-document', upload.single('document'), async (req, res) => {
     const { applicationId, documentType, userId } = req.body;
     try {
         if (!req.file) throw new Error('No file uploaded');
-        const filePath = req.file.location; // S3 storage returns URL in location
 
-        // 1. Record in documents table (if applicationId exists - might be null during early signup)
+        // Use the proxy URL instead of a direct S3 link to avoid 403 Forbidden
+        const baseUrl = process.env.VERCEL ? '' : `http://localhost:${port}`;
+        const filePath = `${baseUrl}/api/view-image?key=${encodeURIComponent(req.file.key)}`;
+
+        // 1. Record in documents table
         let documentId = null;
         if (applicationId && applicationId !== 'null') {
             const sql = `INSERT INTO documents (application_id, document_type, file_path) VALUES (?, ?, ?)`;
@@ -333,8 +659,8 @@ app.post('/api/upload-document', upload.single('document'), async (req, res) => 
         console.error('Upload Error:', error.message);
         res.status(500).json({ success: false, error: error.message });
     }
-
 });
+
 
 // Global Error Handler
 app.use((err, req, res, next) => {

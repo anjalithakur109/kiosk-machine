@@ -165,9 +165,14 @@ function LoanApplication() {
 
             const result = await response.json();
             if (result.success) {
+                // Update local storage so the profile picture shows up immediately in Dashboard
+                const updatedUser = { ...user, profile_pic_url: result.url };
+                localStorage.setItem('user', JSON.stringify(updatedUser));
+
                 showPopup("Selfie verified and updated as profile picture!", "success");
                 setStep(5);
             } else {
+
                 throw new Error(result.error || "Upload failed");
             }
         } catch (error) {

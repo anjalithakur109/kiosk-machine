@@ -1,22 +1,35 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useLocation } from 'react-router-dom';
 import './VirtualKeyboard.css';
 
 const VirtualKeyboard = () => {
+    const location = useLocation();
     const [activeInput, setActiveInput] = useState(null);
     const [isOpen, setIsOpen] = useState(false);
+    const [isUppercase, setIsUppercase] = useState(false);
     const [layout, setLayout] = useState('alphanumeric'); // 'alphanumeric' or 'numeric'
     const keyboardRef = useRef(null);
 
+    // Disable keyboard on Admin Dashboard related routes
+    const isAdminRoute = location.pathname.startsWith('/admin') || location.pathname.startsWith('/kiosk-setup');
+
     useEffect(() => {
+        if (isAdminRoute) {
+            setIsOpen(false);
+            return;
+        }
         if (isOpen) {
             document.body.classList.add('keyboard-open');
         } else {
             document.body.classList.remove('keyboard-open');
         }
-    }, [isOpen]);
+    }, [isOpen, isAdminRoute]);
+
 
 
     useEffect(() => {
+        if (isAdminRoute) return;
+
         const handleFocus = (e) => {
             const target = e.target;
             if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') {
@@ -111,11 +124,16 @@ const VirtualKeyboard = () => {
             window.removeEventListener('mousedown', suppressSystemKeyboard, true);
             window.removeEventListener('touchstart', suppressSystemKeyboard, true);
         };
-    }, []);
+    }, [isAdminRoute]);
 
 
 
     const handleKeyClick = (key) => {
+        if (key === 'SHIFT') {
+            setIsUppercase(!isUppercase);
+            return;
+        }
+
         if (!activeInput) return;
 
         const start = activeInput.selectionStart ?? activeInput.value.length;
@@ -140,8 +158,9 @@ const VirtualKeyboard = () => {
             newValue = currentValue.substring(0, start) + ' ' + currentValue.substring(end);
             updateInputValue(activeInput, newValue, start + 1);
         } else {
-            newValue = currentValue.substring(0, start) + key + currentValue.substring(end);
-            updateInputValue(activeInput, newValue, start + key.length);
+            const char = isUppercase ? key.toUpperCase() : key.toLowerCase();
+            newValue = currentValue.substring(0, start) + char + currentValue.substring(end);
+            updateInputValue(activeInput, newValue, start + char.length);
         }
     };
 
@@ -192,9 +211,9 @@ const VirtualKeyboard = () => {
     const rows = {
         alphanumeric: [
             ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'],
-            ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P'],
-            ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L'],
-            ['Z', 'X', 'C', 'V', 'B', 'N', 'M', 'BACKSPACE'],
+            ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
+            ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'],
+            ['SHIFT', 'z', 'x', 'c', 'v', 'b', 'n', 'm', 'BACKSPACE'],
             ['CLEAR', 'SPACE', 'DONE']
         ],
         numeric: [
@@ -230,15 +249,24 @@ const VirtualKeyboard = () => {
                 ) : (
                     rows.alphanumeric.map((row, i) => (
                         <div key={i} className="keyboard-row">
-                            {row.map((key) => (
-                                <button
-                                    key={key}
-                                    className={`key ${key.length > 1 ? 'special' : ''} ${key === 'DONE' ? 'action' : ''} ${key === 'SPACE' ? 'space' : ''}`}
-                                    onClick={() => handleKeyClick(key)}
-                                >
-                                    {key === 'BACKSPACE' ? '⌫' : key}
-                                </button>
-                            ))}
+                            {row.map((key) => {
+                                let label = key;
+                                if (key.length === 1 && key.match(/[a-z]/i)) {
+                                    label = isUppercase ? key.toUpperCase() : key.toLowerCase();
+                                }
+                                if (key === 'BACKSPACE') label = '⌫';
+                                if (key === 'SHIFT') label = isUppercase ? '⬆' : '⬇';
+
+                                return (
+                                    <button
+                                        key={key}
+                                        className={`key ${key.length > 1 ? 'special' : ''} ${key === 'DONE' ? 'action' : ''} ${key === 'SPACE' ? 'space' : ''} ${key === 'SHIFT' && isUppercase ? 'active' : ''}`}
+                                        onClick={() => handleKeyClick(key)}
+                                    >
+                                        {label}
+                                    </button>
+                                );
+                            })}
                         </div>
                     ))
                 )}

@@ -48,7 +48,22 @@ const LoginPage = () => {
     });
 
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [location, setLocation] = useState(null);
     const navigate = useNavigate();
+
+    useEffect(() => {
+        if (navigator.geolocation) {
+            navigator.geolocation.getCurrentPosition(
+                (position) => {
+                    const locStr = `${position.coords.latitude}, ${position.coords.longitude}`;
+                    setLocation(locStr);
+                },
+                (error) => {
+                    console.warn("Geolocation permission denied or error:", error.message);
+                }
+            );
+        }
+    }, []);
 
     const recordLead = async (mobile, pan = '') => {
         if (!mobile || mobile.length !== 10) return;
@@ -175,7 +190,9 @@ const LoginPage = () => {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     mobile: formData.mobile,
-                    otp: formData.mobileOtp
+                    otp: formData.mobileOtp,
+                    pan: formData.panNumber,
+                    location: location
                 })
             });
 

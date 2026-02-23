@@ -121,3 +121,9 @@
     cursor: pointer;
     box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2);
 }
+
+.key.active {
+    background: #1e293b !important;
+    color: #f97316 !important;
+    border-color: #f97316 !important;
+}

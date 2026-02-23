@@ -3,15 +3,30 @@
 CREATE DATABASE IF NOT EXISTS fintech_cloud;
 USE fintech_cloud;
 
--- 1. Kiosks Table (New)
+-- 1. Kiosks Table
 -- Stores information about each physical kiosk machine
 CREATE TABLE IF NOT EXISTS kiosks (
     id INT AUTO_INCREMENT PRIMARY KEY,
-    kiosk_uuid VARCHAR(50) UNIQUE NOT NULL, -- Unique hardware ID or logical ID
+    kiosk_uuid VARCHAR(50) UNIQUE NOT NULL,
     location_name VARCHAR(100),
     branch_code VARCHAR(20),
     is_active BOOLEAN DEFAULT TRUE,
-    installed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    installed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    city VARCHAR(100),
+    state VARCHAR(100),
+    landmark VARCHAR(255),
+    coordinates VARCHAR(100)
+);
+
+-- 1b. Admins Table
+-- Stores administrative users for kiosk setup and dashboard management
+CREATE TABLE IF NOT EXISTS admins (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    username VARCHAR(50) UNIQUE NOT NULL,
+    password_hash VARCHAR(255) NOT NULL,
+    mobile_number VARCHAR(15) UNIQUE NOT NULL,
+    role ENUM('SUPER_ADMIN', 'SUPPORT_ADMIN', 'VIEW_ONLY') DEFAULT 'VIEW_ONLY',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 -- 2. Users Table
@@ -20,9 +35,11 @@ CREATE TABLE IF NOT EXISTS users (
     id INT AUTO_INCREMENT PRIMARY KEY,
     full_name VARCHAR(100) NOT NULL,
     mobile_number VARCHAR(15) UNIQUE NOT NULL,
+    pan_number VARCHAR(10),
     email VARCHAR(100) UNIQUE,
-    password_hash VARCHAR(255),
     registered_at_kiosk_id INT, -- Track where the user registered
+    registration_location VARCHAR(255),
+    profile_pic_url VARCHAR(255),
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (registered_at_kiosk_id) REFERENCES kiosks(id) ON DELETE SET NULL

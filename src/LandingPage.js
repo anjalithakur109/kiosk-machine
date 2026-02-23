@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import './App.css';
+import './LandingPage.css';
 import Carousel from './Carousel';
 import slide1 from './assets/slide1.png';
 import slide3 from './assets/slide3.png';
@@ -7,77 +8,273 @@ import slide5 from './assets/slide5.png';
 import { useNavigate } from 'react-router-dom';
 
 const slides = [
-  {
-    image: slide3,
-    text: "Instant Loans for Salaried Professionals"
-  },
-  {
-    image: process.env.PUBLIC_URL + '/image3_corporate_final.png',
-    text: "Zero Paperwork for Salaried Employees"
-  },
-  {
-    image: slide5, // Salaryman
-    text: "Salary Credited? Get a Top-up instantly!"
-  },
-  {
-    image: slide1, // Office Woman
-    text: "Upgrade Your Lifestyle Today"
-  },
-  {
-    image: process.env.PUBLIC_URL + '/travling.jpg',
-    text: "Salary khatam ho gayi,Pahado pe jana hai \n Apply now"
-  },
-  {
-    image: process.env.PUBLIC_URL + '/indian_parents.png',
-    text: "Salary khatam ho gayi! \n Mummy papa ko anniversary gift Dena hai? \n Apply now"
-  },
-  {
-    image: process.env.PUBLIC_URL + '/Dating+blog.webp',
-    text: "Salary khatam ho gayi! \n Date pe jana hai \n Apply now"
-  },
-  {
-    image: process.env.PUBLIC_URL + '/birthday%20.jpg',
-    text: "Apke bacche ka birthday hai \n Salary khatam ho gayi \n Apply now"
-  },
-  {
-    image: process.env.PUBLIC_URL + '/school.jpg',
-    text: "Bacche ki school fees bharni hai? \n Salary khatam ho gayi \n Apply now"
-  },
-  {
-    image: process.env.PUBLIC_URL + '/hospital.jpg',
-    text: "Medical Emergency? \n We are here to help \n Apply now"
-  }
+  { image: slide3, text: "Instant Loans for Salaried Professionals" },
+  { image: process.env.PUBLIC_URL + '/image3_corporate_final.png', text: "Zero Paperwork for Salaried Employees" },
+  { image: slide5, text: "Salary Credited? Get a Top-up instantly!" },
+  { image: slide1, text: "Upgrade Your Lifestyle Today" },
+  { image: process.env.PUBLIC_URL + '/travling.jpg', text: "Salary khatam ho gayi,Pahado pe jana hai \n Apply now" },
+  { image: process.env.PUBLIC_URL + '/indian_parents.png', text: "Salary khatam ho gayi! \n Mummy papa ko anniversary gift Dena hai? \n Apply now" },
+  { image: process.env.PUBLIC_URL + '/Dating+blog.webp', text: "Salary khatam ho gayi! \n Date pe jana hai \n Apply now" },
+  { image: process.env.PUBLIC_URL + '/birthday%20.jpg', text: "Apke bacche ka birthday hai \n Salary khatam ho gayi \n Apply now" },
+  { image: process.env.PUBLIC_URL + '/school.jpg', text: "Bacche ki school fees bharni hai? \n Salary khatam ho gayi \n Apply now" },
+  { image: process.env.PUBLIC_URL + '/hospital.jpg', text: "Medical Emergency? \n We are here to help \n Apply now" }
+];
+
+// ── Spin Wheel segments ──
+const SEGMENTS = [
+  { label: '5% Off\nFee', color: '#f97316', textColor: '#fff', emoji: '🎉' },
+  { label: '₹100\nCashback', color: '#3b82f6', textColor: '#fff', emoji: '💰' },
+  { label: 'Try\nAgain', color: '#cbd5e1', textColor: '#475569', emoji: '🔄' },
+  { label: '10% Off\nFee', color: '#10b981', textColor: '#fff', emoji: '✨' },
+  { label: '₹50\nCashback', color: '#8b5cf6', textColor: '#fff', emoji: '💸' },
+  { label: 'Free\nEMI Day', color: '#f59e0b', textColor: '#fff', emoji: '🎁' },
+  { label: 'Try\nAgain', color: '#cbd5e1', textColor: '#475569', emoji: '🔄' },
+  { label: '₹200\nCashback', color: '#ef4444', textColor: '#fff', emoji: '🏆' },
 ];
 
 function LandingPage() {
   const navigate = useNavigate();
 
-  const handleApplyNow = () => {
-    navigate('/login');
+  // ── Spin state ──
+  const canvasRef = useRef(null);
+  const spinRef = useRef({ rotation: 0, rafId: null });
+  const [isSpinning, setIsSpinning] = useState(false);
+  const [hasSpun, setHasSpun] = useState(false);
+  const [spinResult, setSpinResult] = useState(null);
+  const [showResult, setShowResult] = useState(false);
+
+  // ── Draw wheel ──
+  const drawWheel = (rotation) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const size = canvas.width;
+    const cx = size / 2;
+    const cy = size / 2;
+    const r = cx - 6;
+    const n = SEGMENTS.length;
+    const arc = (2 * Math.PI) / n;
+
+    ctx.clearRect(0, 0, size, size);
+
+    // Outer glow ring
+    ctx.save();
+    ctx.shadowColor = 'rgba(249,115,22,0.6)';
+    ctx.shadowBlur = 18;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r + 2, 0, 2 * Math.PI);
+    ctx.strokeStyle = 'rgba(249,115,22,0.4)';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+    ctx.restore();
+
+    SEGMENTS.forEach((seg, i) => {
+      const start = rotation + i * arc;
+      const end = start + arc;
+      const mid = start + arc / 2;
+
+      // Fill
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, r, start, end);
+      ctx.closePath();
+      ctx.fillStyle = seg.color;
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Emoji
+      ctx.save();
+      ctx.translate(
+        cx + Math.cos(mid) * r * 0.73,
+        cy + Math.sin(mid) * r * 0.73
+      );
+      ctx.rotate(mid + Math.PI / 2);
+      ctx.font = `${size * 0.058}px serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(seg.emoji, 0, -size * 0.115);
+      ctx.restore();
+
+      // Label
+      ctx.save();
+      ctx.translate(
+        cx + Math.cos(mid) * r * 0.50,
+        cy + Math.sin(mid) * r * 0.50
+      );
+      ctx.rotate(mid + Math.PI / 2);
+      ctx.fillStyle = seg.textColor;
+      ctx.font = `700 ${size * 0.043}px Inter,sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      seg.label.split('\n').forEach((ln, li, arr) => {
+        ctx.fillText(ln, 0, (li - (arr.length - 1) / 2) * size * 0.053);
+      });
+      ctx.restore();
+    });
+
+    // Hub
+    const hub = ctx.createRadialGradient(cx, cy, 0, cx, cy, r * 0.11);
+    hub.addColorStop(0, '#fff');
+    hub.addColorStop(1, '#f1f5f9');
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.11, 0, 2 * Math.PI);
+    ctx.fillStyle = hub;
+    ctx.fill();
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 2;
+    ctx.stroke();
   };
 
+  // Initial draw
+  useEffect(() => {
+    drawWheel(0);
+    const ref = spinRef.current;
+    return () => cancelAnimationFrame(ref.rafId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
+  // ── Spin handler ──
+  const handleSpin = () => {
+    if (isSpinning || hasSpun) return;
+    setIsSpinning(true);
+
+    const n = SEGMENTS.length;
+    const arc = (2 * Math.PI) / n;
+    const winIdx = Math.floor(Math.random() * n);
+    const start = spinRef.current.rotation;
+    // 5 full turns + land on winner
+    const delta = 5 * 2 * Math.PI
+      + (2 * Math.PI - ((start % (2 * Math.PI)) + winIdx * arc + arc / 2));
+    const dur = 4200;
+    let t0 = null;
+    const easeOut = (t) => 1 - Math.pow(1 - t, 4);
+
+    const tick = (ts) => {
+      if (!t0) t0 = ts;
+      const p = Math.min((ts - t0) / dur, 1);
+      const angle = start + delta * easeOut(p);
+      spinRef.current.rotation = angle;
+      drawWheel(angle);
+      if (p < 1) {
+        spinRef.current.rafId = requestAnimationFrame(tick);
+      } else {
+        setIsSpinning(false);
+        setHasSpun(true);
+        setSpinResult(SEGMENTS[winIdx]);
+        setShowResult(true);
+      }
+    };
+    spinRef.current.rafId = requestAnimationFrame(tick);
+  };
+
+  const handleApplyNow = () => navigate('/login');
 
   return (
     <div className="kiosk-container">
-      {/* Top Half: Carousel */}
+      {/* Top: Carousel */}
       <div className="kiosk-top">
         <Carousel slides={slides} interval={4000} />
       </div>
 
-      {/* Bottom Half: Action Area */}
+      {/* Bottom: Action Area */}
       <div className="kiosk-bottom">
-        <div className="hero-card">
-          <h1>Instant Loans for Salaried Professionals</h1>
-          <p className="subtitle">
-            Zero Paperwork. 100% Digital.
-          </p>
-          <div className="action-group">
-            <button type="button" className="primary-btn landing-apply-btn" onClick={handleApplyNow}>APPLY NOW</button>
+        <div className="lp-inner">
+
+          {/* Left: Hero CTA */}
+          <div className="lp-cta">
+            <h1>Instant Loans<br />for Salaried Professionals</h1>
+            <p className="subtitle">Zero Paperwork. 100% Digital.</p>
+
+            <button
+              type="button"
+              className="primary-btn landing-apply-btn"
+              onClick={handleApplyNow}
+            >
+              APPLY NOW
+            </button>
+
+            {/* Trust Badges */}
+            <div className="lp-trust">
+              <div className="lp-trust-item">
+                <span>🛡️</span>
+                <div>
+                  <strong>Bank-Grade</strong>
+                  Security Verified
+                </div>
+              </div>
+              <div className="lp-trust-item">
+                <span>⚡</span>
+                <div>
+                  <strong>Instant IMPS</strong>
+                  Real-time Transfers
+                </div>
+              </div>
+            </div>
+
+            <p className="footer-note">Designed for Salaried Professionals</p>
           </div>
-          <p className="footer-note">Designed for Salaried Professionals</p>
+
+          {/* Right: Spin Wheel */}
+          <div className="lp-spin">
+            <div className="lp-spin-header">
+              <span className="lp-spin-badge">🎁 Lucky Draw</span>
+              <p className="lp-spin-title">Spin &amp; Win!</p>
+              <p className="lp-spin-sub">Win cashback &amp; fee discounts</p>
+            </div>
+
+            {/* Pointer + Canvas */}
+            <div className="lp-spin-arena">
+              <div className="lp-spin-pointer">▼</div>
+              <div className="lp-spin-ring">
+                <canvas
+                  ref={canvasRef}
+                  width={260}
+                  height={260}
+                  className="lp-spin-canvas"
+                />
+              </div>
+            </div>
+
+            <button
+              className={`lp-spin-btn${isSpinning ? ' spinning' : ''}${hasSpun ? ' spun' : ''}`}
+              onClick={handleSpin}
+              disabled={isSpinning || hasSpun}
+            >
+              {isSpinning ? '🌀 Spinning…' : hasSpun ? '✅ Done!' : '🎰 SPIN NOW'}
+            </button>
+
+            {hasSpun && !showResult && spinResult && (
+              <p className="lp-spin-teaser">
+                You won: <strong>{spinResult.emoji} {spinResult.label.replace('\n', ' ')}</strong>
+              </p>
+            )}
+          </div>
         </div>
       </div>
+
+      {/* Result Modal */}
+      {showResult && spinResult && (
+        <div className="lp-overlay" onClick={() => setShowResult(false)}>
+          <div className="lp-result-box" onClick={e => e.stopPropagation()}>
+            <div className="lp-result-emoji">{spinResult.emoji}</div>
+            <h2 className="lp-result-title">You Won!</h2>
+            <div className="lp-result-prize" style={{ background: spinResult.color }}>
+              {spinResult.label.replace('\n', ' ')}
+            </div>
+            <p className="lp-result-desc">
+              Your reward is applied automatically.<br />Apply for a loan to redeem it!
+            </p>
+            <button className="lp-result-cta" onClick={() => { setShowResult(false); navigate('/login'); }}>
+              Apply Now →
+            </button>
+            <button className="lp-result-close" onClick={() => setShowResult(false)}>
+              Close
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

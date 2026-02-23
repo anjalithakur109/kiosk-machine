@@ -1,12 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import './Dashboard.css';
 import { useNavigate } from 'react-router-dom';
 
 function Dashboard() {
     const navigate = useNavigate();
-    const [user] = useState(() => {
+    const [confetti, setConfetti] = useState([]);
+    const [user, setUser] = useState(() => {
         const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
         return {
+            id: storedUser.id || null,
             name: storedUser.full_name || 'User',
             mobile: storedUser.mobile_number || '--',
             loanTarget: 50000,
@@ -14,15 +16,60 @@ function Dashboard() {
         };
     });
 
+    // Fetch fresh user data on mount to ensure profile pic etc. are up to date
+    useEffect(() => {
+        const fetchUserData = async () => {
+            if (!user.mobile || user.mobile === '--') return;
+            try {
+                const baseUrl = process.env.REACT_APP_API_BASE_URL || (window.location.hostname === 'localhost' ? 'http://localhost:5001' : '');
+                const response = await fetch(`${baseUrl}/api/user-data?mobile=${user.mobile}`);
+                if (response.ok) {
+                    const data = await response.json();
+                    if (data.user) {
+                        setUser(prev => ({
+                            ...prev,
+                            name: data.user.full_name,
+                            profilePic: data.user.profile_pic_url
+                        }));
+                        // Update local storage too
+                        localStorage.setItem('user', JSON.stringify(data.user));
+                    }
+                }
+            } catch (err) {
+                console.error("Failed to fetch fresh user data:", err);
+            }
+        };
+        fetchUserData();
+    }, [user.mobile]);
+
     const [activeTab, setActiveTab] = useState('dashboard');
     const [showAmountPopup, setShowAmountPopup] = useState(false);
     const [showCongrats, setShowCongrats] = useState(true);
     const [selectedAmount, setSelectedAmount] = useState(user.loanTarget);
     const [selectedTenure, setSelectedTenure] = useState(7);
-    const [confetti, setConfetti] = useState([]);
+
+    // ── Spin Wheel State ──
+    const SPIN_SEGMENTS = [
+        { label: '5% Off\nFee', color: '#f97316', textColor: '#fff', emoji: '🎉' },
+        { label: '₹100\nCashback', color: '#3b82f6', textColor: '#fff', emoji: '💰' },
+        { label: 'Try\nAgain', color: '#e2e8f0', textColor: '#475569', emoji: '🔄' },
+        { label: '10% Off\nFee', color: '#10b981', textColor: '#fff', emoji: '✨' },
+        { label: '₹50\nCashback', color: '#8b5cf6', textColor: '#fff', emoji: '💸' },
+        { label: 'Free\nEMI Day', color: '#f59e0b', textColor: '#fff', emoji: '🎁' },
+        { label: 'Try\nAgain', color: '#e2e8f0', textColor: '#475569', emoji: '🔄' },
+        { label: '₹200\nCashback', color: '#ef4444', textColor: '#fff', emoji: '🏆' },
+    ];
+    const canvasRef = useRef(null);
+
+    const [isSpinning, setIsSpinning] = useState(false);
+    const [spinResult, setSpinResult] = useState(null);
+    const [hasSpun, setHasSpun] = useState(false);
+    const [showSpinResult, setShowSpinResult] = useState(false);
+    const spinRef = useRef({ rotation: 0, rafId: null });
 
     // Generate confetti particles
     useEffect(() => {
+
         if (showCongrats) {
             const colors = ['#f59e0b', '#fb923c', '#ef4444', '#ec4899', '#f43f5e', '#8b5cf6'];
             const pieces = Array.from({ length: 50 }).map((_, i) => ({
@@ -52,6 +99,139 @@ function Dashboard() {
     const handleLogout = () => {
         navigate('/');
     };
+
+    // ── Spin Wheel Helpers ──
+    const drawWheel = (rotation) => {
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        const ctx = canvas.getContext('2d');
+        const cx = canvas.width / 2;
+        const cy = canvas.height / 2;
+        const r = cx - 8;
+        const numSeg = SPIN_SEGMENTS.length;
+        const arc = (2 * Math.PI) / numSeg;
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // Shadow behind wheel
+        ctx.save();
+        ctx.shadowColor = 'rgba(0,0,0,0.25)';
+        ctx.shadowBlur = 20;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, 2 * Math.PI);
+        ctx.fillStyle = '#fff';
+        ctx.fill();
+        ctx.restore();
+
+        SPIN_SEGMENTS.forEach((seg, i) => {
+            const startAngle = rotation + i * arc;
+            const endAngle = startAngle + arc;
+            const midAngle = startAngle + arc / 2;
+
+            // Segment fill
+            ctx.beginPath();
+            ctx.moveTo(cx, cy);
+            ctx.arc(cx, cy, r, startAngle, endAngle);
+            ctx.closePath();
+            ctx.fillStyle = seg.color;
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            // Emoji
+            ctx.save();
+            ctx.translate(
+                cx + Math.cos(midAngle) * (r * 0.72),
+                cy + Math.sin(midAngle) * (r * 0.72)
+            );
+            ctx.rotate(midAngle + Math.PI / 2);
+            ctx.font = `${canvas.width * 0.055}px serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(seg.emoji, 0, -canvas.width * 0.12);
+            ctx.restore();
+
+            // Label
+            ctx.save();
+            ctx.translate(
+                cx + Math.cos(midAngle) * (r * 0.52),
+                cy + Math.sin(midAngle) * (r * 0.52)
+            );
+            ctx.rotate(midAngle + Math.PI / 2);
+            ctx.fillStyle = seg.textColor;
+            ctx.font = `bold ${canvas.width * 0.042}px Inter, sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            const lines = seg.label.split('\n');
+            lines.forEach((ln, li) => {
+                ctx.fillText(ln, 0, (li - (lines.length - 1) / 2) * canvas.width * 0.052);
+            });
+            ctx.restore();
+        });
+
+        // Center hub
+        ctx.beginPath();
+        ctx.arc(cx, cy, r * 0.1, 0, 2 * Math.PI);
+        const hubGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, r * 0.1);
+        hubGrad.addColorStop(0, '#fff');
+        hubGrad.addColorStop(1, '#f1f5f9');
+        ctx.fillStyle = hubGrad;
+        ctx.fill();
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+    };
+
+    useEffect(() => {
+        drawWheel(spinRef.current.rotation);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeTab]);
+
+    const handleSpin = () => {
+        if (isSpinning || hasSpun) return;
+        setIsSpinning(true);
+
+        const numSeg = SPIN_SEGMENTS.length;
+        const arc = (2 * Math.PI) / numSeg;
+        // Pick a random winning index
+        const winIndex = Math.floor(Math.random() * numSeg);
+        // Total spin: 5 full turns + land exactly on winning segment centre
+        const targetAngle = 5 * 2 * Math.PI + (2 * Math.PI - (winIndex * arc + arc / 2));
+        const startAngle = spinRef.current.rotation;
+        const totalDelta = targetAngle - (startAngle % (2 * Math.PI)) + (5 * 2 * Math.PI);
+        const duration = 4000; // ms
+        let start = null;
+
+        const easeOut = (t) => 1 - Math.pow(1 - t, 4);
+
+        const animate = (ts) => {
+            if (!start) start = ts;
+            const elapsed = ts - start;
+            const progress = Math.min(elapsed / duration, 1);
+            const currentAngle = startAngle + totalDelta * easeOut(progress);
+            spinRef.current.rotation = currentAngle;
+            drawWheel(currentAngle);
+
+            if (progress < 1) {
+                spinRef.current.rafId = requestAnimationFrame(animate);
+            } else {
+                setIsSpinning(false);
+                setHasSpun(true);
+                setSpinResult(SPIN_SEGMENTS[winIndex]);
+                setShowSpinResult(true);
+            }
+        };
+
+        spinRef.current.rafId = requestAnimationFrame(animate);
+    };
+
+    // Initial draw after mount
+    useEffect(() => {
+        drawWheel(0);
+        const ref = spinRef.current;
+        return () => cancelAnimationFrame(ref.rafId);
+    }, []);
 
     const renderContent = () => {
         switch (activeTab) {
@@ -137,6 +317,73 @@ function Dashboard() {
                             <button className="primary-btn" onClick={() => setActiveTab('dashboard')} style={{ padding: '14px 40px', fontSize: '1rem' }}>Apply Now →</button>
                         </div>
 
+                        {/* 🎡 Spin Wheel Section */}
+                        <div className="spin-wheel-section">
+                            <div className="spin-wheel-header">
+                                <span className="spin-wheel-badge">🎁 Lucky Draw</span>
+                                <h3 className="spin-wheel-title">Spin & Win Exclusive Offers!</h3>
+                                <p className="spin-wheel-subtitle">Try your luck — win cashback &amp; fee discounts on your next loan</p>
+                            </div>
+
+                            <div className="spin-wheel-arena">
+                                {/* Pointer */}
+                                <div className="spin-wheel-pointer">▼</div>
+
+                                {/* Canvas */}
+                                <div className="spin-canvas-wrap">
+                                    <canvas
+                                        ref={canvasRef}
+                                        width={300}
+                                        height={300}
+                                        className="spin-canvas"
+                                    />
+                                </div>
+                            </div>
+
+                            <button
+                                className={`spin-btn ${isSpinning ? 'spinning' : ''} ${hasSpun ? 'spun' : ''}`}
+                                onClick={handleSpin}
+                                disabled={isSpinning || hasSpun}
+                            >
+                                {isSpinning ? '🌀 Spinning…' : hasSpun ? '✅ Done!' : '🎰 SPIN NOW'}
+                            </button>
+
+                            {hasSpun && !showSpinResult && spinResult && (
+                                <p className="spin-result-teaser">
+                                    You won: <strong>{spinResult.emoji} {spinResult.label.replace('\n', ' ')}</strong>
+                                </p>
+                            )}
+                        </div>
+
+                        {/* Spin Result Modal */}
+                        {showSpinResult && spinResult && (
+                            <div className="popup-overlay" onClick={() => setShowSpinResult(false)}>
+                                <div className="popup-box spin-result-modal" onClick={e => e.stopPropagation()}>
+                                    <div className="spin-result-emoji">{spinResult.emoji}</div>
+                                    <h2 className="spin-result-title">You Won!</h2>
+                                    <div className="spin-result-prize" style={{ background: spinResult.color }}>
+                                        <span>{spinResult.label.replace('\n', ' ')}</span>
+                                    </div>
+                                    <p style={{ color: '#64748b', marginTop: '16px', fontSize: '0.95rem', lineHeight: 1.6 }}>
+                                        Your reward has been added to your account.<br />Apply for a loan to redeem it!
+                                    </p>
+                                    <button
+                                        className="celebrate-btn"
+                                        style={{ marginTop: '20px' }}
+                                        onClick={() => { setShowSpinResult(false); setActiveTab('dashboard'); }}
+                                    >
+                                        Apply for Loan →
+                                    </button>
+                                    <button
+                                        onClick={() => setShowSpinResult(false)}
+                                        style={{ background: 'none', border: 'none', color: '#94a3b8', marginTop: '8px', cursor: 'pointer', fontSize: '0.9rem', width: '100%' }}
+                                    >
+                                        Close
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+
                         {/* Stats Row */}
                         <div className="profile-stats-row">
                             <div className="profile-stat">
@@ -204,20 +451,34 @@ function Dashboard() {
             case 'profile':
                 return (
                     <div className="profile-section">
-                        {/* Profile Header Card */}
-                        <div className="profile-header-card">
-                            <div className="profile-avatar">
+                        {/* Profile Header Card - Restructured for Large Image */}
+                        <div className="profile-header-card" style={{
+                            flexDirection: 'column',
+                            textAlign: 'center',
+                            padding: '60px 20px',
+                            background: 'linear-gradient(135deg, #1e293b 0%, #0f172a 100%)',
+                            borderRadius: '30px',
+                            border: '1px solid rgba(255,255,255,0.05)'
+                        }}>
+                            <div className="profile-avatar" style={{
+                                width: '220px',
+                                height: '220px',
+                                margin: '0 auto 25px',
+                                border: '6px solid rgba(255,255,255,0.1)',
+                                boxShadow: '0 20px 40px rgba(0,0,0,0.3)',
+                                borderRadius: '24px' // Changed from circle to square box
+                            }}>
                                 {user.profilePic ? (
-                                    <img src={user.profilePic} alt="Profile" style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }} />
+                                    <img src={user.profilePic} alt="Profile" style={{ width: '100%', height: '100%', borderRadius: '18px', objectFit: 'cover' }} />
                                 ) : (
-                                    user.name.split(' ').map(n => n[0]).join('')
+                                    <div style={{ fontSize: '4rem' }}>{user.name.split(' ').map(n => n[0]).join('')}</div>
                                 )}
                             </div>
 
-                            <div className="profile-header-info">
-                                <h2>{user.name}</h2>
-                                <span className="kyc-badge">✓ KYC Verified</span>
-                                <p style={{ color: '#64748b', margin: '6px 0 0', fontSize: '0.9rem' }}>Member since Feb 2025</p>
+                            <div className="profile-header-info" style={{ marginLeft: 0 }}>
+                                <h2 style={{ fontSize: '2.4rem', color: 'white', marginBottom: '8px' }}>{user.name}</h2>
+                                <span className="kyc-badge" style={{ fontSize: '1rem', padding: '6px 16px' }}>✓ KYC Verified</span>
+                                <p style={{ color: 'rgba(255,255,255,0.5)', margin: '15px 0 0', fontSize: '1rem' }}>Member since Feb 2025</p>
                             </div>
                         </div>
 
@@ -522,12 +783,7 @@ function Dashboard() {
                     className={`sidebar-icon ${activeTab === 'profile' ? 'active' : ''}`}
                     onClick={() => setActiveTab('profile')}
                     title="Profile"
-                    style={user.profilePic ? { overflow: 'hidden', padding: 0 } : {}}
-                >
-                    {user.profilePic ? (
-                        <img src={user.profilePic} alt="Profile" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                    ) : '👤'}
-                </div>
+                >👤</div>
 
                 <div
                     className={`sidebar-icon ${activeTab === 'settings' ? 'active' : ''}`}

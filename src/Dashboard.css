@@ -679,3 +679,234 @@
     background: #e2e8f0;
     flex-shrink: 0;
 }
+
+/* ─── Spin Wheel ─── */
+.spin-wheel-section {
+    background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+    border-radius: 28px;
+    padding: 36px 28px 32px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 20px;
+    box-shadow: 0 20px 50px -10px rgba(15, 23, 42, 0.5);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    position: relative;
+    overflow: hidden;
+}
+
+/* Glowing background orb */
+.spin-wheel-section::before {
+    content: '';
+    position: absolute;
+    width: 350px;
+    height: 350px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(249, 115, 22, 0.15) 0%, transparent 70%);
+    top: -80px;
+    right: -80px;
+    pointer-events: none;
+}
+
+.spin-wheel-header {
+    text-align: center;
+}
+
+.spin-wheel-badge {
+    display: inline-block;
+    background: linear-gradient(135deg, #f97316, #ea580c);
+    color: white;
+    font-size: 0.78rem;
+    font-weight: 800;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    padding: 5px 18px;
+    border-radius: 999px;
+    margin-bottom: 12px;
+    box-shadow: 0 4px 14px rgba(249, 115, 22, 0.4);
+}
+
+.spin-wheel-title {
+    margin: 0 0 8px;
+    color: #fff;
+    font-size: 1.6rem;
+    font-weight: 800;
+    letter-spacing: -0.3px;
+}
+
+.spin-wheel-subtitle {
+    margin: 0;
+    color: rgba(255, 255, 255, 0.5);
+    font-size: 0.9rem;
+    line-height: 1.5;
+}
+
+/* Arena: pointer + canvas stacked */
+.spin-wheel-arena {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+.spin-wheel-pointer {
+    font-size: 2rem;
+    color: #f97316;
+    line-height: 1;
+    margin-bottom: -6px;
+    z-index: 5;
+    filter: drop-shadow(0 0 8px rgba(249, 115, 22, 0.9));
+    animation: pointerPulse 1.5s ease-in-out infinite;
+}
+
+@keyframes pointerPulse {
+
+    0%,
+    100% {
+        transform: translateY(0) scale(1);
+    }
+
+    50% {
+        transform: translateY(-4px) scale(1.15);
+    }
+}
+
+.spin-canvas-wrap {
+    border-radius: 50%;
+    box-shadow:
+        0 0 0 6px rgba(249, 115, 22, 0.25),
+        0 0 0 12px rgba(249, 115, 22, 0.1),
+        0 20px 50px rgba(0, 0, 0, 0.4);
+    overflow: hidden;
+}
+
+.spin-canvas {
+    display: block;
+    border-radius: 50%;
+}
+
+/* Spin Button */
+.spin-btn {
+    background: linear-gradient(135deg, #f97316 0%, #ea580c 100%);
+    color: white;
+    font-size: 1.2rem;
+    font-weight: 900;
+    letter-spacing: 1.5px;
+    padding: 16px 56px;
+    border-radius: 999px;
+    border: none;
+    cursor: pointer;
+    box-shadow: 0 8px 24px rgba(249, 115, 22, 0.5);
+    transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+    position: relative;
+    overflow: hidden;
+}
+
+.spin-btn::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(to bottom, rgba(255, 255, 255, 0.18), transparent);
+    border-radius: inherit;
+}
+
+.spin-btn:hover:not(:disabled) {
+    transform: translateY(-3px) scale(1.04);
+    box-shadow: 0 14px 32px rgba(249, 115, 22, 0.6);
+}
+
+.spin-btn.spinning {
+    animation: btnPulse 0.6s ease-in-out infinite alternate;
+    cursor: not-allowed;
+}
+
+.spin-btn.spun {
+    background: linear-gradient(135deg, #10b981, #059669);
+    box-shadow: 0 8px 24px rgba(16, 185, 129, 0.4);
+    cursor: default;
+}
+
+@keyframes btnPulse {
+    0% {
+        box-shadow: 0 8px 24px rgba(249, 115, 22, 0.4);
+    }
+
+    100% {
+        box-shadow: 0 8px 40px rgba(249, 115, 22, 0.8);
+    }
+}
+
+.spin-result-teaser {
+    color: rgba(255, 255, 255, 0.7);
+    font-size: 0.95rem;
+    margin: 0;
+    text-align: center;
+}
+
+.spin-result-teaser strong {
+    color: #fde68a;
+}
+
+/* Spin Result Modal */
+.spin-result-modal {
+    max-width: 420px !important;
+}
+
+.spin-result-emoji {
+    font-size: 5rem;
+    margin-bottom: 8px;
+    animation: bounceIn 0.6s cubic-bezier(0.175, 0.885, 0.32, 1.275) both;
+}
+
+@keyframes bounceIn {
+    0% {
+        transform: scale(0.3);
+        opacity: 0;
+    }
+
+    60% {
+        transform: scale(1.1);
+        opacity: 1;
+    }
+
+    100% {
+        transform: scale(1);
+    }
+}
+
+.spin-result-title {
+    font-size: 2.2rem;
+    font-weight: 900;
+    background: linear-gradient(to right, #f97316, #ea580c);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    margin: 0 0 16px;
+}
+
+.spin-result-prize {
+    display: inline-block;
+    color: white;
+    font-size: 1.4rem;
+    font-weight: 800;
+    padding: 14px 36px;
+    border-radius: 16px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+    animation: shakeIn 0.5s ease both;
+}
+
+@keyframes shakeIn {
+    0% {
+        transform: scale(0.8) rotate(-3deg);
+        opacity: 0;
+    }
+
+    50% {
+        transform: scale(1.05) rotate(2deg);
+    }
+
+    100% {
+        transform: scale(1) rotate(0deg);
+        opacity: 1;
+    }
+}

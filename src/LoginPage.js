@@ -34,7 +34,8 @@ const LoginPage = () => {
     const [formData, setFormData] = useState({
         panNumber: '',
         mobile: '',
-        mobileOtp: ''
+        mobileOtp: '',
+        consent: false
     });
 
     const [otpSent, setOtpSent] = useState({
@@ -108,7 +109,12 @@ const LoginPage = () => {
     };
 
     const handleChange = (e) => {
-        const { name, value } = e.target;
+        const { name, value, checked, type } = e.target;
+
+        if (name === 'consent' && type === 'checkbox') {
+            setFormData({ ...formData, consent: checked });
+            return;
+        }
 
         if (name === 'panNumber') {
             setFormData({ ...formData, [name]: value.toUpperCase().slice(0, 10) });
@@ -171,6 +177,10 @@ const LoginPage = () => {
 
         if (!formData.panNumber || !formData.mobile || !formData.mobileOtp) {
             showPopup("Please fill in PAN, Mobile and Verify OTP.", "error");
+            return;
+        }
+        if (!formData.consent) {
+            showPopup("Please provide the consent to continue.", "error");
             return;
         }
         if (formData.panNumber.length !== 10) {
@@ -318,6 +328,39 @@ const LoginPage = () => {
                                 inputMode="none"
                                 data-layout="alphanumeric"
                             />
+                        </div>
+                        <div className="form-group" style={{ marginTop: '-4px' }}>
+                            <label style={{ marginBottom: '8px', color: '#000' }}>Consent <span className="required">*</span></label>
+                            <label htmlFor="consent" style={{ display: 'flex', alignItems: 'center', gap: '10px', color: '#000', fontSize: '0.92rem', cursor: 'pointer' }}>
+                                <input
+                                    type="checkbox"
+                                    id="consent"
+                                    name="consent"
+                                    checked={formData.consent}
+                                    onChange={handleChange}
+                                    required
+                                    style={{ display: 'none' }}
+                                />
+                                <span
+                                    style={{
+                                        width: '18px',
+                                        height: '18px',
+                                        border: '2px solid #64748b',
+                                        borderRadius: '3px',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        background: formData.consent ? '#16a34a' : '#fff',
+                                        color: '#fff',
+                                        fontWeight: '800',
+                                        fontSize: '12px',
+                                        lineHeight: 1
+                                    }}
+                                >
+                                    {formData.consent ? '✓' : ''}
+                                </span>
+                                I consent to data processing and credit assessment.
+                            </label>
                         </div>
 
 

@@ -847,6 +847,23 @@
     color: #fde68a;
 }
 
+@media (orientation: portrait) and (max-width: 900px) {
+    .spin-wheel-section {
+        margin-top: 18px;
+        padding: 44px 20px 36px;
+        gap: 24px;
+    }
+
+    .spin-wheel-arena {
+        margin-top: 10px;
+    }
+
+    .spin-btn {
+        margin-top: 8px;
+        margin-bottom: 10px;
+    }
+}
+
 /* Spin Result Modal */
 .spin-result-modal {
     max-width: 420px !important;

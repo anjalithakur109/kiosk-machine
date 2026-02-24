@@ -67,6 +67,13 @@ function Dashboard() {
     const [hasSpun, setHasSpun] = useState(false);
     const [showSpinResult, setShowSpinResult] = useState(false);
     const spinRef = useRef({ rotation: 0, rafId: null });
+    const getWheelSize = () => {
+        if (window.innerHeight > window.innerWidth) {
+            return Math.max(320, Math.min(390, Math.floor(window.innerWidth * 0.88)));
+        }
+        return 300;
+    };
+    const [wheelSize, setWheelSize] = useState(() => getWheelSize());
 
     // Generate confetti particles
     useEffect(() => {
@@ -185,8 +192,14 @@ function Dashboard() {
     }, []);
 
     useEffect(() => {
+        const handleResize = () => setWheelSize(getWheelSize());
+        window.addEventListener('resize', handleResize);
+        return () => window.removeEventListener('resize', handleResize);
+    }, []);
+
+    useEffect(() => {
         drawWheel(spinRef.current.rotation);
-    }, [activeTab, drawWheel]);
+    }, [activeTab, wheelSize, drawWheel]);
 
     const handleSpin = () => {
         if (isSpinning || hasSpun) return;
@@ -231,7 +244,7 @@ function Dashboard() {
         drawWheel(0);
         const ref = spinRef.current;
         return () => cancelAnimationFrame(ref.rafId);
-    }, [drawWheel]);
+    }, [drawWheel, wheelSize]);
 
     const renderContent = () => {
         switch (activeTab) {
@@ -333,8 +346,8 @@ function Dashboard() {
                                 <div className="spin-canvas-wrap">
                                     <canvas
                                         ref={canvasRef}
-                                        width={300}
-                                        height={300}
+                                        width={wheelSize}
+                                        height={wheelSize}
                                         className="spin-canvas"
                                     />
                                 </div>

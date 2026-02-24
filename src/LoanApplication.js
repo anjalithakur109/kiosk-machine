@@ -22,6 +22,8 @@ function LoanApplication() {
         aadhaarSent: false,
         emailSent: false
     });
+    const [bankConsent, setBankConsent] = useState(false);
+    const [aadhaarConsent, setAadhaarConsent] = useState(false);
     const [selectedOffer, setSelectedOffer] = useState(null);
     const [bankDetails, setBankDetails] = useState({
         accountNumber: '',
@@ -183,6 +185,10 @@ function LoanApplication() {
             showPopup("Please enter valid account number and 11-digit IFSC code.", "error");
             return;
         }
+        if (!bankConsent) {
+            showPopup("Please provide the consent to continue.", "error");
+            return;
+        }
         setStep(4);
     };
 
@@ -302,6 +308,10 @@ function LoanApplication() {
 
         if (aadhaar.length !== 12 || !aadhaarOtp || !officialEmail || !emailOtp) {
             showPopup("Please fill in all details and verify both OTPs.", "error");
+            return;
+        }
+        if (!aadhaarConsent) {
+            showPopup("Please provide the consent to continue.", "error");
             return;
         }
 
@@ -527,6 +537,39 @@ function LoanApplication() {
 
 
                         </div>
+                        <div className="form-group" style={{ marginTop: '-4px' }}>
+                            <label style={{ marginBottom: '8px', color: '#000' }}>Consent <span style={{ color: '#ef4444' }}>*</span></label>
+                            <label htmlFor="bankConsent" style={{ display: 'flex', alignItems: 'center', gap: '10px', color: '#000', fontSize: '0.92rem', cursor: 'pointer' }}>
+                                <input
+                                    type="checkbox"
+                                    id="bankConsent"
+                                    name="bankConsent"
+                                    checked={bankConsent}
+                                    onChange={(e) => setBankConsent(e.target.checked)}
+                                    required
+                                    style={{ display: 'none' }}
+                                />
+                                <span
+                                    style={{
+                                        width: '18px',
+                                        height: '18px',
+                                        border: '2px solid #64748b',
+                                        borderRadius: '3px',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        background: bankConsent ? '#16a34a' : '#fff',
+                                        color: '#fff',
+                                        fontWeight: '800',
+                                        fontSize: '12px',
+                                        lineHeight: 1
+                                    }}
+                                >
+                                    {bankConsent ? '✓' : ''}
+                                </span>
+                                I consent to bank account verification and data processing.
+                            </label>
+                        </div>
                         <button type="submit" className="action-btn">Next Step: Verification →</button>
 
                     </form>
@@ -697,6 +740,40 @@ function LoanApplication() {
 
                                 </div>
                             )}
+
+                            <div className="form-group" style={{ marginTop: '4px' }}>
+                                <label style={{ marginBottom: '8px', color: '#000' }}>Consent <span style={{ color: '#ef4444' }}>*</span></label>
+                                <label htmlFor="aadhaarConsent" style={{ display: 'flex', alignItems: 'center', gap: '10px', color: '#000', fontSize: '0.92rem', cursor: 'pointer' }}>
+                                    <input
+                                        type="checkbox"
+                                        id="aadhaarConsent"
+                                        name="aadhaarConsent"
+                                        checked={aadhaarConsent}
+                                        onChange={(e) => setAadhaarConsent(e.target.checked)}
+                                        required
+                                        style={{ display: 'none' }}
+                                    />
+                                    <span
+                                        style={{
+                                            width: '18px',
+                                            height: '18px',
+                                            border: '2px solid #64748b',
+                                            borderRadius: '3px',
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            background: aadhaarConsent ? '#16a34a' : '#fff',
+                                            color: '#fff',
+                                            fontWeight: '800',
+                                            fontSize: '12px',
+                                            lineHeight: 1
+                                        }}
+                                    >
+                                        {aadhaarConsent ? '✓' : ''}
+                                    </span>
+                                    I consent to Aadhaar verification and data processing.
+                                </label>
+                            </div>
 
                             <button
                                 type="submit"

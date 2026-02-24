@@ -318,36 +318,46 @@ app.get('/api/health', async (req, res) => {
     }
 });
 
-const { S3Client } = require('@aws-sdk/client-s3');
-const multerS3 = require('multer-s3');
+let s3 = null;
+let upload = multer({ storage: multer.memoryStorage() });
+let s3UploadEnabled = false;
 
-// Initialize S3 Client
-const s3 = new S3Client({
-    region: process.env.AWS_REGION || 'ap-south-1',
-    credentials: {
-        accessKeyId: process.env.AWS_ACCESS_KEY_ID,
-        secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY
-    }
-});
+try {
+    const { S3Client } = require('@aws-sdk/client-s3');
+    const multerS3 = require('multer-s3');
 
-// Configure Multer for S3 uploads
-const upload = multer({
-    storage: multerS3({
-        s3: s3,
-        bucket: process.env.AWS_S3_BUCKET,
-        metadata: function (req, file, cb) {
-            cb(null, { fieldName: file.fieldname });
-        },
-        key: function (req, file, cb) {
-            // NOTE: Frontend must append mobile and documentType BEFORE the file in FormData
-            const mobile = req.body.mobile || 'anonymous';
-            const docType = req.body.documentType || 'general';
-            const fileName = `${Date.now()}-${file.originalname || 'upload.png'}`;
-            cb(null, `users/${mobile}/${docType}/${fileName}`);
+    // Initialize S3 Client
+    s3 = new S3Client({
+        region: process.env.AWS_REGION || 'ap-south-1',
+        credentials: {
+            accessKeyId: process.env.AWS_ACCESS_KEY_ID,
+            secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY
         }
+    });
 
-    })
-});
+    // Configure Multer for S3 uploads
+    upload = multer({
+        storage: multerS3({
+            s3: s3,
+            bucket: process.env.AWS_S3_BUCKET,
+            metadata: function (req, file, cb) {
+                cb(null, { fieldName: file.fieldname });
+            },
+            key: function (req, file, cb) {
+                // NOTE: Frontend must append mobile and documentType BEFORE the file in FormData
+                const mobile = req.body.mobile || 'anonymous';
+                const docType = req.body.documentType || 'general';
+                const fileName = `${Date.now()}-${file.originalname || 'upload.png'}`;
+                cb(null, `users/${mobile}/${docType}/${fileName}`);
+            }
+
+        })
+    });
+
+    s3UploadEnabled = true;
+} catch (err) {
+    console.warn('S3 upload modules unavailable; upload routes disabled:', err.message);
+}
 
 
 const SMS_TIMEOUT_MS = Number(process.env.SMS_TIMEOUT_MS || 25000);
@@ -456,6 +466,7 @@ app.post('/api/send-otp', async (req, res) => {
     }
 
     const otp = Math.floor(1000 + Math.random() * 9000).toString();
+    const allowMockOtp = process.env.ALLOW_MOCK_OTP === 'true';
 
     try {
         // Store OTP in database with 10-minute expiry
@@ -467,8 +478,6 @@ app.post('/api/send-otp', async (req, res) => {
         const sender = process.env.SMS_SENDER_ID || 'ZEPTFI';
         const entityid = process.env.SMS_ENTITY_ID || '1201159134511282286';
         const templateid = process.env.SMS_TEMPLATE_ID || '1707176260792756276';
-        const allowMockOtp = process.env.ALLOW_MOCK_OTP === 'true' || true;
-
         const text = `Dear customer, ${otp} is the OTP for your login at Zepto Finance. If you have not requested this, please contact us at info@zeptofinance.com`;
         const recipient = `91${mobile}`;
         const query = `user=${user}&authkey=${authkey}&sender=${sender}&mobile=${recipient}&text=${encodeURIComponent(text)}&entityid=${entityid}&templateid=${templateid}&rpt=1`;
@@ -500,7 +509,7 @@ app.post('/api/send-otp', async (req, res) => {
         }
     } catch (error) {
         console.error('OTP Send Error:', error.message);
-        if (process.env.ALLOW_MOCK_OTP === 'true' || !process.env.VERCEL) {
+        if (allowMockOtp || !process.env.VERCEL) {
             return res.json({
                 success: false,
                 message: 'SMS service unavailable. Using test OTP.',
@@ -608,6 +617,10 @@ app.post('/api/apply-loan', async (req, res) => {
 
 // 6. Proxy S3 Images (Fixes 403 Forbidden on direct S3 links)
 app.get('/api/view-image', async (req, res) => {
+    if (!s3UploadEnabled || !s3) {
+        return res.status(503).send('S3 integration not configured');
+    }
+
     const { key } = req.query;
     if (!key) return res.status(400).send('Key is required');
 
@@ -628,6 +641,10 @@ app.get('/api/view-image', async (req, res) => {
 
 // 7. Upload Document Route (Salary Slips, Photos)
 app.post('/api/upload-document', upload.single('document'), async (req, res) => {
+    if (!s3UploadEnabled) {
+        return res.status(503).json({ success: false, message: 'Upload service is not configured' });
+    }
+
     const { applicationId, documentType, userId } = req.body;
     try {
         if (!req.file) throw new Error('No file uploaded');

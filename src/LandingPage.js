@@ -22,14 +22,12 @@ const slides = [
 
 // ── Spin Wheel segments ──
 const SEGMENTS = [
-  { label: '5% Off\nFee', color: '#f97316', textColor: '#fff', emoji: '🎉' },
-  { label: '₹100\nCashback', color: '#3b82f6', textColor: '#fff', emoji: '💰' },
-  { label: 'Try\nAgain', color: '#cbd5e1', textColor: '#475569', emoji: '🔄' },
-  { label: '10% Off\nFee', color: '#10b981', textColor: '#fff', emoji: '✨' },
-  { label: '₹50\nCashback', color: '#8b5cf6', textColor: '#fff', emoji: '💸' },
-  { label: 'Free\nEMI Day', color: '#f59e0b', textColor: '#fff', emoji: '🎁' },
-  { label: 'Try\nAgain', color: '#cbd5e1', textColor: '#475569', emoji: '🔄' },
-  { label: '₹200\nCashback', color: '#ef4444', textColor: '#fff', emoji: '🏆' },
+  { label: '₹50\nCoupon', color: '#8b5cf6', textColor: '#fff', emoji: '💸' },
+  { label: '₹100\nCoupon', color: '#3b82f6', textColor: '#fff', emoji: '💰' },
+  { label: '₹150\nCoupon', color: '#10b981', textColor: '#fff', emoji: '🎉' },
+  { label: 'Better Luck\nNext Time', color: '#cbd5e1', textColor: '#475569', emoji: '🍀' },
+  { label: '₹200\nCoupon', color: '#ef4444', textColor: '#fff', emoji: '🏆' },
+  { label: 'Free\nProcessing Fee', color: '#f59e0b', textColor: '#fff', emoji: '🎁' },
 ];
 
 function LandingPage() {
@@ -207,8 +205,8 @@ function LandingPage() {
                 <div className="lp-spin-ring">
                   <canvas
                     ref={canvasRef}
-                    width={260}
-                    height={260}
+                    width={280}
+                    height={280}
                     className="lp-spin-canvas"
                   />
                 </div>
@@ -221,24 +219,6 @@ function LandingPage() {
               >
                 {isSpinning ? '🌀 Spinning…' : hasSpun ? '✅ Done!' : '🎰 SPIN NOW'}
               </button>
-
-              {/* Trust Badges */}
-              <div className="lp-trust">
-                <div className="lp-trust-item">
-                  <span>🛡️</span>
-                  <div>
-                    <strong>Bank-Grade</strong>
-                    Security Verified
-                  </div>
-                </div>
-                <div className="lp-trust-item">
-                  <span>⚡</span>
-                  <div>
-                    <strong>Instant IMPS</strong>
-                    Real-time Transfers
-                  </div>
-                </div>
-              </div>
 
               {hasSpun && !showResult && spinResult && (
                 <p className="lp-spin-teaser">

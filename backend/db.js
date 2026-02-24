@@ -2,13 +2,53 @@ const mysql = require('mysql2/promise');
 const path = require('path');
 const fs = require('fs');
 
-// Environment variables are preferred over .env in Vercel
-const envPath = path.join(__dirname, '../.env');
-if (fs.existsSync(envPath)) {
-    require('dotenv').config({ path: envPath });
+// Load env for local dev from root .env, falling back to src/.env.
+const envCandidates = [
+    path.join(__dirname, '../.env'),
+    path.join(__dirname, '../src/.env')
+];
+for (const envPath of envCandidates) {
+    if (fs.existsSync(envPath)) {
+        require('dotenv').config({ path: envPath });
+        break;
+    }
 }
 
 let pool;
+let lastLoggedDbErrorKey = '';
+let lastLoggedDbErrorAt = 0;
+
+function formatDbError(error) {
+    if (!error) return 'Unknown database error';
+
+    const message = error.message || error.sqlMessage || String(error);
+    const meta = [];
+
+    if (error.code) meta.push(`code=${error.code}`);
+    if (typeof error.errno !== 'undefined') meta.push(`errno=${error.errno}`);
+    if (error.sqlState) meta.push(`sqlState=${error.sqlState}`);
+
+    return meta.length > 0 ? `${message} (${meta.join(', ')})` : message;
+}
+
+function logDbError(op, error) {
+    const formatted = formatDbError(error);
+    const key = `${op}:${formatted}`;
+    const now = Date.now();
+    const isDuplicate = key === lastLoggedDbErrorKey && (now - lastLoggedDbErrorAt) < 10000;
+
+    if (isDuplicate) return;
+
+    console.error(`Database ${op} Error: ${formatted}`);
+    if (error && error.code === 'ER_ACCESS_DENIED_ERROR') {
+        console.error('Database hint: check DB_USER/DB_PASSWORD values in your .env file.');
+    } else if (error && error.code === 'ER_BAD_DB_ERROR') {
+        console.error('Database hint: DB_NAME does not exist; create it or update DB_NAME in .env.');
+    }
+
+    lastLoggedDbErrorKey = key;
+    lastLoggedDbErrorAt = now;
+}
 
 function getPool() {
     if (!pool) {
@@ -53,7 +93,7 @@ module.exports = {
             const [results] = await getPool().execute(sql, params);
             return results;
         } catch (error) {
-            console.error('Database Execute Error:', error.message);
+            logDbError('Execute', error);
             throw error;
         }
     },
@@ -62,7 +102,7 @@ module.exports = {
             const [results] = await getPool().query(sql, params);
             return results;
         } catch (error) {
-            console.error('Database Query Error:', error.message);
+            logDbError('Query', error);
             throw error;
         }
     },

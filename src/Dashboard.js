@@ -709,8 +709,8 @@ function Dashboard() {
 
                             {/* Live Breakdown */}
                             {(() => {
-                                const processingFee = selectedAmount * 0.10;
-                                const gst = processingFee * 0.18;
+                                const processingFee = 0;
+                                const gst = 0;
                                 const interest = selectedAmount * 0.01 * selectedTenure;
                                 const disbursement = selectedAmount - processingFee - gst;
                                 const totalRepayable = disbursement + interest;
@@ -729,11 +729,11 @@ function Dashboard() {
                                             <strong style={{ color: '#1e293b' }}>₹{selectedAmount.toLocaleString('en-IN')}</strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', color: '#475569' }}>
-                                            <span>Processing Fee (10%)</span>
+                                            <span>Processing Fee (FREE)</span>
                                             <strong style={{ color: '#ef4444' }}>− {fmt(processingFee)}</strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', color: '#475569' }}>
-                                            <span>GST on Processing Fee (18%)</span>
+                                            <span>GST on Processing Fee (0%)</span>
                                             <strong style={{ color: '#ef4444' }}>− {fmt(gst)}</strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '14px', paddingBottom: '14px', borderBottom: '1px dashed #e2e8f0', color: '#475569' }}>

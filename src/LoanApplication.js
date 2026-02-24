@@ -29,10 +29,29 @@ function LoanApplication() {
     });
     const [confetti, setConfetti] = useState([]);
     const [popup, setPopup] = useState({ show: false, message: '', type: 'info' });
+    const [cameraReady, setCameraReady] = useState(false);
     const videoRef = useRef(null);
 
     const showPopup = (message, type = 'info') => setPopup({ show: true, message, type });
     const closePopup = () => setPopup(p => ({ ...p, show: false }));
+    const getApiBaseUrl = () => {
+        const envBase = (process.env.REACT_APP_API_BASE_URL || '').trim();
+        const host = window.location.hostname;
+        const isLocalHost = host === 'localhost' || host === '127.0.0.1';
+
+        if (envBase) {
+            try {
+                const parsed = new URL(envBase, window.location.origin);
+                const envIsLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+                if (!isLocalHost && envIsLocal) return '';
+            } catch (_e) {
+                // Keep envBase as-is if URL parsing fails.
+            }
+            return envBase.replace(/\/$/, '');
+        }
+
+        return isLocalHost ? 'http://localhost:5001' : '';
+    };
 
     // Mock Data Fetching
     useEffect(() => {
@@ -56,15 +75,63 @@ function LoanApplication() {
         }
     }, [step]);
 
+    const stopCameraStream = () => {
+        const stream = videoRef.current?.srcObject;
+        if (stream && typeof stream.getTracks === 'function') {
+            stream.getTracks().forEach(track => track.stop());
+        }
+        if (videoRef.current) {
+            videoRef.current.srcObject = null;
+        }
+        setCameraReady(false);
+    };
+
     // Camera Access
     useEffect(() => {
-        if (step === 4 && !livePhoto && videoRef.current) {
-            navigator.mediaDevices.getUserMedia({ video: true })
-                .then(stream => {
-                    if (videoRef.current) videoRef.current.srcObject = stream;
-                })
-                .catch(err => console.error("Camera Error:", err));
+        const startCamera = async () => {
+            if (!videoRef.current) return;
+            if (!window.isSecureContext) {
+                showPopup("Camera requires HTTPS (or localhost). Please open the app in a secure context.", "error");
+                return;
+            }
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                showPopup("This browser does not support camera access.", "error");
+                return;
+            }
+
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: 'user' },
+                    audio: false
+                });
+                if (!videoRef.current) {
+                    stream.getTracks().forEach(track => track.stop());
+                    return;
+                }
+                videoRef.current.srcObject = stream;
+                await videoRef.current.play();
+                setCameraReady(true);
+            } catch (err) {
+                console.error("Camera Error:", err);
+                const msg = err?.name === 'NotAllowedError'
+                    ? "Camera permission denied. Please allow camera access and retry."
+                    : err?.name === 'NotFoundError'
+                        ? "No camera found on this device."
+                        : "Unable to access camera. Please retry.";
+                showPopup(msg, "error");
+                stopCameraStream();
+            }
+        };
+
+        if (step === 4 && !livePhoto) {
+            startCamera();
+        } else {
+            stopCameraStream();
         }
+
+        return () => {
+            stopCameraStream();
+        };
     }, [step, livePhoto]);
 
 
@@ -120,13 +187,20 @@ function LoanApplication() {
     };
 
     const handleCapture = () => {
+        if (!videoRef.current || !cameraReady) {
+            showPopup("Camera is still loading. Please wait a second and try again.", "error");
+            return;
+        }
+        if (!videoRef.current.videoWidth || !videoRef.current.videoHeight) {
+            showPopup("Camera frame is not ready yet. Please try again.", "error");
+            return;
+        }
         const canvas = document.createElement('canvas');
         canvas.width = videoRef.current.videoWidth;
         canvas.height = videoRef.current.videoHeight;
         canvas.getContext('2d').drawImage(videoRef.current, 0, 0);
         setLivePhoto(canvas.toDataURL('image/png'));
-        const stream = videoRef.current.srcObject;
-        if (stream) stream.getTracks().forEach(track => track.stop());
+        stopCameraStream();
     };
 
     const handleRetake = () => {
@@ -143,9 +217,17 @@ function LoanApplication() {
             const user = JSON.parse(localStorage.getItem('user') || '{}');
             const mobile = user.mobile_number || fetchedData?.mobile || '9999999999';
 
-            // Convert Base64 to Blob
-            const base64Response = await fetch(livePhoto);
-            const blob = await base64Response.blob();
+            // Convert Data URL to Blob safely across browsers.
+            const dataUrlToBlob = (dataUrl) => {
+                const parts = dataUrl.split(',');
+                const mime = (parts[0].match(/:(.*?);/) || [])[1] || 'image/png';
+                const binary = atob(parts[1] || '');
+                const len = binary.length;
+                const bytes = new Uint8Array(len);
+                for (let i = 0; i < len; i += 1) bytes[i] = binary.charCodeAt(i);
+                return new Blob([bytes], { type: mime });
+            };
+            const blob = dataUrlToBlob(livePhoto);
 
             const formData = new FormData();
 
@@ -157,13 +239,25 @@ function LoanApplication() {
 
             formData.append('document', blob, `selfie_${Date.now()}.png`);
 
-            const baseUrl = process.env.REACT_APP_API_BASE_URL || '';
+            const baseUrl = getApiBaseUrl();
             const response = await fetch(`${baseUrl}/api/upload-document`, {
                 method: 'POST',
                 body: formData
             });
 
-            const result = await response.json();
+            const raw = await response.text();
+            let result = {};
+            try {
+                result = raw ? JSON.parse(raw) : {};
+            } catch (_e) {
+                result = { error: raw || 'Unexpected server response' };
+            }
+
+            if (!response.ok || !result.success) {
+                const reason = result.error || result.message || `Upload failed (HTTP ${response.status})`;
+                throw new Error(reason);
+            }
+
             if (result.success) {
                 // Update local storage so the profile picture shows up immediately in Dashboard
                 const updatedUser = { ...user, profile_pic_url: result.url };
@@ -177,7 +271,7 @@ function LoanApplication() {
             }
         } catch (error) {
             console.error("Selfie Upload Error:", error);
-            showPopup("Failed to store selfie. Please try again.", "error");
+            showPopup(`Failed to upload selfie: ${error.message}`, "error");
         } finally {
             setLoading(false);
         }
@@ -234,8 +328,8 @@ function LoanApplication() {
         if (!selectedOffer) return null;
         const principalStr = selectedOffer.amount.replace(/[^\d.-]/g, '');
         const principal = parseFloat(principalStr);
-        const processingFee = principal * 0.10; // 10% fee
-        const gst = processingFee * 0.18; // 18% GST
+        const processingFee = 0;
+        const gst = 0;
         const finalDisbursement = principal - (processingFee + gst);
 
         return {
@@ -350,8 +444,8 @@ function LoanApplication() {
                             {/* Loan Breakdown Summary */}
                             {(() => {
                                 const tenure = 30;
-                                const processingFee = requestedAmount * 0.10;
-                                const gst = processingFee * 0.18;
+                                const processingFee = 0;
+                                const gst = 0;
                                 const interest = requestedAmount * 0.01 * tenure;
                                 const youReceive = requestedAmount - processingFee - gst;
                                 const totalRepayable = youReceive + interest;
@@ -364,11 +458,11 @@ function LoanApplication() {
                                             <strong style={{ color: '#1e293b' }}>{formatINR(requestedAmount)}</strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
-                                            <span>Processing Fee (10%)</span>
+                                            <span>Processing Fee (FREE)</span>
                                             <strong style={{ color: '#ef4444' }}>− {fmt(processingFee)}</strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
-                                            <span>GST on Fee (18%)</span>
+                                            <span>GST on Fee (0%)</span>
                                             <strong style={{ color: '#ef4444' }}>− {fmt(gst)}</strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '14px', paddingBottom: '14px', borderBottom: '1px dashed #e2e8f0', color: '#475569' }}>
@@ -470,7 +564,7 @@ function LoanApplication() {
                             </div>
                         ) : (
                             <>
-                                <video ref={videoRef} autoPlay playsInline className="camera-feed"></video>
+                                <video ref={videoRef} autoPlay playsInline muted className="camera-feed"></video>
                                 <button className="capture-btn" onClick={handleCapture}></button>
                             </>
                         )}
@@ -629,11 +723,11 @@ function LoanApplication() {
                                 <strong style={{ color: '#1e293b' }}>{formatINR(breakdown.principal)}</strong>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
-                                <span>Processing Fee (10%)</span>
+                                <span>Processing Fee (FREE)</span>
                                 <strong>- {formatINR(breakdown.processingFee)}</strong>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '20px', paddingBottom: '15px', borderBottom: '1px solid #e2e8f0' }}>
-                                <span>GST on Processing Fee (18%)</span>
+                                <span>GST on Processing Fee (0%)</span>
                                 <strong>- {formatINR(breakdown.gst)}</strong>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '1.4rem' }}>

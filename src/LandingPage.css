@@ -308,8 +308,8 @@ button:active {
   position: relative;
   display: grid;
   place-items: center;
-  width: 292px;
-  height: 292px;
+  width: 312px;
+  height: 312px;
 }
 
 .lp-spin-pointer {
@@ -325,8 +325,8 @@ button:active {
 }
 
 .lp-spin-ring {
-  width: 278px;
-  height: 278px;
+  width: 298px;
+  height: 298px;
   border-radius: 50%;
   display: grid;
   place-items: center;
@@ -335,8 +335,8 @@ button:active {
 }
 
 .lp-spin-canvas {
-  width: 260px;
-  height: 260px;
+  width: 280px;
+  height: 280px;
   border-radius: 50%;
   display: block;
 }
@@ -463,17 +463,17 @@ button:active {
   }
 
   .lp-spin-arena {
+    width: 272px;
+    height: 272px;
+  }
+
+  .lp-spin-ring {
     width: 258px;
     height: 258px;
   }
 
-  .lp-spin-ring {
-    width: 244px;
-    height: 244px;
-  }
-
   .lp-spin-canvas {
-    width: 228px;
-    height: 228px;
+    width: 242px;
+    height: 242px;
   }
 }

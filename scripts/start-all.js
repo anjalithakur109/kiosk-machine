@@ -113,8 +113,9 @@ async function freePort(port, label) {
 
 function spawnProcess(label, command, args, options = {}) {
   const { onUnexpectedExit, ...spawnOptions } = options;
-  const child = spawn(command, args, {
-    shell: true,
+  const resolvedCommand = process.platform === 'win32' && command === 'npm' ? 'npm.cmd' : command;
+  const child = spawn(resolvedCommand, args, {
+    shell: false,
     stdio: ['inherit', 'pipe', 'pipe'],
     ...spawnOptions,
   });
@@ -129,13 +130,14 @@ function spawnProcess(label, command, args, options = {}) {
     process.stderr.write(`[${label}] ${data}`);
   });
 
-  child.on('exit', (code) => {
+  child.on('exit', (code, signal) => {
     if (!shuttingDown) {
       if (onUnexpectedExit) {
         onUnexpectedExit(code);
       }
-      logStatus(label, 'stopped', `exit code ${code}`);
-      shutdown(code || 1);
+      const detail = signal ? `signal ${signal}` : `exit code ${code}`;
+      logStatus(label, 'stopped', detail);
+      shutdown(typeof code === 'number' ? code : 1);
     }
   });
 
@@ -166,7 +168,10 @@ async function waitForCheck(name, checker, retries = 30, delayMs = 2000) {
   for (let i = 0; i < retries; i += 1) {
     try {
       return await checker();
-    } catch (_error) {
+    } catch (error) {
+      if (error && error.permanent) {
+        throw error;
+      }
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
   }
@@ -216,6 +221,20 @@ process.on('SIGTERM', () => shutdown(0));
       'backend',
       async () => {
         const res = await checkUrl(`http://localhost:${BACKEND_PORT}/api/health`);
+        if (res.statusCode === 500) {
+          let details = 'Database check failed';
+          try {
+            const parsed = JSON.parse(res.body || '{}');
+            details = parsed.error || parsed.message || details;
+          } catch (_error) {
+            // Keep generic fallback for non-JSON health responses.
+          }
+
+          const error = new Error(`backend health failed: ${details}`);
+          error.permanent = true;
+          throw error;
+        }
+
         if (res.statusCode !== 200) {
           throw new Error(`backend health returned ${res.statusCode}`);
         }

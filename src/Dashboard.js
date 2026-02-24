@@ -22,8 +22,12 @@ function Dashboard() {
             id: storedUser.id || null,
             name: storedUser.full_name || 'User',
             mobile: storedUser.mobile_number || '--',
-            loanTarget: 50000,
-            profilePic: storedUser.profile_pic_url || null
+            loanTarget: Number(storedUser.loan_target) || 50000,
+            profilePic: storedUser.profile_pic_url || null,
+            panNumber: storedUser.pan_number || '--',
+            joinedAt: storedUser.created_at || null,
+            aadhaarLast4: storedUser.aadhaar_last4 || null,
+            panAddress: storedUser.pan_address || null
         };
     });
 
@@ -40,7 +44,12 @@ function Dashboard() {
                         setUser(prev => ({
                             ...prev,
                             name: data.user.full_name,
-                            profilePic: data.user.profile_pic_url
+                            profilePic: data.user.profile_pic_url,
+                            panNumber: data.user.pan_number || '--',
+                            joinedAt: data.user.created_at || null,
+                            loanTarget: Number(data.user.loan_target) || prev.loanTarget,
+                            aadhaarLast4: data.user.aadhaar_last4 || null,
+                            panAddress: data.user.pan_address || null
                         }));
                         // Update local storage too
                         localStorage.setItem('user', JSON.stringify(data.user));
@@ -484,14 +493,16 @@ function Dashboard() {
                                 {user.profilePic ? (
                                     <img src={user.profilePic} alt="Profile" style={{ width: '100%', height: '100%', borderRadius: '18px', objectFit: 'cover' }} />
                                 ) : (
-                                    <div style={{ fontSize: '4rem' }}>{user.name.split(' ').map(n => n[0]).join('')}</div>
+                                    <div style={{ fontSize: '4rem' }}>{(user.name || 'U').split(' ').map(n => n[0]).join('')}</div>
                                 )}
                             </div>
 
                             <div className="profile-header-info" style={{ marginLeft: 0 }}>
                                 <h2 style={{ fontSize: '2.4rem', color: 'white', marginBottom: '8px' }}>{user.name}</h2>
                                 <span className="kyc-badge" style={{ fontSize: '1rem', padding: '6px 16px' }}>✓ KYC Verified</span>
-                                <p style={{ color: 'rgba(255,255,255,0.5)', margin: '15px 0 0', fontSize: '1rem' }}>Member since Feb 2025</p>
+                                <p style={{ color: 'rgba(255,255,255,0.5)', margin: '15px 0 0', fontSize: '1rem' }}>
+                                    Member since {user.joinedAt ? new Date(user.joinedAt).toLocaleString('en-IN', { month: 'short', year: 'numeric' }) : 'N/A'}
+                                </p>
                             </div>
                         </div>
 
@@ -504,15 +515,15 @@ function Dashboard() {
 
                             <div className="profile-info-card">
                                 <span className="info-label">🪪 PAN Number</span>
-                                <span className="info-value">ABCDE1234F</span>
+                                <span className="info-value">{user.panNumber || '--'}</span>
                             </div>
                             <div className="profile-info-card">
-                                <span className="info-label">📧 Email</span>
-                                <span className="info-value">rahul.sharma@company.com</span>
+                                <span className="info-label">🆔 Aadhaar (Last 4)</span>
+                                <span className="info-value">{user.aadhaarLast4 ? `XXXX XXXX ${user.aadhaarLast4}` : '--'}</span>
                             </div>
                             <div className="profile-info-card">
-                                <span className="info-label">🏦 Linked Bank</span>
-                                <span className="info-value">IDFC First Bank</span>
+                                <span className="info-label">📍 PAN Address</span>
+                                <span className="info-value">{user.panAddress || '--'}</span>
                             </div>
                         </div>
 
@@ -620,7 +631,9 @@ function Dashboard() {
                 <div className="popup-overlay">
                     <div className="popup-box congrats-modal">
                         <div style={{ fontSize: '4rem', marginBottom: '10px' }}>🎊</div>
-                        <h2 className="congrats-title">Congratulations, {user.name.split(' ')[0]}!</h2>
+                        <h2 className="congrats-title">
+                            Congratulations, {(user.name && user.name.toLowerCase() !== 'new user') ? user.name.split(' ')[0] : 'Customer'}!
+                        </h2>
                         <p style={{ fontSize: '1.2rem', margin: '10px 0' }}>We have something special for you.</p>
                         <div style={{ padding: '20px', background: '#fff7ed', borderRadius: '20px', border: '1px dashed #f97316', margin: '20px 0' }}>
                             <span style={{ color: '#94a3b8', fontSize: '0.9rem', textTransform: 'uppercase', letterSpacing: '1px' }}>Pre-approved Loan Limit</span>

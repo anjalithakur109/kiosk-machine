@@ -8,6 +8,10 @@ const http = require('http');
 const https = require('https');
 const { execFile } = require('child_process');
 const fs = require('fs');
+const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
+const PRE_APPROVED_LOAN_AMOUNT = 50000;
+const DIGITAP_PAN_URL = process.env.DIGITAP_PAN_URL || 'https://svc.digitap.ai/validation/kyc/v1/pan_details';
+const DIGITAP_PAN_AUTHORIZATION = process.env.DIGITAP_PAN_AUTHORIZATION || 'Nzg4NTk1ODY6QmN2cVpFOG9LWU5lNzIyMzNmcjNaZmtwUkJKbGpmSG8=';
 
 // Load env for local dev from root .env, falling back to src/.env.
 const envCandidates = [
@@ -53,6 +57,95 @@ const logAudit = async (performedBy, targetAdmin, action, details) => {
         console.error('Audit Log Error:', err.message);
     }
 };
+
+const normalizePan = (value) => String(value || '').trim().toUpperCase();
+const buildVerifiedFullName = (panResult = {}) => {
+    const fullName = String(panResult.fullname || '').trim();
+    if (fullName) return fullName;
+    const parts = [panResult.first_name, panResult.middle_name, panResult.last_name]
+        .map((x) => String(x || '').trim())
+        .filter(Boolean);
+    return parts.length > 0 ? parts.join(' ') : null;
+};
+const normalizeKioskIdInput = (value) => String(value || '').trim();
+const isNumeric = (value) => /^[0-9]+$/.test(String(value || '').trim());
+
+async function resolveKioskId(kioskValue) {
+    const raw = normalizeKioskIdInput(kioskValue);
+    if (!raw) return null;
+
+    if (isNumeric(raw)) return Number(raw);
+
+    const byUuid = await db.query('SELECT id FROM kiosks WHERE kiosk_uuid = ? LIMIT 1', [raw]);
+    if (byUuid.length > 0) return byUuid[0].id;
+
+    return null;
+}
+
+async function ensurePanDetailsTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS pan_details (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            user_id INT NULL,
+            mobile_number VARCHAR(15) NOT NULL,
+            pan VARCHAR(10) NOT NULL,
+            pan_type VARCHAR(50) NULL,
+            fullname VARCHAR(255) NULL,
+            first_name VARCHAR(100) NULL,
+            middle_name VARCHAR(100) NULL,
+            last_name VARCHAR(100) NULL,
+            gender VARCHAR(20) NULL,
+            aadhaar_number VARCHAR(50) NULL,
+            aadhaar_linked BOOLEAN NULL,
+            dob VARCHAR(50) NULL,
+            mobile VARCHAR(30) NULL,
+            email VARCHAR(255) NULL,
+            address_json JSON NULL,
+            api_result_code INT NULL,
+            request_id VARCHAR(100) NULL,
+            client_ref_num VARCHAR(100) NULL,
+            response_payload JSON NULL,
+            verified_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_pan_details_mobile (mobile_number),
+            INDEX idx_pan_details_pan (pan)
+        )
+    `;
+    await db.execute(sql);
+}
+
+async function verifyPanWithDigitap(pan, mobile) {
+    const clientRefNum = `${mobile || 'client'}-${Date.now()}`;
+    const response = await fetch(DIGITAP_PAN_URL, {
+        method: 'POST',
+        headers: {
+            Authorization: DIGITAP_PAN_AUTHORIZATION,
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+            client_ref_num: clientRefNum,
+            pan
+        })
+    });
+
+    const responseJson = await response.json();
+    const apiPan = normalizePan(responseJson?.result?.pan);
+    const isValid =
+        response.ok &&
+        Number(responseJson?.http_response_code) === 200 &&
+        Number(responseJson?.result_code) === 101 &&
+        !!responseJson?.result &&
+        apiPan === pan;
+
+    return {
+        isValid,
+        responseJson,
+        clientRefNum
+    };
+}
+
+ensurePanDetailsTable().catch((err) => {
+    console.error('PAN Details Table Init Error:', err.message);
+});
 
 // --- 1. Admin & Kiosk Setup Routes ---
 
@@ -459,7 +552,52 @@ app.get('/api/user-data', async (req, res) => {
     try {
         const results = await db.query(`SELECT * FROM users WHERE mobile_number = ?`, [mobile]);
         if (results.length > 0) {
-            res.json({ success: true, user: results[0] });
+            const user = results[0];
+            const panRows = await db.query(
+                `SELECT aadhaar_number, address_json 
+                 FROM pan_details 
+                 WHERE user_id = ? OR mobile_number = ? 
+                 ORDER BY verified_at DESC, id DESC 
+                 LIMIT 1`,
+                [user.id, mobile]
+            );
+
+            let aadhaarLast4 = null;
+            let panAddress = null;
+            if (panRows.length > 0) {
+                const aadhaarNumber = String(panRows[0].aadhaar_number || '').replace(/\D/g, '');
+                aadhaarLast4 = aadhaarNumber.length >= 4 ? aadhaarNumber.slice(-4) : null;
+
+                let addressObj = {};
+                try {
+                    if (panRows[0].address_json) {
+                        addressObj = typeof panRows[0].address_json === 'string'
+                            ? JSON.parse(panRows[0].address_json)
+                            : panRows[0].address_json;
+                    }
+                } catch (_e) {
+                    addressObj = {};
+                }
+                const addressParts = [
+                    addressObj.building_name,
+                    addressObj.locality,
+                    addressObj.street_name,
+                    addressObj.city,
+                    addressObj.state,
+                    addressObj.pincode,
+                    addressObj.country
+                ].map((x) => String(x || '').trim()).filter(Boolean);
+                panAddress = addressParts.length ? addressParts.join(', ') : null;
+            }
+
+            res.json({
+                success: true,
+                user: {
+                    ...user,
+                    aadhaar_last4: aadhaarLast4,
+                    pan_address: panAddress
+                }
+            });
         } else {
             res.status(404).json({ success: false, message: 'User not found' });
         }
@@ -472,8 +610,9 @@ app.get('/api/user-data', async (req, res) => {
 app.post('/api/signup', async (req, res) => {
     const { name, mobile, email, panNumber, kioskId, location } = req.body;
     try {
+        const resolvedKioskId = await resolveKioskId(kioskId);
         const sql = `INSERT INTO users (full_name, mobile_number, email, pan_number, registered_at_kiosk_id, registration_location) VALUES (?, ?, ?, ?, ?, ?)`;
-        const result = await db.execute(sql, [name, mobile, email, panNumber, kioskId, location]);
+        const result = await db.execute(sql, [name, mobile, email, panNumber, resolvedKioskId, location]);
         res.status(201).json({ message: 'User registered successfully', userId: result.insertId });
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -561,8 +700,25 @@ app.post('/api/login', async (req, res) => {
         await db.execute('UPDATE otps SET is_used = TRUE WHERE id = ?', [results[0].id]);
 
         const userResults = await db.query(`SELECT * FROM users WHERE mobile_number = ?`, [mobile]);
-        const panNumber = req.body.pan || null;
+        const panNumber = req.body.pan ? normalizePan(req.body.pan) : null;
         const location = req.body.location || null;
+        let panVerification = null;
+
+        if (panNumber) {
+            if (!PAN_REGEX.test(panNumber)) {
+                return res.status(400).json({ success: false, message: 'Invalid PAN format' });
+            }
+            panVerification = await verifyPanWithDigitap(panNumber, mobile);
+            if (!panVerification.isValid) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'PAN verification failed. Please enter a valid PAN.',
+                    panCheck: panVerification.responseJson || null
+                });
+            }
+        }
+
+        const verifiedName = buildVerifiedFullName(panVerification?.responseJson?.result);
 
         if (userResults.length > 0) {
             // Existing User: Update PAN and Location if provided
@@ -570,31 +726,110 @@ app.post('/api/login', async (req, res) => {
             const updateValues = [];
             if (panNumber) { updateFields.push('pan_number = ?'); updateValues.push(panNumber); }
             if (location) { updateFields.push('registration_location = ?'); updateValues.push(location); }
+            if (verifiedName) { updateFields.push('full_name = ?'); updateValues.push(verifiedName); }
 
             if (updateFields.length > 0) {
                 updateValues.push(userResults[0].id);
                 await db.execute(`UPDATE users SET ${updateFields.join(', ')} WHERE id = ?`, updateValues);
             }
-            res.json({ success: true, message: 'Login successful', user: { ...userResults[0], pan_number: panNumber || userResults[0].pan_number }, isNewUser: false });
+
+            if (panVerification) {
+                const panResult = panVerification.responseJson.result || {};
+                await db.execute(
+                    `INSERT INTO pan_details 
+                    (user_id, mobile_number, pan, pan_type, fullname, first_name, middle_name, last_name, gender, aadhaar_number, aadhaar_linked, dob, mobile, email, address_json, api_result_code, request_id, client_ref_num, response_payload)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                    [
+                        userResults[0].id,
+                        mobile,
+                        panNumber,
+                        panResult.pan_type || null,
+                        panResult.fullname || null,
+                        panResult.first_name || null,
+                        panResult.middle_name || null,
+                        panResult.last_name || null,
+                        panResult.gender || null,
+                        panResult.aadhaar_number || null,
+                        typeof panResult.aadhaar_linked === 'boolean' ? panResult.aadhaar_linked : null,
+                        panResult.dob || null,
+                        panResult.mobile || null,
+                        panResult.email || null,
+                        JSON.stringify(panResult.address || {}),
+                        panVerification.responseJson.result_code || null,
+                        panVerification.responseJson.request_id || null,
+                        panVerification.responseJson.client_ref_num || panVerification.clientRefNum,
+                        JSON.stringify(panVerification.responseJson)
+                    ]
+                );
+            }
+
+            const updatedUser = {
+                ...userResults[0],
+                full_name: verifiedName || userResults[0].full_name,
+                pan_number: panNumber || userResults[0].pan_number,
+                loan_target: PRE_APPROVED_LOAN_AMOUNT
+            };
+
+            res.json({
+                success: true,
+                message: `Congratulations ${updatedUser.full_name}, you are eligible for ₹${PRE_APPROVED_LOAN_AMOUNT.toLocaleString('en-IN')} pre-approved loan`,
+                user: updatedUser,
+                offeredAmount: PRE_APPROVED_LOAN_AMOUNT,
+                isNewUser: false
+            });
         } else {
             // New User: Create them instantly so they have an ID
             const leadResults = await db.query(`SELECT * FROM leads WHERE mobile_number = ?`, [mobile]);
-            const fullName = (leadResults.length > 0 && leadResults[0].full_name) ? leadResults[0].full_name : 'New User';
+            const fullName = verifiedName || ((leadResults.length > 0 && leadResults[0].full_name) ? leadResults[0].full_name : 'New User');
 
+            const resolvedKioskId = await resolveKioskId(process.env.REACT_APP_KIOSK_ID || req.body.kioskId || null);
             const insertSql = `INSERT INTO users (full_name, mobile_number, pan_number, registered_at_kiosk_id, registration_location) VALUES (?, ?, ?, ?, ?)`;
-            const insertResult = await db.execute(insertSql, [fullName, mobile, panNumber, process.env.REACT_APP_KIOSK_ID || null, location]);
+            const insertResult = await db.execute(insertSql, [fullName, mobile, panNumber, resolvedKioskId, location]);
+
+            if (panVerification) {
+                const panResult = panVerification.responseJson.result || {};
+                await db.execute(
+                    `INSERT INTO pan_details 
+                    (user_id, mobile_number, pan, pan_type, fullname, first_name, middle_name, last_name, gender, aadhaar_number, aadhaar_linked, dob, mobile, email, address_json, api_result_code, request_id, client_ref_num, response_payload)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                    [
+                        insertResult.insertId,
+                        mobile,
+                        panNumber,
+                        panResult.pan_type || null,
+                        panResult.fullname || null,
+                        panResult.first_name || null,
+                        panResult.middle_name || null,
+                        panResult.last_name || null,
+                        panResult.gender || null,
+                        panResult.aadhaar_number || null,
+                        typeof panResult.aadhaar_linked === 'boolean' ? panResult.aadhaar_linked : null,
+                        panResult.dob || null,
+                        panResult.mobile || null,
+                        panResult.email || null,
+                        JSON.stringify(panResult.address || {}),
+                        panVerification.responseJson.result_code || null,
+                        panVerification.responseJson.request_id || null,
+                        panVerification.responseJson.client_ref_num || panVerification.clientRefNum,
+                        JSON.stringify(panVerification.responseJson)
+                    ]
+                );
+            }
 
             const newUser = {
                 id: insertResult.insertId,
                 full_name: fullName,
                 mobile_number: mobile,
-                profile_pic_url: null
+                profile_pic_url: null,
+                pan_number: panNumber,
+                loan_target: PRE_APPROVED_LOAN_AMOUNT
             };
 
             res.json({
                 success: true,
-                message: 'Mobile verified and account created',
+                message: `Congratulations ${fullName}, you are eligible for ₹${PRE_APPROVED_LOAN_AMOUNT.toLocaleString('en-IN')} pre-approved loan`,
                 user: newUser,
+                offeredAmount: PRE_APPROVED_LOAN_AMOUNT,
                 isNewUser: true
             });
         }
@@ -630,8 +865,9 @@ app.post('/api/check-eligibility', async (req, res) => {
 app.post('/api/apply-loan', async (req, res) => {
     const { userId, kioskId, amount, interest, tenure, bankName } = req.body;
     try {
+        const resolvedKioskId = await resolveKioskId(kioskId);
         const sql = `INSERT INTO loan_applications (user_id, initiated_at_kiosk_id, loan_amount, interest_rate, tenure_months, bank_name) VALUES (?, ?, ?, ?, ?, ?)`;
-        const result = await db.execute(sql, [userId, kioskId, amount, interest, tenure, bankName]);
+        const result = await db.execute(sql, [userId, resolvedKioskId, amount, interest, tenure, bankName]);
         res.status(201).json({ success: true, message: 'Loan application submitted', applicationId: result.insertId });
     } catch (error) {
         res.status(500).json({ success: false, error: error.message });

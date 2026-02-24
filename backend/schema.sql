@@ -85,6 +85,34 @@ CREATE TABLE IF NOT EXISTS documents (
     FOREIGN KEY (application_id) REFERENCES loan_applications(id) ON DELETE CASCADE
 );
 
+-- PAN Details Verification Storage
+CREATE TABLE IF NOT EXISTS pan_details (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NULL,
+    mobile_number VARCHAR(15) NOT NULL,
+    pan VARCHAR(10) NOT NULL,
+    pan_type VARCHAR(50),
+    fullname VARCHAR(255),
+    first_name VARCHAR(100),
+    middle_name VARCHAR(100),
+    last_name VARCHAR(100),
+    gender VARCHAR(20),
+    aadhaar_number VARCHAR(50),
+    aadhaar_linked BOOLEAN,
+    dob VARCHAR(50),
+    mobile VARCHAR(30),
+    email VARCHAR(255),
+    address_json JSON,
+    api_result_code INT,
+    request_id VARCHAR(100),
+    client_ref_num VARCHAR(100),
+    response_payload JSON,
+    verified_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL,
+    INDEX idx_pan_details_mobile (mobile_number),
+    INDEX idx_pan_details_pan (pan)
+);
+
 -- 5. OTPs Table (Persistent storage for OTPs)
 CREATE TABLE IF NOT EXISTS otps (
     id INT AUTO_INCREMENT PRIMARY KEY,

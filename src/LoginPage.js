@@ -219,7 +219,11 @@ const LoginPage = () => {
             if (response.ok) {
                 if (data.user) {
                     localStorage.setItem('user', JSON.stringify(data.user));
-                    navigate('/dashboard');
+                    const displayName = data.user.full_name || 'Customer';
+                    const offeredAmount = Number(data.offeredAmount || data.user.loan_target || 50000);
+                    const congratsMsg = `Congratulations ${displayName}, you are eligible for ₹${offeredAmount.toLocaleString('en-IN')} pre-approved loan`;
+                    showPopup(congratsMsg, "success");
+                    setTimeout(() => navigate('/dashboard'), 1400);
                 } else if (data.isNewUser) {
                     showPopup("Mobile number verified. Please complete your profile.", "info");
                     navigate('/dashboard');

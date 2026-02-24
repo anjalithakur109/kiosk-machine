@@ -327,7 +327,11 @@ app.get('/api/health', async (req, res) => {
 const { S3Client } = require('@aws-sdk/client-s3');
 const multerS3 = require('multer-s3');
 
-const s3Enabled = Boolean(process.env.AWS_S3_BUCKET);
+const isVercelRuntime = Boolean(process.env.VERCEL);
+const hasS3Bucket = Boolean(process.env.AWS_S3_BUCKET);
+const hasStaticAwsCreds = Boolean(process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY);
+// Vercel serverless does not provide instance-role credentials, so static keys are required there.
+const s3Enabled = hasS3Bucket && (hasStaticAwsCreds || !isVercelRuntime);
 let s3 = null;
 
 if (s3Enabled) {
@@ -342,7 +346,11 @@ if (s3Enabled) {
     }
     s3 = new S3Client(s3Config);
 } else {
-    console.warn('AWS_S3_BUCKET is not set. File uploads will use local storage.');
+    if (hasS3Bucket && isVercelRuntime && !hasStaticAwsCreds) {
+        console.warn('S3 bucket is set but AWS keys are missing on Vercel. Falling back to ephemeral local storage.');
+    } else {
+        console.warn('AWS_S3_BUCKET is not set. File uploads will use local storage.');
+    }
 }
 
 // Configure Multer for S3 uploads
@@ -653,6 +661,18 @@ app.get('/api/view-image', async (req, res) => {
     }
 });
 
+// Local upload file proxy (works with /api rewrite on Vercel).
+app.get('/api/uploads/:filename', (req, res) => {
+    const safeName = path.basename(req.params.filename || '');
+    if (!safeName) return res.status(400).send('Filename is required');
+    res.sendFile(path.join(uploadDir, safeName), (err) => {
+        if (err) {
+            console.error('Local Upload Read Error:', err.message);
+            if (!res.headersSent) res.status(404).send('File not found');
+        }
+    });
+});
+
 // 7. Upload Document Route (Salary Slips, Photos)
 app.post('/api/upload-document', upload.single('document'), async (req, res) => {
     const { applicationId, documentType, userId } = req.body;
@@ -663,7 +683,7 @@ app.post('/api/upload-document', upload.single('document'), async (req, res) => 
         const baseUrl = process.env.VERCEL ? '' : `http://localhost:${port}`;
         const filePath = s3Enabled
             ? `${baseUrl}/api/view-image?key=${encodeURIComponent(req.file.key)}`
-            : `${baseUrl}/uploads/${encodeURIComponent(req.file.filename)}`;
+            : `${baseUrl}/api/uploads/${encodeURIComponent(req.file.filename)}`;
 
         // 1. Record in documents table
         let documentId = null;

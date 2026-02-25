@@ -205,8 +205,8 @@ function LandingPage() {
                 <div className="lp-spin-ring">
                   <canvas
                     ref={canvasRef}
-                    width={280}
-                    height={280}
+                    width={320}
+                    height={320}
                     className="lp-spin-canvas"
                   />
                 </div>

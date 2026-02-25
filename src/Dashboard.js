@@ -81,9 +81,9 @@ function Dashboard() {
     const spinRef = useRef({ rotation: 0, rafId: null });
     const getWheelSize = () => {
         if (window.innerHeight > window.innerWidth) {
-            return Math.max(320, Math.min(390, Math.floor(window.innerWidth * 0.88)));
+            return Math.max(350, Math.min(430, Math.floor(window.innerWidth * 0.92)));
         }
-        return 300;
+        return 340;
     };
     const [wheelSize, setWheelSize] = useState(() => getWheelSize());
     const computeCharges = useCallback((amount) => {

@@ -1297,19 +1297,31 @@ app.get('/api/user-data', async (req, res) => {
         if (results.length > 0) {
             const user = results[0];
             const panRows = await db.query(
-                `SELECT aadhaar_number, address_json 
+                `SELECT aadhaar_number, address_json, pan, fullname
                  FROM pan_details 
                  WHERE user_id = ? OR mobile_number = ? 
                  ORDER BY verified_at DESC, id DESC 
                  LIMIT 1`,
                 [user.id, mobile]
             );
+            const eligibilityRows = await db.query(
+                `SELECT cibil_score
+                 FROM eligibility_checks
+                 WHERE user_id = ?
+                 ORDER BY checked_at DESC, id DESC
+                 LIMIT 1`,
+                [user.id]
+            );
 
             let aadhaarLast4 = null;
             let panAddress = null;
+            let panFromDetails = null;
+            let fullNameFromPanDetails = null;
             if (panRows.length > 0) {
                 const aadhaarNumber = String(panRows[0].aadhaar_number || '').replace(/\D/g, '');
                 aadhaarLast4 = aadhaarNumber.length >= 4 ? aadhaarNumber.slice(-4) : null;
+                panFromDetails = String(panRows[0].pan || '').trim().toUpperCase() || null;
+                fullNameFromPanDetails = String(panRows[0].fullname || '').trim() || null;
 
                 let addressObj = {};
                 try {
@@ -1337,8 +1349,11 @@ app.get('/api/user-data', async (req, res) => {
                 success: true,
                 user: {
                     ...user,
+                    full_name: fullNameFromPanDetails || user.full_name,
+                    pan_number: panFromDetails || user.pan_number,
                     aadhaar_last4: aadhaarLast4,
-                    pan_address: panAddress
+                    pan_address: panAddress,
+                    cibil_score: eligibilityRows[0]?.cibil_score ?? null
                 }
             });
         } else {

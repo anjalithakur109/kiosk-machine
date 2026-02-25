@@ -58,20 +58,55 @@ function LoanApplication() {
         return isLocalHost ? 'http://localhost:5001' : '';
     };
 
-    // Mock Data Fetching
+    // Step-1 data fetch from backend (user + PAN details + latest eligibility)
     useEffect(() => {
-        if (step === 1) {
+        if (step !== 1) return;
+        const loadDetails = async () => {
             setLoading(true);
-            setTimeout(() => {
+            try {
+                const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+                const mobile = storedUser.mobile_number;
+                if (!mobile) {
+                    setFetchedData({
+                        name: storedUser.full_name || 'User',
+                        pan: storedUser.pan_number || '--',
+                        mobile: '--',
+                        cibil: '--'
+                    });
+                    return;
+                }
+                const baseUrl = getApiBaseUrl();
+                const r = await fetch(`${baseUrl}/api/user-data?mobile=${encodeURIComponent(mobile)}`);
+                const d = await r.json();
+                if (d.success && d.user) {
+                    setFetchedData({
+                        name: d.user.full_name || storedUser.full_name || 'User',
+                        pan: d.user.pan_number || storedUser.pan_number || '--',
+                        mobile: d.user.mobile_number || mobile,
+                        cibil: (typeof d.user.cibil_score === 'number' ? d.user.cibil_score : '--')
+                    });
+                } else {
+                    setFetchedData({
+                        name: storedUser.full_name || 'User',
+                        pan: storedUser.pan_number || '--',
+                        mobile,
+                        cibil: '--'
+                    });
+                }
+            } catch (err) {
+                console.error('Failed to fetch loan details:', err);
+                const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
                 setFetchedData({
-                    name: 'Rahul Sharma',
-                    pan: 'ABCDE1234F',
-                    mobile: '9998887776',
-                    cibil: 785
+                    name: storedUser.full_name || 'User',
+                    pan: storedUser.pan_number || '--',
+                    mobile: storedUser.mobile_number || '--',
+                    cibil: '--'
                 });
+            } finally {
                 setLoading(false);
-            }, 2000);
-        }
+            }
+        };
+        loadDetails();
     }, [step]);
 
     useEffect(() => {

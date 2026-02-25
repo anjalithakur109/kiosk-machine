@@ -194,9 +194,16 @@ const VirtualKeyboard = () => {
 
             // Maintain focus and set selection
             input.focus();
-            if (input.setSelectionRange) {
+            const supportsSelectionRange =
+                typeof input.setSelectionRange === 'function' &&
+                !(input instanceof HTMLInputElement && ['email', 'number'].includes((input.type || '').toLowerCase()));
+            if (supportsSelectionRange) {
                 setTimeout(() => {
-                    input.setSelectionRange(newPos, newPos);
+                    try {
+                        input.setSelectionRange(newPos, newPos);
+                    } catch (_e) {
+                        // Some input types reject setSelectionRange at runtime.
+                    }
                 }, 0);
             }
         } catch (err) {

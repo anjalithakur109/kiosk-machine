@@ -7,7 +7,7 @@ const VirtualKeyboard = () => {
     const [activeInput, setActiveInput] = useState(null);
     const [isOpen, setIsOpen] = useState(false);
     const [isUppercase, setIsUppercase] = useState(false);
-    const [layout, setLayout] = useState('alphanumeric'); // 'alphanumeric' or 'numeric'
+    const [layout, setLayout] = useState('alphanumeric'); // 'alphanumeric' | 'numeric' | 'email'
     const keyboardRef = useRef(null);
 
     // Disable keyboard on Admin Dashboard related routes
@@ -47,7 +47,11 @@ const VirtualKeyboard = () => {
                 const id = target.getAttribute('id') || '';
 
                 // Enhanced layout detection
-                if (dataLayout === 'numeric' ||
+                if (type === 'email' ||
+                    name.toLowerCase().includes('email') ||
+                    id.toLowerCase().includes('email')) {
+                    setLayout('email');
+                } else if (dataLayout === 'numeric' ||
                     mode === 'numeric' ||
                     mode === 'tel' ||
                     type === 'number' ||
@@ -216,6 +220,14 @@ const VirtualKeyboard = () => {
             ['SHIFT', 'z', 'x', 'c', 'v', 'b', 'n', 'm', 'BACKSPACE'],
             ['CLEAR', 'SPACE', 'DONE']
         ],
+        email: [
+            ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'],
+            ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
+            ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'],
+            ['SHIFT', 'z', 'x', 'c', 'v', 'b', 'n', 'm', 'BACKSPACE'],
+            ['@', '.', '_', '-', 'SPACE'],
+            ['CLEAR', 'DONE']
+        ],
         numeric: [
             ['1', '2', '3'],
             ['4', '5', '6'],
@@ -247,7 +259,7 @@ const VirtualKeyboard = () => {
                         ))}
                     </div>
                 ) : (
-                    rows.alphanumeric.map((row, i) => (
+                    rows[layout].map((row, i) => (
                         <div key={i} className="keyboard-row">
                             {row.map((key) => {
                                 let label = key;

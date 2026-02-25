@@ -7,6 +7,7 @@ import Dashboard from './Dashboard';
 import LoanApplication from './LoanApplication';
 import TroubleLoginPage from './TroubleLoginPage';
 import SessionManager from './SessionManager';
+import ErrorBoundary from './ErrorBoundary';
 
 import VirtualKeyboard from './VirtualKeyboard';
 import './App.css';
@@ -17,10 +18,11 @@ import AdminDashboard from './AdminDashboard';
 
 function App() {
   return (
-    <Router>
-      <SessionManager />
-      <VirtualKeyboard />
-      <Routes>
+    <ErrorBoundary>
+      <Router>
+        <SessionManager />
+        <VirtualKeyboard />
+        <Routes>
 
         <Route path="/" element={<LandingPage />} />
         <Route path="/login" element={<LoginPage />} />
@@ -33,8 +35,9 @@ function App() {
 
         {/* Single Admin Route */}
         <Route path="/admin" element={<AdminDashboard />} />
-      </Routes>
-    </Router>
+        </Routes>
+      </Router>
+    </ErrorBoundary>
   );
 }
 

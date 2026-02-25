@@ -27,7 +27,7 @@ const SEGMENTS = [
   { label: '₹150\nCoupon', color: '#10b981', textColor: '#fff', emoji: '🎉' },
   { label: 'Better Luck\nNext Time', color: '#cbd5e1', textColor: '#475569', emoji: '🍀' },
   { label: '₹200\nCoupon', color: '#ef4444', textColor: '#fff', emoji: '🏆' },
-  { label: 'Free\nProcessing Fee', color: '#f59e0b', textColor: '#fff', emoji: '🎁' },
+  { label: '10%\nProcessing Fee', color: '#f59e0b', textColor: '#fff', emoji: '🎁' },
 ];
 
 function LandingPage() {

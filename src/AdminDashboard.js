@@ -7,7 +7,20 @@ const AdminDashboard = () => {
     const [stats, setStats] = useState(null);
     const [data, setData] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [partialData, setPartialData] = useState(false);
+    const [loadError, setLoadError] = useState('');
     const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+    const [pagination, setPagination] = useState({ page: 1, pageSize: 20, total: 0, totalPages: 1 });
+    const [tableQuery, setTableQuery] = useState({ page: 1, pageSize: 20, search: '', sortBy: '', sortDir: 'DESC', status: '', action: '' });
+    const [observability, setObservability] = useState(null);
+    const [reports, setReports] = useState(null);
+    const [reportRangeDays, setReportRangeDays] = useState(30);
+    const [selectedAdminIds, setSelectedAdminIds] = useState([]);
+    const [bulkAction, setBulkAction] = useState('ACTIVATE');
+    const [bulkModule, setBulkModule] = useState('clients');
+    const [bulkExpiry, setBulkExpiry] = useState('');
+    const [approvalForm, setApprovalForm] = useState({ secondApprover: '', approvalCode: '' });
+    const [anomalies, setAnomalies] = useState([]);
 
     const [adminRole, setAdminRole] = useState(localStorage.getItem('admin_role'));
     const [adminUser, setAdminUser] = useState(localStorage.getItem('admin_user'));
@@ -33,6 +46,12 @@ const AdminDashboard = () => {
     // Delete confirmation dialog state
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
     const [deleteTarget, setDeleteTarget] = useState(null);
+    const [showClientModal, setShowClientModal] = useState(false);
+    const [clientDetails, setClientDetails] = useState(null);
+    const [clientControlDraft, setClientControlDraft] = useState({ is_blocked: false, risk_level: 'LOW', admin_note: '' });
+    const [clientLoading, setClientLoading] = useState(false);
+    const [clientSaving, setClientSaving] = useState(false);
+    const [clientModalWarning, setClientModalWarning] = useState('');
 
     const baseUrl = process.env.REACT_APP_API_BASE_URL || (window.location.hostname === 'localhost' ? 'http://localhost:5001' : '');
 
@@ -41,6 +60,11 @@ const AdminDashboard = () => {
         setAdminUser(localStorage.getItem('admin_user'));
         try { setPermissions(JSON.parse(localStorage.getItem('admin_permissions')) || {}); } catch { setPermissions({}); }
     }, [token]);
+
+    useEffect(() => {
+        setTableQuery(prev => ({ ...prev, page: 1 }));
+        setSelectedAdminIds([]);
+    }, [activeTab]);
 
     const fetchStats = useCallback(async () => {
         try {
@@ -52,21 +76,67 @@ const AdminDashboard = () => {
 
     const fetchTabData = useCallback(async (tab) => {
         setLoading(true);
-        const map = { clients: '/api/admin/clients', kiosks: '/api/admin/kiosks', applications: '/api/admin/applications', admins: '/api/admin/admins', otpLeads: '/api/admin/otp-leads', auditLogs: '/api/admin/audit-logs' };
+        setLoadError('');
+        setPartialData(false);
+        const map = { clients: '/api/admin/clients', kiosks: '/api/admin/kiosks', applications: '/api/admin/applications', admins: '/api/admin/admins', otpLeads: '/api/admin/otp-leads', auditLogs: '/api/admin/audit-logs', health: '/api/admin/observability', reports: '/api/admin/reports' };
         const endpoint = map[tab];
         if (!endpoint) { setLoading(false); return; }
         try {
-            const r = await fetch(`${baseUrl}${endpoint}`);
+            const params = new URLSearchParams();
+            params.set('page', String(tableQuery.page));
+            params.set('pageSize', String(tableQuery.pageSize));
+            if (tableQuery.search) params.set('search', tableQuery.search);
+            if (tableQuery.sortBy) params.set('sortBy', tableQuery.sortBy);
+            if (tableQuery.sortDir) params.set('sortDir', tableQuery.sortDir);
+            if (tableQuery.status) params.set('status', tableQuery.status);
+            if (tableQuery.action) params.set('action', tableQuery.action);
+            if (tab === 'reports') params.set('rangeDays', String(reportRangeDays));
+            const query = (tab === 'overview' || tab === 'health') ? '' : `?${params.toString()}`;
+            const r = await fetch(`${baseUrl}${endpoint}${query}`);
             const d = await r.json();
             if (d.success) {
-                const dataMap = { clients: d.clients, kiosks: d.kiosks, applications: d.applications, admins: d.admins, otpLeads: d.leads, auditLogs: d.logs };
-                setData(dataMap[tab] || []);
+                if (tab === 'health') {
+                    setObservability(d.observability || null);
+                    setData([]);
+                } else if (tab === 'reports') {
+                    setReports(d.reports || null);
+                    setData([]);
+                } else {
+                    const dataMap = { clients: d.clients, kiosks: d.kiosks, applications: d.applications, admins: d.admins, otpLeads: d.leads, auditLogs: d.logs };
+                    setData(dataMap[tab] || d.rows || []);
+                    setPagination(d.pagination || { page: 1, pageSize: 20, total: (d.rows || []).length, totalPages: 1 });
+                    if (tab === 'auditLogs') setAnomalies(d.anomalies || []);
+                }
+            } else {
+                throw new Error(d.error || d.message || 'Failed to load tab data');
             }
-        } catch (err) { console.error(err); } finally { setLoading(false); }
-    }, [baseUrl]);
+        } catch (err) {
+            if (tab === 'health') {
+                try {
+                    const fallback = await fetch(`${baseUrl}/api/health`);
+                    const health = await fallback.json();
+                    setObservability({
+                        apiLatencyMs: 0,
+                        dbHealth: health.db === 'ok' ? 'healthy' : 'error',
+                        errorRatePct: 0,
+                        smsProvider: { status: 'unknown', latencyMs: null },
+                        lastFailedJobs: []
+                    });
+                    setLoadError('Using fallback health endpoint.');
+                    setPartialData(true);
+                    return;
+                } catch (_fallbackErr) {
+                    // keep original error handling below
+                }
+            }
+            console.error(err);
+            setLoadError(err.message || 'Failed to fetch data');
+            if (data.length > 0) setPartialData(true);
+        } finally { setLoading(false); }
+    }, [baseUrl, tableQuery, reportRangeDays, data.length]);
 
     useEffect(() => { if (token) { fetchStats(); } }, [token, fetchStats]);
-    useEffect(() => { if (token) { fetchTabData(activeTab); } }, [activeTab, token, fetchTabData]);
+    useEffect(() => { if (token) { fetchTabData(activeTab); } }, [activeTab, token, fetchTabData, tableQuery, reportRangeDays]);
 
     const handleLogout = () => {
         ['admin_token', 'admin_role', 'admin_user', 'admin_permissions'].forEach(k => localStorage.removeItem(k));
@@ -76,6 +146,104 @@ const AdminDashboard = () => {
     if (!token) return <AdminLogin onLoginSuccess={() => setToken(localStorage.getItem('admin_token'))} />;
 
     const hasPermission = (tabKey) => adminRole === 'SUPER_ADMIN' || permissions[tabKey] === true;
+    const getInitials = (username) => {
+        const safeName = (username || '').trim();
+        return safeName ? safeName.slice(0, 2).toUpperCase() : 'NA';
+    };
+    const formatDate = (value, withTime = false) => {
+        if (!value) return '—';
+        const dt = new Date(value);
+        if (Number.isNaN(dt.getTime())) return '—';
+        return withTime ? dt.toLocaleString() : dt.toLocaleDateString();
+    };
+    const isPastDate = (value) => {
+        if (!value) return false;
+        const dt = new Date(value);
+        if (Number.isNaN(dt.getTime())) return false;
+        return dt < new Date();
+    };
+
+    const openClientModal = async (clientRow) => {
+        const clientId = clientRow?.id;
+        if (!clientId) {
+            alert('Client id missing for this row.');
+            return;
+        }
+        setShowClientModal(true);
+        setClientLoading(true);
+        setClientModalWarning('');
+        setClientDetails({
+            user: {
+                id: clientRow.id,
+                full_name: clientRow.full_name || '',
+                mobile_number: clientRow.mobile_number || '',
+                email: clientRow.email || '',
+                pan_number: clientRow.pan_number || '',
+                kiosk_name: clientRow.kiosk_name || '',
+                created_at: clientRow.created_at || null,
+                is_blocked: clientRow.is_blocked || 0,
+                risk_level: clientRow.risk_level || 'LOW',
+                admin_note: clientRow.admin_note || ''
+            },
+            pan: null,
+            applications: [],
+            documents: []
+        });
+        setClientControlDraft({
+            is_blocked: Boolean(clientRow?.is_blocked),
+            risk_level: clientRow?.risk_level || 'LOW',
+            admin_note: clientRow?.admin_note || ''
+        });
+        try {
+            const r = await fetch(`${baseUrl}/api/admin/client/${clientId}/details`);
+            if (!r.ok) {
+                throw new Error(`details endpoint returned ${r.status}`);
+            }
+            const d = await r.json();
+            if (d.success) {
+                setClientDetails(d.details);
+                setClientControlDraft({
+                    is_blocked: Boolean(d.details?.user?.is_blocked),
+                    risk_level: d.details?.user?.risk_level || 'LOW',
+                    admin_note: d.details?.user?.admin_note || ''
+                });
+            } else {
+                setClientModalWarning(d.message || d.error || 'Detailed client API failed. Showing basic profile only.');
+            }
+        } catch {
+            setClientModalWarning('Detailed API unavailable. Showing basic client info from table data.');
+        } finally {
+            setClientLoading(false);
+        }
+    };
+
+    const saveClientControls = async () => {
+        if (!clientDetails?.user?.id) return;
+        setClientSaving(true);
+        try {
+            const r = await fetch(`${baseUrl}/api/admin/client/update-controls`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    id: clientDetails.user.id,
+                    ...clientControlDraft,
+                    performedBy: adminUser
+                })
+            });
+            const d = await r.json();
+            if (d.success) {
+                setData(prev => prev.map(u => String(u.id) === String(clientDetails.user.id) ? { ...u, ...d.client } : u));
+                setClientDetails(prev => ({ ...prev, user: { ...prev.user, ...d.client } }));
+                alert('Client controls updated');
+            } else {
+                alert(d.message || d.error || 'Failed to update client controls');
+            }
+        } catch {
+            alert('Server error while saving controls');
+        } finally {
+            setClientSaving(false);
+        }
+    };
 
     // --- Create Admin ---
     const handleCreateAdmin = async (e) => {
@@ -99,9 +267,11 @@ const AdminDashboard = () => {
         let perms = {};
         try { perms = typeof adm.permissions === 'string' ? JSON.parse(adm.permissions) : (adm.permissions || {}); } catch { perms = {}; }
         setEditingAdmin(adm);
-        setEditDraft({ role: adm.role, permissions: perms, expires_at: adm.expires_at ? adm.expires_at.split('T')[0] : '' });
+        const expiry = adm?.expires_at ? String(adm.expires_at).split('T')[0] : '';
+        setEditDraft({ role: adm?.role || 'VIEW_ONLY', permissions: perms, expires_at: expiry });
         setPendingAction(null);
         setNewPassword('');
+        setApprovalForm({ secondApprover: '', approvalCode: '' });
         setSaveSuccess(false);
         setShowEditModal(true);
     };
@@ -109,12 +279,25 @@ const AdminDashboard = () => {
     // --- Save Profile (role + permissions + expiry) ---
     const handleSaveProfile = async () => {
         if (!editingAdmin || !editDraft) return;
+        const isEscalation = editingAdmin.role !== 'SUPER_ADMIN' && editDraft.role === 'SUPER_ADMIN';
+        if (isEscalation && (!approvalForm.secondApprover || !approvalForm.approvalCode)) {
+            alert('Role escalation requires second approver and approval OTP.');
+            return;
+        }
         setIsSaving(true);
         setSaveSuccess(false);
         try {
             const r = await fetch(`${baseUrl}/api/admin/update-profile`, {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ id: editingAdmin.id, role: editDraft.role, permissions: editDraft.permissions, expires_at: editDraft.expires_at, performedBy: adminUser })
+                body: JSON.stringify({
+                    id: editingAdmin.id,
+                    role: editDraft.role,
+                    permissions: editDraft.permissions,
+                    expires_at: editDraft.expires_at,
+                    performedBy: adminUser,
+                    secondApprover: approvalForm.secondApprover,
+                    approvalCode: approvalForm.approvalCode
+                })
             });
             const d = await r.json();
             if (d.success) {
@@ -164,24 +347,101 @@ const AdminDashboard = () => {
     // --- Delete Admin ---
     const initiateDelete = (adm) => {
         setDeleteTarget(adm);
+        setApprovalForm({ secondApprover: '', approvalCode: '' });
         setShowDeleteConfirm(true);
     };
 
     const confirmDelete = async () => {
         if (!deleteTarget) return;
+        if (!approvalForm.secondApprover || !approvalForm.approvalCode) {
+            alert('Second approver and approval OTP are required.');
+            return;
+        }
         try {
             const r = await fetch(`${baseUrl}/api/admin/delete`, {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ id: deleteTarget.id, performedBy: adminUser })
+                body: JSON.stringify({
+                    id: deleteTarget.id,
+                    performedBy: adminUser,
+                    secondApprover: approvalForm.secondApprover,
+                    approvalCode: approvalForm.approvalCode
+                })
             });
             const d = await r.json();
             if (d.success) {
                 setShowDeleteConfirm(false);
                 setShowEditModal(false);
                 setDeleteTarget(null);
+                setApprovalForm({ secondApprover: '', approvalCode: '' });
                 fetchTabData('admins');
             } else alert(d.message || 'Failed to delete');
         } catch { alert('Server error'); }
+    };
+
+    const requestApprovalOtp = async (action, targetAdminId) => {
+        if (!approvalForm.secondApprover) {
+            alert('Enter second approver username first');
+            return;
+        }
+        try {
+            const r = await fetch(`${baseUrl}/api/admin/approval/request`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action,
+                    targetAdminId,
+                    requestedBy: adminUser,
+                    secondApprover: approvalForm.secondApprover
+                })
+            });
+            const d = await r.json();
+            if (d.success) {
+                alert(`Approval OTP generated. Dev OTP: ${d.devOtp}`);
+            } else {
+                alert(d.message || d.error || 'Could not request approval OTP');
+            }
+        } catch {
+            alert('Server error');
+        }
+    };
+
+    const runBulkAction = async () => {
+        if (!selectedAdminIds.length) {
+            alert('Select at least one admin account.');
+            return;
+        }
+        const payload = {};
+        if (bulkAction === 'SET_EXPIRY') payload.expires_at = bulkExpiry || null;
+        if (bulkAction === 'GRANT_MODULE' || bulkAction === 'REVOKE_MODULE') payload.module = bulkModule;
+        try {
+            const r = await fetch(`${baseUrl}/api/admin/bulk`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ adminIds: selectedAdminIds, action: bulkAction, payload, performedBy: adminUser })
+            });
+            const d = await r.json();
+            if (d.success) {
+                alert(`${d.appliedCount} account(s) updated.`);
+                setSelectedAdminIds([]);
+                fetchTabData('admins');
+            } else {
+                alert(d.message || d.error || 'Bulk action failed');
+            }
+        } catch {
+            alert('Server error');
+        }
+    };
+
+    const toggleAdminSelection = (adminId) => {
+        setSelectedAdminIds(prev => prev.includes(adminId) ? prev.filter(id => id !== adminId) : [...prev, adminId]);
+    };
+
+    const exportAuditCsv = () => {
+        window.open(`${baseUrl}/api/admin/audit-logs/export.csv`, '_blank');
+    };
+
+    const exportReportCsv = (type) => {
+        window.open(`${baseUrl}/api/admin/reports/export.csv?type=${encodeURIComponent(type)}&rangeDays=${reportRangeDays}`, '_blank');
     };
 
     // ==================== RENDER FUNCTIONS ====================
@@ -206,16 +466,153 @@ const AdminDashboard = () => {
 
     const renderClients = () => (
         <div className="table-container">
-            <table className="admin-table"><thead><tr><th>Client Name</th><th>Mobile</th><th>PAN Number</th><th>Registered At</th><th>Station</th></tr></thead>
-                <tbody>{data.map(u => (<tr key={u.id}><td style={{ fontWeight: '600' }}>{u.full_name}</td><td>{u.mobile_number}</td><td><span style={{ fontFamily: 'monospace', color: '#10b981', fontWeight: 'bold' }}>{u.pan_number || 'N/A'}</span></td><td>{new Date(u.created_at).toLocaleDateString()}</td><td>{u.kiosk_name || 'Direct / Online'}</td></tr>))}</tbody>
+            <table className="admin-table"><thead><tr><th>Client Name</th><th>Mobile</th><th>PAN Number</th><th>Registered At</th><th>Station</th><th>Risk</th><th>Status</th><th>Actions</th></tr></thead>
+                <tbody>{data.map(u => (<tr key={u.id}>
+                    <td style={{ fontWeight: '600' }}>{u.full_name || '—'}</td>
+                    <td>{u.mobile_number || '—'}</td>
+                    <td><span style={{ fontFamily: 'monospace', color: '#10b981', fontWeight: 'bold' }}>{u.pan_number || 'N/A'}</span></td>
+                    <td>{formatDate(u.created_at)}</td>
+                    <td>{u.kiosk_name || 'Direct / Online'}</td>
+                    <td>
+                        <span className="status-tag" style={{
+                            background: u.risk_level === 'HIGH' ? '#fee2e2' : u.risk_level === 'MEDIUM' ? '#fef3c7' : '#d1fae5',
+                            color: u.risk_level === 'HIGH' ? '#991b1b' : u.risk_level === 'MEDIUM' ? '#92400e' : '#065f46'
+                        }}>
+                            {u.risk_level || 'LOW'}
+                        </span>
+                    </td>
+                    <td>
+                        <span className={`status-tag ${u.is_blocked ? 'status-rejected' : 'status-active'}`}>
+                            {u.is_blocked ? 'Blocked' : 'Active'}
+                        </span>
+                    </td>
+                    <td>
+                        <button className="btn-ghost" style={{ width: 'auto', padding: '6px 10px' }} onClick={() => openClientModal(u)}>
+                            Inspect
+                        </button>
+                    </td>
+                </tr>))}</tbody>
             </table>
+        </div>
+    );
+
+    const renderClientModal = () => (
+        <div className="modal-overlay" style={{ zIndex: 9999 }}>
+            <div className="modal-content" style={{ maxWidth: '880px', maxHeight: '92vh', overflowY: 'auto' }}>
+                <div className="modal-header-banner">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', position: 'relative', zIndex: 1 }}>
+                        <div>
+                            <h2 style={{ margin: 0, color: '#fff' }}>Client Inspector</h2>
+                            <p style={{ margin: '6px 0 0', color: 'rgba(255,255,255,0.7)', fontSize: '0.8rem' }}>
+                                Review profile, loans, documents and apply controls
+                            </p>
+                        </div>
+                        <button className="modal-close-btn" onClick={() => setShowClientModal(false)}>✕</button>
+                    </div>
+                </div>
+                <div className="modal-body">
+                    {clientModalWarning && (
+                        <div style={{ border: '1px solid #fcd34d', background: '#fffbeb', color: '#92400e', borderRadius: '8px', padding: '8px 10px', marginBottom: '10px', fontSize: '0.8rem' }}>
+                            {clientModalWarning}
+                        </div>
+                    )}
+                    {clientLoading ? (
+                        <div className="loading-overlay"><div className="spinner">Loading client profile...</div></div>
+                    ) : (
+                        <>
+                            <div className="modal-section">
+                                <p className="modal-section-title">Profile</p>
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0,1fr))', gap: '10px' }}>
+                                    <div><strong>Name:</strong> {clientDetails?.user?.full_name || '—'}</div>
+                                    <div><strong>Mobile:</strong> {clientDetails?.user?.mobile_number || '—'}</div>
+                                    <div><strong>Email:</strong> {clientDetails?.user?.email || '—'}</div>
+                                    <div><strong>PAN:</strong> {clientDetails?.user?.pan_number || '—'}</div>
+                                    <div><strong>Kiosk:</strong> {clientDetails?.user?.kiosk_name || '—'}</div>
+                                    <div><strong>Joined:</strong> {formatDate(clientDetails?.user?.created_at, true)}</div>
+                                </div>
+                            </div>
+
+                            <div className="modal-section">
+                                <p className="modal-section-title">Controls</p>
+                                <label className="permission-checkbox-label" style={{ marginBottom: '8px' }}>
+                                    <input
+                                        type="checkbox"
+                                        checked={clientControlDraft.is_blocked}
+                                        onChange={e => setClientControlDraft(prev => ({ ...prev, is_blocked: e.target.checked }))}
+                                    />
+                                    Block Client Login
+                                </label>
+                                <div className="form-group">
+                                    <label>Risk Level</label>
+                                    <select className="role-select-box" value={clientControlDraft.risk_level} onChange={e => setClientControlDraft(prev => ({ ...prev, risk_level: e.target.value }))}>
+                                        <option value="LOW">LOW</option>
+                                        <option value="MEDIUM">MEDIUM</option>
+                                        <option value="HIGH">HIGH</option>
+                                    </select>
+                                </div>
+                                <div className="form-group" style={{ marginBottom: '10px' }}>
+                                    <label>Admin Note</label>
+                                    <textarea
+                                        className="setup-input"
+                                        rows={4}
+                                        value={clientControlDraft.admin_note}
+                                        onChange={e => setClientControlDraft(prev => ({ ...prev, admin_note: e.target.value }))}
+                                        placeholder="Add internal risk/verification note"
+                                    />
+                                </div>
+                                <button className="btn-primary" disabled={clientSaving} onClick={saveClientControls}>
+                                    {clientSaving ? 'Saving...' : 'Save Client Controls'}
+                                </button>
+                            </div>
+
+                            <div className="modal-section">
+                                <p className="modal-section-title">Latest PAN Verification</p>
+                                <div style={{ fontSize: '0.85rem', color: '#334155' }}>
+                                    {clientDetails?.pan ? (
+                                        <>
+                                            <div><strong>Verified At:</strong> {formatDate(clientDetails.pan.verified_at, true)}</div>
+                                            <div><strong>Aadhaar Linked:</strong> {String(clientDetails.pan.aadhaar_linked)}</div>
+                                            <div><strong>PAN Email:</strong> {clientDetails.pan.email || '—'}</div>
+                                        </>
+                                    ) : 'No PAN verification found'}
+                                </div>
+                            </div>
+
+                            <div className="modal-section">
+                                <p className="modal-section-title">Loan Applications</p>
+                                <div style={{ maxHeight: '160px', overflowY: 'auto' }}>
+                                    {(clientDetails?.applications || []).map((app) => (
+                                        <div key={app.id} style={{ padding: '8px 0', borderBottom: '1px solid #e2e8f0', fontSize: '0.82rem' }}>
+                                            #{app.id} | ₹{Number(app.loan_amount || 0).toLocaleString()} | {app.application_status} | {formatDate(app.applied_at)}
+                                        </div>
+                                    ))}
+                                    {(!clientDetails?.applications || clientDetails.applications.length === 0) && <div style={{ fontSize: '0.82rem' }}>No applications found.</div>}
+                                </div>
+                            </div>
+
+                            <div className="modal-section" style={{ marginBottom: 0 }}>
+                                <p className="modal-section-title">Recent Documents</p>
+                                <div style={{ maxHeight: '160px', overflowY: 'auto' }}>
+                                    {(clientDetails?.documents || []).map((doc) => (
+                                        <div key={doc.id} style={{ padding: '8px 0', borderBottom: '1px solid #e2e8f0', fontSize: '0.82rem', display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                                            <span>{doc.document_type}</span>
+                                            <a href={doc.file_path} target="_blank" rel="noreferrer">Open</a>
+                                        </div>
+                                    ))}
+                                    {(!clientDetails?.documents || clientDetails.documents.length === 0) && <div style={{ fontSize: '0.82rem' }}>No documents found.</div>}
+                                </div>
+                            </div>
+                        </>
+                    )}
+                </div>
+            </div>
         </div>
     );
 
     const renderOtpLeads = () => (
         <div className="table-container">
             <table className="admin-table"><thead><tr><th>Mobile Number</th><th>Attempts</th><th>Last Activity</th><th>Status</th></tr></thead>
-                <tbody>{data.map((l, i) => (<tr key={i}><td style={{ fontWeight: '700' }}>{l.mobile_number}</td><td>{l.otp_count}</td><td>{new Date(l.last_otp_at).toLocaleString()}</td><td><span className="status-tag status-pending">Incomplete</span></td></tr>))}</tbody>
+                <tbody>{data.map((l, i) => (<tr key={i}><td style={{ fontWeight: '700' }}>{l.mobile_number || '—'}</td><td>{l.otp_count || 0}</td><td>{formatDate(l.last_otp_at, true)}</td><td><span className="status-tag status-pending">Incomplete</span></td></tr>))}</tbody>
             </table>
         </div>
     );
@@ -231,28 +628,43 @@ const AdminDashboard = () => {
     const renderApplications = () => (
         <div className="table-container">
             <table className="admin-table"><thead><tr><th>ID</th><th>Client</th><th>Amount</th><th>Date</th><th>Status</th></tr></thead>
-                <tbody>{data.map(app => (<tr key={app.id}><td>#{app.id}</td><td>{app.full_name}</td><td style={{ fontWeight: '700' }}>₹{app.loan_amount?.toLocaleString()}</td><td>{new Date(app.applied_at).toLocaleDateString()}</td><td><span className={`status-tag status-${app.application_status?.toLowerCase()}`}>{app.application_status}</span></td></tr>))}</tbody>
+                <tbody>{data.map(app => (<tr key={app.id}><td>#{app.id ?? '—'}</td><td>{app.full_name || '—'}</td><td style={{ fontWeight: '700' }}>₹{app.loan_amount?.toLocaleString?.() || '0'}</td><td>{formatDate(app.applied_at)}</td><td><span className={`status-tag status-${(app.application_status || 'pending').toLowerCase()}`}>{app.application_status || 'PENDING'}</span></td></tr>))}</tbody>
             </table>
         </div>
     );
 
     const renderAuditLogs = () => (
         <div className="table-container">
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px', marginBottom: '12px', alignItems: 'center' }}>
+                <div style={{ fontSize: '0.8rem', color: '#64748b' }}>
+                    {anomalies.length ? `${anomalies.length} anomaly flag(s) detected in last 24h` : 'No anomaly flags in last 24h'}
+                </div>
+                <button className="btn-ghost" onClick={exportAuditCsv}>Export CSV</button>
+            </div>
+            {anomalies.length > 0 && (
+                <div style={{ border: '1px solid #fca5a5', background: '#fef2f2', color: '#991b1b', borderRadius: '10px', padding: '10px', marginBottom: '10px' }}>
+                    {anomalies.slice(0, 4).map((a, idx) => (
+                        <div key={idx} style={{ fontSize: '0.78rem' }}>
+                            {a.severity.toUpperCase()}: {a.performedBy} triggered {a.action} {a.count24h} times in 24h
+                        </div>
+                    ))}
+                </div>
+            )}
             <table className="admin-table">
                 <thead><tr><th>#</th><th>Date & Time</th><th>Performed By</th><th>Target Account</th><th>Action</th><th>Details</th></tr></thead>
                 <tbody>
                     {data.map((log, i) => (
                         <tr key={log.id}>
                             <td style={{ color: '#94a3b8' }}>#{log.id}</td>
-                            <td>{new Date(log.created_at).toLocaleString()}</td>
+                            <td>{formatDate(log.created_at, true)}</td>
                             <td><strong>{log.performed_by}</strong></td>
                             <td>{log.target_admin || '—'}</td>
                             <td>
-                                <span className={`status-tag ${log.action === 'DELETE_ADMIN' ? 'status-rejected' :
-                                    log.action === 'CREATE_ADMIN' ? 'status-active' :
-                                        log.action.includes('DEACTIVATE') ? 'status-pending' : 'status-pending'
+                                <span className={`status-tag ${(log.action || '') === 'DELETE_ADMIN' ? 'status-rejected' :
+                                    (log.action || '') === 'CREATE_ADMIN' ? 'status-active' :
+                                        (log.action || '').includes('DEACTIVATE') ? 'status-pending' : 'status-pending'
                                     }`} style={{ fontSize: '0.65rem' }}>
-                                    {log.action.replace(/_/g, ' ')}
+                                    {(log.action || 'UNKNOWN').replace(/_/g, ' ')}
                                 </span>
                             </td>
                             <td style={{ fontSize: '0.75rem', color: '#64748b', maxWidth: '200px', overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -266,12 +678,36 @@ const AdminDashboard = () => {
     );
 
     const renderAdmins = () => {
-        const totalActive = data.filter(a => a.is_active && !(a.expires_at && new Date(a.expires_at) < new Date())).length;
-        const totalExpired = data.filter(a => a.expires_at && new Date(a.expires_at) < new Date()).length;
+        const totalActive = data.filter(a => a.is_active && !isPastDate(a.expires_at)).length;
+        const totalExpired = data.filter(a => isPastDate(a.expires_at)).length;
         const totalInactive = data.filter(a => !a.is_active).length;
 
         return (
             <div className="admin-view-wrapper">
+                <div style={{ marginBottom: '14px', display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+                    <strong style={{ fontSize: '0.82rem' }}>{selectedAdminIds.length} selected</strong>
+                    <select className="setup-input" style={{ width: '220px' }} value={bulkAction} onChange={e => setBulkAction(e.target.value)}>
+                        <option value="ACTIVATE">Bulk Activate</option>
+                        <option value="DEACTIVATE">Bulk Deactivate</option>
+                        <option value="SET_EXPIRY">Bulk Set Expiry</option>
+                        <option value="REVOKE_SESSIONS">Bulk Revoke Sessions</option>
+                        <option value="GRANT_MODULE">Bulk Grant Module</option>
+                        <option value="REVOKE_MODULE">Bulk Revoke Module</option>
+                    </select>
+                    {(bulkAction === 'GRANT_MODULE' || bulkAction === 'REVOKE_MODULE') && (
+                        <select className="setup-input" style={{ width: '180px' }} value={bulkModule} onChange={e => setBulkModule(e.target.value)}>
+                            <option value="clients">Clients</option>
+                            <option value="applications">Loans</option>
+                            <option value="kiosks">Stations</option>
+                            <option value="otpLeads">OTP Leads</option>
+                            <option value="auditLogs">Audit Logs</option>
+                        </select>
+                    )}
+                    {bulkAction === 'SET_EXPIRY' && (
+                        <input className="setup-input" type="date" style={{ width: '180px' }} value={bulkExpiry} onChange={e => setBulkExpiry(e.target.value)} />
+                    )}
+                    <button className="btn-primary" onClick={runBulkAction}>Run Bulk Action</button>
+                </div>
 
                 {/* Summary bar */}
                 <div style={{ display: 'flex', gap: '16px', marginBottom: '28px', flexWrap: 'wrap', alignItems: 'center' }}>
@@ -305,8 +741,8 @@ const AdminDashboard = () => {
                     {data.map(adm => {
                         let admPerms = {};
                         try { admPerms = typeof adm.permissions === 'string' ? JSON.parse(adm.permissions) : (adm.permissions || {}); } catch { admPerms = {}; }
-                        const initials = adm.username.substring(0, 2).toUpperCase();
-                        const isExpired = adm.expires_at && new Date(adm.expires_at) < new Date();
+                        const initials = getInitials(adm?.username);
+                        const isExpired = isPastDate(adm.expires_at);
                         const isActive = !isExpired && adm.is_active;
                         const isProtected = adm.username === 'superadmin';
 
@@ -326,6 +762,13 @@ const AdminDashboard = () => {
 
                         return (
                             <div key={adm.id} className={`ac-card ${isExpired ? 'ac-card-expired' : ''}`}>
+                                <div style={{ position: 'absolute', margin: '10px' }}>
+                                    <input
+                                        type="checkbox"
+                                        checked={selectedAdminIds.includes(adm.id)}
+                                        onChange={() => toggleAdminSelection(adm.id)}
+                                    />
+                                </div>
                                 {/* Card Top Banner */}
                                 <div className="ac-card-banner" style={{ background: rc.bg }}>
                                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
@@ -376,13 +819,13 @@ const AdminDashboard = () => {
                                         <div>
                                             <div style={{ fontSize: '0.62rem', color: '#94a3b8', textTransform: 'uppercase', fontWeight: 700, letterSpacing: '0.06em' }}>Deadline</div>
                                             <div style={{ fontSize: '0.78rem', fontWeight: 600, color: isExpired ? '#ef4444' : '#1e293b', marginTop: '2px' }}>
-                                                {adm.expires_at ? new Date(adm.expires_at).toLocaleDateString() : '♾ Permanent'}
+                                                {adm.expires_at ? formatDate(adm.expires_at) : '♾ Permanent'}
                                             </div>
                                         </div>
                                         <div>
                                             <div style={{ fontSize: '0.62rem', color: '#94a3b8', textTransform: 'uppercase', fontWeight: 700, letterSpacing: '0.06em' }}>Joined</div>
                                             <div style={{ fontSize: '0.78rem', fontWeight: 600, color: '#1e293b', marginTop: '2px' }}>
-                                                {adm.created_at ? new Date(adm.created_at).toLocaleDateString() : '—'}
+                                                {formatDate(adm.created_at)}
                                             </div>
                                         </div>
                                     </div>
@@ -468,10 +911,71 @@ const AdminDashboard = () => {
         );
     };
 
+    const renderHealth = () => (
+        <div>
+            <div className="stats-grid">
+                <div className="stat-card"><span className="stat-label">API Latency</span><div className="stat-value">{observability?.apiLatencyMs ?? 0}ms</div></div>
+                <div className="stat-card"><span className="stat-label">DB Health</span><div className="stat-value">{observability?.dbHealth || 'unknown'}</div></div>
+                <div className="stat-card"><span className="stat-label">Error Rate</span><div className="stat-value">{observability?.errorRatePct ?? 0}%</div></div>
+                <div className="stat-card"><span className="stat-label">SMS Provider</span><div className="stat-value">{observability?.smsProvider?.status || 'unknown'}</div></div>
+            </div>
+            <div className="table-container" style={{ marginTop: '14px' }}>
+                <h3 style={{ marginBottom: '10px' }}>Last Failed Jobs</h3>
+                <table className="admin-table">
+                    <thead><tr><th>ID</th><th>Action</th><th>Details</th><th>At</th></tr></thead>
+                    <tbody>
+                        {(observability?.lastFailedJobs || []).map((j) => (
+                            <tr key={j.id}><td>{j.id}</td><td>{j.action}</td><td>{j.details || '—'}</td><td>{formatDate(j.created_at, true)}</td></tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    );
+
+    const renderReports = () => (
+        <div>
+            <div style={{ display: 'flex', gap: '10px', marginBottom: '12px', alignItems: 'center' }}>
+                <select className="setup-input" style={{ width: '180px' }} value={reportRangeDays} onChange={e => setReportRangeDays(Number(e.target.value))}>
+                    <option value={7}>Last 7 days</option>
+                    <option value={30}>Last 30 days</option>
+                    <option value={60}>Last 60 days</option>
+                    <option value={90}>Last 90 days</option>
+                </select>
+                <button className="btn-ghost" onClick={() => exportReportCsv('applications')}>Export Applications CSV</button>
+                <button className="btn-ghost" onClick={() => exportReportCsv('otp-dropoff')}>Export OTP Dropoff CSV</button>
+                <button className="btn-ghost" onClick={() => exportReportCsv('kiosk')}>Export Kiosk CSV</button>
+                <button className="btn-ghost" onClick={() => exportReportCsv('admin-activity')}>Export Admin Activity CSV</button>
+            </div>
+            <div className="stats-grid">
+                <div className="stat-card"><span className="stat-label">Applications (points)</span><div className="stat-value">{reports?.applicationSeries?.length || 0}</div></div>
+                <div className="stat-card"><span className="stat-label">OTP Dropoff (points)</span><div className="stat-value">{reports?.otpDropoffSeries?.length || 0}</div></div>
+                <div className="stat-card"><span className="stat-label">Top Kiosks</span><div className="stat-value">{reports?.kioskPerformance?.length || 0}</div></div>
+                <div className="stat-card"><span className="stat-label">Admin Activity Rows</span><div className="stat-value">{reports?.adminActivity?.length || 0}</div></div>
+            </div>
+            <div className="table-container" style={{ marginTop: '14px' }}>
+                <h3 style={{ marginBottom: '10px' }}>Kiosk Performance</h3>
+                <table className="admin-table">
+                    <thead><tr><th>Kiosk</th><th>City</th><th>Applications</th><th>Total Amount</th></tr></thead>
+                    <tbody>
+                        {(reports?.kioskPerformance || []).map((k, idx) => (
+                            <tr key={idx}>
+                                <td>{k.kiosk_uuid || '—'}</td>
+                                <td>{k.city || '—'}</td>
+                                <td>{k.applications || 0}</td>
+                                <td>₹{Number(k.total_amount || 0).toLocaleString()}</td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    );
+
     const renderEditModal = () => {
         const adm = editingAdmin;
-        const initials = adm.username.substring(0, 2).toUpperCase();
-        const isExpired = adm.expires_at && new Date(adm.expires_at) < new Date();
+        const initials = getInitials(adm?.username);
+        const isExpired = isPastDate(adm.expires_at);
         const isProtected = adm.username === 'superadmin';
         const statusColor = isExpired ? '#ef4444' : adm.is_active ? '#10b981' : '#f59e0b';
         const statusLabel = isExpired ? '● EXPIRED' : adm.is_active ? '● ACTIVE' : '○ INACTIVE';
@@ -497,9 +1001,9 @@ const AdminDashboard = () => {
                         </div>
                         {/* meta row */}
                         <div style={{ display: 'flex', gap: '20px', marginTop: '18px', position: 'relative', zIndex: 1 }}>
-                            <div style={{ fontSize: '0.72rem', color: 'rgba(255,255,255,0.5)' }}>Role <span style={{ color: '#10b981', fontWeight: 700 }}>{adm.role.replace(/_/g, ' ')}</span></div>
+                            <div style={{ fontSize: '0.72rem', color: 'rgba(255,255,255,0.5)' }}>Role <span style={{ color: '#10b981', fontWeight: 700 }}>{(adm.role || 'VIEW_ONLY').replace(/_/g, ' ')}</span></div>
                             <div style={{ fontSize: '0.72rem', color: 'rgba(255,255,255,0.5)' }}>Mobile <span style={{ color: 'rgba(255,255,255,0.7)', fontWeight: 600 }}>{adm.mobile_number || '—'}</span></div>
-                            <div style={{ fontSize: '0.72rem', color: 'rgba(255,255,255,0.5)' }}>Joined <span style={{ color: 'rgba(255,255,255,0.7)', fontWeight: 600 }}>{adm.created_at ? new Date(adm.created_at).toLocaleDateString() : '—'}</span></div>
+                            <div style={{ fontSize: '0.72rem', color: 'rgba(255,255,255,0.5)' }}>Joined <span style={{ color: 'rgba(255,255,255,0.7)', fontWeight: 600 }}>{formatDate(adm.created_at)}</span></div>
                         </div>
                     </div>
 
@@ -551,6 +1055,29 @@ const AdminDashboard = () => {
                         {/* Section 2: Governance */}
                         <div className="modal-section" style={{ marginBottom: 0 }}>
                             <p className="modal-section-title">Governance & Security</p>
+                            <div className="form-group" style={{ marginBottom: '12px' }}>
+                                <label>Second Approver Username</label>
+                                <input
+                                    className="setup-input"
+                                    placeholder="Enter second approver username"
+                                    value={approvalForm.secondApprover}
+                                    onChange={e => setApprovalForm(prev => ({ ...prev, secondApprover: e.target.value }))}
+                                />
+                            </div>
+                            <div className="form-group" style={{ marginBottom: '14px' }}>
+                                <label>Approval OTP</label>
+                                <div style={{ display: 'flex', gap: '8px' }}>
+                                    <input
+                                        className="setup-input"
+                                        placeholder="6-digit approval OTP"
+                                        value={approvalForm.approvalCode}
+                                        onChange={e => setApprovalForm(prev => ({ ...prev, approvalCode: e.target.value }))}
+                                    />
+                                    <button className="btn-ghost" onClick={() => requestApprovalOtp('ROLE_ESCALATION', adm.id)} type="button">
+                                        Request OTP
+                                    </button>
+                                </div>
+                            </div>
 
                             {/* Toggle Status */}
                             {pendingAction?.type === 'toggle' ? (
@@ -627,6 +1154,19 @@ const AdminDashboard = () => {
                         <li>Any active sessions for this user will be invalidated.</li>
                     </ul>
                 </div>
+                <div style={{ marginBottom: '12px', textAlign: 'left' }}>
+                    <label style={{ fontSize: '0.8rem', fontWeight: 700 }}>Second Approver</label>
+                    <input className="setup-input" placeholder="username" value={approvalForm.secondApprover} onChange={e => setApprovalForm(prev => ({ ...prev, secondApprover: e.target.value }))} />
+                </div>
+                <div style={{ marginBottom: '16px', textAlign: 'left' }}>
+                    <label style={{ fontSize: '0.8rem', fontWeight: 700 }}>Approval OTP</label>
+                    <div style={{ display: 'flex', gap: '8px' }}>
+                        <input className="setup-input" placeholder="Enter OTP" value={approvalForm.approvalCode} onChange={e => setApprovalForm(prev => ({ ...prev, approvalCode: e.target.value }))} />
+                        <button className="btn-ghost" type="button" onClick={() => requestApprovalOtp('DELETE_ADMIN', deleteTarget?.id)}>
+                            Request OTP
+                        </button>
+                    </div>
+                </div>
                 <div style={{ display: 'flex', gap: '12px' }}>
                     <button onClick={() => { setShowDeleteConfirm(false); setDeleteTarget(null); }} className="setup-btn"
                         style={{ flex: 1, justifyContent: 'center', padding: '12px', background: '#f8fafc', color: '#64748b', border: '1px solid #e2e8f0', fontSize: '0.9rem' }}>
@@ -645,6 +1185,7 @@ const AdminDashboard = () => {
         <div className={`admin-layout ${isSidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
             {/* Delete Confirm overlay (highest z-index) */}
             {showDeleteConfirm && deleteTarget && renderDeleteConfirmModal()}
+            {showClientModal && renderClientModal()}
 
             <div className="admin-sidebar">
                 <button className="sidebar-toggle" onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}>{isSidebarCollapsed ? '→' : '←'}</button>
@@ -654,6 +1195,8 @@ const AdminDashboard = () => {
                 </div>
 
                 <div className={`nav-item ${activeTab === 'overview' ? 'active' : ''}`} onClick={() => setActiveTab('overview')} title="Overview">📊 {!isSidebarCollapsed && 'Overview'}</div>
+                <div className={`nav-item ${activeTab === 'health' ? 'active' : ''}`} onClick={() => setActiveTab('health')} title="Health">🩺 {!isSidebarCollapsed && 'Health'}</div>
+                <div className={`nav-item ${activeTab === 'reports' ? 'active' : ''}`} onClick={() => setActiveTab('reports')} title="Reports">📈 {!isSidebarCollapsed && 'Reports'}</div>
                 {hasPermission('clients') && <div className={`nav-item ${activeTab === 'clients' ? 'active' : ''}`} onClick={() => setActiveTab('clients')} title="Clients">👥 {!isSidebarCollapsed && 'Clients'}</div>}
                 {hasPermission('applications') && <div className={`nav-item ${activeTab === 'applications' ? 'active' : ''}`} onClick={() => setActiveTab('applications')} title="Loans">💰 {!isSidebarCollapsed && 'Loans'}</div>}
                 {hasPermission('kiosks') && <div className={`nav-item ${activeTab === 'kiosks' ? 'active' : ''}`} onClick={() => setActiveTab('kiosks')} title="Stations">🏢 {!isSidebarCollapsed && 'Stations'}</div>}
@@ -681,20 +1224,65 @@ const AdminDashboard = () => {
                         <h1>{activeTab === 'otpLeads' ? 'OTP Leads' : activeTab === 'admins' ? 'Admin Controls' : activeTab === 'auditLogs' ? 'Audit Log' : activeTab.charAt(0).toUpperCase() + activeTab.slice(1)}</h1>
                         <p>Real-time node monitoring & governance</p>
                     </div>
-                    <button className="setup-btn" onClick={() => fetchTabData(activeTab)} style={{ background: '#f8fafc', color: '#64748b', border: '1px solid #e2e8f0' }}>🔄 Refresh</button>
+                    <button className="setup-btn header-refresh-btn" onClick={() => fetchTabData(activeTab)}>Refresh</button>
                 </div>
+                {loadError && (
+                    <div style={{ marginBottom: '12px', border: '1px solid #fca5a5', background: '#fef2f2', color: '#991b1b', borderRadius: '8px', padding: '10px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span>{partialData ? `Partial data shown: ${loadError}` : loadError}</span>
+                        <button className="btn-ghost" onClick={() => fetchTabData(activeTab)}>Retry</button>
+                    </div>
+                )}
+                {!['overview', 'health', 'reports'].includes(activeTab) && (
+                    <div style={{ display: 'flex', gap: '8px', marginBottom: '12px', flexWrap: 'wrap' }}>
+                        <input
+                            className="setup-input"
+                            style={{ width: '260px' }}
+                            placeholder="Search records"
+                            value={tableQuery.search}
+                            onChange={e => setTableQuery(prev => ({ ...prev, page: 1, search: e.target.value }))}
+                        />
+                        <select className="setup-input" style={{ width: '180px' }} value={tableQuery.sortDir} onChange={e => setTableQuery(prev => ({ ...prev, sortDir: e.target.value }))}>
+                            <option value="DESC">Sort: Newest</option>
+                            <option value="ASC">Sort: Oldest</option>
+                        </select>
+                        <select className="setup-input" style={{ width: '140px' }} value={tableQuery.pageSize} onChange={e => setTableQuery(prev => ({ ...prev, page: 1, pageSize: Number(e.target.value) }))}>
+                            <option value={10}>10 / page</option>
+                            <option value={20}>20 / page</option>
+                            <option value={50}>50 / page</option>
+                            <option value={100}>100 / page</option>
+                        </select>
+                    </div>
+                )}
 
                 {loading ? (
-                    <div className="loading-overlay"><div className="spinner">Fetching node records...</div></div>
+                    <div className="loading-overlay">
+                        <div className="spinner">Fetching node records...</div>
+                        <div style={{ marginTop: '12px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: '8px', width: '100%' }}>
+                            {[...Array(4)].map((_, idx) => <div key={idx} style={{ height: '44px', borderRadius: '8px', background: '#e2e8f0', opacity: 0.7 }} />)}
+                        </div>
+                    </div>
                 ) : (
                     <>
                         {activeTab === 'overview' && renderOverview()}
+                        {activeTab === 'health' && renderHealth()}
+                        {activeTab === 'reports' && renderReports()}
                         {activeTab === 'clients' && renderClients()}
                         {activeTab === 'kiosks' && renderKiosks()}
                         {activeTab === 'applications' && renderApplications()}
                         {activeTab === 'admins' && renderAdmins()}
                         {activeTab === 'otpLeads' && renderOtpLeads()}
                         {activeTab === 'auditLogs' && renderAuditLogs()}
+                        {!['overview', 'health', 'reports'].includes(activeTab) && (
+                            <div style={{ marginTop: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                <span style={{ fontSize: '0.82rem', color: '#64748b' }}>
+                                    Page {pagination.page} of {pagination.totalPages} ({pagination.total} total)
+                                </span>
+                                <div style={{ display: 'flex', gap: '8px' }}>
+                                    <button className="btn-ghost" disabled={pagination.page <= 1} onClick={() => setTableQuery(prev => ({ ...prev, page: Math.max(1, prev.page - 1) }))}>Prev</button>
+                                    <button className="btn-ghost" disabled={pagination.page >= pagination.totalPages} onClick={() => setTableQuery(prev => ({ ...prev, page: prev.page + 1 }))}>Next</button>
+                                </div>
+                            </div>
+                        )}
                     </>
                 )}
             </div>

@@ -2,6 +2,9 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import './Dashboard.css';
 import { useNavigate } from 'react-router-dom';
 
+const PROCESSING_FEE_RATE = 0.10;
+const GST_ON_FEE_RATE = 0.18;
+
 const SPIN_SEGMENTS = [
     { label: '5% Off\nFee', color: '#f97316', textColor: '#fff', emoji: '🎉' },
     { label: '₹100\nCashback', color: '#3b82f6', textColor: '#fff', emoji: '💰' },
@@ -83,6 +86,11 @@ function Dashboard() {
         return 300;
     };
     const [wheelSize, setWheelSize] = useState(() => getWheelSize());
+    const computeCharges = useCallback((amount) => {
+        const processingFee = amount * PROCESSING_FEE_RATE;
+        const gst = processingFee * GST_ON_FEE_RATE;
+        return { processingFee, gst };
+    }, []);
 
     // Generate confetti particles
     useEffect(() => {
@@ -735,8 +743,7 @@ function Dashboard() {
 
                             {/* Live Breakdown */}
                             {(() => {
-                                const processingFee = 0;
-                                const gst = 0;
+                                const { processingFee, gst } = computeCharges(selectedAmount);
                                 const interest = selectedAmount * 0.01 * selectedTenure;
                                 const disbursement = selectedAmount - processingFee - gst;
                                 const totalRepayable = disbursement + interest;
@@ -755,11 +762,11 @@ function Dashboard() {
                                             <strong style={{ color: '#1e293b' }}>₹{selectedAmount.toLocaleString('en-IN')}</strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', color: '#475569' }}>
-                                            <span>Processing Fee (FREE)</span>
+                                            <span>Processing Fee (10%)</span>
                                             <strong style={{ color: '#ef4444' }}>− {fmt(processingFee)}</strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', color: '#475569' }}>
-                                            <span>GST on Processing Fee (0%)</span>
+                                            <span>GST on Processing Fee (18%)</span>
                                             <strong style={{ color: '#ef4444' }}>− {fmt(gst)}</strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '14px', paddingBottom: '14px', borderBottom: '1px dashed #e2e8f0', color: '#475569' }}>

@@ -26,7 +26,44 @@ CREATE TABLE IF NOT EXISTS admins (
     password_hash VARCHAR(255) NOT NULL,
     mobile_number VARCHAR(15) UNIQUE NOT NULL,
     role ENUM('SUPER_ADMIN', 'SUPPORT_ADMIN', 'VIEW_ONLY') DEFAULT 'VIEW_ONLY',
+    permissions JSON NULL,
+    is_active BOOLEAN DEFAULT TRUE,
+    expires_at DATETIME NULL,
+    session_version INT NOT NULL DEFAULT 1,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Admin Audit Logs (rich context for security and governance)
+CREATE TABLE IF NOT EXISTS admin_audit_logs (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    performed_by VARCHAR(100) NOT NULL,
+    target_admin VARCHAR(100) NULL,
+    action VARCHAR(100) NOT NULL,
+    details JSON NULL,
+    ip_address VARCHAR(64) NULL,
+    user_agent VARCHAR(512) NULL,
+    before_state JSON NULL,
+    after_state JSON NULL,
+    state_diff JSON NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_admin_audit_created_at (created_at),
+    INDEX idx_admin_audit_action (action)
+);
+
+-- Workflow approval requests for sensitive admin actions
+CREATE TABLE IF NOT EXISTS admin_approval_requests (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    action VARCHAR(64) NOT NULL,
+    target_admin_id INT NULL,
+    requested_by VARCHAR(100) NOT NULL,
+    second_approver VARCHAR(100) NOT NULL,
+    otp_code VARCHAR(12) NOT NULL,
+    status ENUM('PENDING','APPROVED','EXPIRED','USED') DEFAULT 'PENDING',
+    expires_at TIMESTAMP NOT NULL,
+    approved_at TIMESTAMP NULL,
+    used_at TIMESTAMP NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_admin_approval_lookup (action, target_admin_id, second_approver, status, expires_at)
 );
 
 -- 2. Users Table
@@ -40,6 +77,9 @@ CREATE TABLE IF NOT EXISTS users (
     registered_at_kiosk_id INT, -- Track where the user registered
     registration_location VARCHAR(255),
     profile_pic_url VARCHAR(255),
+    is_blocked BOOLEAN DEFAULT FALSE,
+    risk_level ENUM('LOW','MEDIUM','HIGH') DEFAULT 'LOW',
+    admin_note TEXT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (registered_at_kiosk_id) REFERENCES kiosks(id) ON DELETE SET NULL

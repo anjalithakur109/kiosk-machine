@@ -3,6 +3,9 @@ import './LoanApplication.css';
 import './LoginPage.css';
 import { useNavigate, useLocation } from 'react-router-dom';
 
+const PROCESSING_FEE_RATE = 0.10;
+const GST_ON_FEE_RATE = 0.18;
+
 function LoanApplication() {
     const navigate = useNavigate();
     const location = useLocation();
@@ -331,15 +334,19 @@ function LoanApplication() {
     };
 
     const formatINR = (amt) => `₹${Number(amt).toLocaleString('en-IN')}`;
+    const computeCharges = (amount) => {
+        const processingFee = amount * PROCESSING_FEE_RATE;
+        const gst = processingFee * GST_ON_FEE_RATE;
+        return { processingFee, gst };
+    };
 
 
     // Calculate Loan Numbers
     const calculateBreakdown = () => {
         if (!selectedOffer) return null;
         const principalStr = selectedOffer.amount.replace(/[^\d.-]/g, '');
-        const principal = parseFloat(principalStr);
-        const processingFee = 0;
-        const gst = 0;
+        const principal = parseFloat(principalStr) || 0;
+        const { processingFee, gst } = computeCharges(principal);
         const finalDisbursement = principal - (processingFee + gst);
 
         return {
@@ -454,8 +461,7 @@ function LoanApplication() {
                             {/* Loan Breakdown Summary */}
                             {(() => {
                                 const tenure = 30;
-                                const processingFee = 0;
-                                const gst = 0;
+                                const { processingFee, gst } = computeCharges(requestedAmount);
                                 const interest = requestedAmount * 0.01 * tenure;
                                 const youReceive = requestedAmount - processingFee - gst;
                                 const totalRepayable = youReceive + interest;
@@ -468,11 +474,11 @@ function LoanApplication() {
                                             <strong style={{ color: '#1e293b' }}>{formatINR(requestedAmount)}</strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
-                                            <span>Processing Fee (FREE)</span>
+                                            <span>Processing Fee (10%)</span>
                                             <strong style={{ color: '#ef4444' }}>− {fmt(processingFee)}</strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
-                                            <span>GST on Fee (0%)</span>
+                                            <span>GST on Processing Fee (18%)</span>
                                             <strong style={{ color: '#ef4444' }}>− {fmt(gst)}</strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '14px', paddingBottom: '14px', borderBottom: '1px dashed #e2e8f0', color: '#475569' }}>
@@ -800,11 +806,11 @@ function LoanApplication() {
                                 <strong style={{ color: '#1e293b' }}>{formatINR(breakdown.principal)}</strong>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
-                                <span>Processing Fee (FREE)</span>
+                                <span>Processing Fee (10%)</span>
                                 <strong>- {formatINR(breakdown.processingFee)}</strong>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '20px', paddingBottom: '15px', borderBottom: '1px solid #e2e8f0' }}>
-                                <span>GST on Processing Fee (0%)</span>
+                                <span>GST on Processing Fee (18%)</span>
                                 <strong>- {formatINR(breakdown.gst)}</strong>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '1.4rem' }}>

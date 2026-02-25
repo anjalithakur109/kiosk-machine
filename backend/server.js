@@ -41,22 +41,108 @@ app.use(cors());
 app.use(bodyParser.json());
 app.use(bodyParser.urlencoded({ extended: true }));
 
+const runtimeMetrics = {
+    totalRequests: 0,
+    errorRequests: 0,
+    startedAt: Date.now(),
+    lastErrors: []
+};
+
+app.use((req, res, next) => {
+    const startedAt = Date.now();
+    runtimeMetrics.totalRequests += 1;
+    res.on('finish', () => {
+        if (res.statusCode >= 400) {
+            runtimeMetrics.errorRequests += 1;
+            runtimeMetrics.lastErrors.unshift({
+                at: new Date().toISOString(),
+                method: req.method,
+                path: req.originalUrl || req.url,
+                status: res.statusCode,
+                durationMs: Date.now() - startedAt
+            });
+            runtimeMetrics.lastErrors = runtimeMetrics.lastErrors.slice(0, 25);
+        }
+    });
+    next();
+});
+
 // Serve uploaded files
 app.use('/uploads', express.static(uploadDir));
 // 1. Root and Health Checks
 app.get('/', (req, res) => res.json({ status: 'ok', message: 'Fintech Cloud API' }));
 
 // --- 0. Audit Helper ---
-const logAudit = async (performedBy, targetAdmin, action, details) => {
+const parseInteger = (value, fallback) => {
+    const parsed = Number.parseInt(value, 10);
+    return Number.isFinite(parsed) ? parsed : fallback;
+};
+
+const safeLikeValue = (value) => `%${String(value || '').trim()}%`;
+
+const getClientIp = (req) => {
+    const xForwardedFor = req.headers['x-forwarded-for'];
+    if (xForwardedFor) return String(xForwardedFor).split(',')[0].trim();
+    return req.ip || req.connection?.remoteAddress || null;
+};
+
+const csvEscape = (value) => {
+    const str = String(value ?? '');
+    if (!/[",\n]/.test(str)) return str;
+    return `"${str.replace(/"/g, '""')}"`;
+};
+
+const toCsv = (rows = []) => {
+    if (!rows.length) return '';
+    const headers = Object.keys(rows[0]);
+    const lines = [headers.join(',')];
+    for (const row of rows) {
+        lines.push(headers.map((h) => csvEscape(row[h])).join(','));
+    }
+    return lines.join('\n');
+};
+
+const collectDiff = (before = {}, after = {}) => {
+    const diff = {};
+    const keys = new Set([...Object.keys(before || {}), ...Object.keys(after || {})]);
+    for (const key of keys) {
+        const b = before?.[key];
+        const a = after?.[key];
+        if (JSON.stringify(b) !== JSON.stringify(a)) {
+            diff[key] = { before: b ?? null, after: a ?? null };
+        }
+    }
+    return diff;
+};
+
+const logAudit = async (req, performedBy, targetAdmin, action, details, before, after) => {
     try {
         await db.execute(
-            'INSERT INTO admin_audit_logs (performed_by, target_admin, action, details) VALUES (?, ?, ?, ?)',
-            [performedBy, targetAdmin || null, action, JSON.stringify(details || {})]
+            'INSERT INTO admin_audit_logs (performed_by, target_admin, action, details, ip_address, user_agent, before_state, after_state, state_diff) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [
+                performedBy,
+                targetAdmin || null,
+                action,
+                JSON.stringify(details || {}),
+                getClientIp(req),
+                String(req?.headers?.['user-agent'] || '').slice(0, 500),
+                JSON.stringify(before || {}),
+                JSON.stringify(after || {}),
+                JSON.stringify(collectDiff(before, after))
+            ]
         );
     } catch (err) {
         console.error('Audit Log Error:', err.message);
     }
 };
+
+const buildPagedResponse = (rows, total, page, pageSize) => ({
+    rows,
+    page,
+    pageSize,
+    total,
+    totalPages: Math.max(1, Math.ceil(total / pageSize))
+});
 
 const normalizePan = (value) => String(value || '').trim().toUpperCase();
 const buildVerifiedFullName = (panResult = {}) => {
@@ -113,6 +199,59 @@ async function ensurePanDetailsTable() {
     await db.execute(sql);
 }
 
+async function ensureAdminOpsTables() {
+    await db.execute(`
+        CREATE TABLE IF NOT EXISTS admin_audit_logs (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            performed_by VARCHAR(100) NOT NULL,
+            target_admin VARCHAR(100) NULL,
+            action VARCHAR(100) NOT NULL,
+            details JSON NULL,
+            ip_address VARCHAR(64) NULL,
+            user_agent VARCHAR(512) NULL,
+            before_state JSON NULL,
+            after_state JSON NULL,
+            state_diff JSON NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_admin_audit_created_at (created_at),
+            INDEX idx_admin_audit_action (action)
+        )
+    `);
+    // Backward-compatible migration for older installations
+    try { await db.execute('ALTER TABLE admin_audit_logs ADD COLUMN ip_address VARCHAR(64) NULL'); } catch (_e) { }
+    try { await db.execute('ALTER TABLE admin_audit_logs ADD COLUMN user_agent VARCHAR(512) NULL'); } catch (_e) { }
+    try { await db.execute('ALTER TABLE admin_audit_logs ADD COLUMN before_state JSON NULL'); } catch (_e) { }
+    try { await db.execute('ALTER TABLE admin_audit_logs ADD COLUMN after_state JSON NULL'); } catch (_e) { }
+    try { await db.execute('ALTER TABLE admin_audit_logs ADD COLUMN state_diff JSON NULL'); } catch (_e) { }
+    try { await db.execute('ALTER TABLE admin_audit_logs ADD INDEX idx_admin_audit_created_at (created_at)'); } catch (_e) { }
+    try { await db.execute('ALTER TABLE admin_audit_logs ADD INDEX idx_admin_audit_action (action)'); } catch (_e) { }
+
+    await db.execute(`
+        CREATE TABLE IF NOT EXISTS admin_approval_requests (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            action VARCHAR(64) NOT NULL,
+            target_admin_id INT NULL,
+            requested_by VARCHAR(100) NOT NULL,
+            second_approver VARCHAR(100) NOT NULL,
+            otp_code VARCHAR(12) NOT NULL,
+            status ENUM('PENDING','APPROVED','EXPIRED','USED') DEFAULT 'PENDING',
+            expires_at TIMESTAMP NOT NULL,
+            approved_at TIMESTAMP NULL,
+            used_at TIMESTAMP NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_admin_approval_lookup (action, target_admin_id, second_approver, status, expires_at)
+        )
+    `);
+
+    try { await db.execute('ALTER TABLE admins ADD COLUMN permissions JSON NULL'); } catch (_e) { }
+    try { await db.execute('ALTER TABLE admins ADD COLUMN is_active BOOLEAN DEFAULT TRUE'); } catch (_e) { }
+    try { await db.execute('ALTER TABLE admins ADD COLUMN expires_at DATETIME NULL'); } catch (_e) { }
+    try { await db.execute('ALTER TABLE admins ADD COLUMN session_version INT NOT NULL DEFAULT 1'); } catch (_e) { }
+    try { await db.execute('ALTER TABLE users ADD COLUMN is_blocked BOOLEAN DEFAULT FALSE'); } catch (_e) { }
+    try { await db.execute("ALTER TABLE users ADD COLUMN risk_level ENUM('LOW','MEDIUM','HIGH') DEFAULT 'LOW'"); } catch (_e) { }
+    try { await db.execute('ALTER TABLE users ADD COLUMN admin_note TEXT NULL'); } catch (_e) { }
+}
+
 async function verifyPanWithDigitap(pan, mobile) {
     const clientRefNum = `${mobile || 'client'}-${Date.now()}`;
     const response = await fetch(DIGITAP_PAN_URL, {
@@ -143,8 +282,45 @@ async function verifyPanWithDigitap(pan, mobile) {
     };
 }
 
+async function createApprovalRequest({ action, targetAdminId, requestedBy, secondApprover }) {
+    const otpCode = String(Math.floor(100000 + Math.random() * 900000));
+    await db.execute(
+        `INSERT INTO admin_approval_requests (action, target_admin_id, requested_by, second_approver, otp_code, expires_at)
+         VALUES (?, ?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL 10 MINUTE))`,
+        [action, targetAdminId || null, requestedBy, secondApprover, otpCode]
+    );
+    return otpCode;
+}
+
+async function validateApproval({ action, targetAdminId, secondApprover, otpCode }) {
+    const rows = await db.query(
+        `SELECT id FROM admin_approval_requests
+         WHERE action = ? AND (target_admin_id <=> ?) AND second_approver = ? AND otp_code = ?
+         AND status = 'PENDING' AND expires_at > NOW()
+         ORDER BY created_at DESC LIMIT 1`,
+        [action, targetAdminId || null, secondApprover, otpCode]
+    );
+    if (!rows.length) return false;
+    await db.execute(
+        `UPDATE admin_approval_requests
+         SET status = 'USED', approved_at = NOW(), used_at = NOW()
+         WHERE id = ?`,
+        [rows[0].id]
+    );
+    return true;
+}
+
+function getPaginationQuery(req) {
+    const page = Math.max(1, parseInteger(req.query.page, 1));
+    const pageSize = Math.min(100, Math.max(5, parseInteger(req.query.pageSize, 20)));
+    return { page, pageSize, offset: (page - 1) * pageSize };
+}
+
 ensurePanDetailsTable().catch((err) => {
     console.error('PAN Details Table Init Error:', err.message);
+});
+ensureAdminOpsTables().catch((err) => {
+    console.error('Admin Ops Table Init Error:', err.message);
 });
 
 // --- 1. Admin & Kiosk Setup Routes ---
@@ -175,7 +351,8 @@ app.post('/api/admin/login', async (req, res) => {
                 mobile: results[0].mobile_number,
                 role: results[0].role,
                 username: results[0].username,
-                permissions: results[0].permissions
+                permissions: results[0].permissions,
+                sessionVersion: results[0].session_version || 1
             });
         } else {
             console.warn(`Admin Login Invalid: ${username}`);
@@ -187,14 +364,39 @@ app.post('/api/admin/login', async (req, res) => {
     }
 });
 
+app.post('/api/admin/approval/request', async (req, res) => {
+    const { action, targetAdminId, requestedBy, secondApprover } = req.body;
+    if (!action || !requestedBy || !secondApprover) {
+        return res.status(400).json({ success: false, message: 'action, requestedBy, secondApprover are required' });
+    }
+    try {
+        const otpCode = await createApprovalRequest({ action, targetAdminId, requestedBy, secondApprover });
+        await logAudit(req, requestedBy, secondApprover, 'REQUEST_APPROVAL', { action, targetAdminId }, null, null);
+        res.json({
+            success: true,
+            message: 'Approval OTP generated',
+            // For production, send via secure channel and remove this response field.
+            devOtp: otpCode
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
 // Create New Admin (Restricted Endpoint)
 app.post('/api/admin/create', async (req, res) => {
     const { username, password, mobile, role, expires_at, performedBy } = req.body;
     try {
         const sql = `INSERT INTO admins (username, password_hash, mobile_number, role, expires_at) VALUES (?, ?, ?, ?, ?)`;
-        await db.execute(sql, [username, password, mobile, role || 'VIEW_ONLY', expires_at || null]);
+        const result = await db.execute(sql, [username, password, mobile, role || 'VIEW_ONLY', expires_at || null]);
 
-        await logAudit(performedBy || 'System', username, 'CREATE_ADMIN', { role, mobile });
+        await logAudit(req, performedBy || 'System', username, 'CREATE_ADMIN', { role, mobile }, null, {
+            id: result.insertId,
+            username,
+            role: role || 'VIEW_ONLY',
+            mobile_number: mobile,
+            expires_at: expires_at || null
+        });
 
         res.json({ success: true, message: 'Admin created successfully' });
     } catch (err) {
@@ -204,15 +406,40 @@ app.post('/api/admin/create', async (req, res) => {
 
 // 4. Unified Admin Profile Update (role + permissions + expiry in one save)
 app.post('/api/admin/update-profile', async (req, res) => {
-    const { id, role, permissions, expires_at, performedBy } = req.body;
+    const { id, role, permissions, expires_at, performedBy, secondApprover, approvalCode } = req.body;
     try {
-        const check = await db.query('SELECT username FROM admins WHERE id = ?', [id]);
+        const check = await db.query('SELECT id, username, role, permissions, expires_at FROM admins WHERE id = ?', [id]);
         if (!check[0]) return res.status(404).json({ success: false, message: 'Admin not found' });
+
+        const requiresApproval = check[0].role !== 'SUPER_ADMIN' && role === 'SUPER_ADMIN';
+        if (requiresApproval) {
+            if (!secondApprover || !approvalCode) {
+                return res.status(403).json({ success: false, message: 'Second approver OTP required for role escalation' });
+            }
+            const approved = await validateApproval({
+                action: 'ROLE_ESCALATION',
+                targetAdminId: id,
+                secondApprover,
+                otpCode: approvalCode
+            });
+            if (!approved) {
+                return res.status(403).json({ success: false, message: 'Invalid or expired approval OTP' });
+            }
+        }
+
         await db.execute(
             'UPDATE admins SET role = ?, permissions = ?, expires_at = ? WHERE id = ?',
             [role, JSON.stringify(permissions), expires_at || null, id]
         );
-        await logAudit(performedBy || 'System', check[0].username, 'UPDATE_PROFILE', { role, permissions, expires_at });
+        await logAudit(req, performedBy || 'System', check[0].username, 'UPDATE_PROFILE', { role, permissions, expires_at }, {
+            role: check[0].role,
+            permissions: check[0].permissions,
+            expires_at: check[0].expires_at
+        }, {
+            role,
+            permissions,
+            expires_at: expires_at || null
+        });
         res.json({ success: true, message: 'Profile saved successfully' });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
@@ -223,9 +450,14 @@ app.post('/api/admin/update-profile', async (req, res) => {
 app.post('/api/admin/toggle-status', async (req, res) => {
     const { id, is_active, performedBy } = req.body;
     try {
-        const check = await db.query('SELECT username FROM admins WHERE id = ?', [id]);
+        const check = await db.query('SELECT username, is_active FROM admins WHERE id = ?', [id]);
+        if (!check[0]) return res.status(404).json({ success: false, message: 'Admin not found' });
         await db.execute('UPDATE admins SET is_active = ? WHERE id = ?', [is_active ? 1 : 0, id]);
-        await logAudit(performedBy || 'System', check[0]?.username, is_active ? 'ACTIVATE_ACCOUNT' : 'DEACTIVATE_ACCOUNT', {});
+        await logAudit(req, performedBy || 'System', check[0]?.username, is_active ? 'ACTIVATE_ACCOUNT' : 'DEACTIVATE_ACCOUNT', {}, {
+            is_active: check[0].is_active
+        }, {
+            is_active: is_active ? 1 : 0
+        });
         res.json({ success: true, message: `Status updated to ${is_active ? 'Active' : 'Inactive'}` });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
@@ -237,8 +469,9 @@ app.post('/api/admin/reset-password', async (req, res) => {
     const { id, password, performedBy } = req.body;
     try {
         const check = await db.query('SELECT username FROM admins WHERE id = ?', [id]);
+        if (!check[0]) return res.status(404).json({ success: false, message: 'Admin not found' });
         await db.execute('UPDATE admins SET password_hash = ? WHERE id = ?', [password, id]);
-        await logAudit(performedBy || 'System', check[0]?.username, 'RESET_PASSWORD', {});
+        await logAudit(req, performedBy || 'System', check[0]?.username, 'RESET_PASSWORD', {}, null, { password_reset: true });
         res.json({ success: true, message: 'Password reset successfully' });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
@@ -247,18 +480,31 @@ app.post('/api/admin/reset-password', async (req, res) => {
 
 // 4e. Delete Admin Account (Super Admin only)
 app.post('/api/admin/delete', async (req, res) => {
-    const { id, performedBy } = req.body;
+    const { id, performedBy, secondApprover, approvalCode } = req.body;
     try {
-        const check = await db.query('SELECT username FROM admins WHERE id = ?', [id]);
+        const check = await db.query('SELECT id, username, role, mobile_number, is_active, expires_at FROM admins WHERE id = ?', [id]);
         if (!check[0]) return res.status(404).json({ success: false, message: 'Admin not found' });
 
         if (check[0].username === 'superadmin') {
             return res.status(403).json({ success: false, message: 'Cannot delete the primary superadmin account' });
         }
 
+        if (!secondApprover || !approvalCode) {
+            return res.status(403).json({ success: false, message: 'Second approver OTP required for delete' });
+        }
+        const approved = await validateApproval({
+            action: 'DELETE_ADMIN',
+            targetAdminId: id,
+            secondApprover,
+            otpCode: approvalCode
+        });
+        if (!approved) {
+            return res.status(403).json({ success: false, message: 'Invalid or expired approval OTP' });
+        }
+
         await db.execute('DELETE FROM admins WHERE id = ?', [id]);
 
-        await logAudit(performedBy || 'System', check[0].username, 'DELETE_ADMIN', {});
+        await logAudit(req, performedBy || 'System', check[0].username, 'DELETE_ADMIN', {}, check[0], null);
 
         res.json({ success: true, message: 'Account deleted successfully' });
     } catch (err) {
@@ -269,16 +515,38 @@ app.post('/api/admin/delete', async (req, res) => {
 // 5. Fetch OTP Leads (Mobile entered but not registered)
 app.get('/api/admin/otp-leads', async (req, res) => {
     try {
+        const { page, pageSize, offset } = getPaginationQuery(req);
+        const search = String(req.query.search || '').trim();
+        const sortDir = String(req.query.sortDir || 'DESC').toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
+        const allowedSort = { last_otp_at: 'last_otp_at', otp_count: 'otp_count', mobile_number: 'mobile_number' };
+        const sortBy = allowedSort[req.query.sortBy] || 'last_otp_at';
+        const whereSql = search ? 'AND o.mobile_number LIKE ?' : '';
+        const params = search ? [safeLikeValue(search)] : [];
+
+        const countSql = `
+            SELECT COUNT(*) AS total
+            FROM (
+                SELECT o.mobile_number
+                FROM otps o
+                LEFT JOIN users u ON o.mobile_number = u.mobile_number
+                WHERE u.id IS NULL ${whereSql}
+                GROUP BY o.mobile_number
+            ) t
+        `;
+        const totalRows = await db.query(countSql, params);
+
         const sql = `
             SELECT o.mobile_number, MAX(o.created_at) as last_otp_at, COUNT(o.id) as otp_count
             FROM otps o
             LEFT JOIN users u ON o.mobile_number = u.mobile_number
-            WHERE u.id IS NULL
+            WHERE u.id IS NULL ${whereSql}
             GROUP BY o.mobile_number
-            ORDER BY last_otp_at DESC
+            ORDER BY ${sortBy} ${sortDir}
+            LIMIT ? OFFSET ?
         `;
-        const results = await db.query(sql);
-        res.json({ success: true, leads: results });
+        const results = await db.query(sql, [...params, pageSize, offset]);
+        const paged = buildPagedResponse(results, totalRows[0]?.total || 0, page, pageSize);
+        res.json({ success: true, leads: paged.rows, rows: paged.rows, pagination: paged });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
     }
@@ -287,8 +555,31 @@ app.get('/api/admin/otp-leads', async (req, res) => {
 // 6. Fetch All Admin Users
 app.get('/api/admin/admins', async (req, res) => {
     try {
-        const results = await db.query('SELECT id, username, mobile_number, role, permissions, is_active, expires_at, created_at FROM admins');
-        res.json({ success: true, admins: results });
+        const { page, pageSize, offset } = getPaginationQuery(req);
+        const search = String(req.query.search || '').trim();
+        const status = String(req.query.status || '').trim().toLowerCase();
+        const sortDir = String(req.query.sortDir || 'DESC').toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
+        const allowedSort = { created_at: 'created_at', username: 'username', role: 'role', expires_at: 'expires_at' };
+        const sortBy = allowedSort[req.query.sortBy] || 'created_at';
+        const where = [];
+        const params = [];
+        if (search) {
+            where.push('(username LIKE ? OR mobile_number LIKE ?)');
+            params.push(safeLikeValue(search), safeLikeValue(search));
+        }
+        if (status === 'active') where.push('(is_active = 1 AND (expires_at IS NULL OR expires_at >= NOW()))');
+        if (status === 'inactive') where.push('is_active = 0');
+        if (status === 'expired') where.push('(expires_at IS NOT NULL AND expires_at < NOW())');
+        const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+
+        const totalRows = await db.query(`SELECT COUNT(*) AS total FROM admins ${whereSql}`, params);
+        const results = await db.query(
+            `SELECT id, username, mobile_number, role, permissions, is_active, expires_at, created_at, session_version
+             FROM admins ${whereSql} ORDER BY ${sortBy} ${sortDir} LIMIT ? OFFSET ?`,
+            [...params, pageSize, offset]
+        );
+        const paged = buildPagedResponse(results, totalRows[0]?.total || 0, page, pageSize);
+        res.json({ success: true, admins: paged.rows, rows: paged.rows, pagination: paged });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
     }
@@ -297,8 +588,64 @@ app.get('/api/admin/admins', async (req, res) => {
 // 7. Fetch Audit Logs
 app.get('/api/admin/audit-logs', async (req, res) => {
     try {
-        const results = await db.query('SELECT * FROM admin_audit_logs ORDER BY created_at DESC LIMIT 200');
-        res.json({ success: true, logs: results });
+        const { page, pageSize, offset } = getPaginationQuery(req);
+        const search = String(req.query.search || '').trim();
+        const action = String(req.query.action || '').trim();
+        const sortDir = String(req.query.sortDir || 'DESC').toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
+        const allowedSort = { created_at: 'created_at', action: 'action', performed_by: 'performed_by' };
+        const sortBy = allowedSort[req.query.sortBy] || 'created_at';
+        const where = [];
+        const params = [];
+        if (search) {
+            where.push('(performed_by LIKE ? OR target_admin LIKE ? OR action LIKE ?)');
+            params.push(safeLikeValue(search), safeLikeValue(search), safeLikeValue(search));
+        }
+        if (action) {
+            where.push('action = ?');
+            params.push(action);
+        }
+        const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+
+        const totalRows = await db.query(`SELECT COUNT(*) AS total FROM admin_audit_logs ${whereSql}`, params);
+        const results = await db.query(
+            `SELECT id, performed_by, target_admin, action, details, ip_address, user_agent, before_state, after_state, state_diff, created_at
+             FROM admin_audit_logs ${whereSql} ORDER BY ${sortBy} ${sortDir} LIMIT ? OFFSET ?`,
+            [...params, pageSize, offset]
+        );
+
+        const anomalyRows = await db.query(`
+            SELECT performed_by, action, COUNT(*) AS count_24h
+            FROM admin_audit_logs
+            WHERE created_at >= DATE_SUB(NOW(), INTERVAL 24 HOUR)
+              AND action IN ('RESET_PASSWORD','DELETE_ADMIN')
+            GROUP BY performed_by, action
+            HAVING COUNT(*) >= 3
+            ORDER BY count_24h DESC
+        `);
+        const anomalies = anomalyRows.map((r) => ({
+            severity: r.count_24h >= 8 ? 'high' : 'medium',
+            performedBy: r.performed_by,
+            action: r.action,
+            count24h: Number(r.count_24h)
+        }));
+        const paged = buildPagedResponse(results, totalRows[0]?.total || 0, page, pageSize);
+        res.json({ success: true, logs: paged.rows, rows: paged.rows, anomalies, pagination: paged });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.get('/api/admin/audit-logs/export.csv', async (req, res) => {
+    try {
+        const logs = await db.query(
+            `SELECT created_at, performed_by, target_admin, action, ip_address, user_agent, details
+             FROM admin_audit_logs
+             ORDER BY created_at DESC LIMIT 2000`
+        );
+        const csv = toCsv(logs);
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="admin-audit-${Date.now()}.csv"`);
+        res.send(csv);
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
     }
@@ -364,20 +711,202 @@ app.get('/api/admin/stats', async (req, res) => {
     }
 });
 
+app.get('/api/admin/observability', async (req, res) => {
+    try {
+        const dbStart = Date.now();
+        await db.query('SELECT 1 AS ok');
+        const dbLatencyMs = Date.now() - dbStart;
+        const uptimeSec = Math.floor((Date.now() - runtimeMetrics.startedAt) / 1000);
+        const total = runtimeMetrics.totalRequests || 1;
+        const errorRatePct = Number(((runtimeMetrics.errorRequests / total) * 100).toFixed(2));
+        let smsProvider = { status: 'unknown', latencyMs: null };
+        const smsUser = process.env.SMS_USER;
+        const smsAuth = process.env.SMS_AUTH_KEY;
+        const smsSender = process.env.SMS_SENDER_ID;
+        const shouldProbeSms = String(req.query.probeSms || 'false').toLowerCase() === 'true';
+        if (smsUser && smsAuth && smsSender) {
+            smsProvider = { status: 'configured', latencyMs: null };
+        }
+        if (shouldProbeSms && smsUser && smsAuth && smsSender) {
+            const smsStart = Date.now();
+            try {
+                const pingUrl = `https://nimbusit.net/api/pushsms?user=${encodeURIComponent(smsUser)}&authkey=${encodeURIComponent(smsAuth)}&sender=${encodeURIComponent(smsSender)}&mobile=919999999999&text=test&rpt=1`;
+                await sendSmsRequest(pingUrl);
+                smsProvider = { status: 'reachable', latencyMs: Date.now() - smsStart };
+            } catch (_err) {
+                smsProvider = { status: 'degraded', latencyMs: Date.now() - smsStart };
+            }
+        }
+
+        let failedJobs = [];
+        try {
+            failedJobs = await db.query(
+                `SELECT id, action, details, created_at
+                 FROM admin_audit_logs
+                 WHERE action LIKE '%FAILED%'
+                 ORDER BY created_at DESC
+                 LIMIT 5`
+            );
+        } catch (_err) {
+            failedJobs = [];
+        }
+
+        res.json({
+            success: true,
+            observability: {
+                apiLatencyMs: dbLatencyMs,
+                dbHealth: dbLatencyMs < 500 ? 'healthy' : 'slow',
+                smsProvider,
+                errorRatePct,
+                uptimeSec,
+                lastFailedJobs: failedJobs,
+                recentErrors: runtimeMetrics.lastErrors.slice(0, 10)
+            }
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
 // 2. Fetch All Clients (Users joined with Leads)
 app.get('/api/admin/clients', async (req, res) => {
     try {
+        const { page, pageSize, offset } = getPaginationQuery(req);
+        const search = String(req.query.search || '').trim();
+        const sortDir = String(req.query.sortDir || 'DESC').toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
+        const allowedSort = { created_at: 'u.created_at', full_name: 'u.full_name', mobile_number: 'u.mobile_number' };
+        const sortBy = allowedSort[req.query.sortBy] || 'u.created_at';
+        const where = [];
+        const params = [];
+        if (search) {
+            where.push('(u.full_name LIKE ? OR u.mobile_number LIKE ? OR l.pan_number LIKE ?)');
+            params.push(safeLikeValue(search), safeLikeValue(search), safeLikeValue(search));
+        }
+        const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+
+        const totalRows = await db.query(
+            `SELECT COUNT(*) AS total
+             FROM users u
+             LEFT JOIN leads l ON u.mobile_number = l.mobile_number
+             LEFT JOIN kiosks k ON u.registered_at_kiosk_id = k.id
+             ${whereSql}`,
+            params
+        );
         const sql = `
-            SELECT u.*, l.pan_number, k.location_name as kiosk_name
+            SELECT u.*, l.pan_number, k.location_name as kiosk_name,
+                   COALESCE(u.is_blocked, 0) AS is_blocked,
+                   COALESCE(u.risk_level, 'LOW') AS risk_level,
+                   COALESCE(u.admin_note, '') AS admin_note
             FROM users u
             LEFT JOIN leads l ON u.mobile_number = l.mobile_number
             LEFT JOIN kiosks k ON u.registered_at_kiosk_id = k.id
-            ORDER BY u.created_at DESC
+            ${whereSql}
+            ORDER BY ${sortBy} ${sortDir}
+            LIMIT ? OFFSET ?
         `;
-        const results = await db.query(sql);
-        res.json({ success: true, clients: results });
+        const results = await db.query(sql, [...params, pageSize, offset]);
+        const paged = buildPagedResponse(results, totalRows[0]?.total || 0, page, pageSize);
+        res.json({ success: true, clients: paged.rows, rows: paged.rows, pagination: paged });
     } catch (err) {
         console.error('Clients fetch error:', err.message);
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.get('/api/admin/client/:id/details', async (req, res) => {
+    const clientId = Number(req.params.id);
+    if (!Number.isInteger(clientId) || clientId <= 0) {
+        return res.status(400).json({ success: false, message: 'Invalid client id' });
+    }
+    try {
+        const users = await db.query(
+            `SELECT u.id, u.full_name, u.mobile_number, u.email, u.pan_number, u.registration_location, u.profile_pic_url,
+                    u.created_at, u.updated_at, COALESCE(u.is_blocked, 0) AS is_blocked, COALESCE(u.risk_level, 'LOW') AS risk_level,
+                    COALESCE(u.admin_note, '') AS admin_note, k.location_name AS kiosk_name
+             FROM users u
+             LEFT JOIN kiosks k ON u.registered_at_kiosk_id = k.id
+             WHERE u.id = ?
+             LIMIT 1`,
+            [clientId]
+        );
+        if (!users.length) return res.status(404).json({ success: false, message: 'Client not found' });
+        const user = users[0];
+        const panDetails = await db.query(
+            `SELECT pan, fullname, aadhaar_linked, email, mobile, address_json, verified_at
+             FROM pan_details
+             WHERE user_id = ?
+             ORDER BY verified_at DESC, id DESC
+             LIMIT 1`,
+            [clientId]
+        );
+        const applications = await db.query(
+            `SELECT id, loan_amount, interest_rate, tenure_months, bank_name, application_status, applied_at
+             FROM loan_applications
+             WHERE user_id = ?
+             ORDER BY applied_at DESC
+             LIMIT 10`,
+            [clientId]
+        );
+        const docs = await db.query(
+            `SELECT d.id, d.document_type, d.file_path, d.uploaded_at
+             FROM documents d
+             JOIN loan_applications la ON la.id = d.application_id
+             WHERE la.user_id = ?
+             ORDER BY d.uploaded_at DESC
+             LIMIT 20`,
+            [clientId]
+        );
+        res.json({
+            success: true,
+            details: {
+                user,
+                pan: panDetails[0] || null,
+                applications,
+                documents: docs
+            }
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.post('/api/admin/client/update-controls', async (req, res) => {
+    const { id, is_blocked, risk_level, admin_note, performedBy } = req.body;
+    const clientId = Number(id);
+    if (!Number.isInteger(clientId) || clientId <= 0) {
+        return res.status(400).json({ success: false, message: 'Invalid client id' });
+    }
+    const normalizedRisk = ['LOW', 'MEDIUM', 'HIGH'].includes(String(risk_level || '').toUpperCase())
+        ? String(risk_level).toUpperCase()
+        : 'LOW';
+    const safeNote = String(admin_note || '').slice(0, 1500);
+    try {
+        const existing = await db.query(
+            `SELECT id, full_name, is_blocked, risk_level, admin_note FROM users WHERE id = ? LIMIT 1`,
+            [clientId]
+        );
+        if (!existing.length) return res.status(404).json({ success: false, message: 'Client not found' });
+        await db.execute(
+            `UPDATE users
+             SET is_blocked = ?, risk_level = ?, admin_note = ?
+             WHERE id = ?`,
+            [is_blocked ? 1 : 0, normalizedRisk, safeNote || null, clientId]
+        );
+        await logAudit(
+            req,
+            performedBy || 'System',
+            existing[0].full_name || `user:${clientId}`,
+            'UPDATE_CLIENT_CONTROLS',
+            { clientId },
+            existing[0],
+            { is_blocked: is_blocked ? 1 : 0, risk_level: normalizedRisk, admin_note: safeNote || null }
+        );
+        res.json({
+            success: true,
+            message: 'Client controls updated',
+            client: { id: clientId, is_blocked: is_blocked ? 1 : 0, risk_level: normalizedRisk, admin_note: safeNote }
+        });
+    } catch (err) {
         res.status(500).json({ success: false, error: err.message });
     }
 });
@@ -385,8 +914,25 @@ app.get('/api/admin/clients', async (req, res) => {
 // 3. Fetch All Kiosks
 app.get('/api/admin/kiosks', async (req, res) => {
     try {
-        const results = await db.query('SELECT * FROM kiosks ORDER BY installed_at DESC');
-        res.json({ success: true, kiosks: results });
+        const { page, pageSize, offset } = getPaginationQuery(req);
+        const search = String(req.query.search || '').trim();
+        const sortDir = String(req.query.sortDir || 'DESC').toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
+        const allowedSort = { installed_at: 'installed_at', kiosk_uuid: 'kiosk_uuid', city: 'city' };
+        const sortBy = allowedSort[req.query.sortBy] || 'installed_at';
+        const where = [];
+        const params = [];
+        if (search) {
+            where.push('(kiosk_uuid LIKE ? OR city LIKE ? OR state LIKE ? OR landmark LIKE ?)');
+            params.push(safeLikeValue(search), safeLikeValue(search), safeLikeValue(search), safeLikeValue(search));
+        }
+        const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+        const totalRows = await db.query(`SELECT COUNT(*) AS total FROM kiosks ${whereSql}`, params);
+        const results = await db.query(
+            `SELECT * FROM kiosks ${whereSql} ORDER BY ${sortBy} ${sortDir} LIMIT ? OFFSET ?`,
+            [...params, pageSize, offset]
+        );
+        const paged = buildPagedResponse(results, totalRows[0]?.total || 0, page, pageSize);
+        res.json({ success: true, kiosks: paged.rows, rows: paged.rows, pagination: paged });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
     }
@@ -395,14 +941,211 @@ app.get('/api/admin/kiosks', async (req, res) => {
 // 4. Fetch All Loan Applications
 app.get('/api/admin/applications', async (req, res) => {
     try {
+        const { page, pageSize, offset } = getPaginationQuery(req);
+        const search = String(req.query.search || '').trim();
+        const status = String(req.query.status || '').trim().toUpperCase();
+        const sortDir = String(req.query.sortDir || 'DESC').toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
+        const allowedSort = { applied_at: 'la.applied_at', loan_amount: 'la.loan_amount', application_status: 'la.application_status' };
+        const sortBy = allowedSort[req.query.sortBy] || 'la.applied_at';
+        const where = [];
+        const params = [];
+        if (search) {
+            where.push('(u.full_name LIKE ? OR u.mobile_number LIKE ? OR la.bank_name LIKE ?)');
+            params.push(safeLikeValue(search), safeLikeValue(search), safeLikeValue(search));
+        }
+        if (status) {
+            where.push('la.application_status = ?');
+            params.push(status);
+        }
+        const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+        const totalRows = await db.query(
+            `SELECT COUNT(*) AS total
+             FROM loan_applications la
+             LEFT JOIN users u ON la.user_id = u.id
+             ${whereSql}`,
+            params
+        );
         const sql = `
             SELECT la.*, u.full_name, u.mobile_number 
             FROM loan_applications la 
             LEFT JOIN users u ON la.user_id = u.id 
-            ORDER BY la.applied_at DESC
+            ${whereSql}
+            ORDER BY ${sortBy} ${sortDir}
+            LIMIT ? OFFSET ?
         `;
-        const results = await db.query(sql);
-        res.json({ success: true, applications: results });
+        const results = await db.query(sql, [...params, pageSize, offset]);
+        const paged = buildPagedResponse(results, totalRows[0]?.total || 0, page, pageSize);
+        res.json({ success: true, applications: paged.rows, rows: paged.rows, pagination: paged });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.post('/api/admin/bulk', async (req, res) => {
+    const { adminIds, action, payload, performedBy } = req.body;
+    if (!Array.isArray(adminIds) || adminIds.length === 0) {
+        return res.status(400).json({ success: false, message: 'adminIds array is required' });
+    }
+    const ids = adminIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0);
+    if (!ids.length) return res.status(400).json({ success: false, message: 'No valid admin IDs' });
+    try {
+        const placeholders = ids.map(() => '?').join(',');
+        const targets = await db.query(`SELECT id, username, role, permissions, is_active, expires_at, session_version FROM admins WHERE id IN (${placeholders})`, ids);
+        const targetMap = new Map(targets.map((t) => [t.id, t]));
+        const applied = [];
+
+        for (const id of ids) {
+            const current = targetMap.get(id);
+            if (!current || current.username === 'superadmin') continue;
+            let updateSql = null;
+            let updateParams = [];
+            let before = current;
+            let after = {};
+
+            if (action === 'ACTIVATE') {
+                updateSql = 'UPDATE admins SET is_active = 1 WHERE id = ?';
+                updateParams = [id];
+                after = { is_active: 1 };
+            } else if (action === 'DEACTIVATE') {
+                updateSql = 'UPDATE admins SET is_active = 0 WHERE id = ?';
+                updateParams = [id];
+                after = { is_active: 0 };
+            } else if (action === 'SET_EXPIRY') {
+                updateSql = 'UPDATE admins SET expires_at = ? WHERE id = ?';
+                updateParams = [payload?.expires_at || null, id];
+                after = { expires_at: payload?.expires_at || null };
+            } else if (action === 'REVOKE_SESSIONS') {
+                updateSql = 'UPDATE admins SET session_version = session_version + 1 WHERE id = ?';
+                updateParams = [id];
+                after = { session_version: (current.session_version || 1) + 1 };
+            } else if (action === 'GRANT_MODULE' || action === 'REVOKE_MODULE') {
+                const moduleKey = String(payload?.module || '').trim();
+                if (!moduleKey) continue;
+                let perms = {};
+                try { perms = typeof current.permissions === 'string' ? JSON.parse(current.permissions) : (current.permissions || {}); } catch (_e) { perms = {}; }
+                perms[moduleKey] = action === 'GRANT_MODULE';
+                updateSql = 'UPDATE admins SET permissions = ? WHERE id = ?';
+                updateParams = [JSON.stringify(perms), id];
+                after = { permissions: perms };
+            } else {
+                return res.status(400).json({ success: false, message: 'Unsupported bulk action' });
+            }
+
+            await db.execute(updateSql, updateParams);
+            await logAudit(req, performedBy || 'System', current.username, `BULK_${action}`, { adminIds: ids, payload: payload || {} }, before, after);
+            applied.push(id);
+        }
+
+        res.json({ success: true, message: `Bulk action ${action} applied`, appliedCount: applied.length, appliedIds: applied });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.get('/api/admin/reports', async (req, res) => {
+    try {
+        const rangeDays = Math.min(90, Math.max(7, parseInteger(req.query.rangeDays, 30)));
+
+        const applicationSeries = await db.query(
+            `SELECT DATE(applied_at) AS day, COUNT(*) AS count
+             FROM loan_applications
+             WHERE applied_at >= DATE_SUB(NOW(), INTERVAL ? DAY)
+             GROUP BY DATE(applied_at)
+             ORDER BY day ASC`,
+            [rangeDays]
+        );
+        const otpDropoffSeries = await db.query(
+            `SELECT DATE(o.created_at) AS day, COUNT(DISTINCT o.mobile_number) AS count
+             FROM otps o
+             LEFT JOIN users u ON u.mobile_number = o.mobile_number
+             WHERE o.created_at >= DATE_SUB(NOW(), INTERVAL ? DAY) AND u.id IS NULL
+             GROUP BY DATE(o.created_at)
+             ORDER BY day ASC`,
+            [rangeDays]
+        );
+        const kioskPerformance = await db.query(
+            `SELECT k.kiosk_uuid, k.city, COUNT(la.id) AS applications, COALESCE(SUM(la.loan_amount), 0) AS total_amount
+             FROM kiosks k
+             LEFT JOIN loan_applications la ON la.initiated_at_kiosk_id = k.id
+                AND la.applied_at >= DATE_SUB(NOW(), INTERVAL ? DAY)
+             GROUP BY k.id, k.kiosk_uuid, k.city
+             ORDER BY applications DESC
+             LIMIT 20`,
+            [rangeDays]
+        );
+        const adminActivity = await db.query(
+            `SELECT performed_by, action, COUNT(*) AS count
+             FROM admin_audit_logs
+             WHERE created_at >= DATE_SUB(NOW(), INTERVAL ? DAY)
+             GROUP BY performed_by, action
+             ORDER BY count DESC
+             LIMIT 100`,
+            [rangeDays]
+        );
+
+        res.json({
+            success: true,
+            rangeDays,
+            reports: {
+                applicationSeries,
+                otpDropoffSeries,
+                kioskPerformance,
+                adminActivity
+            }
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.get('/api/admin/reports/export.csv', async (req, res) => {
+    try {
+        const rangeDays = Math.min(90, Math.max(7, parseInteger(req.query.rangeDays, 30)));
+        const type = String(req.query.type || 'applications');
+        let rows = [];
+        if (type === 'applications') {
+            rows = await db.query(
+                `SELECT DATE(applied_at) AS day, COUNT(*) AS applications
+                 FROM loan_applications
+                 WHERE applied_at >= DATE_SUB(NOW(), INTERVAL ? DAY)
+                 GROUP BY DATE(applied_at)
+                 ORDER BY day ASC`,
+                [rangeDays]
+            );
+        } else if (type === 'otp-dropoff') {
+            rows = await db.query(
+                `SELECT DATE(o.created_at) AS day, COUNT(DISTINCT o.mobile_number) AS otp_dropoff
+                 FROM otps o
+                 LEFT JOIN users u ON u.mobile_number = o.mobile_number
+                 WHERE o.created_at >= DATE_SUB(NOW(), INTERVAL ? DAY) AND u.id IS NULL
+                 GROUP BY DATE(o.created_at)
+                 ORDER BY day ASC`,
+                [rangeDays]
+            );
+        } else if (type === 'kiosk') {
+            rows = await db.query(
+                `SELECT k.kiosk_uuid, k.city, COUNT(la.id) AS applications, COALESCE(SUM(la.loan_amount), 0) AS total_amount
+                 FROM kiosks k
+                 LEFT JOIN loan_applications la ON la.initiated_at_kiosk_id = k.id
+                    AND la.applied_at >= DATE_SUB(NOW(), INTERVAL ? DAY)
+                 GROUP BY k.id, k.kiosk_uuid, k.city
+                 ORDER BY applications DESC`,
+                [rangeDays]
+            );
+        } else {
+            rows = await db.query(
+                `SELECT performed_by, action, COUNT(*) AS count
+                 FROM admin_audit_logs
+                 WHERE created_at >= DATE_SUB(NOW(), INTERVAL ? DAY)
+                 GROUP BY performed_by, action
+                 ORDER BY count DESC`,
+                [rangeDays]
+            );
+        }
+        const csv = toCsv(rows);
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="admin-report-${type}-${Date.now()}.csv"`);
+        res.send(csv);
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
     }

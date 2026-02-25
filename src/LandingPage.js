@@ -32,6 +32,13 @@ const SEGMENTS = [
 
 function LandingPage() {
   const navigate = useNavigate();
+  const getLandingWheelSize = () => {
+    const isPortrait = window.innerHeight > window.innerWidth;
+    if (isPortrait) {
+      return Math.max(380, Math.min(500, Math.floor(window.innerWidth * 0.72)));
+    }
+    return 360;
+  };
 
   // ── Spin state ──
   const canvasRef = useRef(null);
@@ -40,6 +47,7 @@ function LandingPage() {
   const [hasSpun, setHasSpun] = useState(false);
   const [spinResult, setSpinResult] = useState(null);
   const [showResult, setShowResult] = useState(false);
+  const [wheelSize, setWheelSize] = useState(() => getLandingWheelSize());
 
   // ── Draw wheel ──
   const drawWheel = (rotation) => {
@@ -84,30 +92,25 @@ function LandingPage() {
 
       // Emoji
       ctx.save();
-      ctx.translate(
-        cx + Math.cos(mid) * r * 0.73,
-        cy + Math.sin(mid) * r * 0.73
-      );
+      ctx.translate(cx + Math.cos(mid) * r * 0.80, cy + Math.sin(mid) * r * 0.80);
       ctx.rotate(mid + Math.PI / 2);
-      ctx.font = `${size * 0.058}px serif`;
+      ctx.font = `${size * 0.052}px serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(seg.emoji, 0, -size * 0.115);
+      ctx.fillText(seg.emoji, 0, -size * 0.08);
       ctx.restore();
 
       // Label
       ctx.save();
-      ctx.translate(
-        cx + Math.cos(mid) * r * 0.50,
-        cy + Math.sin(mid) * r * 0.50
-      );
+      // Push label higher toward the outer ring so it doesn't look centered.
+      ctx.translate(cx + Math.cos(mid) * r * 0.64, cy + Math.sin(mid) * r * 0.64);
       ctx.rotate(mid + Math.PI / 2);
       ctx.fillStyle = seg.textColor;
-      ctx.font = `700 ${size * 0.043}px Inter,sans-serif`;
+      ctx.font = `700 ${size * 0.036}px Inter,sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       seg.label.split('\n').forEach((ln, li, arr) => {
-        ctx.fillText(ln, 0, (li - (arr.length - 1) / 2) * size * 0.053);
+        ctx.fillText(ln, 0, (li - (arr.length - 1) / 2) * size * 0.043);
       });
       ctx.restore();
     });
@@ -125,13 +128,20 @@ function LandingPage() {
     ctx.stroke();
   };
 
+  // Draw + adaptive wheel size for portrait kiosks
+  useEffect(() => {
+    const handleResize = () => setWheelSize(getLandingWheelSize());
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
   // Initial draw
   useEffect(() => {
     drawWheel(0);
     const ref = spinRef.current;
     return () => cancelAnimationFrame(ref.rafId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [wheelSize]);
 
   // ── Spin handler ──
   const handleSpin = () => {
@@ -205,8 +215,8 @@ function LandingPage() {
                 <div className="lp-spin-ring">
                   <canvas
                     ref={canvasRef}
-                    width={320}
-                    height={320}
+                    width={wheelSize}
+                    height={wheelSize}
                     className="lp-spin-canvas"
                   />
                 </div>

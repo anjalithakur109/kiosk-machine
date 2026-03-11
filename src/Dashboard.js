@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import './Dashboard.css';
 import { useNavigate } from 'react-router-dom';
+import { getApiBaseUrl } from './apiBaseUrl';
 
 const PROCESSING_FEE_RATE = 0.10;
 const GST_ON_FEE_RATE = 0.18;
@@ -39,7 +40,7 @@ function Dashboard() {
         const fetchUserData = async () => {
             if (!user.mobile || user.mobile === '--') return;
             try {
-                const baseUrl = process.env.REACT_APP_API_BASE_URL || (window.location.hostname === 'localhost' ? 'http://localhost:5001' : '');
+                const baseUrl = getApiBaseUrl();
                 const response = await fetch(`${baseUrl}/api/user-data?mobile=${user.mobile}`);
                 if (response.ok) {
                     const data = await response.json();

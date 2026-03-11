@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import './LoginPage.css';
 import { Link, useNavigate } from 'react-router-dom';
+import { getApiBaseUrl } from './apiBaseUrl';
 
 // Carousel and slides are intentionally commented out for LoginPage.
 // import Carousel from './Carousel';
@@ -70,7 +71,7 @@ const LoginPage = () => {
     const recordLead = async (mobile, pan = '') => {
         if (!mobile || mobile.length !== 10) return;
         try {
-            const baseUrl = process.env.REACT_APP_API_BASE_URL || (window.location.hostname === 'localhost' ? 'http://localhost:5001' : '');
+            const baseUrl = getApiBaseUrl();
             await fetch(`${baseUrl}/api/record-lead`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -138,8 +139,8 @@ const LoginPage = () => {
         }
 
         setIsSubmitting(true);
+        const baseUrl = getApiBaseUrl();
         try {
-            const baseUrl = process.env.REACT_APP_API_BASE_URL || (window.location.hostname === 'localhost' ? 'http://localhost:5001' : '');
             const response = await fetch(`${baseUrl}/api/send-otp`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -167,7 +168,11 @@ const LoginPage = () => {
             }
         } catch (error) {
             console.error("OTP Error:", error);
-            showPopup("Server error. Please try again later.", "error");
+            if (error instanceof TypeError) {
+                showPopup(`Cannot connect to API server at ${baseUrl || 'current origin'}. Start backend and try again.`, "error");
+            } else {
+                showPopup("Server error. Please try again later.", "error");
+            }
         } finally {
             setIsSubmitting(false);
         }
@@ -195,7 +200,7 @@ const LoginPage = () => {
 
         setIsSubmitting(true);
         try {
-            const baseUrl = process.env.REACT_APP_API_BASE_URL || (window.location.hostname === 'localhost' ? 'http://localhost:5001' : '');
+            const baseUrl = getApiBaseUrl();
             const response = await fetch(`${baseUrl}/api/login`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },

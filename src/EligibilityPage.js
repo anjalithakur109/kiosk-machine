@@ -6,6 +6,7 @@ import slide3 from './assets/slide3.png';
 import slide4 from './assets/slide4.png';
 import slide5 from './assets/slide5.png';
 import { Link } from 'react-router-dom';
+import { getApiBaseUrl } from './apiBaseUrl';
 
 const slides = [
     { image: slide3, text: "Instant Eligibility Check" },
@@ -27,7 +28,7 @@ const EligibilityPage = () => {
     const recordLead = async (mobile, pan = '') => {
         if (!mobile || mobile.length !== 10) return;
         try {
-            const baseUrl = process.env.REACT_APP_API_BASE_URL || (window.location.hostname === 'localhost' ? 'http://localhost:5001' : '');
+            const baseUrl = getApiBaseUrl();
             await fetch(`${baseUrl}/api/record-lead`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },

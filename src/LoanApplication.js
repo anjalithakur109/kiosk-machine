@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import './LoanApplication.css';
 import './LoginPage.css';
 import { useNavigate, useLocation } from 'react-router-dom';
+import { getApiBaseUrl } from './apiBaseUrl';
 
 const PROCESSING_FEE_RATE = 0.10;
 const GST_ON_FEE_RATE = 0.18;
@@ -39,25 +40,6 @@ function LoanApplication() {
 
     const showPopup = (message, type = 'info') => setPopup({ show: true, message, type });
     const closePopup = () => setPopup(p => ({ ...p, show: false }));
-    const getApiBaseUrl = () => {
-        const envBase = (process.env.REACT_APP_API_BASE_URL || '').trim();
-        const host = window.location.hostname;
-        const isLocalHost = host === 'localhost' || host === '127.0.0.1';
-
-        if (envBase) {
-            try {
-                const parsed = new URL(envBase, window.location.origin);
-                const envIsLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
-                if (!isLocalHost && envIsLocal) return '';
-            } catch (_e) {
-                // Keep envBase as-is if URL parsing fails.
-            }
-            return envBase.replace(/\/$/, '');
-        }
-
-        return isLocalHost ? 'http://localhost:5001' : '';
-    };
-
     // Step-1 data fetch from backend (user + PAN details + latest eligibility)
     useEffect(() => {
         if (step !== 1) return;

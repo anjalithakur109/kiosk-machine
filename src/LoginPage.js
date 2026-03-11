@@ -1,33 +1,34 @@
 import React, { useState, useEffect } from 'react';
 import './LoginPage.css';
-import Carousel from './Carousel';
-import slide1 from './assets/slide1.png';
-import slide3 from './assets/slide3.png';
-import slide5 from './assets/slide5.png';
 import { Link, useNavigate } from 'react-router-dom';
 
-const slides = [
-    {
-        image: slide3,
-        text: "Instant Loans for Salaried Professionals"
-    },
-    {
-        image: process.env.PUBLIC_URL + '/image3_corporate_final.png',
-        text: "Zero Paperwork for Salaried Employees"
-    },
-    {
-        image: slide5,
-        text: "Salary Credited? Get a Top-up instantly!"
-    },
-    {
-        image: slide1,
-        text: "Upgrade Your Lifestyle Today"
-    },
-    {
-        image: process.env.PUBLIC_URL + '/travling.jpg',
-        text: "Travel Now, Pay Later"
-    }
-];
+// Carousel and slides are intentionally commented out for LoginPage.
+// import Carousel from './Carousel';
+// import slide1 from './assets/slide1.png';
+// import slide3 from './assets/slide3.png';
+// import slide5 from './assets/slide5.png';
+// const slides = [
+//     {
+//         image: slide3,
+//         text: "Instant Loans for Salaried Professionals"
+//     },
+//     {
+//         image: process.env.PUBLIC_URL + '/image3_corporate_final.png',
+//         text: "Zero Paperwork for Salaried Employees"
+//     },
+//     {
+//         image: slide5,
+//         text: "Salary Credited? Get a Top-up instantly!"
+//     },
+//     {
+//         image: slide1,
+//         text: "Upgrade Your Lifestyle Today"
+//     },
+//     {
+//         image: process.env.PUBLIC_URL + '/travling.jpg',
+//         text: "Travel Now, Pay Later"
+//     }
+// ];
 
 const LoginPage = () => {
     const [isExistingUser, setIsExistingUser] = useState(false);
@@ -254,9 +255,9 @@ const LoginPage = () => {
                 </div>
             )}
 
-            <div className="login-carousel-container">
+            {/* <div className="login-carousel-container">
                 <Carousel slides={slides} interval={3500} />
-            </div>
+            </div> */}
 
             <div className="login-form-container">
                 <div className="form-wrapper">

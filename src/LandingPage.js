@@ -1,24 +1,26 @@
 import React, { useEffect, useRef, useState } from 'react';
 import './App.css';
 import './LandingPage.css';
-// import Carousel from './Carousel';
-// import slide1 from './assets/slide1.png';
-// import slide3 from './assets/slide3.png';
-// import slide5 from './assets/slide5.png';
+import Carousel from './Carousel';
+import slide1 from './assets/slide1.png';
+import slide3 from './assets/slide3.png';
+import slide5 from './assets/slide5.png';
 import { useNavigate } from 'react-router-dom';
 
-// const slides = [
-//   { image: slide3, text: "Instant Loans for Salaried Professionals" },
-//   { image: process.env.PUBLIC_URL + '/image3_corporate_final.png', text: "Zero Paperwork for Salaried Employees" },
-//   { image: slide5, text: "Salary Credited? Get a Top-up instantly!" },
-//   { image: slide1, text: "Upgrade Your Lifestyle Today" },
-//   { image: process.env.PUBLIC_URL + '/travling.jpg', text: "Salary khatam ho gayi,Pahado pe jana hai \n Apply now" },
-//   { image: process.env.PUBLIC_URL + '/indian_parents.png', text: "Salary khatam ho gayi! \n Mummy papa ko anniversary gift Dena hai? \n Apply now" },
-//   { image: process.env.PUBLIC_URL + '/Dating+blog.webp', text: "Salary khatam ho gayi! \n Date pe jana hai \n Apply now" },
-//   { image: process.env.PUBLIC_URL + '/birthday%20.jpg', text: "Apke bacche ka birthday hai \n Salary khatam ho gayi \n Apply now" },
-//   { image: process.env.PUBLIC_URL + '/school.jpg', text: "Bacche ki school fees bharni hai? \n Salary khatam ho gayi \n Apply now" },
-//   { image: process.env.PUBLIC_URL + '/hospital.jpg', text: "Medical Emergency? \n We are here to help \n Apply now" }
-// ];
+const IDLE_CAROUSEL_DELAY = 3 * 60 * 1000;
+
+const slides = [
+  { image: slide3, text: "Instant Loans for Salaried Professionals" },
+  { image: process.env.PUBLIC_URL + '/image3_corporate_final.png', text: "Zero Paperwork for Salaried Employees" },
+  { image: slide5, text: "Salary Credited? Get a Top-up instantly!" },
+  { image: slide1, text: "Upgrade Your Lifestyle Today" },
+  { image: process.env.PUBLIC_URL + '/travling.jpg', text: "Salary khatam ho gayi,Pahado pe jana hai \n Apply now" },
+  { image: process.env.PUBLIC_URL + '/indian_parents.png', text: "Salary khatam ho gayi! \n Mummy papa ko anniversary gift Dena hai? \n Apply now" },
+  { image: process.env.PUBLIC_URL + '/Dating+blog.webp', text: "Salary khatam ho gayi! \n Date pe jana hai \n Apply now" },
+  { image: process.env.PUBLIC_URL + '/birthday%20.jpg', text: "Apke bacche ka birthday hai \n Salary khatam ho gayi \n Apply now" },
+  { image: process.env.PUBLIC_URL + '/school.jpg', text: "Bacche ki school fees bharni hai? \n Salary khatam ho gayi \n Apply now" },
+  { image: process.env.PUBLIC_URL + '/hospital.jpg', text: "Medical Emergency? \n We are here to help \n Apply now" }
+];
 
 // ── Spin Wheel segments ──
 const SEGMENTS = [
@@ -35,19 +37,21 @@ function LandingPage() {
   const getLandingWheelSize = () => {
     const isPortrait = window.innerHeight > window.innerWidth;
     if (isPortrait) {
-      return Math.max(380, Math.min(500, Math.floor(window.innerWidth * 0.72)));
+      return Math.max(460, Math.min(590, Math.floor(window.innerWidth * 0.84)));
     }
-    return 360;
+    return 460;
   };
 
   // ── Spin state ──
   const canvasRef = useRef(null);
   const spinRef = useRef({ rotation: 0, rafId: null });
+  const idleTimerRef = useRef(null);
   const [isSpinning, setIsSpinning] = useState(false);
   const [hasSpun, setHasSpun] = useState(false);
   const [spinResult, setSpinResult] = useState(null);
   const [showResult, setShowResult] = useState(false);
   const [wheelSize, setWheelSize] = useState(() => getLandingWheelSize());
+  const [showIdleCarousel, setShowIdleCarousel] = useState(false);
 
   // ── Draw wheel ──
   const drawWheel = (rotation) => {
@@ -128,6 +132,25 @@ function LandingPage() {
     ctx.stroke();
   };
 
+  useEffect(() => {
+    const resetIdleTimer = () => {
+      if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
+      setShowIdleCarousel(false);
+      idleTimerRef.current = setTimeout(() => {
+        setShowIdleCarousel(true);
+      }, IDLE_CAROUSEL_DELAY);
+    };
+
+    const events = ['mousedown', 'mousemove', 'keypress', 'scroll', 'touchstart', 'click'];
+    events.forEach((eventName) => window.addEventListener(eventName, resetIdleTimer));
+    resetIdleTimer();
+
+    return () => {
+      if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
+      events.forEach((eventName) => window.removeEventListener(eventName, resetIdleTimer));
+    };
+  }, []);
+
   // Draw + adaptive wheel size for portrait kiosks
   useEffect(() => {
     const handleResize = () => setWheelSize(getLandingWheelSize());
@@ -181,13 +204,7 @@ function LandingPage() {
 
   return (
     <div className="kiosk-container">
-      {/* Top: Carousel */}
-      {/* <div className="kiosk-top">
-        <Carousel slides={slides} interval={4000} />
-      </div> */}
-
-      {/* Bottom: Action Area */}
-      <div className="kiosk-bottom" style={{ height: '100%' }}>
+      <div className="kiosk-bottom">
         <div className="lp-inner">
           <div className="lp-cta">
             <h1>Instant Loans<br />for Salaried Professionals</h1>
@@ -239,6 +256,12 @@ function LandingPage() {
           </div>
         </div>
       </div>
+
+      {showIdleCarousel && (
+        <div className="idle-carousel-overlay" role="presentation">
+          <Carousel slides={slides} interval={4000} />
+        </div>
+      )}
 
       {/* Result Modal */}
       {showResult && spinResult && (

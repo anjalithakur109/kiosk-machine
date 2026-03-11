@@ -1,12 +1,8 @@
 const mysql = require('mysql2/promise');
-const path = require('path');
-const fs = require('fs');
+const { loadEnv } = require('./loadEnv');
 
-// Load env for local dev from the shared src/.env file.
-const envPath = path.join(__dirname, '../src/.env');
-if (fs.existsSync(envPath)) {
-    require('dotenv').config({ path: envPath });
-}
+// Load env for local development. Vercel injects env vars at runtime.
+loadEnv();
 
 let pool;
 let lastLoggedDbErrorKey = '';

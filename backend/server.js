@@ -1282,6 +1282,7 @@ const buildSmsProviderConfig = () => {
     const sender = String(process.env.SMS_SENDER || process.env.SMS_SENDER_ID || '').trim();
     const templateId = String(process.env.SMS_TEMPLATE_ID || '').trim();
     const countryCode = String(process.env.SMS_COUNTRY_CODE || '91').trim();
+    const contentType = String(process.env.SMS_PROVIDER_CONTENT_TYPE || 'application/json').trim();
 
     return {
         method,
@@ -1293,6 +1294,7 @@ const buildSmsProviderConfig = () => {
         sender,
         templateId,
         countryCode,
+        contentType,
         isConfigured: Boolean(apiUrl && apiId && apiPassword && sender)
     };
 };
@@ -1320,6 +1322,22 @@ const buildSmsPayload = (providerConfig, mobile, message) => {
     return payload;
 };
 
+const getOtpSmsConfig = (purpose, otp) => {
+    const normalizedPurpose = String(purpose || 'login').trim().toLowerCase();
+
+    if (normalizedPurpose === 'signup') {
+        return {
+            templateId: String(process.env.SMS_TEMPLATE_ID_SIGNUP || '1707177314374542478').trim(),
+            message: `Dear customer your otp for signup to Finncube is ${otp}`
+        };
+    }
+
+    return {
+        templateId: String(process.env.SMS_TEMPLATE_ID_LOGIN || '707177314380304009').trim(),
+        message: `Dear customer your otp for login to Finncube kiosk is ${otp}`
+    };
+};
+
 const toFormUrlEncoded = (payload) => new URLSearchParams(payload).toString();
 
 const isSmsSuccess = (response = {}) => {
@@ -1334,26 +1352,33 @@ const isSmsSuccess = (response = {}) => {
     return !failureMarkers.some((marker) => body.includes(marker));
 };
 
-async function dispatchSms(providerConfig, mobile, message) {
+async function dispatchSms(providerConfig, mobile, message, templateIdOverride = '') {
     if (!providerConfig.isConfigured) {
         throw new Error('SMS provider is not fully configured');
     }
 
     const payload = buildSmsPayload(providerConfig, mobile, message);
-    const formBody = toFormUrlEncoded(payload);
+    if (templateIdOverride) {
+        payload.template_id = templateIdOverride;
+    }
 
     if (providerConfig.method === 'GET') {
+        const formBody = toFormUrlEncoded(payload);
         const url = `${providerConfig.apiUrl}?${formBody}`;
         return sendSmsRequest(url);
     }
 
+    const requestBody = providerConfig.contentType === 'application/json'
+        ? JSON.stringify(payload)
+        : toFormUrlEncoded(payload);
+
     return sendHttpRequest(providerConfig.apiUrl, {
         method: 'POST',
         headers: {
-            'Content-Type': 'application/x-www-form-urlencoded',
-            'Content-Length': Buffer.byteLength(formBody)
+            'Content-Type': providerConfig.contentType,
+            'Content-Length': Buffer.byteLength(requestBody)
         }
-    }, formBody);
+    }, requestBody);
 }
 
 // Health endpoint already handled above
@@ -1469,7 +1494,7 @@ app.post('/api/signup', async (req, res) => {
 
 // 2. Send OTP Route
 app.post('/api/send-otp', async (req, res) => {
-    const { mobile } = req.body;
+    const { mobile, purpose } = req.body;
     if (!mobile || mobile.length !== 10) {
         return res.status(400).json({ message: 'Invalid mobile number' });
     }
@@ -1482,8 +1507,8 @@ app.post('/api/send-otp', async (req, res) => {
         await db.execute(sqlInsert, [mobile, otp]);
 
         const smsConfig = buildSmsProviderConfig();
-        const text = `Dear customer, ${otp} is the OTP for your login at Zepto Finance. If you have not requested this, please contact us at info@zeptofinance.com`;
-        const response = await dispatchSms(smsConfig, mobile, text);
+        const otpSmsConfig = getOtpSmsConfig(purpose, otp);
+        const response = await dispatchSms(smsConfig, mobile, otpSmsConfig.message, otpSmsConfig.templateId);
 
         if (isSmsSuccess(response)) {
             return res.json({ success: true, message: 'OTP sent successfully' });

@@ -51,7 +51,7 @@ const KioskSetup = () => {
                 await fetch(`${baseUrl}/api/send-otp`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ mobile: data.mobile })
+                    body: JSON.stringify({ mobile: data.mobile, purpose: 'login' })
                 });
                 setStep(2);
             } else {

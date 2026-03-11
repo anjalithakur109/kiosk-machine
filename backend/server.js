@@ -8,16 +8,14 @@ const http = require('http');
 const https = require('https');
 const { execFile } = require('child_process');
 const fs = require('fs');
+const { loadEnv } = require('./loadEnv');
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 const PRE_APPROVED_LOAN_AMOUNT = 50000;
 const DIGITAP_PAN_URL = process.env.DIGITAP_PAN_URL || 'https://svc.digitap.ai/validation/kyc/v1/pan_details';
 const DIGITAP_PAN_AUTHORIZATION = process.env.DIGITAP_PAN_AUTHORIZATION || 'Nzg4NTk1ODY6QmN2cVpFOG9LWU5lNzIyMzNmcjNaZmtwUkJKbGpmSG8=';
 
-// Load env for local dev from the shared src/.env file.
-const envPath = path.join(__dirname, '../src/.env');
-if (fs.existsSync(envPath)) {
-    require('dotenv').config({ path: envPath });
-}
+// Load env for local development. Vercel injects env vars at runtime.
+loadEnv();
 
 // Ensure uploads directory exists - safer for serverless
 const uploadDir = process.env.VERCEL ? '/tmp/uploads' : path.join(__dirname, 'uploads');

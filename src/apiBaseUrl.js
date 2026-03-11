@@ -6,8 +6,15 @@ export function getApiBaseUrl() {
     const isLocalRuntime = LOCAL_HOSTS.has(host);
 
     if (envBase) {
+        let normalizedEnvBase = envBase;
         try {
             const parsed = new URL(envBase, window.location.origin);
+            // Guard against malformed values like:
+            // https://my-app.vercel.app/:5001
+            if (/^\/:\d+(\/|$)/.test(parsed.pathname)) {
+                parsed.pathname = parsed.pathname.replace(/^\/:\d+/, '');
+                normalizedEnvBase = `${parsed.origin}${parsed.pathname}${parsed.search}${parsed.hash}`;
+            }
             const envIsLocal = LOCAL_HOSTS.has(parsed.hostname);
             if (!isLocalRuntime && envIsLocal) {
                 // Prevent production/staging builds from calling localhost.
@@ -16,7 +23,7 @@ export function getApiBaseUrl() {
         } catch (_err) {
             // Keep envBase when URL parsing fails.
         }
-        return envBase.replace(/\/$/, '');
+        return normalizedEnvBase.replace(/\/$/, '');
     }
 
     return isLocalRuntime ? 'http://localhost:5001' : '';

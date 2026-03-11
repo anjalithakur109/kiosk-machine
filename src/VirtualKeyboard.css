@@ -11,7 +11,7 @@
     border-top: 2px solid rgba(245, 158, 11, 0.3);
     z-index: 10000;
     transition: bottom 0.4s cubic-bezier(0.16, 1, 0.3, 1);
-    padding: 10px 5px;
+    padding: 18px 10px 14px;
     box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.1);
 
     user-select: none;
@@ -22,7 +22,7 @@
 }
 
 .keyboard-inner {
-    max-width: 900px;
+    max-width: 1180px;
     margin: 0 auto;
     display: flex;
     flex-direction: column;
@@ -33,17 +33,17 @@
 .keyboard-row {
     display: flex;
     justify-content: center;
-    gap: 8px;
+    gap: 10px;
 }
 
 .key {
     background: white;
     border: 1px solid #e2e8f0;
-    border-radius: 10px;
-    padding: 10px;
-    min-width: 45px;
-    height: 55px;
-    font-size: 1.2rem;
+    border-radius: 12px;
+    padding: 12px;
+    min-width: 58px;
+    height: 70px;
+    font-size: 1.45rem;
     font-weight: 700;
     color: #1e293b;
     display: flex;
@@ -64,8 +64,8 @@
 
 .key.special {
     background: #f1f5f9;
-    min-width: 60px;
-    font-size: 0.9rem;
+    min-width: 82px;
+    font-size: 1rem;
     text-transform: uppercase;
     color: #475569;
 }
@@ -75,7 +75,7 @@
     background: #f59e0b;
     border-color: #d97706;
     color: black;
-    min-width: 120px;
+    min-width: 170px;
     box-shadow: 0 2px 0 #b45309;
 }
 
@@ -85,21 +85,21 @@
 
 .key.space {
     flex: 1;
-    max-width: 400px;
+    max-width: 520px;
 }
 
 /* Numeric Layout Layout */
 .numeric-layout {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    gap: 10px;
-    max-width: 350px;
+    gap: 12px;
+    max-width: 430px;
     margin: 0 auto;
 }
 
 .numeric-layout .key {
-    height: 65px;
-    font-size: 1.8rem;
+    height: 82px;
+    font-size: 2.1rem;
 }
 
 

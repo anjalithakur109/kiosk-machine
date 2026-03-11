@@ -38,7 +38,7 @@ body {
 body.keyboard-open .kiosk-container,
 body.keyboard-open .login-page,
 body.keyboard-open .loan-app-container {
-  transform: translateY(-25%);
+  transform: none;
 }
 
 @media (max-height: 1200px) {
@@ -46,7 +46,7 @@ body.keyboard-open .loan-app-container {
   body.keyboard-open .kiosk-container,
   body.keyboard-open .login-page,
   body.keyboard-open .loan-app-container {
-    transform: translateY(-35%);
+    transform: none;
   }
 }
 

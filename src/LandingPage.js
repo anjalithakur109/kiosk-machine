@@ -1,24 +1,24 @@
 import React, { useEffect, useRef, useState } from 'react';
 import './App.css';
 import './LandingPage.css';
-import Carousel from './Carousel';
-import slide1 from './assets/slide1.png';
-import slide3 from './assets/slide3.png';
-import slide5 from './assets/slide5.png';
+// import Carousel from './Carousel';
+// import slide1 from './assets/slide1.png';
+// import slide3 from './assets/slide3.png';
+// import slide5 from './assets/slide5.png';
 import { useNavigate } from 'react-router-dom';
 
-const slides = [
-  { image: slide3, text: "Instant Loans for Salaried Professionals" },
-  { image: process.env.PUBLIC_URL + '/image3_corporate_final.png', text: "Zero Paperwork for Salaried Employees" },
-  { image: slide5, text: "Salary Credited? Get a Top-up instantly!" },
-  { image: slide1, text: "Upgrade Your Lifestyle Today" },
-  { image: process.env.PUBLIC_URL + '/travling.jpg', text: "Salary khatam ho gayi,Pahado pe jana hai \n Apply now" },
-  { image: process.env.PUBLIC_URL + '/indian_parents.png', text: "Salary khatam ho gayi! \n Mummy papa ko anniversary gift Dena hai? \n Apply now" },
-  { image: process.env.PUBLIC_URL + '/Dating+blog.webp', text: "Salary khatam ho gayi! \n Date pe jana hai \n Apply now" },
-  { image: process.env.PUBLIC_URL + '/birthday%20.jpg', text: "Apke bacche ka birthday hai \n Salary khatam ho gayi \n Apply now" },
-  { image: process.env.PUBLIC_URL + '/school.jpg', text: "Bacche ki school fees bharni hai? \n Salary khatam ho gayi \n Apply now" },
-  { image: process.env.PUBLIC_URL + '/hospital.jpg', text: "Medical Emergency? \n We are here to help \n Apply now" }
-];
+// const slides = [
+//   { image: slide3, text: "Instant Loans for Salaried Professionals" },
+//   { image: process.env.PUBLIC_URL + '/image3_corporate_final.png', text: "Zero Paperwork for Salaried Employees" },
+//   { image: slide5, text: "Salary Credited? Get a Top-up instantly!" },
+//   { image: slide1, text: "Upgrade Your Lifestyle Today" },
+//   { image: process.env.PUBLIC_URL + '/travling.jpg', text: "Salary khatam ho gayi,Pahado pe jana hai \n Apply now" },
+//   { image: process.env.PUBLIC_URL + '/indian_parents.png', text: "Salary khatam ho gayi! \n Mummy papa ko anniversary gift Dena hai? \n Apply now" },
+//   { image: process.env.PUBLIC_URL + '/Dating+blog.webp', text: "Salary khatam ho gayi! \n Date pe jana hai \n Apply now" },
+//   { image: process.env.PUBLIC_URL + '/birthday%20.jpg', text: "Apke bacche ka birthday hai \n Salary khatam ho gayi \n Apply now" },
+//   { image: process.env.PUBLIC_URL + '/school.jpg', text: "Bacche ki school fees bharni hai? \n Salary khatam ho gayi \n Apply now" },
+//   { image: process.env.PUBLIC_URL + '/hospital.jpg', text: "Medical Emergency? \n We are here to help \n Apply now" }
+// ];
 
 // ── Spin Wheel segments ──
 const SEGMENTS = [

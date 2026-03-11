@@ -28,7 +28,8 @@
     "eject": "react-scripts eject",
     "prepare": "husky",
     "start:frontend": "react-scripts start",
-    "start:backend": "npm --prefix backend start"
+    "start:backend": "npm --prefix backend start",
+    "test:email-otp": "node scripts/test-email-otp.js"
   },
   "eslintConfig": {
     "extends": [

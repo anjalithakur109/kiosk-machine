@@ -164,6 +164,17 @@ CREATE TABLE IF NOT EXISTS otps (
     INDEX idx_mobile_otp (mobile_number, otp_code)
 );
 
+-- 6. Email OTPs Table (for email verification flow)
+CREATE TABLE IF NOT EXISTS email_otps (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    email VARCHAR(255) NOT NULL,
+    otp_code VARCHAR(10) NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    expires_at TIMESTAMP DEFAULT (CURRENT_TIMESTAMP + INTERVAL 10 MINUTE),
+    is_used BOOLEAN DEFAULT FALSE,
+    INDEX idx_email_otp (email, otp_code)
+);
+
 -- Indexes for performance
 CREATE INDEX idx_mobile ON users(mobile_number);
 CREATE INDEX idx_user_applications ON loan_applications(user_id);

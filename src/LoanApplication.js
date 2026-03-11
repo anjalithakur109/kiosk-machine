@@ -6,6 +6,15 @@ import { getApiBaseUrl } from './apiBaseUrl';
 
 const PROCESSING_FEE_RATE = 0.10;
 const GST_ON_FEE_RATE = 0.18;
+const JOURNEY_STAGES = [
+    { id: 1, title: 'Profile Verified' },
+    { id: 2, title: 'Bank Details' },
+    { id: 3, title: 'Selfie KYC' },
+    { id: 4, title: 'OTP Verification' },
+    { id: 5, title: 'Loan Summary' },
+    { id: 6, title: 'Penny Drop' },
+    { id: 7, title: 'Disbursement' }
+];
 
 function LoanApplication() {
     const navigate = useNavigate();
@@ -285,11 +294,18 @@ function LoanApplication() {
             }
 
             if (result.success) {
-                // Update local storage so the profile picture shows up immediately in Dashboard
-                const updatedUser = { ...user, profile_pic_url: result.url };
-                localStorage.setItem('user', JSON.stringify(updatedUser));
+                // Keep profile picture stable once set; update local cache only when backend updates it.
+                if (result.profilePicUpdated) {
+                    const updatedUser = { ...user, profile_pic_url: result.url };
+                    localStorage.setItem('user', JSON.stringify(updatedUser));
+                }
 
-                showPopup("Selfie verified and updated as profile picture!", "success");
+                showPopup(
+                    result.profilePicUpdated
+                        ? "Selfie verified and updated as profile picture!"
+                        : "Selfie verified successfully!",
+                    "success"
+                );
                 setStep(5);
             } else {
 
@@ -304,21 +320,41 @@ function LoanApplication() {
     };
 
 
-    const handleSendOtp = (type) => {
+    const handleSendOtp = async (type) => {
         if (type === 'aadhaar') {
             if (verificationData.aadhaar.length !== 12) {
                 showPopup("Please enter a valid 12-digit Aadhaar number.", "error");
                 return;
             }
-            setOtpStatus({ ...otpStatus, aadhaarSent: true });
+            setOtpStatus((prev) => ({ ...prev, aadhaarSent: true }));
             showPopup(`OTP sent to mobile linked with Aadhaar: ${verificationData.aadhaar}`, "success");
         } else {
-            if (!verificationData.officialEmail.includes('@') || !verificationData.officialEmail.includes('.')) {
-                showPopup("Please enter a valid official email address.", "error");
+            const email = (verificationData.officialEmail || '').trim();
+            if (!email.includes('@') || !email.includes('.')) {
+                showPopup("Please enter a valid personal or corporate email address.", "error");
                 return;
             }
-            setOtpStatus({ ...otpStatus, emailSent: true });
-            showPopup(`OTP sent to official email: ${verificationData.officialEmail}`, "success");
+            try {
+                const baseUrl = getApiBaseUrl();
+                const response = await fetch(`${baseUrl}/api/send-email-otp`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email })
+                });
+                const data = await response.json();
+                if (response.ok && data.success) {
+                    setOtpStatus((prev) => ({ ...prev, emailSent: true }));
+                    showPopup(`OTP sent to email: ${email}`, "success");
+                } else if (data.devOtp) {
+                    setOtpStatus((prev) => ({ ...prev, emailSent: true }));
+                    showPopup(`Email service unavailable. Test OTP: ${data.devOtp}`, "info");
+                } else {
+                    showPopup(data.message || "Failed to send email OTP.", "error");
+                }
+            } catch (error) {
+                console.error("Email OTP send failed:", error);
+                showPopup("Unable to send email OTP. Please try again.", "error");
+            }
         }
     };
 
@@ -336,10 +372,28 @@ function LoanApplication() {
         }
 
         setLoading(true);
-        setTimeout(() => {
-            setLoading(false);
-            setStep(6); // Advance to Loan Summary
-        }, 1500);
+        (async () => {
+            try {
+                const email = String(officialEmail || '').trim();
+                const baseUrl = getApiBaseUrl();
+                const response = await fetch(`${baseUrl}/api/verify-email-otp`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email, otp: emailOtp })
+                });
+                const data = await response.json();
+                if (!response.ok || !data.success) {
+                    showPopup(data.message || "Invalid or expired email OTP.", "error");
+                    return;
+                }
+                setStep(6); // Advance to Loan Summary
+            } catch (error) {
+                console.error("Email OTP verify failed:", error);
+                showPopup("Email verification failed. Please retry.", "error");
+            } finally {
+                setLoading(false);
+            }
+        })();
     };
 
     const handleDisburse = () => {
@@ -375,6 +429,55 @@ function LoanApplication() {
     };
 
     const breakdown = calculateBreakdown();
+    let storedUserName = '';
+    try {
+        storedUserName = JSON.parse(localStorage.getItem('user') || '{}')?.full_name || '';
+    } catch (_e) {
+        storedUserName = '';
+    }
+    const resolvedCustomerName = (fetchedData?.name || storedUserName || 'Customer').trim();
+    const displayCustomerName = resolvedCustomerName.split(' ')[0] || 'Customer';
+    const getJourneyPosition = () => {
+        if (step === 1) return 1;
+        if (step === 3) return 2;
+        if (step === 4) return 3;
+        if (step === 5) return 4;
+        if (step === 6) return 5;
+        if (step === 7 || step === 8) return 6;
+        if (step === 9) return 7;
+        return 1;
+    };
+    const journeyPosition = getJourneyPosition();
+
+    const renderJourneyTracker = () => (
+        <div className="journey-tracker-wrap">
+            <div className="journey-tracker-header">
+                <h3>Journey Progress</h3>
+                <span>Step {journeyPosition} of {JOURNEY_STAGES.length}</span>
+            </div>
+            <div className="journey-tracker-bar">
+                <div
+                    className="journey-tracker-fill"
+                    style={{ width: `${(journeyPosition / JOURNEY_STAGES.length) * 100}%` }}
+                />
+            </div>
+            <div className="journey-tracker-steps">
+                {JOURNEY_STAGES.map((stage) => {
+                    const completed = stage.id < journeyPosition;
+                    const current = stage.id === journeyPosition;
+                    return (
+                        <div
+                            key={stage.id}
+                            className={`journey-tracker-step ${completed ? 'completed' : ''} ${current ? 'current' : ''}`}
+                        >
+                            <div className="journey-tracker-dot">{completed ? '✓' : stage.id}</div>
+                            <p>{stage.title}</p>
+                        </div>
+                    );
+                })}
+            </div>
+        </div>
+    );
 
     if (step === 9) {
         return (
@@ -399,8 +502,9 @@ function LoanApplication() {
                 )}
 
                 <div className="success-content slide-down" style={{ position: 'relative', zIndex: 10 }}>
+                    {renderJourneyTracker()}
                     <div style={{ fontSize: '6rem', marginBottom: '30px' }}>🎊</div>
-                    <h1 className="congrats-title" style={{ fontSize: '3rem', marginBottom: '20px' }}>Congratulations, Rahul!</h1>
+                    <h1 className="congrats-title" style={{ fontSize: '3rem', marginBottom: '20px' }}>Congratulations, {displayCustomerName}!</h1>
                     <h2 style={{ color: '#10b981', fontSize: '2rem', marginBottom: '20px' }}>Money Disbursed Successfully!</h2>
 
                     <div style={{ background: '#ecfdf5', padding: '30px', borderRadius: '24px', display: 'inline-block', border: '2px dashed #10b981', margin: '20px 0' }}>
@@ -443,9 +547,7 @@ function LoanApplication() {
                                     step === 6 ? 'Loan Summary' :
                                         step === 7 ? 'Penny Drop Verification' : 'Disburse Funds'}
                 </h2>
-                <div className="progress-bar">
-                    <div className="progress-fill" style={{ width: `${(([1, 3, 4, 5, 6, 7, 8].indexOf(step) + 1) / 7) * 100}%` }}></div>
-                </div>
+                {renderJourneyTracker()}
             </div>
 
             {step === 1 && (
@@ -673,13 +775,13 @@ function LoanApplication() {
                         </p>
 
                         <form onSubmit={handleFinalVerificationSubmit}>
-                            {/* Official Email Verification */}
+                            {/* Email Verification (Personal or Corporate) */}
                             <div className="form-group">
-                                <label>Official Email Address</label>
+                                <label>Email Address</label>
                                 <div style={{ display: 'flex', gap: '10px' }}>
                                     <input
                                         type="email"
-                                        placeholder="name@company.com"
+                                        placeholder="name@gmail.com or name@company.com"
                                         value={verificationData.officialEmail}
                                         onChange={(e) => setVerificationData({ ...verificationData, officialEmail: e.target.value })}
                                         required
@@ -691,7 +793,7 @@ function LoanApplication() {
                                         onClick={() => handleSendOtp('email')}
                                         style={{ width: 'auto', padding: '0 15px', fontSize: '0.85rem' }}
                                     >
-                                        {otpStatus.emailSent ? 'Resend' : 'Send OTP'}
+                                        Send OTP
                                     </button>
                                 </div>
                             </div>

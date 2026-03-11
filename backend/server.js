@@ -9,6 +9,12 @@ const https = require('https');
 const { execFile } = require('child_process');
 const fs = require('fs');
 const { loadEnv } = require('./loadEnv');
+let nodemailer = null;
+try {
+    nodemailer = require('nodemailer');
+} catch (_e) {
+    // Optional dependency: email OTP routes will return a clear error if not installed.
+}
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 const PRE_APPROVED_LOAN_AMOUNT = 50000;
 const DIGITAP_PAN_URL = process.env.DIGITAP_PAN_URL || 'https://svc.digitap.ai/validation/kyc/v1/pan_details';
@@ -29,7 +35,38 @@ if (!fs.existsSync(uploadDir)) {
 const app = express();
 const port = 5001;
 
-app.use(cors());
+const parseAllowedOrigins = () => {
+    const configured = String(process.env.CORS_ALLOWED_ORIGINS || '')
+        .split(',')
+        .map((x) => x.trim())
+        .filter(Boolean);
+
+    const defaults = [
+        'http://localhost:3000',
+        'http://127.0.0.1:3000'
+    ];
+
+    const fromApiBase = String(process.env.REACT_APP_API_BASE_URL || '').trim();
+    try {
+        if (fromApiBase) {
+            const parsed = new URL(fromApiBase);
+            defaults.push(parsed.origin);
+        }
+    } catch (_e) {
+        // Ignore invalid URL in env.
+    }
+
+    return new Set([...defaults, ...configured]);
+};
+
+const allowedOrigins = parseAllowedOrigins();
+app.use(cors({
+    origin(origin, callback) {
+        if (!origin) return callback(null, true); // curl/postman/no-origin
+        if (allowedOrigins.has(origin)) return callback(null, true);
+        return callback(null, false);
+    }
+}));
 app.use(bodyParser.json());
 app.use(bodyParser.urlencoded({ extended: true }));
 
@@ -69,6 +106,103 @@ const parseInteger = (value, fallback) => {
     const parsed = Number.parseInt(value, 10);
     return Number.isFinite(parsed) ? parsed : fallback;
 };
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const isProduction = process.env.NODE_ENV === 'production';
+const ALLOW_MOCK_OTP = String(process.env.ALLOW_MOCK_OTP || '').toLowerCase() === 'true' && !isProduction;
+
+const requestCounters = new Map();
+const authFailures = new Map();
+
+function hitRateLimit(key, maxRequests, windowMs) {
+    const now = Date.now();
+    const state = requestCounters.get(key);
+    if (!state || state.windowStart + windowMs <= now) {
+        requestCounters.set(key, { count: 1, windowStart: now });
+        return { blocked: false, retryAfterSec: 0 };
+    }
+    state.count += 1;
+    if (state.count > maxRequests) {
+        const retryAfterSec = Math.max(1, Math.ceil((state.windowStart + windowMs - now) / 1000));
+        return { blocked: true, retryAfterSec };
+    }
+    return { blocked: false, retryAfterSec: 0 };
+}
+
+function getLockState(key) {
+    const now = Date.now();
+    const state = authFailures.get(key);
+    if (!state) return { locked: false, retryAfterSec: 0 };
+    if (!state.lockedUntil || state.lockedUntil <= now) return { locked: false, retryAfterSec: 0 };
+    return { locked: true, retryAfterSec: Math.max(1, Math.ceil((state.lockedUntil - now) / 1000)) };
+}
+
+function noteAuthFailure(key, maxFailures, lockMs) {
+    const now = Date.now();
+    const state = authFailures.get(key) || { count: 0, firstFailureAt: now, lockedUntil: 0 };
+    if (state.firstFailureAt + lockMs <= now) {
+        state.count = 0;
+        state.firstFailureAt = now;
+        state.lockedUntil = 0;
+    }
+    state.count += 1;
+    if (state.count >= maxFailures) {
+        state.lockedUntil = now + lockMs;
+        state.count = 0;
+        state.firstFailureAt = now;
+    }
+    authFailures.set(key, state);
+}
+
+function clearAuthFailures(key) {
+    authFailures.delete(key);
+}
+
+let emailTransporter = null;
+
+function getEmailTransporter() {
+    if (emailTransporter) return emailTransporter;
+    if (!nodemailer) {
+        throw new Error('Email provider not installed. Please add nodemailer to backend dependencies.');
+    }
+
+    const host = (process.env.SMTP_HOST || '').trim();
+    const portNumber = parseInteger(process.env.SMTP_PORT || '587', 587);
+    const user = (process.env.SMTP_USER || '').trim();
+    const pass = String(process.env.SMTP_PASS || '');
+
+    if (!host || !portNumber || !user || !pass) {
+        throw new Error('SMTP credentials are not configured. Set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS.');
+    }
+
+    emailTransporter = nodemailer.createTransport({
+        host,
+        port: portNumber,
+        secure: portNumber === 465,
+        auth: { user, pass }
+    });
+    return emailTransporter;
+}
+
+async function sendEmailOtp(email, otp) {
+    const transporter = getEmailTransporter();
+    const from = (process.env.SMTP_FROM || process.env.SMTP_USER || 'no-reply@fintechcloud.in').trim();
+    const subject = 'OTP Finncube';
+    const text = `dear client your otp from finncube is ${otp}`;
+    const html = `
+        <div style="font-family: Arial, sans-serif; color: #0f172a;">
+            <p style="margin: 0; font-size: 16px;">dear client your otp from finncube is <strong>${otp}</strong></p>
+        </div>
+    `;
+
+    await transporter.sendMail({
+        from,
+        to: email,
+        subject,
+        text,
+        html
+    });
+}
 
 const safeLikeValue = (value) => `%${String(value || '').trim()}%`;
 
@@ -191,7 +325,32 @@ async function ensurePanDetailsTable() {
     await db.execute(sql);
 }
 
+async function ensureEmailOtpTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS email_otps (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            email VARCHAR(255) NOT NULL,
+            otp_code VARCHAR(10) NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            expires_at TIMESTAMP DEFAULT (CURRENT_TIMESTAMP + INTERVAL 10 MINUTE),
+            is_used BOOLEAN DEFAULT FALSE,
+            INDEX idx_email_otp (email, otp_code)
+        )
+    `;
+    await db.execute(sql);
+}
+
 async function ensureAdminOpsTables() {
+    const safeMigrationExecute = async (sql) => {
+        try {
+            await db.getPool().execute(sql);
+        } catch (error) {
+            // Expected when column/index already exists in upgraded DBs.
+            if (error && (error.code === 'ER_DUP_FIELDNAME' || error.code === 'ER_DUP_KEYNAME')) return;
+            throw error;
+        }
+    };
+
     await db.execute(`
         CREATE TABLE IF NOT EXISTS admin_audit_logs (
             id INT AUTO_INCREMENT PRIMARY KEY,
@@ -210,13 +369,13 @@ async function ensureAdminOpsTables() {
         )
     `);
     // Backward-compatible migration for older installations
-    try { await db.execute('ALTER TABLE admin_audit_logs ADD COLUMN ip_address VARCHAR(64) NULL'); } catch (_e) { }
-    try { await db.execute('ALTER TABLE admin_audit_logs ADD COLUMN user_agent VARCHAR(512) NULL'); } catch (_e) { }
-    try { await db.execute('ALTER TABLE admin_audit_logs ADD COLUMN before_state JSON NULL'); } catch (_e) { }
-    try { await db.execute('ALTER TABLE admin_audit_logs ADD COLUMN after_state JSON NULL'); } catch (_e) { }
-    try { await db.execute('ALTER TABLE admin_audit_logs ADD COLUMN state_diff JSON NULL'); } catch (_e) { }
-    try { await db.execute('ALTER TABLE admin_audit_logs ADD INDEX idx_admin_audit_created_at (created_at)'); } catch (_e) { }
-    try { await db.execute('ALTER TABLE admin_audit_logs ADD INDEX idx_admin_audit_action (action)'); } catch (_e) { }
+    await safeMigrationExecute('ALTER TABLE admin_audit_logs ADD COLUMN ip_address VARCHAR(64) NULL');
+    await safeMigrationExecute('ALTER TABLE admin_audit_logs ADD COLUMN user_agent VARCHAR(512) NULL');
+    await safeMigrationExecute('ALTER TABLE admin_audit_logs ADD COLUMN before_state JSON NULL');
+    await safeMigrationExecute('ALTER TABLE admin_audit_logs ADD COLUMN after_state JSON NULL');
+    await safeMigrationExecute('ALTER TABLE admin_audit_logs ADD COLUMN state_diff JSON NULL');
+    await safeMigrationExecute('ALTER TABLE admin_audit_logs ADD INDEX idx_admin_audit_created_at (created_at)');
+    await safeMigrationExecute('ALTER TABLE admin_audit_logs ADD INDEX idx_admin_audit_action (action)');
 
     await db.execute(`
         CREATE TABLE IF NOT EXISTS admin_approval_requests (
@@ -235,13 +394,13 @@ async function ensureAdminOpsTables() {
         )
     `);
 
-    try { await db.execute('ALTER TABLE admins ADD COLUMN permissions JSON NULL'); } catch (_e) { }
-    try { await db.execute('ALTER TABLE admins ADD COLUMN is_active BOOLEAN DEFAULT TRUE'); } catch (_e) { }
-    try { await db.execute('ALTER TABLE admins ADD COLUMN expires_at DATETIME NULL'); } catch (_e) { }
-    try { await db.execute('ALTER TABLE admins ADD COLUMN session_version INT NOT NULL DEFAULT 1'); } catch (_e) { }
-    try { await db.execute('ALTER TABLE users ADD COLUMN is_blocked BOOLEAN DEFAULT FALSE'); } catch (_e) { }
-    try { await db.execute("ALTER TABLE users ADD COLUMN risk_level ENUM('LOW','MEDIUM','HIGH') DEFAULT 'LOW'"); } catch (_e) { }
-    try { await db.execute('ALTER TABLE users ADD COLUMN admin_note TEXT NULL'); } catch (_e) { }
+    await safeMigrationExecute('ALTER TABLE admins ADD COLUMN permissions JSON NULL');
+    await safeMigrationExecute('ALTER TABLE admins ADD COLUMN is_active BOOLEAN DEFAULT TRUE');
+    await safeMigrationExecute('ALTER TABLE admins ADD COLUMN expires_at DATETIME NULL');
+    await safeMigrationExecute('ALTER TABLE admins ADD COLUMN session_version INT NOT NULL DEFAULT 1');
+    await safeMigrationExecute('ALTER TABLE users ADD COLUMN is_blocked BOOLEAN DEFAULT FALSE');
+    await safeMigrationExecute("ALTER TABLE users ADD COLUMN risk_level ENUM('LOW','MEDIUM','HIGH') DEFAULT 'LOW'");
+    await safeMigrationExecute('ALTER TABLE users ADD COLUMN admin_note TEXT NULL');
 }
 
 async function verifyPanWithDigitap(pan, mobile) {
@@ -311,8 +470,16 @@ function getPaginationQuery(req) {
 ensurePanDetailsTable().catch((err) => {
     console.error('PAN Details Table Init Error:', err.message);
 });
-ensureAdminOpsTables().catch((err) => {
-    console.error('Admin Ops Table Init Error:', err.message);
+ensureEmailOtpTable().catch((err) => {
+    console.error('Email OTP Table Init Error:', err.message);
+});
+
+// This app is client-only. Admin and kiosk-setup APIs are intentionally disabled.
+app.use('/api/admin', (_req, res) => {
+    res.status(410).json({ success: false, message: 'Admin APIs are disabled in this client app' });
+});
+app.use('/api/kiosk/setup', (_req, res) => {
+    res.status(410).json({ success: false, message: 'Kiosk setup API is disabled in this client app' });
 });
 
 // --- 1. Admin & Kiosk Setup Routes ---
@@ -320,7 +487,6 @@ ensureAdminOpsTables().catch((err) => {
 // Admin Login: Step 1 (Credentials)
 app.post('/api/admin/login', async (req, res) => {
     const { username, password } = req.body;
-    console.log(`Admin Login Attempt: user=${username}, pass=${password}`);
     try {
         const results = await db.query('SELECT * FROM admins WHERE username = ? AND password_hash = ?', [username, password]);
         if (results.length > 0) {
@@ -366,9 +532,7 @@ app.post('/api/admin/approval/request', async (req, res) => {
         await logAudit(req, requestedBy, secondApprover, 'REQUEST_APPROVAL', { action, targetAdminId }, null, null);
         res.json({
             success: true,
-            message: 'Approval OTP generated',
-            // For production, send via secure channel and remove this response field.
-            devOtp: otpCode
+            message: 'Approval OTP generated'
         });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
@@ -646,13 +810,12 @@ app.get('/api/admin/audit-logs/export.csv', async (req, res) => {
 // Admin OTP: Step 2 (Register/Update Kiosk)
 app.post('/api/kiosk/setup', async (req, res) => {
     const { kioskId, city, state, landmark, coordinates, mobile, otp } = req.body;
-    console.log(`Kiosk Setup Attempt: kioskId=${kioskId}, mobile=${mobile}, otp=${otp}`);
     try {
         // Verify OTP first
         const otpCheck = await db.query('SELECT * FROM otps WHERE mobile_number = ? AND otp_code = ? AND is_used = FALSE AND expires_at > NOW() ORDER BY created_at DESC LIMIT 1', [mobile, otp]);
 
         if (otpCheck.length === 0) {
-            console.warn(`Kiosk Setup Invalid OTP/Mobile: mobile=${mobile}, otp=${otp}`);
+            console.warn('Kiosk Setup Invalid OTP/Mobile');
             return res.status(401).json({ success: false, message: 'Invalid or expired OTP' });
         }
 
@@ -1496,6 +1659,12 @@ app.post('/api/send-otp', async (req, res) => {
     if (!mobile || mobile.length !== 10) {
         return res.status(400).json({ message: 'Invalid mobile number' });
     }
+    const ip = getClientIp(req) || 'unknown';
+    const sendOtpRateKey = `send-otp:${ip}:${mobile}`;
+    const sendOtpRate = hitRateLimit(sendOtpRateKey, 5, 10 * 60 * 1000);
+    if (sendOtpRate.blocked) {
+        return res.status(429).json({ success: false, message: `Too many OTP requests. Retry in ${sendOtpRate.retryAfterSec}s.` });
+    }
 
     const otp = Math.floor(1000 + Math.random() * 9000).toString();
 
@@ -1515,15 +1684,81 @@ app.post('/api/send-otp', async (req, res) => {
         throw new Error(`SMS Request Failed: ${response.body || `HTTP ${response.statusCode}`}`);
     } catch (error) {
         console.error('OTP Send Error:', error.message);
-        if (process.env.ALLOW_MOCK_OTP === 'true' || !process.env.VERCEL) {
-            return res.json({
-                success: false,
-                message: 'SMS service unavailable. Using test OTP.',
-                devOtp: otp,
-                error: error.message
-            });
+        if (ALLOW_MOCK_OTP) {
+            return res.status(503).json({ success: false, message: 'SMS service unavailable. Please retry shortly.' });
         }
         res.status(500).json({ success: false, message: 'Failed to send OTP', error: error.message });
+    }
+});
+
+app.post('/api/send-email-otp', async (req, res) => {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (!EMAIL_REGEX.test(email)) {
+        return res.status(400).json({ success: false, message: 'Invalid email address' });
+    }
+    const ip = getClientIp(req) || 'unknown';
+    const sendEmailOtpRateKey = `send-email-otp:${ip}:${email}`;
+    const sendEmailOtpRate = hitRateLimit(sendEmailOtpRateKey, 5, 10 * 60 * 1000);
+    if (sendEmailOtpRate.blocked) {
+        return res.status(429).json({ success: false, message: `Too many email OTP requests. Retry in ${sendEmailOtpRate.retryAfterSec}s.` });
+    }
+
+    const otp = String(Math.floor(1000 + Math.random() * 9000));
+    try {
+        await db.execute(
+            `INSERT INTO email_otps (email, otp_code, expires_at)
+             VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 10 MINUTE))`,
+            [email, otp]
+        );
+        await sendEmailOtp(email, otp);
+        return res.json({ success: true, message: 'Email OTP sent successfully' });
+    } catch (error) {
+        console.error('Email OTP Send Error:', error.message);
+        if (ALLOW_MOCK_OTP) {
+            return res.status(503).json({ success: false, message: 'Email service unavailable. Please retry shortly.' });
+        }
+        return res.status(500).json({ success: false, message: 'Failed to send email OTP', error: error.message });
+    }
+});
+
+app.post('/api/verify-email-otp', async (req, res) => {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const otp = String(req.body?.otp || '').trim();
+    if (!EMAIL_REGEX.test(email) || !otp) {
+        return res.status(400).json({ success: false, message: 'Email and OTP are required' });
+    }
+    const ip = getClientIp(req) || 'unknown';
+    const verifyEmailRateKey = `verify-email-rate:${ip}:${email}`;
+    const verifyEmailRate = hitRateLimit(verifyEmailRateKey, 12, 10 * 60 * 1000);
+    if (verifyEmailRate.blocked) {
+        return res.status(429).json({ success: false, message: `Too many verification attempts. Retry in ${verifyEmailRate.retryAfterSec}s.` });
+    }
+    const verifyEmailLockKey = `verify-email-lock:${ip}:${email}`;
+    const verifyEmailLock = getLockState(verifyEmailLockKey);
+    if (verifyEmailLock.locked) {
+        return res.status(429).json({ success: false, message: `Email OTP temporarily locked. Retry in ${verifyEmailLock.retryAfterSec}s.` });
+    }
+    try {
+        const rows = await db.query(
+            `SELECT id FROM email_otps
+             WHERE email = ? AND otp_code = ? AND is_used = FALSE AND expires_at > NOW()
+             ORDER BY created_at DESC LIMIT 1`,
+            [email, otp]
+        );
+        if (!rows.length) {
+            noteAuthFailure(verifyEmailLockKey, 5, 15 * 60 * 1000);
+            const lock = getLockState(verifyEmailLockKey);
+            if (lock.locked) {
+                return res.status(429).json({ success: false, message: `Email OTP temporarily locked. Retry in ${lock.retryAfterSec}s.` });
+            }
+            return res.status(401).json({ success: false, message: 'Invalid or expired email OTP' });
+        }
+        await db.execute('UPDATE email_otps SET is_used = TRUE WHERE id = ?', [rows[0].id]);
+        clearAuthFailures(verifyEmailLockKey);
+        return res.json({ success: true, message: 'Email verified successfully' });
+    } catch (error) {
+        console.error('Email OTP Verify Error:', error.message);
+        return res.status(500).json({ success: false, message: 'Email verification failed', error: error.message });
     }
 });
 
@@ -1531,17 +1766,34 @@ app.post('/api/send-otp', async (req, res) => {
 app.post('/api/login', async (req, res) => {
     const { mobile, otp } = req.body;
     if (!mobile || !otp) return res.status(400).json({ message: 'Mobile and OTP are required' });
+    const ip = getClientIp(req) || 'unknown';
+    const loginRateKey = `login-rate:${ip}:${mobile}`;
+    const loginRate = hitRateLimit(loginRateKey, 12, 10 * 60 * 1000);
+    if (loginRate.blocked) {
+        return res.status(429).json({ success: false, message: `Too many login attempts. Retry in ${loginRate.retryAfterSec}s.` });
+    }
+    const loginLockKey = `login-lock:${ip}:${mobile}`;
+    const loginLock = getLockState(loginLockKey);
+    if (loginLock.locked) {
+        return res.status(429).json({ success: false, message: `OTP login temporarily locked. Retry in ${loginLock.retryAfterSec}s.` });
+    }
 
     try {
         const sqlSearch = `SELECT * FROM otps WHERE mobile_number = ? AND otp_code = ? AND is_used = FALSE AND expires_at > NOW() ORDER BY created_at DESC LIMIT 1`;
         const results = await db.query(sqlSearch, [mobile, otp]);
 
         if (results.length === 0) {
+            noteAuthFailure(loginLockKey, 5, 15 * 60 * 1000);
+            const lock = getLockState(loginLockKey);
+            if (lock.locked) {
+                return res.status(429).json({ success: false, message: `OTP login temporarily locked. Retry in ${lock.retryAfterSec}s.` });
+            }
             return res.status(401).json({ success: false, message: 'Invalid or expired OTP' });
         }
 
         // Mark OTP as used
         await db.execute('UPDATE otps SET is_used = TRUE WHERE id = ?', [results[0].id]);
+        clearAuthFailures(loginLockKey);
 
         const userResults = await db.query(`SELECT * FROM users WHERE mobile_number = ?`, [mobile]);
         const panNumber = req.body.pan ? normalizePan(req.body.pan) : null;
@@ -1773,18 +2025,25 @@ app.post('/api/upload-document', upload.single('document'), async (req, res) => 
             documentId = result.insertId;
         }
 
-        // 2. If LIVE_PHOTO, update user profile pic
+        // 2. If LIVE_PHOTO, update profile pic only if user has no existing profile photo.
+        let profilePicUpdated = false;
         if (documentType === 'LIVE_PHOTO' && userId) {
-            await db.execute('UPDATE users SET profile_pic_url = ? WHERE id = ?', [filePath, userId]);
+            const existingUser = await db.query('SELECT profile_pic_url FROM users WHERE id = ? LIMIT 1', [userId]);
+            const hasProfilePic = Boolean(existingUser?.[0]?.profile_pic_url);
+            if (!hasProfilePic) {
+                await db.execute('UPDATE users SET profile_pic_url = ? WHERE id = ?', [filePath, userId]);
+                profilePicUpdated = true;
+            }
         }
 
         res.status(201).json({
             success: true,
             message: documentType === 'LIVE_PHOTO'
-                ? 'Profile picture updated'
+                ? (profilePicUpdated ? 'Profile picture updated' : 'Selfie uploaded')
                 : (s3Enabled ? 'Document uploaded to cloud' : 'Document uploaded to local storage'),
             documentId,
-            url: filePath
+            url: filePath,
+            profilePicUpdated
         });
     } catch (error) {
         console.error('Upload Error:', error.message);

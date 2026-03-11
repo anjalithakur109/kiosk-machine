@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import './Dashboard.css';
 import { useNavigate } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
@@ -6,16 +6,44 @@ import { getApiBaseUrl } from './apiBaseUrl';
 const PROCESSING_FEE_RATE = 0.10;
 const GST_ON_FEE_RATE = 0.18;
 
-const SPIN_SEGMENTS = [
-    { label: '5% Off\nFee', color: '#f97316', textColor: '#fff', emoji: '🎉' },
-    { label: '₹100\nCashback', color: '#3b82f6', textColor: '#fff', emoji: '💰' },
-    { label: 'Try\nAgain', color: '#e2e8f0', textColor: '#475569', emoji: '🔄' },
-    { label: '10% Off\nFee', color: '#10b981', textColor: '#fff', emoji: '✨' },
-    { label: '₹50\nCashback', color: '#8b5cf6', textColor: '#fff', emoji: '💸' },
-    { label: 'Free\nEMI Day', color: '#f59e0b', textColor: '#fff', emoji: '🎁' },
-    { label: 'Try\nAgain', color: '#e2e8f0', textColor: '#475569', emoji: '🔄' },
-    { label: '₹200\nCashback', color: '#ef4444', textColor: '#fff', emoji: '🏆' },
-];
+const UiIcon = ({ name, size = 22, stroke = 'currentColor' }) => {
+    const common = {
+        width: size,
+        height: size,
+        viewBox: '0 0 24 24',
+        fill: 'none',
+        xmlns: 'http://www.w3.org/2000/svg',
+        stroke,
+        strokeWidth: '1.9',
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': 'true',
+        focusable: 'false'
+    };
+
+    switch (name) {
+        case 'home':
+            return <svg {...common}><path d="M3 10.5 12 3l9 7.5" /><path d="M5 9.5V21h14V9.5" /><path d="M9.5 21v-6h5v6" /></svg>;
+        case 'loans':
+            return <svg {...common}><rect x="3" y="6" width="18" height="12" rx="2.5" /><path d="M3 10.5h18" /><path d="M7 14h4" /></svg>;
+        case 'payments':
+            return <svg {...common}><rect x="3" y="5" width="18" height="14" rx="2.5" /><path d="M3 10h18" /><path d="M16.5 15h1" /></svg>;
+        case 'profile':
+            return <svg {...common}><circle cx="12" cy="8" r="4" /><path d="M5 20c.8-3.3 3.6-5 7-5s6.2 1.7 7 5" /></svg>;
+        case 'settings':
+            return <svg {...common}><circle cx="12" cy="12" r="3.3" /><path d="M19.4 15a1.8 1.8 0 0 0 .36 2l.05.05a2 2 0 1 1-2.83 2.83l-.05-.05a1.8 1.8 0 0 0-2-.36 1.8 1.8 0 0 0-1.1 1.64V21a2 2 0 0 1-4 0v-.07a1.8 1.8 0 0 0-1.1-1.64 1.8 1.8 0 0 0-2 .36l-.05.05a2 2 0 0 1-2.83-2.83l.05-.05a1.8 1.8 0 0 0 .36-2 1.8 1.8 0 0 0-1.64-1.1H3a2 2 0 0 1 0-4h.07a1.8 1.8 0 0 0 1.64-1.1 1.8 1.8 0 0 0-.36-2l-.05-.05A2 2 0 1 1 7.13 3.7l.05.05a1.8 1.8 0 0 0 2 .36A1.8 1.8 0 0 0 10.28 2.5V2a2 2 0 0 1 4 0v.07a1.8 1.8 0 0 0 1.1 1.64 1.8 1.8 0 0 0 2-.36l.05-.05a2 2 0 1 1 2.83 2.83l-.05.05a1.8 1.8 0 0 0-.36 2A1.8 1.8 0 0 0 21.5 10.28H22a2 2 0 0 1 0 4h-.07a1.8 1.8 0 0 0-1.64 1.1Z" /></svg>;
+        case 'logout':
+            return <svg {...common}><path d="M14 16 19 12 14 8" /><path d="M19 12H9" /><path d="M11 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h6" /></svg>;
+        case 'pay':
+            return <svg {...common}><rect x="3" y="6" width="18" height="12" rx="2.5" /><path d="M3 10.5h18" /><path d="M7.2 15h3.6" /></svg>;
+        case 'statement':
+            return <svg {...common}><path d="M14 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7Z" /><path d="M14 2v5h5" /><path d="M9 13h6" /><path d="M9 17h6" /></svg>;
+        case 'support':
+            return <svg {...common}><path d="M4 13a8 8 0 1 1 16 0" /><rect x="3" y="13" width="4" height="6" rx="2" /><rect x="17" y="13" width="4" height="6" rx="2" /><path d="M7 19v1a2 2 0 0 0 2 2h2" /></svg>;
+        default:
+            return null;
+    }
+};
 
 function Dashboard() {
     const navigate = useNavigate();
@@ -71,22 +99,11 @@ function Dashboard() {
     const [showCongrats, setShowCongrats] = useState(true);
     const [selectedAmount, setSelectedAmount] = useState(user.loanTarget);
     const [selectedTenure, setSelectedTenure] = useState(7);
+    const minSelectableAmount = Math.min(10000, user.loanTarget);
+    const amountRangePercent = user.loanTarget > minSelectableAmount
+        ? ((selectedAmount - minSelectableAmount) / (user.loanTarget - minSelectableAmount)) * 100
+        : 100;
 
-    // ── Spin Wheel State ──
-    const canvasRef = useRef(null);
-
-    const [isSpinning, setIsSpinning] = useState(false);
-    const [spinResult, setSpinResult] = useState(null);
-    const [hasSpun, setHasSpun] = useState(false);
-    const [showSpinResult, setShowSpinResult] = useState(false);
-    const spinRef = useRef({ rotation: 0, rafId: null });
-    const getWheelSize = () => {
-        if (window.innerHeight > window.innerWidth) {
-            return Math.max(350, Math.min(430, Math.floor(window.innerWidth * 0.92)));
-        }
-        return 340;
-    };
-    const [wheelSize, setWheelSize] = useState(() => getWheelSize());
     const computeCharges = useCallback((amount) => {
         const processingFee = amount * PROCESSING_FEE_RATE;
         const gst = processingFee * GST_ON_FEE_RATE;
@@ -126,162 +143,68 @@ function Dashboard() {
         navigate('/');
     };
 
-    // ── Spin Wheel Helpers ──
-    const drawWheel = useCallback((rotation) => {
-        const canvas = canvasRef.current;
-        if (!canvas) return;
-        const ctx = canvas.getContext('2d');
-        const cx = canvas.width / 2;
-        const cy = canvas.height / 2;
-        const r = cx - 8;
-        const numSeg = SPIN_SEGMENTS.length;
-        const arc = (2 * Math.PI) / numSeg;
-
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-        // Shadow behind wheel
-        ctx.save();
-        ctx.shadowColor = 'rgba(0,0,0,0.25)';
-        ctx.shadowBlur = 20;
-        ctx.beginPath();
-        ctx.arc(cx, cy, r, 0, 2 * Math.PI);
-        ctx.fillStyle = '#fff';
-        ctx.fill();
-        ctx.restore();
-
-        SPIN_SEGMENTS.forEach((seg, i) => {
-            const startAngle = rotation + i * arc;
-            const endAngle = startAngle + arc;
-            const midAngle = startAngle + arc / 2;
-
-            // Segment fill
-            ctx.beginPath();
-            ctx.moveTo(cx, cy);
-            ctx.arc(cx, cy, r, startAngle, endAngle);
-            ctx.closePath();
-            ctx.fillStyle = seg.color;
-            ctx.fill();
-            ctx.strokeStyle = 'rgba(255,255,255,0.6)';
-            ctx.lineWidth = 2;
-            ctx.stroke();
-
-            // Emoji
-            ctx.save();
-            ctx.translate(
-                cx + Math.cos(midAngle) * (r * 0.72),
-                cy + Math.sin(midAngle) * (r * 0.72)
-            );
-            ctx.rotate(midAngle + Math.PI / 2);
-            ctx.font = `${canvas.width * 0.055}px serif`;
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(seg.emoji, 0, -canvas.width * 0.12);
-            ctx.restore();
-
-            // Label
-            ctx.save();
-            ctx.translate(
-                cx + Math.cos(midAngle) * (r * 0.52),
-                cy + Math.sin(midAngle) * (r * 0.52)
-            );
-            ctx.rotate(midAngle + Math.PI / 2);
-            ctx.fillStyle = seg.textColor;
-            ctx.font = `bold ${canvas.width * 0.042}px Inter, sans-serif`;
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            const lines = seg.label.split('\n');
-            lines.forEach((ln, li) => {
-                ctx.fillText(ln, 0, (li - (lines.length - 1) / 2) * canvas.width * 0.052);
-            });
-            ctx.restore();
-        });
-
-        // Center hub
-        ctx.beginPath();
-        ctx.arc(cx, cy, r * 0.1, 0, 2 * Math.PI);
-        const hubGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, r * 0.1);
-        hubGrad.addColorStop(0, '#fff');
-        hubGrad.addColorStop(1, '#f1f5f9');
-        ctx.fillStyle = hubGrad;
-        ctx.fill();
-        ctx.strokeStyle = '#cbd5e1';
-        ctx.lineWidth = 2;
-        ctx.stroke();
-    }, []);
-
-    useEffect(() => {
-        const handleResize = () => setWheelSize(getWheelSize());
-        window.addEventListener('resize', handleResize);
-        return () => window.removeEventListener('resize', handleResize);
-    }, []);
-
-    useEffect(() => {
-        drawWheel(spinRef.current.rotation);
-    }, [activeTab, wheelSize, drawWheel]);
-
-    const handleSpin = () => {
-        if (isSpinning || hasSpun) return;
-        setIsSpinning(true);
-
-        const numSeg = SPIN_SEGMENTS.length;
-        const arc = (2 * Math.PI) / numSeg;
-        // Pick a random winning index
-        const winIndex = Math.floor(Math.random() * numSeg);
-        // Total spin: 5 full turns + land exactly on winning segment centre
-        const targetAngle = 5 * 2 * Math.PI + (2 * Math.PI - (winIndex * arc + arc / 2));
-        const startAngle = spinRef.current.rotation;
-        const totalDelta = targetAngle - (startAngle % (2 * Math.PI)) + (5 * 2 * Math.PI);
-        const duration = 4000; // ms
-        let start = null;
-
-        const easeOut = (t) => 1 - Math.pow(1 - t, 4);
-
-        const animate = (ts) => {
-            if (!start) start = ts;
-            const elapsed = ts - start;
-            const progress = Math.min(elapsed / duration, 1);
-            const currentAngle = startAngle + totalDelta * easeOut(progress);
-            spinRef.current.rotation = currentAngle;
-            drawWheel(currentAngle);
-
-            if (progress < 1) {
-                spinRef.current.rafId = requestAnimationFrame(animate);
-            } else {
-                setIsSpinning(false);
-                setHasSpun(true);
-                setSpinResult(SPIN_SEGMENTS[winIndex]);
-                setShowSpinResult(true);
-            }
-        };
-
-        spinRef.current.rafId = requestAnimationFrame(animate);
-    };
-
-    // Initial draw after mount
-    useEffect(() => {
-        drawWheel(0);
-        const ref = spinRef.current;
-        return () => cancelAnimationFrame(ref.rafId);
-    }, [drawWheel, wheelSize]);
-
     const renderContent = () => {
         switch (activeTab) {
             case 'dashboard':
+                {
+                    const currentJourneyStep = user.aadhaarLast4 ? 3 : 2;
+                    const journeySteps = [
+                        { id: 1, title: 'Mobile OTP Verified', subtitle: 'Login authentication completed' },
+                        { id: 2, title: 'PAN Verified', subtitle: user.panNumber && user.panNumber !== '--' ? `${user.panNumber}` : 'Identity verified successfully' },
+                        { id: 3, title: 'KYC Completion', subtitle: 'Aadhaar OTP and selfie verification' },
+                        { id: 4, title: 'Loan Offer Selection', subtitle: 'Choose amount and tenure' },
+                        { id: 5, title: 'Disbursement', subtitle: 'Amount credited to your bank account' }
+                    ];
+
                 return (
                     <>
-                        {/* Hero Section: Main CTA */}
-                        <section className="dashboard-hero">
-                            <div className="hero-content">
-                                <h1>₹{user.loanTarget.toLocaleString()}</h1>
-                                <p>Pre-approved Instant Loan Limit</p>
-                                <button className="apply-btn" onClick={handleApplyLoan}>
-                                    Get Money Instantly →
-                                </button>
-                            </div>
-                            <div className="hero-visual">₹</div>
+                        <section className="dashboard-overview-grid">
+                            <section className="dashboard-hero dashboard-hero-refined">
+                                <div className="hero-content">
+                                    <p className="hero-kicker">Pre-approved Credit Line</p>
+                                    <h1>₹{user.loanTarget.toLocaleString()}</h1>
+                                    <p>Your profile is verified. You can continue the loan journey instantly.</p>
+                                    <div className="hero-cta-row">
+                                        <button className="apply-btn" onClick={handleApplyLoan}>
+                                            Continue Journey →
+                                        </button>
+                                        <button className="hero-ghost-btn" onClick={() => setActiveTab('profile')}>
+                                            View Profile
+                                        </button>
+                                    </div>
+                                </div>
+                                <div className="hero-visual-wrap">
+                                    <div className="hero-visual">₹</div>
+                                    <div className="hero-pill">KYC Status: Verified</div>
+                                </div>
+                            </section>
+
+                            <aside className="journey-card">
+                                <div className="journey-head">
+                                    <h3>Journey Progress</h3>
+                                    <span className="journey-step-count">Step {currentJourneyStep} of 5</span>
+                                </div>
+                                <div className="journey-list">
+                                    {journeySteps.map((step) => {
+                                        const isCompleted = step.id < currentJourneyStep;
+                                        const isCurrent = step.id === currentJourneyStep;
+                                        return (
+                                            <div
+                                                key={step.id}
+                                                className={`journey-item ${isCompleted ? 'completed' : ''} ${isCurrent ? 'current' : ''}`}
+                                            >
+                                                <div className="journey-dot">{isCompleted ? '✓' : step.id}</div>
+                                                <div className="journey-meta">
+                                                    <h4>{step.title}</h4>
+                                                    <p>{step.subtitle}</p>
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            </aside>
                         </section>
 
-                        {/* Quick Stats */}
                         <section className="stats-grid">
                             <div className="stat-card">
                                 <h3>Credit Score</h3>
@@ -289,36 +212,40 @@ function Dashboard() {
                                 <small>Excellent</small>
                             </div>
                             <div className="stat-card">
-                                <h3>Active Loans with Us</h3>
+                                <h3>Profile Completion</h3>
+                                <div className="value">{user.aadhaarLast4 ? '78%' : '52%'}</div>
+                                <small>{user.aadhaarLast4 ? 'KYC in progress' : 'PAN done, KYC pending'}</small>
+                            </div>
+                            <div className="stat-card">
+                                <h3>Active Loans</h3>
                                 <div className="value">0</div>
                                 <small>No active liabilities</small>
                             </div>
                             <div className="stat-card">
-                                <h3>Next EMI Due</h3>
+                                <h3>Next Milestone</h3>
                                 <div className="value neutral">--</div>
-                                <small>Relax! Nothing due.</small>
+                                <small>Complete KYC to view offers</small>
                             </div>
                         </section>
 
-                        {/* Quick Actions */}
                         <h3 className="section-title">Quick Actions</h3>
                         <section className="action-grid">
                             <div className="action-card" onClick={() => alert("Make a Payment feature coming soon!")}>
-                                <div className="icon-box" style={{ background: '#ecfdf5', color: '#10b981' }}>₹</div>
+                                <div className="icon-box" style={{ background: '#ecfdf5', color: '#10b981' }}><UiIcon name="pay" /></div>
                                 <div className="action-info">
                                     <h4>Pay EMI</h4>
                                     <p>No dues pending</p>
                                 </div>
                             </div>
                             <div className="action-card" onClick={() => alert("Statement download started...")}>
-                                <div className="icon-box" style={{ background: '#eff6ff', color: '#3b82f6' }}>📄</div>
+                                <div className="icon-box" style={{ background: '#eff6ff', color: '#3b82f6' }}><UiIcon name="statement" /></div>
                                 <div className="action-info">
                                     <h4>Statement</h4>
                                     <p>Download PDF</p>
                                 </div>
                             </div>
                             <div className="action-card" onClick={() => alert("Support agent connecting...")}>
-                                <div className="icon-box" style={{ background: '#fff7ed', color: '#f97316' }}>🎧</div>
+                                <div className="icon-box" style={{ background: '#fff7ed', color: '#f97316' }}><UiIcon name="support" /></div>
                                 <div className="action-info">
                                     <h4>Help & Support</h4>
                                     <p>24/7 Assistance</p>
@@ -327,6 +254,7 @@ function Dashboard() {
                         </section>
                     </>
                 );
+                }
             case 'loans':
                 return (
                     <div className="profile-section">
@@ -347,73 +275,6 @@ function Dashboard() {
                             <p style={{ color: '#64748b', marginBottom: '28px', lineHeight: '1.6' }}>You don't have any active loans right now.<br />Apply instantly with your pre-approved limit.</p>
                             <button className="primary-btn" onClick={() => setActiveTab('dashboard')} style={{ padding: '14px 40px', fontSize: '1rem' }}>Apply Now →</button>
                         </div>
-
-                        {/* 🎡 Spin Wheel Section */}
-                        <div className="spin-wheel-section">
-                            <div className="spin-wheel-header">
-                                <span className="spin-wheel-badge">🎁 Lucky Draw</span>
-                                <h3 className="spin-wheel-title">Spin & Win Exclusive Offers!</h3>
-                                <p className="spin-wheel-subtitle">Try your luck — win cashback &amp; fee discounts on your next loan</p>
-                            </div>
-
-                            <div className="spin-wheel-arena">
-                                {/* Pointer */}
-                                <div className="spin-wheel-pointer">▼</div>
-
-                                {/* Canvas */}
-                                <div className="spin-canvas-wrap">
-                                    <canvas
-                                        ref={canvasRef}
-                                        width={wheelSize}
-                                        height={wheelSize}
-                                        className="spin-canvas"
-                                    />
-                                </div>
-                            </div>
-
-                            <button
-                                className={`spin-btn ${isSpinning ? 'spinning' : ''} ${hasSpun ? 'spun' : ''}`}
-                                onClick={handleSpin}
-                                disabled={isSpinning || hasSpun}
-                            >
-                                {isSpinning ? '🌀 Spinning…' : hasSpun ? '✅ Done!' : '🎰 SPIN NOW'}
-                            </button>
-
-                            {hasSpun && !showSpinResult && spinResult && (
-                                <p className="spin-result-teaser">
-                                    You won: <strong>{spinResult.emoji} {spinResult.label.replace('\n', ' ')}</strong>
-                                </p>
-                            )}
-                        </div>
-
-                        {/* Spin Result Modal */}
-                        {showSpinResult && spinResult && (
-                            <div className="popup-overlay" onClick={() => setShowSpinResult(false)}>
-                                <div className="popup-box spin-result-modal" onClick={e => e.stopPropagation()}>
-                                    <div className="spin-result-emoji">{spinResult.emoji}</div>
-                                    <h2 className="spin-result-title">You Won!</h2>
-                                    <div className="spin-result-prize" style={{ background: spinResult.color }}>
-                                        <span>{spinResult.label.replace('\n', ' ')}</span>
-                                    </div>
-                                    <p style={{ color: '#64748b', marginTop: '16px', fontSize: '0.95rem', lineHeight: 1.6 }}>
-                                        Your reward has been added to your account.<br />Apply for a loan to redeem it!
-                                    </p>
-                                    <button
-                                        className="celebrate-btn"
-                                        style={{ marginTop: '20px' }}
-                                        onClick={() => { setShowSpinResult(false); setActiveTab('dashboard'); }}
-                                    >
-                                        Apply for Loan →
-                                    </button>
-                                    <button
-                                        onClick={() => setShowSpinResult(false)}
-                                        style={{ background: 'none', border: 'none', color: '#94a3b8', marginTop: '8px', cursor: 'pointer', fontSize: '0.9rem', width: '100%' }}
-                                    >
-                                        Close
-                                    </button>
-                                </div>
-                            </div>
-                        )}
 
                         {/* Stats Row */}
                         <div className="profile-stats-row">
@@ -660,66 +521,84 @@ function Dashboard() {
             {/* Amount Selection Popup */}
             {showAmountPopup && (
                 <div className="popup-overlay">
-                    <div className="popup-box info">
-                        <div className="popup-icon">💰</div>
-                        <h3>Loan Customization</h3>
-                        <p>Customize your loan amount based on your maximum eligibility of <strong>₹{user.loanTarget.toLocaleString()}</strong></p>
+                    <div className="popup-box loan-custom-popup">
+                        <div className="loan-custom-head">
+                            <div className="loan-custom-icon"><UiIcon name="loans" size={24} /></div>
+                            <div>
+                                <h3>Loan Customization</h3>
+                                <p>Adjust amount and tenure within your approved limit.</p>
+                            </div>
+                        </div>
 
-                        <div className="amount-selector-container" style={{ margin: '30px 0' }}>
-                            <div className="amount-display-box" style={{ marginBottom: '20px' }}>
-                                <label style={{ display: 'block', color: '#64748b', fontSize: '0.9rem', marginBottom: '8px' }}>Amount Needed (₹)</label>
+                        <div className="loan-limit-pill">Max Eligibility: ₹{user.loanTarget.toLocaleString('en-IN')}</div>
+
+                        <div className="loan-custom-fields">
+                            <div className="loan-field">
+                                <div className="loan-field-head">
+                                    <label>Amount Needed</label>
+                                </div>
+                                <div className="quick-chip-row">
+                                    {[0.25, 0.5, 0.75, 1].map((ratio) => {
+                                        const amt = ratio === 1
+                                            ? user.loanTarget
+                                            : Math.max(minSelectableAmount, Math.round(user.loanTarget * ratio));
+                                        return (
+                                            <button
+                                                key={ratio}
+                                                type="button"
+                                                className={`quick-chip ${selectedAmount === amt ? 'active' : ''}`}
+                                                onClick={() => setSelectedAmount(amt)}
+                                            >
+                                                {Math.round(ratio * 100)}% • ₹{amt.toLocaleString('en-IN')}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
                                 <input
                                     type="number"
                                     value={selectedAmount}
                                     onChange={(e) => {
-                                        const val = Math.min(Number(e.target.value), user.loanTarget);
+                                        const val = Math.max(minSelectableAmount, Math.min(Number(e.target.value), user.loanTarget));
                                         setSelectedAmount(val);
                                     }}
                                     inputMode="none"
                                     data-layout="numeric"
+                                    className="loan-amount-input"
+                                />
+                                <input
+                                    type="range"
+                                    min={minSelectableAmount}
+                                    max={user.loanTarget}
+                                    step="1"
+                                    value={selectedAmount}
+                                    onChange={(e) => setSelectedAmount(Number(e.target.value))}
+                                    className="loan-range amount-range"
                                     style={{
-                                        width: '100%',
-                                        fontSize: '2rem',
-                                        textAlign: 'center',
-                                        fontWeight: '800',
-                                        color: '#ea580c',
-                                        border: 'none',
-                                        background: '#fff7ed',
-                                        padding: '15px',
-                                        borderRadius: '16px'
+                                        background: `linear-gradient(to right, #ea580c 0%, #ea580c ${amountRangePercent}%, #e2e8f0 ${amountRangePercent}%, #e2e8f0 100%)`
                                     }}
                                 />
-
-
+                                <div className="loan-range-hint">
+                                    <span>Min: ₹{Math.round(minSelectableAmount).toLocaleString('en-IN')}</span>
+                                    <span>Max: ₹{user.loanTarget.toLocaleString('en-IN')}</span>
+                                </div>
                             </div>
 
-                            <input
-                                type="range"
-                                min="10000"
-                                max={user.loanTarget}
-                                step="5000"
-                                value={selectedAmount}
-                                onChange={(e) => setSelectedAmount(Number(e.target.value))}
-                                style={{
-                                    width: '100%',
-                                    accentColor: '#ea580c',
-                                    height: '8px',
-                                    borderRadius: '4px',
-                                    cursor: 'pointer'
-                                }}
-                            />
-                            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', color: '#94a3b8', marginTop: '10px' }}>
-                                <span>Min: ₹10,000</span>
-                                <span>Max: ₹{user.loanTarget.toLocaleString()}</span>
-                            </div>
-
-                            {/* Tenure Slider */}
-                            <div style={{ marginTop: '24px' }}>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                                    <label style={{ color: '#64748b', fontSize: '0.9rem', fontWeight: '600' }}>Loan Tenure</label>
-                                    <span style={{ background: '#fff7ed', color: '#ea580c', fontWeight: '800', fontSize: '1.1rem', padding: '4px 16px', borderRadius: '999px', border: '1px solid #fed7aa' }}>
-                                        {selectedTenure} Days
-                                    </span>
+                            <div className="loan-field">
+                                <div className="loan-field-head">
+                                    <label>Loan Tenure</label>
+                                    <span className="loan-field-chip">{selectedTenure} Days</span>
+                                </div>
+                                <div className="quick-chip-row">
+                                    {[7, 15, 30, 45].map((days) => (
+                                        <button
+                                            key={days}
+                                            type="button"
+                                            className={`quick-chip ${selectedTenure === days ? 'active' : ''}`}
+                                            onClick={() => setSelectedTenure(days)}
+                                        >
+                                            {days} Days
+                                        </button>
+                                    ))}
                                 </div>
                                 <input
                                     type="range"
@@ -728,21 +607,14 @@ function Dashboard() {
                                     step="1"
                                     value={selectedTenure}
                                     onChange={(e) => setSelectedTenure(Number(e.target.value))}
-                                    style={{
-                                        width: '100%',
-                                        accentColor: '#3b82f6',
-                                        height: '8px',
-                                        borderRadius: '4px',
-                                        cursor: 'pointer'
-                                    }}
+                                    className="loan-range tenure-range"
                                 />
-                                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', color: '#94a3b8', marginTop: '8px' }}>
+                                <div className="loan-range-hint">
                                     <span>Min: 7 Days</span>
                                     <span>Max: 45 Days</span>
                                 </div>
                             </div>
 
-                            {/* Live Breakdown */}
                             {(() => {
                                 const { processingFee, gst } = computeCharges(selectedAmount);
                                 const interest = selectedAmount * 0.01 * selectedTenure;
@@ -750,46 +622,39 @@ function Dashboard() {
                                 const totalRepayable = disbursement + interest;
                                 const fmt = (n) => `₹${Math.round(n).toLocaleString('en-IN')}`;
                                 return (
-                                    <div style={{
-                                        marginTop: '20px',
-                                        background: '#f8fafc',
-                                        border: '1px solid #e2e8f0',
-                                        borderRadius: '16px',
-                                        padding: '16px',
-                                        fontSize: '0.9rem'
-                                    }}>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', color: '#475569' }}>
+                                    <div className="loan-breakdown-card">
+                                        <div className="loan-breakdown-row">
                                             <span>Loan Amount</span>
-                                            <strong style={{ color: '#1e293b' }}>₹{selectedAmount.toLocaleString('en-IN')}</strong>
+                                            <strong>₹{selectedAmount.toLocaleString('en-IN')}</strong>
                                         </div>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', color: '#475569' }}>
+                                        <div className="loan-breakdown-row">
                                             <span>Processing Fee (10%)</span>
-                                            <strong style={{ color: '#ef4444' }}>− {fmt(processingFee)}</strong>
+                                            <strong className="minus">− {fmt(processingFee)}</strong>
                                         </div>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', color: '#475569' }}>
-                                            <span>GST on Processing Fee (18%)</span>
-                                            <strong style={{ color: '#ef4444' }}>− {fmt(gst)}</strong>
+                                        <div className="loan-breakdown-row">
+                                            <span>GST on Fee (18%)</span>
+                                            <strong className="minus">− {fmt(gst)}</strong>
                                         </div>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '14px', paddingBottom: '14px', borderBottom: '1px dashed #e2e8f0', color: '#475569' }}>
-                                            <span>Interest (1%/day × {selectedTenure} days)</span>
-                                            <strong style={{ color: '#f59e0b' }}>+ {fmt(interest)}</strong>
+                                        <div className="loan-breakdown-row dashed">
+                                            <span>Interest (1% x {selectedTenure} days)</span>
+                                            <strong className="plus">+ {fmt(interest)}</strong>
                                         </div>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
-                                            <span style={{ fontWeight: '700', color: '#1e293b' }}>You will receive</span>
-                                            <strong style={{ color: '#10b981', fontSize: '1.05rem' }}>{fmt(disbursement)}</strong>
+                                        <div className="loan-breakdown-row">
+                                            <span className="key">You Will Receive</span>
+                                            <strong className="disbursement">{fmt(disbursement)}</strong>
                                         </div>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', background: '#fff7ed', padding: '10px 14px', borderRadius: '10px', marginTop: '4px' }}>
-                                            <span style={{ fontWeight: '700', color: '#ea580c' }}>Total Repayable</span>
-                                            <strong style={{ color: '#ea580c', fontSize: '1.1rem' }}>{fmt(totalRepayable)}</strong>
+                                        <div className="loan-breakdown-total">
+                                            <span>Total Repayable</span>
+                                            <strong>{fmt(totalRepayable)}</strong>
                                         </div>
                                     </div>
                                 );
                             })()}
                         </div>
 
-                        <div style={{ display: 'flex', gap: '10px' }}>
-                            <button type="button" onClick={() => setShowAmountPopup(false)} style={{ background: '#f1f5f9', color: '#475569' }}>Back</button>
-                            <button type="button" onClick={handleAmountConfirm} style={{ background: '#ea580c', color: 'white' }}>Proceed to Offers</button>
+                        <div className="loan-popup-actions">
+                            <button type="button" onClick={() => setShowAmountPopup(false)} className="loan-action-secondary">Back</button>
+                            <button type="button" onClick={handleAmountConfirm} className="loan-action-primary">Proceed to Offers</button>
                         </div>
                     </div>
                 </div>
@@ -802,30 +667,30 @@ function Dashboard() {
                     className={`sidebar-icon ${activeTab === 'dashboard' ? 'active' : ''}`}
                     onClick={() => setActiveTab('dashboard')}
                     title="Dashboard"
-                >🏠</div>
+                ><UiIcon name="home" /></div>
                 <div
                     className={`sidebar-icon ${activeTab === 'loans' ? 'active' : ''}`}
                     onClick={() => setActiveTab('loans')}
                     title="My Loans"
-                >💰</div>
+                ><UiIcon name="loans" /></div>
                 <div
                     className={`sidebar-icon ${activeTab === 'payments' ? 'active' : ''}`}
                     onClick={() => setActiveTab('payments')}
                     title="Payments"
-                >💳</div>
+                ><UiIcon name="payments" /></div>
                 <div
                     className={`sidebar-icon ${activeTab === 'profile' ? 'active' : ''}`}
                     onClick={() => setActiveTab('profile')}
                     title="Profile"
-                >👤</div>
+                ><UiIcon name="profile" /></div>
 
                 <div
                     className={`sidebar-icon ${activeTab === 'settings' ? 'active' : ''}`}
                     onClick={() => setActiveTab('settings')}
                     title="Settings"
-                >⚙️</div>
+                ><UiIcon name="settings" /></div>
                 <div className="sidebar-spacer"></div>
-                <div className="sidebar-icon logout" onClick={handleLogout} title="Log Out">↪️</div>
+                <div className="sidebar-icon logout" onClick={handleLogout} title="Log Out"><UiIcon name="logout" /></div>
             </nav>
 
             <div className="dashboard-container">

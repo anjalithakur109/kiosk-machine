@@ -12,10 +12,6 @@ import ErrorBoundary from './ErrorBoundary';
 import VirtualKeyboard from './VirtualKeyboard';
 import './App.css';
 
-
-import KioskSetup from './KioskSetup';
-import AdminDashboard from './AdminDashboard';
-
 function App() {
   return (
     <ErrorBoundary>
@@ -31,10 +27,6 @@ function App() {
         <Route path="/dashboard" element={<Dashboard />} />
         <Route path="/apply-loan" element={<LoanApplication />} />
         <Route path="/trouble-login" element={<TroubleLoginPage />} />
-        <Route path="/kiosk-setup" element={<KioskSetup />} />
-
-        {/* Single Admin Route */}
-        <Route path="/admin" element={<AdminDashboard />} />
         </Routes>
       </Router>
     </ErrorBoundary>

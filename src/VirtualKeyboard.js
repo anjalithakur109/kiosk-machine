@@ -1,20 +1,17 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useLocation } from 'react-router-dom';
 import './VirtualKeyboard.css';
 
 const VirtualKeyboard = () => {
-    const location = useLocation();
     const [activeInput, setActiveInput] = useState(null);
     const [isOpen, setIsOpen] = useState(false);
     const [isUppercase, setIsUppercase] = useState(false);
     const [layout, setLayout] = useState('alphanumeric'); // 'alphanumeric' | 'numeric' | 'email'
     const keyboardRef = useRef(null);
 
-    // Disable keyboard on Admin Dashboard related routes
-    const isAdminRoute = location.pathname.startsWith('/admin') || location.pathname.startsWith('/kiosk-setup');
+    const isDisabledRoute = false;
 
     useEffect(() => {
-        if (isAdminRoute) {
+        if (isDisabledRoute) {
             setIsOpen(false);
             return;
         }
@@ -23,12 +20,12 @@ const VirtualKeyboard = () => {
         } else {
             document.body.classList.remove('keyboard-open');
         }
-    }, [isOpen, isAdminRoute]);
+    }, [isOpen, isDisabledRoute]);
 
 
 
     useEffect(() => {
-        if (isAdminRoute) return;
+        if (isDisabledRoute) return;
 
         const handleFocus = (e) => {
             const target = e.target;
@@ -128,7 +125,7 @@ const VirtualKeyboard = () => {
             window.removeEventListener('mousedown', suppressSystemKeyboard, true);
             window.removeEventListener('touchstart', suppressSystemKeyboard, true);
         };
-    }, [isAdminRoute]);
+    }, [isDisabledRoute]);
 
 
 

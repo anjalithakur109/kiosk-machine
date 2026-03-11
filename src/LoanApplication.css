@@ -20,6 +20,101 @@
     margin-bottom: 10px;
 }
 
+.journey-tracker-wrap {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 16px;
+    padding: 14px 14px 10px;
+    text-align: left;
+    margin-top: 16px;
+}
+
+.journey-tracker-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.journey-tracker-header h3 {
+    margin: 0;
+    font-size: 0.95rem;
+    color: #0f172a;
+}
+
+.journey-tracker-header span {
+    font-size: 0.78rem;
+    color: #475569;
+    background: #fff;
+    border: 1px solid #e2e8f0;
+    border-radius: 999px;
+    padding: 2px 8px;
+    font-weight: 700;
+}
+
+.journey-tracker-bar {
+    height: 6px;
+    background: #e2e8f0;
+    border-radius: 999px;
+    overflow: hidden;
+    margin-bottom: 12px;
+}
+
+.journey-tracker-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #f97316 0%, #fb923c 100%);
+    transition: width 0.3s ease;
+}
+
+.journey-tracker-steps {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.journey-tracker-step {
+    text-align: center;
+}
+
+.journey-tracker-dot {
+    width: 22px;
+    height: 22px;
+    margin: 0 auto 4px;
+    border-radius: 50%;
+    background: #fff;
+    border: 1px solid #cbd5e1;
+    color: #64748b;
+    font-size: 0.72rem;
+    font-weight: 700;
+    display: grid;
+    place-items: center;
+}
+
+.journey-tracker-step.completed .journey-tracker-dot {
+    background: #dcfce7;
+    border-color: #86efac;
+    color: #047857;
+}
+
+.journey-tracker-step.current .journey-tracker-dot {
+    background: #ffedd5;
+    border-color: #fdba74;
+    color: #c2410c;
+}
+
+.journey-tracker-step p {
+    margin: 0;
+    font-size: 0.67rem;
+    line-height: 1.2;
+    color: #64748b;
+}
+
+.journey-tracker-step.current p {
+    color: #c2410c;
+    font-weight: 700;
+}
+
 .progress-bar {
     height: 6px;
     background: #e2e8f0;
@@ -319,4 +414,16 @@
     cursor: pointer;
     font-weight: 600;
     text-decoration: underline;
+}
+
+@media (max-width: 768px) {
+    .loan-app-container {
+        margin: 14px;
+        padding: 18px;
+        border-radius: 16px;
+    }
+
+    .journey-tracker-steps {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
 }

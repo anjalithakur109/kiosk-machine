@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import AdminLogin from './AdminLogin';
 import './AdminDashboard.css';
+import { getApiBaseUrl } from './apiBaseUrl';
 
 const AdminDashboard = () => {
     const [activeTab, setActiveTab] = useState('overview');
@@ -53,7 +54,7 @@ const AdminDashboard = () => {
     const [clientSaving, setClientSaving] = useState(false);
     const [clientModalWarning, setClientModalWarning] = useState('');
 
-    const baseUrl = process.env.REACT_APP_API_BASE_URL || (window.location.hostname === 'localhost' ? 'http://localhost:5001' : '');
+    const baseUrl = getApiBaseUrl();
 
     useEffect(() => {
         setAdminRole(localStorage.getItem('admin_role'));

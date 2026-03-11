@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import './AdminLogin.css';
+import { getApiBaseUrl } from './apiBaseUrl';
 
 const AdminLogin = ({ onLoginSuccess }) => {
     const navigate = useNavigate();
@@ -8,7 +9,7 @@ const AdminLogin = ({ onLoginSuccess }) => {
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
 
-    const baseUrl = process.env.REACT_APP_API_BASE_URL || (window.location.hostname === 'localhost' ? 'http://localhost:5001' : '');
+    const baseUrl = getApiBaseUrl();
 
     const handleLogin = async (e) => {
         e.preventDefault();

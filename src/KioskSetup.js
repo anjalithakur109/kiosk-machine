@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import './KioskSetup.css';
 import { useNavigate } from 'react-router-dom';
+import { getApiBaseUrl } from './apiBaseUrl';
 
 const KioskSetup = () => {
     const navigate = useNavigate();
@@ -31,7 +32,7 @@ const KioskSetup = () => {
         setLoading(true);
         setError('');
         try {
-            const baseUrl = process.env.REACT_APP_API_BASE_URL || (window.location.hostname === 'localhost' ? 'http://localhost:5001' : '');
+            const baseUrl = getApiBaseUrl();
             const response = await fetch(`${baseUrl}/api/admin/login`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -91,7 +92,7 @@ const KioskSetup = () => {
         e.preventDefault();
         setLoading(true);
         try {
-            const baseUrl = process.env.REACT_APP_API_BASE_URL || (window.location.hostname === 'localhost' ? 'http://localhost:5001' : '');
+            const baseUrl = getApiBaseUrl();
             const response = await fetch(`${baseUrl}/api/kiosk/setup`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },

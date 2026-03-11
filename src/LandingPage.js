@@ -182,12 +182,12 @@ function LandingPage() {
   return (
     <div className="kiosk-container">
       {/* Top: Carousel */}
-      <div className="kiosk-top">
+      {/* <div className="kiosk-top">
         <Carousel slides={slides} interval={4000} />
-      </div>
+      </div> */}
 
       {/* Bottom: Action Area */}
-      <div className="kiosk-bottom">
+      <div className="kiosk-bottom" style={{ height: '100%' }}>
         <div className="lp-inner">
           <div className="lp-cta">
             <h1>Instant Loans<br />for Salaried Professionals</h1>

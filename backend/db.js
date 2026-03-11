@@ -52,10 +52,11 @@ function logDbError(op, error) {
 
 function getPool() {
     if (!pool) {
-        const dbHost = process.env.DB_HOST || 'localhost';
-        const dbUser = process.env.DB_USER || 'root';
-        let dbPass = process.env.DB_PASSWORD || '';
-        const dbName = process.env.DB_NAME || 'livekiosk';
+        const dbHost = String(process.env.DB_HOST || 'localhost').trim();
+        const dbUser = String(process.env.DB_USER || 'root').trim();
+        let dbPass = String(process.env.DB_PASSWORD || '').trim();
+        const dbName = String(process.env.DB_NAME || 'livekiosk').trim();
+        const dbPort = Number.parseInt(process.env.DB_PORT || '3306', 10) || 3306;
 
         // SANITIZE: Remove accidental single or double quotes from the password
         if (dbPass.startsWith("'") && dbPass.endsWith("'")) dbPass = dbPass.slice(1, -1);
@@ -63,6 +64,7 @@ function getPool() {
 
         console.log(`[DB Debug] Attempting connection:`);
         console.log(`[DB Debug] Host: ${dbHost}`);
+        console.log(`[DB Debug] Port: ${dbPort}`);
         console.log(`[DB Debug] User: ${dbUser}`);
         console.log(`[DB Debug] Database: ${dbName}`);
 
@@ -75,6 +77,7 @@ function getPool() {
 
         pool = mysql.createPool({
             host: dbHost,
+            port: dbPort,
             user: dbUser,
             password: dbPass,
             database: dbName,

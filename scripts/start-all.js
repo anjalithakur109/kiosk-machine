@@ -20,6 +20,36 @@ function sleep(ms) {
 }
 
 function getPidsUsingPort(port) {
+  if (process.platform === 'win32') {
+    try {
+      const output = execSync('netstat -ano -p tcp', {
+        stdio: ['ignore', 'pipe', 'ignore'],
+      })
+        .toString()
+        .trim();
+
+      if (!output) return [];
+
+      const pids = [];
+      for (const line of output.split('\n')) {
+        const parts = line.trim().split(/\s+/);
+        if (parts.length < 5) continue;
+        const protocol = parts[0].toUpperCase();
+        const localAddress = parts[1];
+        const state = parts[3].toUpperCase();
+        const pid = Number(parts[4]);
+
+        if (protocol !== 'TCP' || state !== 'LISTENING') continue;
+        if (!localAddress.endsWith(`:${port}`)) continue;
+        if (Number.isInteger(pid) && pid > 0) pids.push(pid);
+      }
+
+      return [...new Set(pids)];
+    } catch (_error) {
+      return [];
+    }
+  }
+
   try {
     const output = execSync(`lsof -ti tcp:${port} -sTCP:LISTEN`, {
       stdio: ['ignore', 'pipe', 'ignore'],
@@ -81,9 +111,13 @@ async function freePort(port, label) {
 
   for (const pid of treePids) {
     try {
-      process.kill(pid, 'SIGTERM');
+      if (process.platform === 'win32') {
+        execSync(`taskkill /PID ${pid} /T /F`, { stdio: ['ignore', 'ignore', 'ignore'] });
+      } else {
+        process.kill(pid, 'SIGTERM');
+      }
     } catch (error) {
-      logStatus(label, 'warn', `could not SIGTERM pid ${pid}: ${error.message}`);
+      logStatus(label, 'warn', `could not terminate pid ${pid}: ${error.message}`);
     }
   }
 
@@ -94,9 +128,13 @@ async function freePort(port, label) {
     logStatus(label, 'force-kill', `pid ${stillAlive.join(', ')}`);
     for (const pid of stillAlive) {
       try {
-        process.kill(pid, 'SIGKILL');
+        if (process.platform === 'win32') {
+          execSync(`taskkill /PID ${pid} /T /F`, { stdio: ['ignore', 'ignore', 'ignore'] });
+        } else {
+          process.kill(pid, 'SIGKILL');
+        }
       } catch (error) {
-        logStatus(label, 'warn', `could not SIGKILL pid ${pid}: ${error.message}`);
+        logStatus(label, 'warn', `could not force-kill pid ${pid}: ${error.message}`);
       }
     }
   }
@@ -113,12 +151,29 @@ async function freePort(port, label) {
 
 function spawnProcess(label, command, args, options = {}) {
   const { onUnexpectedExit, ...spawnOptions } = options;
-  const resolvedCommand = process.platform === 'win32' && command === 'npm' ? 'npm.cmd' : command;
-  const child = spawn(resolvedCommand, args, {
-    shell: false,
-    stdio: ['inherit', 'pipe', 'pipe'],
-    ...spawnOptions,
-  });
+  let child;
+  try {
+    // Node 24 on Windows can throw EINVAL when spawning npm.cmd directly.
+    // Run npm through cmd.exe for consistent behavior across shells.
+    if (process.platform === 'win32' && command === 'npm') {
+      const comspec = process.env.ComSpec || 'cmd.exe';
+      child = spawn(comspec, ['/d', '/s', '/c', ['npm', ...args].join(' ')], {
+        shell: false,
+        stdio: ['inherit', 'pipe', 'pipe'],
+        ...spawnOptions,
+      });
+    } else {
+      child = spawn(command, args, {
+        shell: false,
+        stdio: ['inherit', 'pipe', 'pipe'],
+        ...spawnOptions,
+      });
+    }
+  } catch (error) {
+    logStatus(label, 'failed', `spawn error: ${error.message}`);
+    shutdown(1);
+    return null;
+  }
 
   processes.push(child);
 
@@ -138,6 +193,13 @@ function spawnProcess(label, command, args, options = {}) {
       const detail = signal ? `signal ${signal}` : `exit code ${code}`;
       logStatus(label, 'stopped', detail);
       shutdown(typeof code === 'number' ? code : 1);
+    }
+  });
+
+  child.on('error', (error) => {
+    if (!shuttingDown) {
+      logStatus(label, 'failed', `spawn error: ${error.message}`);
+      shutdown(1);
     }
   });
 

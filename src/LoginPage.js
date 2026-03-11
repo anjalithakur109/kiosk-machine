@@ -261,7 +261,7 @@ const LoginPage = () => {
 
             <div className="login-form-container">
                 <div className="form-wrapper">
-                    <p className="brand-tag">Fintect Cloud</p>
+                    <p className="brand-tag">Finn Cube Technologies</p>
                     <h2>{isExistingUser ? 'Welcome Back' : 'Get Started'}</h2>
                     <p className="subtitle">
                         {isExistingUser ? 'Login with your credentials' : 'Quick verify to check your limit.'}

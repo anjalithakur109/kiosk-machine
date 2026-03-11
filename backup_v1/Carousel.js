@@ -36,7 +36,7 @@ const Carousel = ({ slides, interval = 5000 }) => {
             ))}
             {/* Logo Overlay */}
             <img
-                src={process.env.PUBLIC_URL + '/fintech_cloud_logo.jpeg'}
+                src={process.env.PUBLIC_URL + '/fintech_cloud_logo.svg'}
                 alt="Fintech Cloud Logo"
                 className="carousel-logo"
             />

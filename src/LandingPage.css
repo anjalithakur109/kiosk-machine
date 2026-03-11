@@ -74,7 +74,7 @@ h1 {
   color: #fff;
   font-size: clamp(3.5rem, 6vw, 5rem);
   line-height: 1;
-  text-shadow: 0 4px 10px rgba(0, 0, 0, 0.3);
+  text-shadow: 0 4px 10px rgba(82, 79, 79, 0.3);
 }
 
 .subtitle {
@@ -215,10 +215,12 @@ button:active {
   font-size: clamp(2rem, 4vw, 3.4rem);
   line-height: 1.05;
   text-align: center;
+  color: #000;
 }
 
 .lp-cta .subtitle {
   text-align: center;
+  color: #000;
 }
 
 .landing-apply-btn {
@@ -290,7 +292,7 @@ button:active {
 
 .lp-spin-title {
   margin: 10px 0 6px;
-  color: #fff;
+  color: #4e4c4c;
   font-weight: 800;
   font-size: 1.45rem;
 }

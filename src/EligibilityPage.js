@@ -119,7 +119,7 @@ const EligibilityPage = () => {
             <div className="login-form-container">
                 <div className="form-wrapper">
                     {/* Reuse/Update Brand Tag */}
-                    <img src={process.env.PUBLIC_URL + '/fintech_cloud_logo.jpeg'} alt="Fintech Cloud" style={{ height: '60px', borderRadius: '8px', marginBottom: '20px', display: 'block', margin: '0 auto 20px' }} />
+                    <img src={process.env.PUBLIC_URL + '/fintech_cloud_logo.svg'} alt="Finncube" style={{ height: '60px', borderRadius: '8px', marginBottom: '20px', display: 'block', margin: '0 auto 20px' }} />
                     <h2>Check Eligibility</h2>
                     <p className="subtitle">Enter your details to check loan eligibility.</p>
 

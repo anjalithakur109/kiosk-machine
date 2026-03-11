@@ -113,8 +113,9 @@
     width: 100%;
     display: flex;
     justify-content: center;
-    align-items: center;
+    align-items: flex-start;
     padding: 20px;
+    padding-top: 32px;
     overflow-y: auto;
 }
 
@@ -127,7 +128,7 @@
 }
 
 .brand-tag {
-    color: #f59e0b;
+    color: #1e293b;
     font-weight: 800;
     text-transform: uppercase;
     letter-spacing: 0.15em;

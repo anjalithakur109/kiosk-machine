@@ -7,7 +7,8 @@ import slide3 from './assets/slide3.png';
 import slide5 from './assets/slide5.png';
 import { useNavigate } from 'react-router-dom';
 
-const IDLE_CAROUSEL_DELAY = 3 * 60 * 1000;
+// const IDLE_CAROUSEL_DELAY = 3 * 60 * 1000;
+const IDLE_CAROUSEL_DELAY = 10 * 1000;
 
 const slides = [
   { image: slide3, text: "Instant Loans for Salaried Professionals" },

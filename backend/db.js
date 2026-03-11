@@ -2,16 +2,10 @@ const mysql = require('mysql2/promise');
 const path = require('path');
 const fs = require('fs');
 
-// Load env for local dev from root .env, falling back to src/.env.
-const envCandidates = [
-    path.join(__dirname, '../.env'),
-    path.join(__dirname, '../src/.env')
-];
-for (const envPath of envCandidates) {
-    if (fs.existsSync(envPath)) {
-        require('dotenv').config({ path: envPath });
-        break;
-    }
+// Load env for local dev from the shared src/.env file.
+const envPath = path.join(__dirname, '../src/.env');
+if (fs.existsSync(envPath)) {
+    require('dotenv').config({ path: envPath });
 }
 
 let pool;

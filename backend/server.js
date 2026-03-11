@@ -13,16 +13,10 @@ const PRE_APPROVED_LOAN_AMOUNT = 50000;
 const DIGITAP_PAN_URL = process.env.DIGITAP_PAN_URL || 'https://svc.digitap.ai/validation/kyc/v1/pan_details';
 const DIGITAP_PAN_AUTHORIZATION = process.env.DIGITAP_PAN_AUTHORIZATION || 'Nzg4NTk1ODY6QmN2cVpFOG9LWU5lNzIyMzNmcjNaZmtwUkJKbGpmSG8=';
 
-// Load env for local dev from root .env, falling back to src/.env.
-const envCandidates = [
-    path.join(__dirname, '../.env'),
-    path.join(__dirname, '../src/.env')
-];
-for (const envPath of envCandidates) {
-    if (fs.existsSync(envPath)) {
-        require('dotenv').config({ path: envPath });
-        break;
-    }
+// Load env for local dev from the shared src/.env file.
+const envPath = path.join(__dirname, '../src/.env');
+if (fs.existsSync(envPath)) {
+    require('dotenv').config({ path: envPath });
 }
 
 // Ensure uploads directory exists - safer for serverless
@@ -720,18 +714,15 @@ app.get('/api/admin/observability', async (req, res) => {
         const total = runtimeMetrics.totalRequests || 1;
         const errorRatePct = Number(((runtimeMetrics.errorRequests / total) * 100).toFixed(2));
         let smsProvider = { status: 'unknown', latencyMs: null };
-        const smsUser = process.env.SMS_USER;
-        const smsAuth = process.env.SMS_AUTH_KEY;
-        const smsSender = process.env.SMS_SENDER_ID;
+        const smsConfig = buildSmsProviderConfig();
         const shouldProbeSms = String(req.query.probeSms || 'false').toLowerCase() === 'true';
-        if (smsUser && smsAuth && smsSender) {
+        if (smsConfig.isConfigured) {
             smsProvider = { status: 'configured', latencyMs: null };
         }
-        if (shouldProbeSms && smsUser && smsAuth && smsSender) {
+        if (shouldProbeSms && smsConfig.isConfigured) {
             const smsStart = Date.now();
             try {
-                const pingUrl = `https://nimbusit.net/api/pushsms?user=${encodeURIComponent(smsUser)}&authkey=${encodeURIComponent(smsAuth)}&sender=${encodeURIComponent(smsSender)}&mobile=919999999999&text=test&rpt=1`;
-                await sendSmsRequest(pingUrl);
+                await dispatchSms(smsConfig, '9999999999', 'test');
                 smsProvider = { status: 'reachable', latencyMs: Date.now() - smsStart };
             } catch (_err) {
                 smsProvider = { status: 'degraded', latencyMs: Date.now() - smsStart };
@@ -1220,10 +1211,10 @@ const upload = multer({
 
 const SMS_TIMEOUT_MS = Number(process.env.SMS_TIMEOUT_MS || 25000);
 
-function sendSmsRequest(url) {
+function sendHttpRequest(url, options = {}, body = null) {
     const client = url.startsWith('https') ? https : http;
     return new Promise((resolve, reject) => {
-        const req = client.get(url, (response) => {
+        const req = client.request(url, options, (response) => {
             let body = '';
             response.on('data', (chunk) => {
                 body += chunk;
@@ -1236,6 +1227,10 @@ function sendSmsRequest(url) {
             });
         });
 
+        if (body) {
+            req.write(body);
+        }
+        req.end();
         req.setTimeout(SMS_TIMEOUT_MS, () => {
             req.destroy(new Error('SMS provider request timed out'));
         });
@@ -1243,17 +1238,28 @@ function sendSmsRequest(url) {
     });
 }
 
-function sendSmsViaCurl(url) {
+function sendSmsRequest(url) {
+    return sendHttpRequest(url, { method: 'GET' });
+}
+
+function sendSmsViaCurl(url, method = 'GET', formBody = '') {
+    const curlArgs = [
+        '-sS',
+        '--retry', '2',
+        '--retry-delay', '1',
+        '--retry-all-errors',
+        '--connect-timeout', '8',
+        '--max-time', String(Math.ceil(SMS_TIMEOUT_MS / 1000))
+    ];
+
+    if (String(method).toUpperCase() === 'POST') {
+        curlArgs.push('-X', 'POST', '-H', 'Content-Type: application/x-www-form-urlencoded');
+        if (formBody) curlArgs.push('--data', formBody);
+    }
+    curlArgs.push(url);
+
     return new Promise((resolve, reject) => {
-        execFile('curl', [
-            '-sS',
-            '--retry', '2',
-            '--retry-delay', '1',
-            '--retry-all-errors',
-            '--connect-timeout', '8',
-            '--max-time', String(Math.ceil(SMS_TIMEOUT_MS / 1000)),
-            url
-        ], (error, stdout, stderr) => {
+        execFile('curl', curlArgs, (error, stdout, stderr) => {
             if (error) {
                 return reject(new Error(stderr || error.message || 'curl SMS request failed'));
             }
@@ -1264,6 +1270,90 @@ function sendSmsViaCurl(url) {
             });
         });
     });
+}
+
+const buildSmsProviderConfig = () => {
+    const method = String(process.env.SMS_PROVIDER_METHOD || 'POST').trim().toUpperCase();
+    const apiUrl = String(process.env.SMS_PROVIDER_URL || 'https://bulksmsplans.com/api/send_sms').trim();
+    const apiId = String(process.env.SMS_API_ID || '').trim();
+    const apiPassword = String(process.env.SMS_API_PASSWORD || '').trim();
+    const smsType = String(process.env.SMS_TYPE || 'Transactional').trim();
+    const smsEncoding = String(process.env.SMS_ENCODING || 'text').trim();
+    const sender = String(process.env.SMS_SENDER || process.env.SMS_SENDER_ID || '').trim();
+    const templateId = String(process.env.SMS_TEMPLATE_ID || '').trim();
+    const countryCode = String(process.env.SMS_COUNTRY_CODE || '91').trim();
+
+    return {
+        method,
+        apiUrl,
+        apiId,
+        apiPassword,
+        smsType,
+        smsEncoding,
+        sender,
+        templateId,
+        countryCode,
+        isConfigured: Boolean(apiUrl && apiId && apiPassword && sender)
+    };
+};
+
+const buildSmsPayload = (providerConfig, mobile, message) => {
+    const normalizedMobile = String(mobile || '').trim();
+    const number = normalizedMobile.startsWith(providerConfig.countryCode)
+        ? normalizedMobile
+        : `${providerConfig.countryCode}${normalizedMobile}`;
+
+    const payload = {
+        api_id: providerConfig.apiId,
+        api_password: providerConfig.apiPassword,
+        sms_type: providerConfig.smsType,
+        sms_encoding: providerConfig.smsEncoding,
+        sender: providerConfig.sender,
+        number,
+        message
+    };
+
+    if (providerConfig.templateId) {
+        payload.template_id = providerConfig.templateId;
+    }
+
+    return payload;
+};
+
+const toFormUrlEncoded = (payload) => new URLSearchParams(payload).toString();
+
+const isSmsSuccess = (response = {}) => {
+    if (!response || response.statusCode < 200 || response.statusCode >= 300) {
+        return false;
+    }
+
+    const body = String(response.body || '').toLowerCase();
+    if (!body) return true;
+
+    const failureMarkers = ['error', 'failed', 'invalid', 'unauthorized'];
+    return !failureMarkers.some((marker) => body.includes(marker));
+};
+
+async function dispatchSms(providerConfig, mobile, message) {
+    if (!providerConfig.isConfigured) {
+        throw new Error('SMS provider is not fully configured');
+    }
+
+    const payload = buildSmsPayload(providerConfig, mobile, message);
+    const formBody = toFormUrlEncoded(payload);
+
+    if (providerConfig.method === 'GET') {
+        const url = `${providerConfig.apiUrl}?${formBody}`;
+        return sendSmsRequest(url);
+    }
+
+    return sendHttpRequest(providerConfig.apiUrl, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'Content-Length': Buffer.byteLength(formBody)
+        }
+    }, formBody);
 }
 
 // Health endpoint already handled above
@@ -1391,42 +1481,15 @@ app.post('/api/send-otp', async (req, res) => {
         const sqlInsert = `INSERT INTO otps (mobile_number, otp_code, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 10 MINUTE))`;
         await db.execute(sqlInsert, [mobile, otp]);
 
-        const user = process.env.SMS_USER || 'namanfinlenet';
-        const authkey = process.env.SMS_AUTH_KEY || '921qXFE2k8z';
-        const sender = process.env.SMS_SENDER_ID || 'ZEPTFI';
-        const entityid = process.env.SMS_ENTITY_ID || '1201159134511282286';
-        const templateid = process.env.SMS_TEMPLATE_ID || '1707176260792756276';
-        const allowMockOtp = process.env.ALLOW_MOCK_OTP === 'true' || true;
-
+        const smsConfig = buildSmsProviderConfig();
         const text = `Dear customer, ${otp} is the OTP for your login at Zepto Finance. If you have not requested this, please contact us at info@zeptofinance.com`;
-        const recipient = `91${mobile}`;
-        const query = `user=${user}&authkey=${authkey}&sender=${sender}&mobile=${recipient}&text=${encodeURIComponent(text)}&entityid=${entityid}&templateid=${templateid}&rpt=1`;
+        const response = await dispatchSms(smsConfig, mobile, text);
 
-        const urls = [
-            `https://nimbusit.net/api/pushsms?${query}`,
-            `http://nimbusit.net/api/pushsms?${query}`
-        ];
-
-        let sent = false;
-        let lastError = null;
-
-        for (const url of urls) {
-            try {
-                const response = await sendSmsRequest(url);
-                if (response.body.includes('OK') || response.body.includes('100') || response.body.includes('SUBMITTED')) {
-                    sent = true;
-                    break;
-                }
-            } catch (smsErr) {
-                lastError = smsErr;
-            }
-        }
-
-        if (sent) {
+        if (isSmsSuccess(response)) {
             return res.json({ success: true, message: 'OTP sent successfully' });
-        } else {
-            throw lastError || new Error('SMS Request Failed');
         }
+
+        throw new Error(`SMS Request Failed: ${response.body || `HTTP ${response.statusCode}`}`);
     } catch (error) {
         console.error('OTP Send Error:', error.message);
         if (process.env.ALLOW_MOCK_OTP === 'true' || !process.env.VERCEL) {

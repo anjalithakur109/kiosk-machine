@@ -9,15 +9,18 @@ const https = require('https');
 const { execFile } = require('child_process');
 const fs = require('fs');
 const { loadEnv } = require('./loadEnv');
+
+// Load env for local development. Vercel injects env vars at runtime.
+loadEnv();
+
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 const PRE_APPROVED_LOAN_AMOUNT = 50000;
 const PROCESSING_FEE_RATE = 0.10;
 const GST_ON_FEE_RATE = 0.18;
 const DIGITAP_PAN_URL = process.env.DIGITAP_PAN_URL || 'https://svc.digitap.ai/validation/kyc/v1/pan_details';
 const DIGITAP_PAN_AUTHORIZATION = process.env.DIGITAP_PAN_AUTHORIZATION || 'Nzg4NTk1ODY6QmN2cVpFOG9LWU5lNzIyMzNmcjNaZmtwUkJKbGpmSG8=';
-
-// Load env for local development. Vercel injects env vars at runtime.
-loadEnv();
+const SIGNZY_BANK_VERIFICATION_URL = process.env.SIGNZY_BANK_VERIFICATION_URL || 'https://api-preproduction.signzy.app/api/v3/bankaccountverification/bankaccountverifications';
+const SIGNZY_BANK_VERIFICATION_AUTH_TOKEN = String(process.env.SIGNZY_BANK_VERIFICATION_AUTH_TOKEN || '').trim();
 
 // Ensure uploads directory exists - safer for serverless
 const uploadDir = process.env.VERCEL ? '/tmp/uploads' : path.join(__dirname, 'uploads');
@@ -2100,6 +2103,69 @@ app.post('/api/loan-journey/initiate', async (req, res) => {
         });
     } catch (error) {
         return res.status(500).json({ success: false, message: 'Failed to create loan journey', error: error.message });
+    }
+});
+
+app.post('/api/verify-bank-account', async (req, res) => {
+    const beneficiaryAccount = String(req.body?.beneficiaryAccount || '').replace(/\D/g, '');
+    const beneficiaryIFSC = String(req.body?.beneficiaryIFSC || '').trim().toUpperCase();
+    const beneficiaryMobile = String(req.body?.beneficiaryMobile || '').trim();
+    const beneficiaryName = String(req.body?.beneficiaryName || '').trim();
+
+    if (beneficiaryAccount.length < 10) {
+        return res.status(400).json({ success: false, message: 'Valid beneficiary account number is required' });
+    }
+    if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(beneficiaryIFSC)) {
+        return res.status(400).json({ success: false, message: 'Valid 11-character IFSC code is required' });
+    }
+    if (!SIGNZY_BANK_VERIFICATION_AUTH_TOKEN) {
+        return res.status(500).json({ success: false, message: 'Signzy bank verification token is not configured' });
+    }
+
+    try {
+        const payload = {
+            beneficiaryAccount,
+            beneficiaryIFSC,
+            nameFuzzy: 'true',
+            nameMatchScore: '0.9'
+        };
+
+        if (beneficiaryMobile) payload.beneficiaryMobile = beneficiaryMobile;
+        if (beneficiaryName) payload.beneficiaryName = beneficiaryName;
+
+        const response = await fetch(SIGNZY_BANK_VERIFICATION_URL, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Authorization: SIGNZY_BANK_VERIFICATION_AUTH_TOKEN
+            },
+            body: JSON.stringify(payload)
+        });
+
+        const raw = await response.text();
+        let data = {};
+        try {
+            data = raw ? JSON.parse(raw) : {};
+        } catch (_error) {
+            data = { raw };
+        }
+
+        if (!response.ok) {
+            const message = data?.message || data?.error || data?.result?.reason || `Bank verification failed with HTTP ${response.status}`;
+            return res.status(response.status).json({ success: false, message, details: data });
+        }
+
+        const result = data?.result || {};
+        const isActive = String(result.active || '').toLowerCase() === 'yes';
+        const reason = result.reason || 'Verification completed';
+
+        return res.json({
+            success: isActive,
+            message: reason,
+            verification: result
+        });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: 'Bank verification request failed', error: error.message });
     }
 });
 

@@ -209,7 +209,7 @@ function LoanApplication() {
         setStep(3);
     };
 
-    const handleBankDetailsSubmit = (e) => {
+    const handleBankDetailsSubmit = async (e) => {
         e.preventDefault();
         if (bankDetails.accountNumber.length < 10 || bankDetails.ifscCode.length !== 11) {
             showPopup("Please enter valid account number and 11-digit IFSC code.", "error");
@@ -219,7 +219,35 @@ function LoanApplication() {
             showPopup("Please provide the consent to continue.", "error");
             return;
         }
-        setStep(4);
+
+        setLoading(true);
+        try {
+            const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+            const baseUrl = getApiBaseUrl();
+            const response = await fetch(`${baseUrl}/api/verify-bank-account`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    beneficiaryAccount: bankDetails.accountNumber,
+                    beneficiaryIFSC: bankDetails.ifscCode,
+                    beneficiaryMobile: storedUser.mobile_number || fetchedData?.mobile || '',
+                    beneficiaryName: fetchedData?.name || storedUser.full_name || ''
+                })
+            });
+            const data = await response.json();
+            if (!response.ok || !data.success) {
+                showPopup(data.message || "Bank account verification failed. Please check account number and IFSC.", "error");
+                return;
+            }
+
+            showPopup("Bank account verified successfully.", "success");
+            setStep(4);
+        } catch (error) {
+            console.error("Bank verification failed:", error);
+            showPopup("Unable to verify bank account right now. Please try again.", "error");
+        } finally {
+            setLoading(false);
+        }
     };
 
     const handleCapture = () => {

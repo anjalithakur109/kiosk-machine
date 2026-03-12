@@ -35,8 +35,9 @@ body {
 .kiosk-container {
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
-  min-height: 100dvh;
+  /* min-height: 100vh;
+  min-height: 100dvh; */
+  height:100vh;
   width: 100%;
   position: relative;
 }
@@ -327,7 +328,8 @@ button:active {
   color: #fbbf24;
   border-radius: 999px;
   padding: 6px 12px;
-  font-size: 0.9rem;
+  /* font-size: 0.9rem; */
+  font-size: 3rem;
   font-weight: 700;
 }
 
@@ -335,13 +337,15 @@ button:active {
   margin: 10px 0 6px;
   color: #4e4c4c;
   font-weight: 800;
-  font-size: 1.45rem;
+  /* font-size: 1.45rem; */
+  font-size: 4rem;
 }
 
 .lp-spin-sub {
   margin: 0;
   color: var(--muted);
-  font-size: 0.95rem;
+  /* font-size: 0.95rem; */
+  font-size: 2rem;
 }
 
 .lp-spin-arena {

@@ -222,6 +222,7 @@ button:active {
   max-width: 1400px;   /* kiosk ke liye wider */
   min-height: 600px;  /* hero section height */
 
+  margin-top: 80px;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -261,7 +262,7 @@ button:active {
 .lp-cta .subtitle {
   font-size: clamp(3rem, 2.5vw, 3.8rem);
   text-align: center;
-  color: #000;
+  color: #5d5a5a;
 }
 
 
@@ -394,16 +395,18 @@ button:active {
 .lp-spin-btn {
   margin-top: 4px;
   width: 100%;
-  max-width: 280px;
-  padding: 14px 18px;
+  max-width: 450px;
+  padding: 22px 30px;
   border-radius: 14px;
-  font-size: 1rem;
+  /* font-size: 1rem; */
+  font-size: 3rem;
   font-weight: 800;
   letter-spacing: 0.03em;
   border: 1px solid rgba(255, 255, 255, 0.18);
   background: linear-gradient(180deg, #f59e0b, #f97316);
   color: #0f172a;
   box-shadow: 0 8px 24px rgba(249, 115, 22, 0.25);
+  white-space: nowrap; 
 }
 
 .lp-spin-btn:disabled {
@@ -423,8 +426,8 @@ button:active {
 
 .lp-spin-teaser {
   margin: 4px 0 0;
-  color: #cbd5e1;
-  font-size: 0.95rem;
+  color: #6d7277;
+  font-size: 2rem;
   text-align: center;
 }
 

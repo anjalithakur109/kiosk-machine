@@ -321,12 +321,61 @@ const maskEmail = (email) => {
     return `${visible}@${domain}`;
 };
 
+const maskAccountNumber = (value) => {
+    const digits = String(value || '').replace(/\D/g, '');
+    if (!digits) return 'unknown';
+    if (digits.length <= 4) return `****${digits}`;
+    return `${'*'.repeat(Math.max(4, digits.length - 4))}${digits.slice(-4)}`;
+};
+
+const maskIfscCode = (value) => {
+    const ifsc = String(value || '').trim().toUpperCase();
+    if (!ifsc) return 'unknown';
+    if (ifsc.length <= 4) return `${ifsc}***`;
+    return `${ifsc.slice(0, 4)}***${ifsc.slice(-2)}`;
+};
+
 const logOtpEvent = (channel, event, context = {}) => {
     const ip = context.ip || 'unknown';
     const target = channel === 'sms' ? maskMobile(context.mobile) : maskEmail(context.email);
     const purpose = context.purpose ? ` purpose=${context.purpose}` : '';
     const reason = context.reason ? ` reason=${context.reason}` : '';
     console.log(`[OTP] channel=${channel} event=${event} target=${target} ip=${ip}${purpose}${reason}`);
+};
+
+const logBankVerificationEvent = (event, context = {}) => {
+    const ip = context.ip || 'unknown';
+    const mobile = String(context.mobile || 'unknown').trim() || 'unknown';
+    const account = String(context.accountNumber || 'unknown').trim() || 'unknown';
+    const ifsc = String(context.ifscCode || 'unknown').trim().toUpperCase() || 'unknown';
+    const reason = context.reason ? ` reason=${context.reason}` : '';
+    const httpStatus = context.httpStatus ? ` http=${context.httpStatus}` : '';
+    console.log(`[BANK_VERIFICATION] event=${event} mobile=${mobile} account=${account} ifsc=${ifsc} ip=${ip}${httpStatus}${reason}`);
+};
+
+const insertBankVerificationLog = async (req, details = {}) => {
+    try {
+        await db.execute(
+            `INSERT INTO bank_verification_logs
+             (mobile_number, beneficiary_name, account_last4, ifsc_code, request_payload, response_payload, verification_status, reason, provider_reference_id, ip_address, user_agent)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+                details.mobileNumber || null,
+                details.beneficiaryName || null,
+                details.accountLast4 || null,
+                details.ifscCode || null,
+                JSON.stringify(details.requestPayload || {}),
+                JSON.stringify(details.responsePayload || {}),
+                details.verificationStatus || null,
+                details.reason || null,
+                details.providerReferenceId || null,
+                getClientIp(req),
+                String(req?.headers?.['user-agent'] || '').slice(0, 500)
+            ]
+        );
+    } catch (error) {
+        console.error('Bank Verification Log Error:', error.message);
+    }
 };
 
 const csvEscape = (value) => {
@@ -580,6 +629,30 @@ async function ensureLoanJourneysTable() {
     await db.execute(sql);
 }
 
+async function ensureBankVerificationLogsTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS bank_verification_logs (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            mobile_number VARCHAR(15) NULL,
+            beneficiary_name VARCHAR(255) NULL,
+            account_last4 VARCHAR(4) NULL,
+            ifsc_code VARCHAR(11) NULL,
+            request_payload JSON NULL,
+            response_payload JSON NULL,
+            verification_status VARCHAR(32) NULL,
+            reason VARCHAR(255) NULL,
+            provider_reference_id VARCHAR(128) NULL,
+            ip_address VARCHAR(64) NULL,
+            user_agent VARCHAR(512) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_bank_verification_mobile (mobile_number),
+            INDEX idx_bank_verification_status (verification_status),
+            INDEX idx_bank_verification_created_at (created_at)
+        )
+    `;
+    await db.execute(sql);
+}
+
 async function ensureAdminOpsTables() {
     const safeMigrationExecute = async (sql) => {
         try {
@@ -715,6 +788,9 @@ ensureEmailOtpTable().catch((err) => {
 });
 ensureLoanJourneysTable().catch((err) => {
     console.error('Loan Journeys Table Init Error:', err.message);
+});
+ensureBankVerificationLogsTable().catch((err) => {
+    console.error('Bank Verification Logs Table Init Error:', err.message);
 });
 
 // This app is client-only. Admin and kiosk-setup APIs are intentionally disabled.
@@ -2111,14 +2187,81 @@ app.post('/api/verify-bank-account', async (req, res) => {
     const beneficiaryIFSC = String(req.body?.beneficiaryIFSC || '').trim().toUpperCase();
     const beneficiaryMobile = String(req.body?.beneficiaryMobile || '').trim();
     const beneficiaryName = String(req.body?.beneficiaryName || '').trim();
+    const ip = getClientIp(req) || 'unknown';
+    const requestPayload = {
+        beneficiaryAccount,
+        beneficiaryIFSC,
+        beneficiaryMobile,
+        beneficiaryName,
+        nameFuzzy: 'true',
+        nameMatchScore: '0.9'
+    };
+
+    logBankVerificationEvent('triggered', {
+        mobile: beneficiaryMobile,
+        accountNumber: beneficiaryAccount,
+        ifscCode: beneficiaryIFSC,
+        ip
+    });
 
     if (beneficiaryAccount.length < 10) {
+        logBankVerificationEvent('rejected', {
+            mobile: beneficiaryMobile,
+            accountNumber: beneficiaryAccount,
+            ifscCode: beneficiaryIFSC,
+            ip,
+            reason: 'invalid_account'
+        });
+        await insertBankVerificationLog(req, {
+            mobileNumber: beneficiaryMobile,
+            beneficiaryName,
+            accountLast4: beneficiaryAccount.slice(-4) || null,
+            ifscCode: beneficiaryIFSC || null,
+            requestPayload,
+            responsePayload: {},
+            verificationStatus: 'REJECTED',
+            reason: 'invalid_account'
+        });
         return res.status(400).json({ success: false, message: 'Valid beneficiary account number is required' });
     }
     if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(beneficiaryIFSC)) {
+        logBankVerificationEvent('rejected', {
+            mobile: beneficiaryMobile,
+            accountNumber: beneficiaryAccount,
+            ifscCode: beneficiaryIFSC,
+            ip,
+            reason: 'invalid_ifsc'
+        });
+        await insertBankVerificationLog(req, {
+            mobileNumber: beneficiaryMobile,
+            beneficiaryName,
+            accountLast4: beneficiaryAccount.slice(-4) || null,
+            ifscCode: beneficiaryIFSC || null,
+            requestPayload,
+            responsePayload: {},
+            verificationStatus: 'REJECTED',
+            reason: 'invalid_ifsc'
+        });
         return res.status(400).json({ success: false, message: 'Valid 11-character IFSC code is required' });
     }
     if (!SIGNZY_BANK_VERIFICATION_AUTH_TOKEN) {
+        logBankVerificationEvent('failed', {
+            mobile: beneficiaryMobile,
+            accountNumber: beneficiaryAccount,
+            ifscCode: beneficiaryIFSC,
+            ip,
+            reason: 'missing_signzy_token'
+        });
+        await insertBankVerificationLog(req, {
+            mobileNumber: beneficiaryMobile,
+            beneficiaryName,
+            accountLast4: beneficiaryAccount.slice(-4) || null,
+            ifscCode: beneficiaryIFSC || null,
+            requestPayload,
+            responsePayload: {},
+            verificationStatus: 'FAILED',
+            reason: 'missing_signzy_token'
+        });
         return res.status(500).json({ success: false, message: 'Signzy bank verification token is not configured' });
     }
 
@@ -2152,12 +2295,52 @@ app.post('/api/verify-bank-account', async (req, res) => {
 
         if (!response.ok) {
             const message = data?.message || data?.error || data?.result?.reason || `Bank verification failed with HTTP ${response.status}`;
+            logBankVerificationEvent('failed', {
+                mobile: beneficiaryMobile,
+                accountNumber: beneficiaryAccount,
+                ifscCode: beneficiaryIFSC,
+                ip,
+                httpStatus: response.status,
+                reason: message
+            });
+            await insertBankVerificationLog(req, {
+                mobileNumber: beneficiaryMobile,
+                beneficiaryName,
+                accountLast4: beneficiaryAccount.slice(-4) || null,
+                ifscCode: beneficiaryIFSC || null,
+                requestPayload,
+                responsePayload: data,
+                verificationStatus: 'FAILED',
+                reason: message,
+                providerReferenceId: data?.result?.signzyReferenceId || null
+            });
             return res.status(response.status).json({ success: false, message, details: data });
         }
 
         const result = data?.result || {};
         const isActive = String(result.active || '').toLowerCase() === 'yes';
         const reason = result.reason || 'Verification completed';
+        const statusLabel = isActive ? 'SUCCESS' : 'FAILED';
+
+        logBankVerificationEvent(isActive ? 'verified' : 'failed', {
+            mobile: beneficiaryMobile,
+            accountNumber: beneficiaryAccount,
+            ifscCode: beneficiaryIFSC,
+            ip,
+            httpStatus: response.status,
+            reason
+        });
+        await insertBankVerificationLog(req, {
+            mobileNumber: beneficiaryMobile,
+            beneficiaryName,
+            accountLast4: beneficiaryAccount.slice(-4) || null,
+            ifscCode: beneficiaryIFSC || null,
+            requestPayload,
+            responsePayload: data,
+            verificationStatus: statusLabel,
+            reason,
+            providerReferenceId: result.signzyReferenceId || null
+        });
 
         return res.json({
             success: isActive,
@@ -2165,6 +2348,23 @@ app.post('/api/verify-bank-account', async (req, res) => {
             verification: result
         });
     } catch (error) {
+        logBankVerificationEvent('failed', {
+            mobile: beneficiaryMobile,
+            accountNumber: beneficiaryAccount,
+            ifscCode: beneficiaryIFSC,
+            ip,
+            reason: error.message
+        });
+        await insertBankVerificationLog(req, {
+            mobileNumber: beneficiaryMobile,
+            beneficiaryName,
+            accountLast4: beneficiaryAccount.slice(-4) || null,
+            ifscCode: beneficiaryIFSC || null,
+            requestPayload,
+            responsePayload: { error: error.message },
+            verificationStatus: 'FAILED',
+            reason: error.message
+        });
         return res.status(500).json({ success: false, message: 'Bank verification request failed', error: error.message });
     }
 });

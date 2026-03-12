@@ -202,6 +202,26 @@ CREATE TABLE IF NOT EXISTS loan_journeys (
     INDEX idx_loan_journeys_stage (stage)
 );
 
+-- 8. Bank verification logs (request/response tracking for account + IFSC checks)
+CREATE TABLE IF NOT EXISTS bank_verification_logs (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    mobile_number VARCHAR(15) NULL,
+    beneficiary_name VARCHAR(255) NULL,
+    account_last4 VARCHAR(4) NULL,
+    ifsc_code VARCHAR(11) NULL,
+    request_payload JSON NULL,
+    response_payload JSON NULL,
+    verification_status VARCHAR(32) NULL,
+    reason VARCHAR(255) NULL,
+    provider_reference_id VARCHAR(128) NULL,
+    ip_address VARCHAR(64) NULL,
+    user_agent VARCHAR(512) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_bank_verification_mobile (mobile_number),
+    INDEX idx_bank_verification_status (verification_status),
+    INDEX idx_bank_verification_created_at (created_at)
+);
+
 -- Indexes for performance
 CREATE INDEX idx_mobile ON users(mobile_number);
 CREATE INDEX idx_user_applications ON loan_applications(user_id);

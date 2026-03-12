@@ -10,10 +10,11 @@
   position: absolute;
   top: 0;
   left: 0;
-  width: 80%;
+  width: 100%;
   height: 100%;
-  background-size: cover;
-  background-position: top center;
+  background-size: 100% 100%;
+  background-position: center center;
+  background-repeat: no-repeat;
   opacity: 0;
   transition: opacity 1s ease-in-out;
   display: flex;
@@ -26,13 +27,11 @@
   opacity: 1;
 }
 
-/* Special positioning for image3 to show only upper part */
+/* Keep per-slide customization optional */
 .carousel-slide.image3-slide {
   background-position: center center;
-  background-size: contain;
+  background-size: 100% 100%;
   background-repeat: no-repeat;
-  background-color: #ffd700;
-  /* Yellow background for empty space */
 }
 
 .carousel-overlay {

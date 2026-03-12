@@ -86,15 +86,15 @@
   height: auto;
   z-index: 20;
   /* Glassmorphism effect for 'lite' blending */
-  background: rgba(255, 255, 255, 0.25);
-  backdrop-filter: blur(8px);
+  /* background: rgba(255, 255, 255, 0.25);
+  backdrop-filter: blur(8px); */
   padding: 8px;
   border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.3);
+  /* border: 1px solid rgba(255, 255, 255, 0.3);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
-  transition: opacity 0.3s ease;
+  transition: opacity 0.3s ease; */
 }
 
-.carousel-logo:hover {
+/* .carousel-logo:hover {
   background: rgba(255, 255, 255, 0.45);
-}
+} */

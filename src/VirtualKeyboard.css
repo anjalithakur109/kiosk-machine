@@ -6,6 +6,7 @@
     /* Hidden by default */
     left: 0;
     width: 100vw;
+    height: 50vh; 
     background: rgba(255, 255, 255, 0.9);
     backdrop-filter: blur(15px);
     border-top: 2px solid rgba(245, 158, 11, 0.3);
@@ -43,7 +44,7 @@
     border-radius: 12px;
     padding: 12px;
     min-width: 58px;
-    height: 120px;
+    height: 150px;
     font-size: 1.45rem;
     font-weight: 700;
     color: #1e293b;
@@ -99,8 +100,9 @@
 }
 
 .numeric-layout .key {
-    height: 82px;
-    font-size: 2.1rem;
+    height: 120px;
+    /* font-size: 2.1rem; */
+    font-size: 2.3rem;
 }
 
 

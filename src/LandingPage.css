@@ -52,8 +52,7 @@ body {
   flex-direction: column;
   justify-content: flex-start;
   align-items: center;
-  /* overflow-y: auto; */
-  overflow:hidden;
+  overflow-y: auto;
   background: linear-gradient(135deg, #fffbeb 0%, #fcd34d 100%);
 }
 
@@ -202,11 +201,10 @@ button:active {
   /* width: min(860px, 100%); */
   width: 100%;
   max-width: 1400px;
-   height: 100%;
   display: flex;
   flex-direction: column;
-  /* gap: 0;
-  align-items: stretch; */
+  gap: 0;
+  align-items: stretch;
 }
 
 /* .lp-cta {
@@ -220,8 +218,8 @@ button:active {
 .lp-cta {
   width: 100%;
   max-width: 1400px;   /* kiosk ke liye wider */
-  /* min-height: 600px;  hero section height */
-    height: 100px;
+  min-height: 600px;  /* hero section height */
+
   display: flex;
   flex-direction: column;
   justify-content: center;

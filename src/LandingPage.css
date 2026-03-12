@@ -44,14 +44,16 @@ body {
 .kiosk-bottom {
   /* min-height: 100vh;
   min-height: 100dvh; */
-  min-height: 120vh;
+    height: 100vh;
+  height: 100dvh;   /* kiosk browsers ke liye best */
   width: 100%;
   padding: clamp(14px, 2.2vw, 40px);
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
   align-items: center;
-  overflow-y: auto;
+  /* overflow-y: auto; */
+  overflow:hidden;
   background: linear-gradient(135deg, #fffbeb 0%, #fcd34d 100%);
 }
 
@@ -197,11 +199,14 @@ button:active {
 
 /* Landing split layout */
 .lp-inner {
-  width: min(860px, 100%);
+  /* width: min(860px, 100%); */
+  width: 100%;
+  max-width: 1400px;
+   height: 100%;
   display: flex;
   flex-direction: column;
-  gap: 0;
-  align-items: stretch;
+  /* gap: 0;
+  align-items: stretch; */
 }
 
 /* .lp-cta {
@@ -214,9 +219,9 @@ button:active {
 
 .lp-cta {
   width: 100%;
-  max-width: 1200px;   /* kiosk ke liye wider */
-  min-height: 800px;  /* hero section height */
-
+  max-width: 1400px;   /* kiosk ke liye wider */
+  /* min-height: 600px;  hero section height */
+    height: 100px;
   display: flex;
   flex-direction: column;
   justify-content: center;

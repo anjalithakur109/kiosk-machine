@@ -38,6 +38,7 @@ function LoanApplication() {
     const [bankConsent, setBankConsent] = useState(false);
     const [aadhaarConsent, setAadhaarConsent] = useState(false);
     const [selectedOffer, setSelectedOffer] = useState(null);
+    const [loanJourney, setLoanJourney] = useState(null);
     const [bankDetails, setBankDetails] = useState({
         accountNumber: '',
         ifscCode: ''
@@ -386,6 +387,32 @@ function LoanApplication() {
                     showPopup(data.message || "Invalid or expired email OTP.", "error");
                     return;
                 }
+                const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+                const selectedAmount = Number(String(selectedOffer?.amount || '').replace(/[^\d.-]/g, '')) || 0;
+                const requestAmount = Number(selectedAmount || requestedAmount || 0);
+                const customerNameForLoan = String(fetchedData?.name || storedUser.full_name || 'Customer').trim();
+                const journeyResponse = await fetch(`${baseUrl}/api/loan-journey/initiate`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        userId: storedUser.id || null,
+                        mobile: storedUser.mobile_number || fetchedData?.mobile || '',
+                        email,
+                        panNumber: storedUser.pan_number || fetchedData?.pan || '',
+                        aadhaar,
+                        requestedAmount: requestAmount,
+                        bankName: selectedOffer?.bank || 'IDFC First Bank',
+                        accountNumber: bankDetails.accountNumber,
+                        ifscCode: bankDetails.ifscCode,
+                        customerName: customerNameForLoan
+                    })
+                });
+                const journeyData = await journeyResponse.json();
+                if (!journeyResponse.ok || !journeyData.success || !journeyData.loan?.loanId) {
+                    showPopup(journeyData.message || "Could not create loan ID. Please retry.", "error");
+                    return;
+                }
+                setLoanJourney(journeyData.loan);
                 setStep(6); // Advance to Loan Summary
             } catch (error) {
                 console.error("Email OTP verify failed:", error);
@@ -402,6 +429,34 @@ function LoanApplication() {
             setLoading(false);
             setStep(9);
         }, 2000);
+    };
+
+    const handleConfirmAndVerifyAccount = async () => {
+        if (!loanJourney?.loanId) {
+            showPopup("Loan ID not found. Please retry verification step.", "error");
+            return;
+        }
+        setLoading(true);
+        try {
+            const baseUrl = getApiBaseUrl();
+            const response = await fetch(`${baseUrl}/api/loan-journey/send-sanction-email`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ loanId: loanJourney.loanId })
+            });
+            const data = await response.json();
+            if (!response.ok || !data.success) {
+                showPopup(data.message || "Failed to send sanction letter email.", "error");
+                return;
+            }
+            showPopup("Sanction letter sent to your email address.", "success");
+            setStep(7);
+        } catch (error) {
+            console.error("Sanction email send failed:", error);
+            showPopup("Unable to send sanction letter email. Please try again.", "error");
+        } finally {
+            setLoading(false);
+        }
     };
 
     const formatINR = (amt) => `₹${Number(amt).toLocaleString('en-IN')}`;
@@ -919,35 +974,57 @@ function LoanApplication() {
                         <div style={{ fontSize: '3rem', marginBottom: '15px', textAlign: 'center' }}>📄</div>
                         <h3 style={{ fontSize: '1.5rem', color: '#1e293b', textAlign: 'center', marginBottom: '25px' }}>Loan Summary</h3>
 
+                        {loanJourney?.loanId && (
+                            <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '16px', marginBottom: '18px' }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
+                                    <span style={{ color: '#64748b' }}>Loan ID</span>
+                                    <strong style={{ color: '#0f172a' }}>{loanJourney.loanId}</strong>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
+                                    <span style={{ color: '#64748b' }}>Sanction Date</span>
+                                    <strong style={{ color: '#0f172a' }}>{loanJourney.sanctionDate || '--'}</strong>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
+                                    <span style={{ color: '#64748b' }}>Bank / IFSC</span>
+                                    <strong style={{ color: '#0f172a' }}>{loanJourney.bankName || '--'} / {loanJourney.ifscCode || '--'}</strong>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                                    <span style={{ color: '#64748b' }}>Account</span>
+                                    <strong style={{ color: '#0f172a' }}>XXXXXX{loanJourney.accountLast4 || '----'}</strong>
+                                </div>
+                            </div>
+                        )}
+
                         <div className="breakdown-list" style={{ color: '#475569' }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '15px', fontSize: '1.1rem' }}>
                                 <span>Sanctioned Loan Amount</span>
-                                <strong style={{ color: '#1e293b' }}>{formatINR(breakdown.principal)}</strong>
+                                <strong style={{ color: '#1e293b' }}>{formatINR(loanJourney?.sanctionedAmount ?? breakdown.principal)}</strong>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
                                 <span>Processing Fee (10%)</span>
-                                <strong>- {formatINR(breakdown.processingFee)}</strong>
+                                <strong>- {formatINR(loanJourney?.processingFee ?? breakdown.processingFee)}</strong>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '20px', paddingBottom: '15px', borderBottom: '1px solid #e2e8f0' }}>
                                 <span>GST on Processing Fee (18%)</span>
-                                <strong>- {formatINR(breakdown.gst)}</strong>
+                                <strong>- {formatINR(loanJourney?.gstAmount ?? breakdown.gst)}</strong>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '1.4rem' }}>
                                 <span style={{ fontWeight: '600', color: '#1e293b' }}>Final Disbursement Amount</span>
-                                <strong style={{ color: '#10b981' }}>{formatINR(breakdown.finalDisbursement)}</strong>
+                                <strong style={{ color: '#10b981' }}>{formatINR(loanJourney?.finalDisbursement ?? breakdown.finalDisbursement)}</strong>
                             </div>
                         </div>
 
                         <p style={{ marginTop: '25px', fontSize: '0.85rem', color: '#64748b', textAlign: 'center', fontStyle: 'italic' }}>
-                            *By clicking next, you agree to the loan terms and conditions and initiate the account verification transfer.
+                            *By clicking next, sanction letter will be sent to your verified email and account verification transfer will start.
                         </p>
 
                         <button
                             className="action-btn"
                             style={{ width: '100%', marginTop: '30px' }}
-                            onClick={() => setStep(7)}
+                            onClick={handleConfirmAndVerifyAccount}
+                            disabled={loading}
                         >
-                            Confirm \u0026 Verify Account →
+                            {loading ? 'Sending Sanction Letter...' : 'Confirm \u0026 Verify Account →'}
                         </button>
                     </div>
                 </div>

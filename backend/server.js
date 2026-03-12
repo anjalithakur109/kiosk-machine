@@ -11,6 +11,8 @@ const fs = require('fs');
 const { loadEnv } = require('./loadEnv');
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 const PRE_APPROVED_LOAN_AMOUNT = 50000;
+const PROCESSING_FEE_RATE = 0.10;
+const GST_ON_FEE_RATE = 0.18;
 const DIGITAP_PAN_URL = process.env.DIGITAP_PAN_URL || 'https://svc.digitap.ai/validation/kyc/v1/pan_details';
 const DIGITAP_PAN_AUTHORIZATION = process.env.DIGITAP_PAN_AUTHORIZATION || 'Nzg4NTk1ODY6QmN2cVpFOG9LWU5lNzIyMzNmcjNaZmtwUkJKbGpmSG8=';
 
@@ -161,6 +163,7 @@ async function sendEmailOtp(email, otp) {
     const fromName = String(process.env.SENDCLEAN_FROM_NAME || 'Finncube').trim();
     const logoUrl = String(process.env.SENDCLEAN_LOGO_URL || 'https://kiosk-frontend-livid.vercel.app/fintech_cloud_logo.svg').trim();
     const subject = 'OTP Finncube';
+    const text = `Your OTP from Finncube is ${otp}.`;
     const html = `
         <div style="margin:0;padding:0;background:#f5f7fb;">
             <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="background:#f5f7fb;padding:24px 0;">
@@ -206,9 +209,66 @@ async function sendEmailOtp(email, otp) {
         message: {
             to: [{ email, name: localName, type: 'to' }],
             html,
+            text, // fallback only for clients that do not render HTML
             subject,
             from_email: fromEmail,
-            from_name: fromName
+            from_name: fromName,
+            headers: {
+                'X-STes-Autotext': 'no'
+            }
+        },
+        owner_id: ownerId,
+        token,
+        smtp_user_name: smtpUserName
+    };
+
+    console.log(`[OTP] channel=email event=template template=html_v2 to=${maskEmail(email)}`);
+
+    const response = await sendHttpRequest(apiUrl, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'Content-Length': Buffer.byteLength(JSON.stringify(payload))
+        }
+    }, JSON.stringify(payload));
+
+    let parsed = {};
+    try {
+        parsed = response.body ? JSON.parse(response.body) : {};
+    } catch (_e) {
+        parsed = {};
+    }
+
+    const statusText = String(parsed.status || '').toLowerCase();
+    if (response.statusCode < 200 || response.statusCode >= 300 || !['queued', 'success'].includes(statusText)) {
+        throw new Error(parsed.message || `SendClean API failed (HTTP ${response.statusCode})`);
+    }
+}
+
+async function sendSanctionEmail(email, loanId, html, text) {
+    const apiUrl = String(process.env.SENDCLEAN_API_URL || 'https://api.us1-mta1.sendclean.net/v1.0/messages/sendMail').trim();
+    const ownerId = String(process.env.SENDCLEAN_OWNER_ID || '').trim();
+    const token = String(process.env.SENDCLEAN_TOKEN || '').trim();
+    const smtpUserName = String(process.env.SENDCLEAN_SMTP_USER_NAME || process.env.SMTP_USER || '').trim();
+    const fromEmail = String(process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'care@finncube.com').trim();
+    const fromName = String(process.env.SENDCLEAN_FROM_NAME || 'Finncube').trim();
+
+    if (!apiUrl || !ownerId || !token || !smtpUserName || !fromEmail) {
+        throw new Error('SendClean email credentials are not configured.');
+    }
+
+    const localName = email.split('@')[0] || 'Client';
+    const payload = {
+        message: {
+            to: [{ email, name: localName, type: 'to' }],
+            html,
+            text,
+            subject: `Loan Sanction Letter - ${loanId}`,
+            from_email: fromEmail,
+            from_name: fromName,
+            headers: {
+                'X-STes-Autotext': 'no'
+            }
         },
         owner_id: ownerId,
         token,
@@ -231,7 +291,7 @@ async function sendEmailOtp(email, otp) {
     }
 
     const statusText = String(parsed.status || '').toLowerCase();
-    if (response.statusCode < 200 || response.statusCode >= 300 || statusText !== 'queued') {
+    if (response.statusCode < 200 || response.statusCode >= 300 || !['queued', 'success'].includes(statusText)) {
         throw new Error(parsed.message || `SendClean API failed (HTTP ${response.statusCode})`);
     }
 }
@@ -333,6 +393,98 @@ const buildVerifiedFullName = (panResult = {}) => {
         .filter(Boolean);
     return parts.length > 0 ? parts.join(' ') : null;
 };
+const escapeHtml = (value) => String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+const createLoanReferenceId = () => {
+    const stamp = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14);
+    const random = Math.floor(1000 + Math.random() * 9000);
+    return `FC${stamp}${random}`;
+};
+const toCurrency = (value) => `₹${Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+const buildLoanFinancials = (requestedAmount) => {
+    const sanctionedAmount = Math.max(0, Number(requestedAmount || 0));
+    const processingFee = Math.round(sanctionedAmount * PROCESSING_FEE_RATE);
+    const gstAmount = Math.round(processingFee * GST_ON_FEE_RATE);
+    const finalDisbursement = Math.max(0, sanctionedAmount - processingFee - gstAmount);
+    return {
+        sanctionedAmount,
+        processingFee,
+        gstAmount,
+        finalDisbursement
+    };
+};
+const buildSanctionLetterContent = ({
+    loanId,
+    customerName,
+    email,
+    panNumber,
+    aadhaarLast4,
+    bankName,
+    ifscCode,
+    accountLast4,
+    sanctionedAmount,
+    processingFee,
+    gstAmount,
+    finalDisbursement
+}) => {
+    const today = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    const safeName = escapeHtml(customerName || 'Customer');
+    const safeEmail = escapeHtml(email || '--');
+    const safePan = escapeHtml(panNumber || '--');
+    const safeAadhaar = escapeHtml(aadhaarLast4 ? `XXXX XXXX ${aadhaarLast4}` : '--');
+    const safeBank = escapeHtml(bankName || '--');
+    const safeIfsc = escapeHtml(ifscCode || '--');
+    const safeAccount = escapeHtml(accountLast4 ? `XXXXXX${accountLast4}` : '--');
+    const safeLoanId = escapeHtml(loanId || '--');
+    const html = `
+        <div style="margin:0;padding:24px;background:#f8fafc;font-family:Arial,sans-serif;color:#0f172a;">
+            <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:700px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
+                <tr>
+                    <td style="padding:20px 24px;background:#fff7ed;border-bottom:1px solid #fed7aa;">
+                        <div style="font-size:20px;font-weight:800;color:#9a3412;">Finncube Loan Sanction Letter</div>
+                        <div style="font-size:13px;color:#7c2d12;margin-top:4px;">Reference: ${safeLoanId} | Date: ${escapeHtml(today)}</div>
+                    </td>
+                </tr>
+                <tr>
+                    <td style="padding:24px;">
+                        <p style="margin:0 0 10px;font-size:14px;">Dear <strong>${safeName}</strong>,</p>
+                        <p style="margin:0 0 18px;font-size:14px;color:#334155;">Your loan has been sanctioned subject to final disbursal checks.</p>
+                        <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="font-size:14px;border-collapse:collapse;">
+                            <tr><td style="padding:8px;border-bottom:1px solid #e2e8f0;color:#64748b;">Loan ID</td><td style="padding:8px;border-bottom:1px solid #e2e8f0;font-weight:700;text-align:right;">${safeLoanId}</td></tr>
+                            <tr><td style="padding:8px;border-bottom:1px solid #e2e8f0;color:#64748b;">Email</td><td style="padding:8px;border-bottom:1px solid #e2e8f0;text-align:right;">${safeEmail}</td></tr>
+                            <tr><td style="padding:8px;border-bottom:1px solid #e2e8f0;color:#64748b;">PAN</td><td style="padding:8px;border-bottom:1px solid #e2e8f0;text-align:right;">${safePan}</td></tr>
+                            <tr><td style="padding:8px;border-bottom:1px solid #e2e8f0;color:#64748b;">Aadhaar</td><td style="padding:8px;border-bottom:1px solid #e2e8f0;text-align:right;">${safeAadhaar}</td></tr>
+                            <tr><td style="padding:8px;border-bottom:1px solid #e2e8f0;color:#64748b;">Bank</td><td style="padding:8px;border-bottom:1px solid #e2e8f0;text-align:right;">${safeBank}</td></tr>
+                            <tr><td style="padding:8px;border-bottom:1px solid #e2e8f0;color:#64748b;">IFSC</td><td style="padding:8px;border-bottom:1px solid #e2e8f0;text-align:right;">${safeIfsc}</td></tr>
+                            <tr><td style="padding:8px;border-bottom:1px solid #e2e8f0;color:#64748b;">Account</td><td style="padding:8px;border-bottom:1px solid #e2e8f0;text-align:right;">${safeAccount}</td></tr>
+                            <tr><td style="padding:10px;color:#64748b;">Sanctioned Amount</td><td style="padding:10px;text-align:right;font-weight:700;">${toCurrency(sanctionedAmount)}</td></tr>
+                            <tr><td style="padding:8px;color:#64748b;">Processing Fee (10%)</td><td style="padding:8px;text-align:right;">-${toCurrency(processingFee)}</td></tr>
+                            <tr><td style="padding:8px;color:#64748b;">GST on Fee (18%)</td><td style="padding:8px;text-align:right;">-${toCurrency(gstAmount)}</td></tr>
+                            <tr><td style="padding:12px;background:#ecfdf5;color:#065f46;font-weight:700;">Final Disbursement</td><td style="padding:12px;background:#ecfdf5;color:#065f46;text-align:right;font-weight:800;">${toCurrency(finalDisbursement)}</td></tr>
+                        </table>
+                        <p style="margin:18px 0 0;font-size:12px;color:#64748b;">This is a system-generated sanction letter. For support, reply to this email.</p>
+                    </td>
+                </tr>
+            </table>
+        </div>
+    `;
+    const text = [
+        'Finncube Loan Sanction Letter',
+        `Reference: ${loanId}`,
+        `Date: ${today}`,
+        `Customer: ${customerName || 'Customer'}`,
+        `Sanctioned Amount: ${toCurrency(sanctionedAmount)}`,
+        `Processing Fee: ${toCurrency(processingFee)}`,
+        `GST: ${toCurrency(gstAmount)}`,
+        `Final Disbursement: ${toCurrency(finalDisbursement)}`
+    ].join('\n');
+
+    return { html, text, today };
+};
 const normalizeKioskIdInput = (value) => String(value || '').trim();
 const isNumeric = (value) => /^[0-9]+$/.test(String(value || '').trim());
 
@@ -389,6 +541,37 @@ async function ensureEmailOtpTable() {
             expires_at TIMESTAMP DEFAULT (CURRENT_TIMESTAMP + INTERVAL 10 MINUTE),
             is_used BOOLEAN DEFAULT FALSE,
             INDEX idx_email_otp (email, otp_code)
+        )
+    `;
+    await db.execute(sql);
+}
+
+async function ensureLoanJourneysTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS loan_journeys (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            loan_id VARCHAR(32) NOT NULL UNIQUE,
+            user_id INT NULL,
+            mobile_number VARCHAR(15) NULL,
+            email VARCHAR(255) NOT NULL,
+            pan_number VARCHAR(10) NULL,
+            aadhaar_last4 VARCHAR(4) NULL,
+            stage ENUM('EMAIL_AADHAAR_VERIFIED','SUMMARY_CONFIRMED','DISBURSEMENT_READY','DISBURSED') DEFAULT 'EMAIL_AADHAAR_VERIFIED',
+            sanctioned_amount DECIMAL(15, 2) NOT NULL,
+            processing_fee DECIMAL(15, 2) NOT NULL,
+            gst_amount DECIMAL(15, 2) NOT NULL,
+            final_disbursement DECIMAL(15, 2) NOT NULL,
+            bank_name VARCHAR(100) NULL,
+            account_last4 VARCHAR(4) NULL,
+            ifsc_code VARCHAR(11) NULL,
+            sanction_letter_html LONGTEXT NULL,
+            sanction_letter_sent_at DATETIME NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_loan_journeys_user_id (user_id),
+            INDEX idx_loan_journeys_mobile (mobile_number),
+            INDEX idx_loan_journeys_email (email),
+            INDEX idx_loan_journeys_stage (stage)
         )
     `;
     await db.execute(sql);
@@ -526,6 +709,9 @@ ensurePanDetailsTable().catch((err) => {
 });
 ensureEmailOtpTable().catch((err) => {
     console.error('Email OTP Table Init Error:', err.message);
+});
+ensureLoanJourneysTable().catch((err) => {
+    console.error('Loan Journeys Table Init Error:', err.message);
 });
 
 // This app is client-only. Admin and kiosk-setup APIs are intentionally disabled.
@@ -1825,6 +2011,129 @@ app.post('/api/verify-email-otp', async (req, res) => {
     } catch (error) {
         console.error('Email OTP Verify Error:', error.message);
         return res.status(500).json({ success: false, message: 'Email verification failed', error: error.message });
+    }
+});
+
+app.post('/api/loan-journey/initiate', async (req, res) => {
+    const userId = req.body?.userId ? Number(req.body.userId) : null;
+    const mobile = String(req.body?.mobile || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const panNumber = normalizePan(req.body?.panNumber || '');
+    const aadhaar = String(req.body?.aadhaar || '').replace(/\D/g, '');
+    const requestedAmount = Number(req.body?.requestedAmount || 0);
+    const bankName = String(req.body?.bankName || 'IDFC First Bank').trim();
+    const ifscCode = String(req.body?.ifscCode || '').trim().toUpperCase();
+    const accountNumber = String(req.body?.accountNumber || '').replace(/\D/g, '');
+    const customerName = String(req.body?.customerName || 'Customer').trim();
+
+    if (!EMAIL_REGEX.test(email)) {
+        return res.status(400).json({ success: false, message: 'Valid email is required' });
+    }
+    if (!requestedAmount || requestedAmount <= 0) {
+        return res.status(400).json({ success: false, message: 'Valid requested amount is required' });
+    }
+    if (aadhaar.length !== 12) {
+        return res.status(400).json({ success: false, message: 'Valid Aadhaar number is required' });
+    }
+
+    const loanId = createLoanReferenceId();
+    const aadhaarLast4 = aadhaar.slice(-4);
+    const accountLast4 = accountNumber.length >= 4 ? accountNumber.slice(-4) : '';
+    const { sanctionedAmount, processingFee, gstAmount, finalDisbursement } = buildLoanFinancials(requestedAmount);
+    const sanctionLetter = buildSanctionLetterContent({
+        loanId,
+        customerName,
+        email,
+        panNumber,
+        aadhaarLast4,
+        bankName,
+        ifscCode,
+        accountLast4,
+        sanctionedAmount,
+        processingFee,
+        gstAmount,
+        finalDisbursement
+    });
+
+    try {
+        await db.execute(
+            `INSERT INTO loan_journeys
+             (loan_id, user_id, mobile_number, email, pan_number, aadhaar_last4, stage, sanctioned_amount, processing_fee, gst_amount, final_disbursement, bank_name, account_last4, ifsc_code, sanction_letter_html)
+             VALUES (?, ?, ?, ?, ?, ?, 'EMAIL_AADHAAR_VERIFIED', ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+                loanId,
+                Number.isFinite(userId) ? userId : null,
+                mobile || null,
+                email,
+                panNumber || null,
+                aadhaarLast4 || null,
+                sanctionedAmount,
+                processingFee,
+                gstAmount,
+                finalDisbursement,
+                bankName || null,
+                accountLast4 || null,
+                ifscCode || null,
+                sanctionLetter.html
+            ]
+        );
+
+        return res.json({
+            success: true,
+            message: 'Loan ID created',
+            loan: {
+                loanId,
+                stage: 'EMAIL_AADHAAR_VERIFIED',
+                customerName,
+                email,
+                panNumber,
+                aadhaarLast4,
+                bankName,
+                ifscCode,
+                accountLast4,
+                sanctionedAmount,
+                processingFee,
+                gstAmount,
+                finalDisbursement,
+                sanctionDate: sanctionLetter.today
+            }
+        });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: 'Failed to create loan journey', error: error.message });
+    }
+});
+
+app.post('/api/loan-journey/send-sanction-email', async (req, res) => {
+    const loanId = String(req.body?.loanId || '').trim();
+    if (!loanId) {
+        return res.status(400).json({ success: false, message: 'loanId is required' });
+    }
+
+    try {
+        const rows = await db.query(
+            `SELECT loan_id, email, sanction_letter_html
+             FROM loan_journeys
+             WHERE loan_id = ?
+             LIMIT 1`,
+            [loanId]
+        );
+        if (!rows.length) {
+            return res.status(404).json({ success: false, message: 'Loan ID not found' });
+        }
+
+        const row = rows[0];
+        const text = `Your Finncube loan sanction letter. Loan ID: ${row.loan_id}`;
+        await sendSanctionEmail(row.email, row.loan_id, row.sanction_letter_html || '', text);
+        await db.execute(
+            `UPDATE loan_journeys
+             SET stage = 'SUMMARY_CONFIRMED', sanction_letter_sent_at = NOW()
+             WHERE loan_id = ?`,
+            [loanId]
+        );
+
+        return res.json({ success: true, message: 'Sanction letter sent to client email' });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: 'Failed to send sanction letter', error: error.message });
     }
 });
 

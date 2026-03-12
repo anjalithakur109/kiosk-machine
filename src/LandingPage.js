@@ -4,7 +4,7 @@ import './LandingPage.css';
 import Carousel from './Carousel';
 import slide1 from './assets/slide1.png';
 import slide3 from './assets/slide3.png';
-import slide5 from './assets/slide5.png';
+// import slide5 from './assets/slide5.png';
 import { useNavigate } from 'react-router-dom';
 
 // const IDLE_CAROUSEL_DELAY = 3 * 60 * 1000;
@@ -14,7 +14,7 @@ const slides = [
   { image: slide3, text: "No CIBIL Required \n Apply now" },
   { image: process.env.PUBLIC_URL + '/image3_corporate_final.png', text: "Zero Paperwork for Salaried Employees \n Apply now" },
   { image: process.env.PUBLIC_URL + '/Rahul_Sir.png', text: "Simple Process. Quick Disbursal. Trusted by Professionals \n Apply now" },
-  { image: slide5, text: "Salary Credited? Get a Top-up instantly! \n Apply now" },
+  { image: process.env.PUBLIC_URL + '/employee.png', text: "Expenses More Than Salary? Get a Top-up instantly! \n Apply now" },
   { image: slide1, text: "Upgrade Your Lifestyle Today \n Apply now" },
   { image: process.env.PUBLIC_URL + '/travling.jpg', text: "Salary khatam ho gayi,Pahado pe jana hai \n Apply now" },
   { image: process.env.PUBLIC_URL + '/indian_parents.png', text: "Salary khatam ho gayi! \n Mummy papa ko anniversary gift Dena hai? \n Apply now" },

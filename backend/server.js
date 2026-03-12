@@ -9,12 +9,6 @@ const https = require('https');
 const { execFile } = require('child_process');
 const fs = require('fs');
 const { loadEnv } = require('./loadEnv');
-let nodemailer = null;
-try {
-    nodemailer = require('nodemailer');
-} catch (_e) {
-    // Optional dependency: email OTP routes will return a clear error if not installed.
-}
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 const PRE_APPROVED_LOAN_AMOUNT = 50000;
 const DIGITAP_PAN_URL = process.env.DIGITAP_PAN_URL || 'https://svc.digitap.ai/validation/kyc/v1/pan_details';
@@ -158,50 +152,88 @@ function clearAuthFailures(key) {
     authFailures.delete(key);
 }
 
-let emailTransporter = null;
-
-function getEmailTransporter() {
-    if (emailTransporter) return emailTransporter;
-    if (!nodemailer) {
-        throw new Error('Email provider not installed. Please add nodemailer to backend dependencies.');
-    }
-
-    const host = (process.env.SMTP_HOST || '').trim();
-    const portNumber = parseInteger(process.env.SMTP_PORT || '587', 587);
-    const user = (process.env.SMTP_USER || '').trim();
-    const pass = String(process.env.SMTP_PASS || '');
-
-    if (!host || !portNumber || !user || !pass) {
-        throw new Error('SMTP credentials are not configured. Set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS.');
-    }
-
-    emailTransporter = nodemailer.createTransport({
-        host,
-        port: portNumber,
-        secure: portNumber === 465,
-        auth: { user, pass }
-    });
-    return emailTransporter;
-}
-
 async function sendEmailOtp(email, otp) {
-    const transporter = getEmailTransporter();
-    const from = (process.env.SMTP_FROM || process.env.SMTP_USER || 'no-reply@fintechcloud.in').trim();
+    const apiUrl = String(process.env.SENDCLEAN_API_URL || 'https://api.us1-mta1.sendclean.net/v1.0/messages/sendMail').trim();
+    const ownerId = String(process.env.SENDCLEAN_OWNER_ID || '').trim();
+    const token = String(process.env.SENDCLEAN_TOKEN || '').trim();
+    const smtpUserName = String(process.env.SENDCLEAN_SMTP_USER_NAME || process.env.SMTP_USER || '').trim();
+    const fromEmail = String(process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'care@finncube.com').trim();
+    const fromName = String(process.env.SENDCLEAN_FROM_NAME || 'Finncube').trim();
+    const logoUrl = String(process.env.SENDCLEAN_LOGO_URL || 'https://kiosk-frontend-livid.vercel.app/fintech_cloud_logo.svg').trim();
     const subject = 'OTP Finncube';
-    const text = `dear client your otp from finncube is ${otp}`;
     const html = `
-        <div style="font-family: Arial, sans-serif; color: #0f172a;">
-            <p style="margin: 0; font-size: 16px;">dear client your otp from finncube is <strong>${otp}</strong></p>
+        <div style="margin:0;padding:0;background:#f5f7fb;">
+            <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="background:#f5f7fb;padding:24px 0;">
+                <tr>
+                    <td align="center">
+                        <table role="presentation" cellpadding="0" cellspacing="0" width="600" style="max-width:600px;width:100%;background:#ffffff;border:1px solid #e5e7eb;border-radius:12px;padding:24px;font-family:Arial,sans-serif;color:#0f172a;">
+                            <tr>
+                                <td align="left" style="padding-bottom:18px;">
+                                    <img src="${logoUrl}" alt="Finncube" style="display:block;width:140px;height:auto;border:0;outline:none;text-decoration:none;" />
+                                </td>
+                            </tr>
+                            <tr>
+                                <td align="center" style="padding:8px 0 8px;">
+                                    <p style="margin:0;font-size:22px;line-height:1.3;font-weight:700;color:#1e293b;">Your OTP is</p>
+                                </td>
+                            </tr>
+                            <tr>
+                                <td align="center" style="padding:8px 0 16px;">
+                                    <div style="display:inline-block;padding:12px 26px;border-radius:10px;background:#fff7ed;border:1px solid #fdba74;font-size:32px;line-height:1;font-weight:800;letter-spacing:6px;color:#c2410c;">
+                                        ${otp}
+                                    </div>
+                                </td>
+                            </tr>
+                            <tr>
+                                <td align="center" style="padding-top:6px;">
+                                    <p style="margin:0;font-size:14px;line-height:1.5;color:#64748b;">This OTP is valid for 10 minutes.</p>
+                                    <p style="margin:14px 0 0;font-size:14px;line-height:1.5;color:#334155;">Thanks,<br/><strong>Finncube Team</strong></p>
+                                </td>
+                            </tr>
+                        </table>
+                    </td>
+                </tr>
+            </table>
         </div>
     `;
 
-    await transporter.sendMail({
-        from,
-        to: email,
-        subject,
-        text,
-        html
-    });
+    if (!apiUrl || !ownerId || !token || !smtpUserName || !fromEmail) {
+        throw new Error('SendClean email credentials are not configured. Set SENDCLEAN_API_URL, SENDCLEAN_OWNER_ID, SENDCLEAN_TOKEN, SENDCLEAN_SMTP_USER_NAME, SENDCLEAN_FROM_EMAIL.');
+    }
+
+    const localName = email.split('@')[0] || 'Client';
+    const payload = {
+        message: {
+            to: [{ email, name: localName, type: 'to' }],
+            html,
+            subject,
+            from_email: fromEmail,
+            from_name: fromName
+        },
+        owner_id: ownerId,
+        token,
+        smtp_user_name: smtpUserName
+    };
+
+    const response = await sendHttpRequest(apiUrl, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'Content-Length': Buffer.byteLength(JSON.stringify(payload))
+        }
+    }, JSON.stringify(payload));
+
+    let parsed = {};
+    try {
+        parsed = response.body ? JSON.parse(response.body) : {};
+    } catch (_e) {
+        parsed = {};
+    }
+
+    const statusText = String(parsed.status || '').toLowerCase();
+    if (response.statusCode < 200 || response.statusCode >= 300 || statusText !== 'queued') {
+        throw new Error(parsed.message || `SendClean API failed (HTTP ${response.statusCode})`);
+    }
 }
 
 const safeLikeValue = (value) => `%${String(value || '').trim()}%`;

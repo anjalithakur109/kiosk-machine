@@ -43,7 +43,8 @@
 
 .carousel-text {
   color: white;
-  font-size: clamp(2rem, 4vw, 3.5rem);
+  /* font-size: clamp(2rem, 4vw, 3.5rem); */
+   font-size: clamp(3rem, 6vw, 5rem);
   text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.7);
   margin: 0;
   font-weight: 700;
@@ -81,7 +82,7 @@
   position: absolute;
   top: 25px;
   left: 25px;
-  width: 100px;
+  width: 250px;
   height: auto;
   z-index: 20;
   /* Glassmorphism effect for 'lite' blending */

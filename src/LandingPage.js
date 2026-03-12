@@ -11,7 +11,7 @@ import { useNavigate } from 'react-router-dom';
 const IDLE_CAROUSEL_DELAY = 10 * 1000;
 
 const slides = [
-  { image: slide3, text: "Instant Loans for Salaried Professionals \n No CIBIL Required \n Apply now" },
+  { image: slide3, text: "No CIBIL Required \n Apply now" },
   { image: process.env.PUBLIC_URL + '/image3_corporate_final.png', text: "Zero Paperwork for Salaried Employees \n Apply now" },
   { image: process.env.PUBLIC_URL + '/Rahul_Sir.png', text: "Simple Process. Quick Disbursal. Trusted by Professionals \n Apply now" },
   { image: slide5, text: "Salary Credited? Get a Top-up instantly! \n Apply now" },

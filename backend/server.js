@@ -22,6 +22,83 @@ const DIGITAP_PAN_AUTHORIZATION = process.env.DIGITAP_PAN_AUTHORIZATION || 'Nzg4
 const SIGNZY_BANK_VERIFICATION_URL = process.env.SIGNZY_BANK_VERIFICATION_URL || 'https://api-preproduction.signzy.app/api/v3/bankaccountverification/bankaccountverifications';
 const SIGNZY_PENNY_DROP_URL = process.env.SIGNZY_PENNY_DROP_URL || 'https://api-preproduction.signzy.app/api/v3/bankaccountverifications/advancedverification';
 const SIGNZY_BANK_VERIFICATION_AUTH_TOKEN = String(process.env.SIGNZY_BANK_VERIFICATION_AUTH_TOKEN || '').trim();
+const logDir = process.env.VERCEL ? '/tmp/backend-logs' : path.join(__dirname, 'logs');
+
+if (!fs.existsSync(logDir)) {
+    try {
+        fs.mkdirSync(logDir, { recursive: true });
+    } catch (e) {
+        // Keep startup alive even if file logging is unavailable.
+    }
+}
+
+const originalConsole = {
+    log: console.log.bind(console),
+    warn: console.warn.bind(console),
+    error: console.error.bind(console),
+    info: console.info.bind(console)
+};
+
+const getLogFilePathForToday = () => {
+    const date = new Date().toISOString().slice(0, 10);
+    return path.join(logDir, `${date}.log`);
+};
+
+const serializeForFileLog = (value, depth = 0) => {
+    if (depth > 4) return '[MaxDepth]';
+    if (value instanceof Error) {
+        return {
+            name: value.name,
+            message: value.message,
+            stack: value.stack
+        };
+    }
+    if (Buffer.isBuffer(value)) return `[Buffer length=${value.length}]`;
+    if (typeof value === 'string') return value;
+    if (value === undefined) return 'undefined';
+    if (typeof value === 'function') return `[Function ${value.name || 'anonymous'}]`;
+    try {
+        return JSON.parse(JSON.stringify(value));
+    } catch (_error) {
+        try {
+            return String(value);
+        } catch (_stringifyError) {
+            return '[Unserializable]';
+        }
+    }
+};
+
+const appendLineToDailyLog = (level, args) => {
+    try {
+        const timestamp = new Date().toISOString();
+        const message = args
+            .map((arg) => {
+                const serialized = serializeForFileLog(arg);
+                return typeof serialized === 'string' ? serialized : JSON.stringify(serialized);
+            })
+            .join(' ');
+        fs.appendFileSync(getLogFilePathForToday(), `${timestamp} [${level}] ${message}\n`, 'utf8');
+    } catch (_error) {
+        // Avoid recursive logging failures.
+    }
+};
+
+console.log = (...args) => {
+    appendLineToDailyLog('LOG', args);
+    originalConsole.log(...args);
+};
+console.warn = (...args) => {
+    appendLineToDailyLog('WARN', args);
+    originalConsole.warn(...args);
+};
+console.error = (...args) => {
+    appendLineToDailyLog('ERROR', args);
+    originalConsole.error(...args);
+};
+console.info = (...args) => {
+    appendLineToDailyLog('INFO', args);
+    originalConsole.info(...args);
+};
 
 // Ensure uploads directory exists - safer for serverless
 const uploadDir = process.env.VERCEL ? '/tmp/uploads' : path.join(__dirname, 'uploads');
@@ -77,10 +154,75 @@ const runtimeMetrics = {
     lastErrors: []
 };
 
+const summarizeForSystemLog = (value, depth = 0) => {
+    if (depth > 3) return '[MaxDepth]';
+    if (value == null) return value;
+    if (typeof value === 'string') {
+        return value.length > 1000 ? `${value.slice(0, 1000)}...[truncated]` : value;
+    }
+    if (typeof value !== 'object') return value;
+    if (Buffer.isBuffer(value)) return `[Buffer length=${value.length}]`;
+    if (Array.isArray(value)) return value.slice(0, 20).map((item) => summarizeForSystemLog(item, depth + 1));
+
+    const output = {};
+    for (const [key, raw] of Object.entries(value)) {
+        if (['password', 'password_hash', 'Authorization', 'authorization'].includes(key)) {
+            output[key] = '[REDACTED]';
+            continue;
+        }
+        if (key === 'document') {
+            output[key] = '[Uploaded File]';
+            continue;
+        }
+        output[key] = summarizeForSystemLog(raw, depth + 1);
+    }
+    return output;
+};
+
 app.use((req, res, next) => {
     const startedAt = Date.now();
+    const ip = getClientIp(req) || 'unknown';
+    const requestBody = summarizeForSystemLog(req.body || {});
+    const requestQuery = summarizeForSystemLog(req.query || {});
+    let responsePayload = null;
+
+    const originalJson = res.json.bind(res);
+    res.json = (payload) => {
+        responsePayload = summarizeForSystemLog(payload);
+        return originalJson(payload);
+    };
+
+    const originalSend = res.send.bind(res);
+    res.send = (payload) => {
+        if (responsePayload == null) {
+            if (typeof payload === 'string') {
+                responsePayload = payload.length > 1000 ? `${payload.slice(0, 1000)}...[truncated]` : payload;
+            } else {
+                responsePayload = summarizeForSystemLog(payload);
+            }
+        }
+        return originalSend(payload);
+    };
+
+    console.log('[SYSTEM_REQUEST_START]', {
+        method: req.method,
+        path: req.originalUrl || req.url,
+        ip,
+        query: requestQuery,
+        body: requestBody
+    });
+
     runtimeMetrics.totalRequests += 1;
     res.on('finish', () => {
+        const durationMs = Date.now() - startedAt;
+        console.log('[SYSTEM_REQUEST_END]', {
+            method: req.method,
+            path: req.originalUrl || req.url,
+            ip,
+            statusCode: res.statusCode,
+            durationMs,
+            response: responsePayload
+        });
         if (res.statusCode >= 400) {
             runtimeMetrics.errorRequests += 1;
             runtimeMetrics.lastErrors.unshift({
@@ -88,7 +230,7 @@ app.use((req, res, next) => {
                 method: req.method,
                 path: req.originalUrl || req.url,
                 status: res.statusCode,
-                durationMs: Date.now() - startedAt
+                durationMs
             });
             runtimeMetrics.lastErrors = runtimeMetrics.lastErrors.slice(0, 25);
         }
@@ -136,6 +278,14 @@ function getLockState(key) {
     if (!state.lockedUntil || state.lockedUntil <= now) return { locked: false, retryAfterSec: 0 };
     return { locked: true, retryAfterSec: Math.max(1, Math.ceil((state.lockedUntil - now) / 1000)) };
 }
+
+process.on('unhandledRejection', (reason) => {
+    console.error('[SYSTEM_UNHANDLED_REJECTION]', reason);
+});
+
+process.on('uncaughtException', (error) => {
+    console.error('[SYSTEM_UNCAUGHT_EXCEPTION]', error);
+});
 
 function noteAuthFailure(key, maxFailures, lockMs) {
     const now = Date.now();
@@ -3186,10 +3336,11 @@ app.use((err, req, res, next) => {
 });
 
 if (!process.env.VERCEL) {
-    app.listen(port, () => {
+app.listen(port, () => {
         console.log(`Server running on port ${port}`);
+        console.log(`[SYSTEM] daily file logging enabled at ${getLogFilePathForToday()}`);
         console.log('[OTP] event logging enabled');
-    });
+});
 }
 
 module.exports = app;

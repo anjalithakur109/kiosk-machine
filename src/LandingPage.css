@@ -219,8 +219,8 @@ button:active {
 
 .lp-cta {
   width: 100%;
-  max-width: 1400px;   /* kiosk ke liye wider */
-  min-height: 600px;  /* hero section height */
+  max-width: 1400px;   
+  min-height: 600px;  
 
   margin-top: 80px;
   display: flex;

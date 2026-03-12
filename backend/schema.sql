@@ -222,6 +222,33 @@ CREATE TABLE IF NOT EXISTS bank_verification_logs (
     INDEX idx_bank_verification_created_at (created_at)
 );
 
+-- 9. Penny drop logs (store every penny drop attempt user-wise)
+CREATE TABLE IF NOT EXISTS penny_drop_logs (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NULL,
+    mobile_number VARCHAR(15) NULL,
+    pan_number VARCHAR(10) NULL,
+    account_number VARCHAR(40) NULL,
+    ifsc_code VARCHAR(11) NULL,
+    beneficiary_name VARCHAR(255) NULL,
+    email VARCHAR(255) NULL,
+    user_validation_status VARCHAR(32) NULL,
+    penny_drop_status VARCHAR(32) NULL,
+    failure_stage VARCHAR(64) NULL,
+    reason VARCHAR(255) NULL,
+    provider_reference_id VARCHAR(128) NULL,
+    request_payload JSON NULL,
+    response_payload JSON NULL,
+    ip_address VARCHAR(64) NULL,
+    user_agent VARCHAR(512) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_penny_drop_user_id (user_id),
+    INDEX idx_penny_drop_mobile (mobile_number),
+    INDEX idx_penny_drop_pan (pan_number),
+    INDEX idx_penny_drop_status (penny_drop_status),
+    INDEX idx_penny_drop_created_at (created_at)
+);
+
 -- Indexes for performance
 CREATE INDEX idx_mobile ON users(mobile_number);
 CREATE INDEX idx_user_applications ON loan_applications(user_id);

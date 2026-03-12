@@ -384,6 +384,54 @@ const insertBankVerificationLog = async (req, details = {}) => {
     }
 };
 
+const getUserByMobile = async (mobile) => {
+    const normalizedMobile = String(mobile || '').trim();
+    if (!normalizedMobile) return null;
+    try {
+        const rows = await db.query(
+            `SELECT id, full_name, mobile_number, pan_number, email
+             FROM users
+             WHERE mobile_number = ?
+             LIMIT 1`,
+            [normalizedMobile]
+        );
+        return rows[0] || null;
+    } catch (error) {
+        console.error('User Lookup Error:', error.message);
+        return null;
+    }
+};
+
+const insertPennyDropLog = async (req, details = {}) => {
+    try {
+        await db.execute(
+            `INSERT INTO penny_drop_logs
+             (user_id, mobile_number, pan_number, account_number, ifsc_code, beneficiary_name, email, user_validation_status, penny_drop_status, failure_stage, reason, provider_reference_id, request_payload, response_payload, ip_address, user_agent)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+                details.userId || null,
+                details.mobileNumber || null,
+                details.panNumber || null,
+                details.accountNumber || null,
+                details.ifscCode || null,
+                details.beneficiaryName || null,
+                details.email || null,
+                details.userValidationStatus || null,
+                details.pennyDropStatus || null,
+                details.failureStage || null,
+                details.reason || null,
+                details.providerReferenceId || null,
+                JSON.stringify(details.requestPayload || {}),
+                JSON.stringify(details.responsePayload || {}),
+                getClientIp(req),
+                String(req?.headers?.['user-agent'] || '').slice(0, 500)
+            ]
+        );
+    } catch (error) {
+        console.error('Penny Drop Log Error:', error.message);
+    }
+};
+
 const normalizeNameForMatch = (value) => String(value || '')
     .trim()
     .toUpperCase()
@@ -680,6 +728,37 @@ async function ensureBankVerificationLogsTable() {
     await db.execute(sql);
 }
 
+async function ensurePennyDropLogsTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS penny_drop_logs (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            user_id INT NULL,
+            mobile_number VARCHAR(15) NULL,
+            pan_number VARCHAR(10) NULL,
+            account_number VARCHAR(40) NULL,
+            ifsc_code VARCHAR(11) NULL,
+            beneficiary_name VARCHAR(255) NULL,
+            email VARCHAR(255) NULL,
+            user_validation_status VARCHAR(32) NULL,
+            penny_drop_status VARCHAR(32) NULL,
+            failure_stage VARCHAR(64) NULL,
+            reason VARCHAR(255) NULL,
+            provider_reference_id VARCHAR(128) NULL,
+            request_payload JSON NULL,
+            response_payload JSON NULL,
+            ip_address VARCHAR(64) NULL,
+            user_agent VARCHAR(512) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_penny_drop_user_id (user_id),
+            INDEX idx_penny_drop_mobile (mobile_number),
+            INDEX idx_penny_drop_pan (pan_number),
+            INDEX idx_penny_drop_status (penny_drop_status),
+            INDEX idx_penny_drop_created_at (created_at)
+        )
+    `;
+    await db.execute(sql);
+}
+
 async function ensureAdminOpsTables() {
     const safeMigrationExecute = async (sql) => {
         try {
@@ -818,6 +897,9 @@ ensureLoanJourneysTable().catch((err) => {
 });
 ensureBankVerificationLogsTable().catch((err) => {
     console.error('Bank Verification Logs Table Init Error:', err.message);
+});
+ensurePennyDropLogsTable().catch((err) => {
+    console.error('Penny Drop Logs Table Init Error:', err.message);
 });
 
 // This app is client-only. Admin and kiosk-setup APIs are intentionally disabled.
@@ -2532,6 +2614,10 @@ app.post('/api/penny-drop', async (req, res) => {
     const beneficiaryName = String(req.body?.beneficiaryName || '').trim();
     const email = String(req.body?.email || '').trim().toLowerCase();
     const ip = getClientIp(req) || 'unknown';
+    const linkedUser = await getUserByMobile(beneficiaryMobile);
+    const panNumber = String(linkedUser?.pan_number || '').trim().toUpperCase() || null;
+    const userId = linkedUser?.id || null;
+    const userValidationStatus = linkedUser ? 'VALID_USER' : 'INVALID_USER';
     const requestPayload = {
         beneficiaryAccount,
         beneficiaryIFSC,
@@ -2559,9 +2645,39 @@ app.post('/api/penny-drop', async (req, res) => {
     });
 
     if (!beneficiaryAccount || !beneficiaryIFSC) {
+        await insertPennyDropLog(req, {
+            userId,
+            mobileNumber: beneficiaryMobile,
+            panNumber,
+            accountNumber: beneficiaryAccount || null,
+            ifscCode: beneficiaryIFSC || null,
+            beneficiaryName,
+            email,
+            userValidationStatus,
+            pennyDropStatus: 'INVALID',
+            failureStage: 'INPUT_VALIDATION',
+            reason: 'Account number and IFSC are required for penny drop',
+            requestPayload,
+            responsePayload: {}
+        });
         return res.status(400).json({ success: false, message: 'Account number and IFSC are required for penny drop' });
     }
     if (!SIGNZY_BANK_VERIFICATION_AUTH_TOKEN) {
+        await insertPennyDropLog(req, {
+            userId,
+            mobileNumber: beneficiaryMobile,
+            panNumber,
+            accountNumber: beneficiaryAccount || null,
+            ifscCode: beneficiaryIFSC || null,
+            beneficiaryName,
+            email,
+            userValidationStatus,
+            pennyDropStatus: 'INVALID',
+            failureStage: 'CONFIGURATION',
+            reason: 'Signzy bank verification token is not configured',
+            requestPayload,
+            responsePayload: {}
+        });
         return res.status(500).json({ success: false, message: 'Signzy bank verification token is not configured' });
     }
 
@@ -2619,6 +2735,22 @@ app.post('/api/penny-drop', async (req, res) => {
                 reason: pennyDropMessage,
                 providerReferenceId: pennyDropData?.result?.signzyReferenceId || null
             });
+            await insertPennyDropLog(req, {
+                userId,
+                mobileNumber: beneficiaryMobile,
+                panNumber,
+                accountNumber: beneficiaryAccount,
+                ifscCode: beneficiaryIFSC,
+                beneficiaryName,
+                email,
+                userValidationStatus,
+                pennyDropStatus: 'INVALID',
+                failureStage: 'PROVIDER_HTTP',
+                reason: pennyDropMessage,
+                providerReferenceId: pennyDropData?.result?.signzyReferenceId || null,
+                requestPayload,
+                responsePayload: pennyDropData
+            });
             return res.status(pennyDropResponse.status).json({ success: false, message: pennyDropMessage, pennyDrop: pennyDropData?.result || null });
         }
 
@@ -2660,6 +2792,22 @@ app.post('/api/penny-drop', async (req, res) => {
             reason: finalMessage,
             providerReferenceId: pennyDropResult.signzyReferenceId || null
         });
+        await insertPennyDropLog(req, {
+            userId,
+            mobileNumber: beneficiaryMobile,
+            panNumber,
+            accountNumber: beneficiaryAccount,
+            ifscCode: beneficiaryIFSC,
+            beneficiaryName,
+            email,
+            userValidationStatus,
+            pennyDropStatus: pennyDropActive ? 'VALID' : 'INVALID',
+            failureStage: pennyDropActive ? null : 'PROVIDER_RESPONSE',
+            reason: finalMessage,
+            providerReferenceId: pennyDropResult.signzyReferenceId || null,
+            requestPayload,
+            responsePayload: pennyDropData
+        });
 
         if (!pennyDropActive) {
             return res.status(400).json({ success: false, message: finalMessage, pennyDrop: pennyDropResult });
@@ -2683,6 +2831,21 @@ app.post('/api/penny-drop', async (req, res) => {
             responsePayload: { error: error.message },
             verificationStatus: 'FAILED',
             reason: error.message
+        });
+        await insertPennyDropLog(req, {
+            userId,
+            mobileNumber: beneficiaryMobile,
+            panNumber,
+            accountNumber: beneficiaryAccount || null,
+            ifscCode: beneficiaryIFSC || null,
+            beneficiaryName,
+            email,
+            userValidationStatus,
+            pennyDropStatus: 'INVALID',
+            failureStage: 'SERVER_EXCEPTION',
+            reason: error.message,
+            requestPayload,
+            responsePayload: { error: error.message }
         });
         return res.status(500).json({ success: false, message: 'Penny drop request failed', error: error.message });
     }

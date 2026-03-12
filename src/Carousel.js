@@ -35,11 +35,11 @@ const Carousel = ({ slides, interval = 5000 }) => {
                 </div>
             ))}
             {/* Logo Overlay */}
-            <img
+            {/* <img
                 src={process.env.PUBLIC_URL + '/fintech_cloud_logo.svg'}
                 alt="Fintech Cloud Logo"
                 className="carousel-logo"
-            />
+            /> */}
         </div>
     );
 };

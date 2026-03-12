@@ -19,7 +19,7 @@ const slides = [
   { image: process.env.PUBLIC_URL + '/travling.jpg', text: "Salary khatam ho gayi,Pahado pe jana hai \n Apply now" },
   { image: process.env.PUBLIC_URL + '/indian_parents.png', text: "Salary khatam ho gayi! \n Mummy papa ko anniversary gift Dena hai? \n Apply now" },
   { image: process.env.PUBLIC_URL + '/Dating+blog1.webp', text: "Salary khatam ho gayi! \n Date pe jana hai \n Apply now" },
-  { image: process.env.PUBLIC_URL + '/birthday%20.jpg', text: "Apke bacche ka birthday hai \n Salary khatam ho gayi \n Apply now" },
+  { image: process.env.PUBLIC_URL + '/Birthday2.png', text: "Apke bacche ka birthday hai \n Salary khatam ho gayi \n Apply now" },
   { image: process.env.PUBLIC_URL + '/school.jpg', text: "Bacche ki school fees bharni hai? \n Salary khatam ho gayi \n Apply now" },
   { image: process.env.PUBLIC_URL + '/hospital.jpg', text: "Medical Emergency? \n We are here to help \n Apply now" }
 ];

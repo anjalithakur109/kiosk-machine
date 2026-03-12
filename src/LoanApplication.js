@@ -43,6 +43,12 @@ function LoanApplication() {
         accountNumber: '',
         ifscCode: ''
     });
+    const [savedBankSuggestion, setSavedBankSuggestion] = useState(null);
+    const [pennyDropStatus, setPennyDropStatus] = useState({
+        started: false,
+        completed: false,
+        message: ''
+    });
     const [confetti, setConfetti] = useState([]);
     const [popup, setPopup] = useState({ show: false, message: '', type: 'info' });
     const [cameraReady, setCameraReady] = useState(false);
@@ -71,12 +77,14 @@ function LoanApplication() {
                 const r = await fetch(`${baseUrl}/api/user-data?mobile=${encodeURIComponent(mobile)}`);
                 const d = await r.json();
                 if (d.success && d.user) {
+                    const savedSuggestion = d.user.saved_bank_suggestion || null;
                     setFetchedData({
                         name: d.user.full_name || storedUser.full_name || 'User',
                         pan: d.user.pan_number || storedUser.pan_number || '--',
                         mobile: d.user.mobile_number || mobile,
                         cibil: (typeof d.user.cibil_score === 'number' ? d.user.cibil_score : '--')
                     });
+                    setSavedBankSuggestion(savedSuggestion);
                 } else {
                     setFetchedData({
                         name: storedUser.full_name || 'User',
@@ -84,6 +92,7 @@ function LoanApplication() {
                         mobile,
                         cibil: '--'
                     });
+                    setSavedBankSuggestion(null);
                 }
             } catch (err) {
                 console.error('Failed to fetch loan details:', err);
@@ -94,6 +103,7 @@ function LoanApplication() {
                     mobile: storedUser.mobile_number || '--',
                     cibil: '--'
                 });
+                setSavedBankSuggestion(null);
             } finally {
                 setLoading(false);
             }
@@ -167,16 +177,47 @@ function LoanApplication() {
     }, [step, livePhoto]);
 
 
-    // Penny Drop Simulation (now Step 7)
+    // Real penny drop at Step 7 before disbursement
     useEffect(() => {
-        if (step === 7) {
+        if (step !== 7 || pennyDropStatus.started || pennyDropStatus.completed) return;
+
+        const runPennyDrop = async () => {
+            setPennyDropStatus({ started: true, completed: false, message: 'Initiating penny drop...' });
             setLoading(true);
-            setTimeout(() => {
+            try {
+                const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+                const baseUrl = getApiBaseUrl();
+                const response = await fetch(`${baseUrl}/api/penny-drop`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        beneficiaryAccount: bankDetails.accountNumber,
+                        beneficiaryIFSC: bankDetails.ifscCode,
+                        beneficiaryMobile: storedUser.mobile_number || fetchedData?.mobile || '',
+                        beneficiaryName: fetchedData?.name || storedUser.full_name || '',
+                        email: storedUser.email || ''
+                    })
+                });
+                const data = await response.json();
+                if (!response.ok || !data.success) {
+                    setPennyDropStatus({ started: true, completed: false, message: data.message || 'Penny drop failed.' });
+                    showPopup(data.message || "Penny drop failed. Please try again.", "error");
+                    return;
+                }
+
+                setPennyDropStatus({ started: true, completed: true, message: data.message || 'Penny drop completed successfully.' });
+                setStep(8);
+            } catch (error) {
+                console.error("Penny drop failed:", error);
+                setPennyDropStatus({ started: true, completed: false, message: 'Penny drop failed.' });
+                showPopup("Unable to complete penny drop right now. Please try again.", "error");
+            } finally {
                 setLoading(false);
-                setStep(8); // Advance to Disbursement Review
-            }, 3000);
-        }
-    }, [step]);
+            }
+        };
+
+        runPennyDrop();
+    }, [step, pennyDropStatus.started, pennyDropStatus.completed, bankDetails.accountNumber, bankDetails.ifscCode, fetchedData]);
 
     // Celebration effect for final step
     useEffect(() => {
@@ -231,7 +272,8 @@ function LoanApplication() {
                     beneficiaryAccount: bankDetails.accountNumber,
                     beneficiaryIFSC: bankDetails.ifscCode,
                     beneficiaryMobile: storedUser.mobile_number || fetchedData?.mobile || '',
-                    beneficiaryName: fetchedData?.name || storedUser.full_name || ''
+                    beneficiaryName: fetchedData?.name || storedUser.full_name || '',
+                    email: storedUser.email || ''
                 })
             });
             const data = await response.json();
@@ -240,7 +282,14 @@ function LoanApplication() {
                 return;
             }
 
-            showPopup("Bank account verified successfully.", "success");
+            setSavedBankSuggestion({
+                accountNumber: bankDetails.accountNumber,
+                accountLast4: bankDetails.accountNumber.slice(-4),
+                ifscCode: bankDetails.ifscCode,
+                beneficiaryName: fetchedData?.name || storedUser.full_name || '',
+                verifiedAt: new Date().toISOString()
+            });
+            showPopup(data.message || "Bank account verified successfully.", "success");
             setStep(4);
         } catch (error) {
             console.error("Bank verification failed:", error);
@@ -478,6 +527,7 @@ function LoanApplication() {
                 return;
             }
             showPopup("Sanction letter sent to your email address.", "success");
+            setPennyDropStatus({ started: false, completed: false, message: '' });
             setStep(7);
         } catch (error) {
             console.error("Sanction email send failed:", error);
@@ -712,6 +762,35 @@ function LoanApplication() {
 
 
                     <form className="bank-form" onSubmit={handleBankDetailsSubmit}>
+                        {savedBankSuggestion?.accountNumber && savedBankSuggestion?.ifscCode && (
+                            <div
+                                style={{
+                                    marginBottom: '16px',
+                                    padding: '12px 14px',
+                                    border: '1px solid #cbd5e1',
+                                    borderRadius: '12px',
+                                    background: '#f8fafc'
+                                }}
+                            >
+                                <div style={{ fontSize: '0.9rem', fontWeight: '700', color: '#0f172a', marginBottom: '6px' }}>
+                                    Suggested verified bank details
+                                </div>
+                                <div style={{ fontSize: '0.9rem', color: '#334155', marginBottom: '10px' }}>
+                                    Account: {savedBankSuggestion.accountNumber} | IFSC: {savedBankSuggestion.ifscCode}
+                                </div>
+                                <button
+                                    type="button"
+                                    className="action-btn"
+                                    style={{ minWidth: 'auto', padding: '10px 14px' }}
+                                    onClick={() => setBankDetails({
+                                        accountNumber: savedBankSuggestion.accountNumber,
+                                        ifscCode: savedBankSuggestion.ifscCode
+                                    })}
+                                >
+                                    Use Saved Details
+                                </button>
+                            </div>
+                        )}
                         <div className="form-group">
                             <label htmlFor="accountNumber">Account Number</label>
                             <input
@@ -1065,6 +1144,11 @@ function LoanApplication() {
                     <p style={{ color: '#64748b', maxWidth: '400px', margin: '15px auto' }}>
                         We are transferring ₹1 to <strong>{bankDetails.accountNumber.slice(-4).padStart(bankDetails.accountNumber.length, 'X')}</strong> to verify your account.
                     </p>
+                    {pennyDropStatus.message && (
+                        <p style={{ color: '#0f172a', fontWeight: '600', maxWidth: '460px', margin: '0 auto 16px' }}>
+                            {pennyDropStatus.message}
+                        </p>
+                    )}
                     <div className="verification-steps">
                         <div className="v-step active">Checking Bank Status...</div>
                         <div className="v-step">Initiating ₹1 Transfer...</div>

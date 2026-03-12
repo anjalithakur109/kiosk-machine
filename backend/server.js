@@ -20,6 +20,7 @@ const GST_ON_FEE_RATE = 0.18;
 const DIGITAP_PAN_URL = process.env.DIGITAP_PAN_URL || 'https://svc.digitap.ai/validation/kyc/v1/pan_details';
 const DIGITAP_PAN_AUTHORIZATION = process.env.DIGITAP_PAN_AUTHORIZATION || 'Nzg4NTk1ODY6QmN2cVpFOG9LWU5lNzIyMzNmcjNaZmtwUkJKbGpmSG8=';
 const SIGNZY_BANK_VERIFICATION_URL = process.env.SIGNZY_BANK_VERIFICATION_URL || 'https://api-preproduction.signzy.app/api/v3/bankaccountverification/bankaccountverifications';
+const SIGNZY_PENNY_DROP_URL = process.env.SIGNZY_PENNY_DROP_URL || 'https://api-preproduction.signzy.app/api/v3/bankaccountverifications/advancedverification';
 const SIGNZY_BANK_VERIFICATION_AUTH_TOKEN = String(process.env.SIGNZY_BANK_VERIFICATION_AUTH_TOKEN || '').trim();
 
 // Ensure uploads directory exists - safer for serverless
@@ -353,6 +354,11 @@ const logBankVerificationEvent = (event, context = {}) => {
     console.log(`[BANK_VERIFICATION] event=${event} mobile=${mobile} account=${account} ifsc=${ifsc} ip=${ip}${httpStatus}${reason}`);
 };
 
+const logBankVerificationDetails = (label, details = {}) => {
+    console.log(`[BANK_VERIFICATION_DETAILS] ${label}`);
+    console.dir(details, { depth: null, colors: false });
+};
+
 const insertBankVerificationLog = async (req, details = {}) => {
     try {
         await db.execute(
@@ -376,6 +382,27 @@ const insertBankVerificationLog = async (req, details = {}) => {
     } catch (error) {
         console.error('Bank Verification Log Error:', error.message);
     }
+};
+
+const normalizeNameForMatch = (value) => String(value || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const getNameTokens = (value) => normalizeNameForMatch(value)
+    .split(' ')
+    .map((token) => token.trim())
+    .filter(Boolean);
+
+const isPanNameMatchingAccountHolder = (panHolderName, accountHolderName) => {
+    const panTokens = getNameTokens(panHolderName);
+    const accountTokens = new Set(getNameTokens(accountHolderName));
+    if (!panTokens.length || !accountTokens.size) return false;
+    const firstName = panTokens[0];
+    const lastName = panTokens[panTokens.length - 1];
+    return accountTokens.has(firstName) || accountTokens.has(lastName);
 };
 
 const csvEscape = (value) => {
@@ -1907,11 +1934,20 @@ app.get('/api/user-data', async (req, res) => {
                  LIMIT 1`,
                 [user.id]
             );
+            const bankVerificationRows = await db.query(
+                `SELECT beneficiary_name, ifsc_code, account_last4, request_payload, created_at
+                 FROM bank_verification_logs
+                 WHERE mobile_number = ? AND verification_status = 'SUCCESS'
+                 ORDER BY created_at DESC, id DESC
+                 LIMIT 1`,
+                [mobile]
+            );
 
             let aadhaarLast4 = null;
             let panAddress = null;
             let panFromDetails = null;
             let fullNameFromPanDetails = null;
+            let savedBankSuggestion = null;
             if (panRows.length > 0) {
                 const aadhaarNumber = String(panRows[0].aadhaar_number || '').replace(/\D/g, '');
                 aadhaarLast4 = aadhaarNumber.length >= 4 ? aadhaarNumber.slice(-4) : null;
@@ -1939,6 +1975,28 @@ app.get('/api/user-data', async (req, res) => {
                 ].map((x) => String(x || '').trim()).filter(Boolean);
                 panAddress = addressParts.length ? addressParts.join(', ') : null;
             }
+            if (bankVerificationRows.length > 0) {
+                let requestPayload = {};
+                try {
+                    requestPayload = typeof bankVerificationRows[0].request_payload === 'string'
+                        ? JSON.parse(bankVerificationRows[0].request_payload)
+                        : (bankVerificationRows[0].request_payload || {});
+                } catch (_error) {
+                    requestPayload = {};
+                }
+
+                const beneficiaryAccount = String(requestPayload?.beneficiaryAccount || '').replace(/\D/g, '');
+                const beneficiaryIFSC = String(bankVerificationRows[0].ifsc_code || requestPayload?.beneficiaryIFSC || '').trim().toUpperCase();
+                if (beneficiaryAccount && beneficiaryIFSC) {
+                    savedBankSuggestion = {
+                        accountNumber: beneficiaryAccount,
+                        accountLast4: beneficiaryAccount.slice(-4),
+                        ifscCode: beneficiaryIFSC,
+                        beneficiaryName: String(bankVerificationRows[0].beneficiary_name || '').trim() || null,
+                        verifiedAt: bankVerificationRows[0].created_at || null
+                    };
+                }
+            }
 
             res.json({
                 success: true,
@@ -1948,7 +2006,8 @@ app.get('/api/user-data', async (req, res) => {
                     pan_number: panFromDetails || user.pan_number,
                     aadhaar_last4: aadhaarLast4,
                     pan_address: panAddress,
-                    cibil_score: eligibilityRows[0]?.cibil_score ?? null
+                    cibil_score: eligibilityRows[0]?.cibil_score ?? null,
+                    saved_bank_suggestion: savedBankSuggestion
                 }
             });
         } else {
@@ -2187,12 +2246,14 @@ app.post('/api/verify-bank-account', async (req, res) => {
     const beneficiaryIFSC = String(req.body?.beneficiaryIFSC || '').trim().toUpperCase();
     const beneficiaryMobile = String(req.body?.beneficiaryMobile || '').trim();
     const beneficiaryName = String(req.body?.beneficiaryName || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase();
     const ip = getClientIp(req) || 'unknown';
     const requestPayload = {
         beneficiaryAccount,
         beneficiaryIFSC,
         beneficiaryMobile,
         beneficiaryName,
+        email,
         nameFuzzy: 'true',
         nameMatchScore: '0.9'
     };
@@ -2202,6 +2263,16 @@ app.post('/api/verify-bank-account', async (req, res) => {
         accountNumber: beneficiaryAccount,
         ifscCode: beneficiaryIFSC,
         ip
+    });
+    logBankVerificationDetails('hybrid_verification_request', {
+        endpoint: SIGNZY_BANK_VERIFICATION_URL,
+        ip,
+        beneficiaryAccount,
+        beneficiaryIFSC,
+        beneficiaryMobile,
+        beneficiaryName,
+        email,
+        requestPayload
     });
 
     if (beneficiaryAccount.length < 10) {
@@ -2303,6 +2374,12 @@ app.post('/api/verify-bank-account', async (req, res) => {
                 httpStatus: response.status,
                 reason: message
             });
+            logBankVerificationDetails('hybrid_verification_failure', {
+                endpoint: SIGNZY_BANK_VERIFICATION_URL,
+                statusCode: response.status,
+                requestPayload,
+                responsePayload: data
+            });
             await insertBankVerificationLog(req, {
                 mobileNumber: beneficiaryMobile,
                 beneficiaryName,
@@ -2320,15 +2397,94 @@ app.post('/api/verify-bank-account', async (req, res) => {
         const result = data?.result || {};
         const isActive = String(result.active || '').toLowerCase() === 'yes';
         const reason = result.reason || 'Verification completed';
-        const statusLabel = isActive ? 'SUCCESS' : 'FAILED';
+        const accountHolderName = String(result?.bankTransfer?.beneName || '').trim();
+        logBankVerificationDetails('hybrid_verification_response', {
+            endpoint: SIGNZY_BANK_VERIFICATION_URL,
+            statusCode: response.status,
+            requestPayload,
+            responseSummary: {
+                active: result.active,
+                reason,
+                signzyReferenceId: result.signzyReferenceId,
+                nameMatch: result.nameMatch,
+                nameMatchScore: result.nameMatchScore,
+                accountHolderName,
+                bankRRN: result?.bankTransfer?.bankRRN || result?.auditTrail?.value || null,
+                beneIFSC: result?.bankTransfer?.beneIFSC || null
+            },
+            responsePayload: data
+        });
 
-        logBankVerificationEvent(isActive ? 'verified' : 'failed', {
+        if (!isActive) {
+            const inactiveMessage = 'The account no is not active.';
+            logBankVerificationEvent('failed', {
+                mobile: beneficiaryMobile,
+                accountNumber: beneficiaryAccount,
+                ifscCode: beneficiaryIFSC,
+                ip,
+                httpStatus: response.status,
+                reason: inactiveMessage
+            });
+            await insertBankVerificationLog(req, {
+                mobileNumber: beneficiaryMobile,
+                beneficiaryName,
+                accountLast4: beneficiaryAccount.slice(-4) || null,
+                ifscCode: beneficiaryIFSC || null,
+                requestPayload,
+                responsePayload: data,
+                verificationStatus: 'FAILED',
+                reason: inactiveMessage,
+                providerReferenceId: result.signzyReferenceId || null
+            });
+            return res.status(400).json({
+                success: false,
+                message: inactiveMessage,
+                verification: result
+            });
+        }
+
+        if (!isPanNameMatchingAccountHolder(beneficiaryName, accountHolderName)) {
+            const mismatchMessage = "PAN holder's name is not matching with the account holder name.";
+            logBankVerificationDetails('pan_name_match_failure', {
+                panHolderName: beneficiaryName,
+                accountHolderName,
+                matchRule: 'first_name_or_last_name'
+            });
+            logBankVerificationEvent('failed', {
+                mobile: beneficiaryMobile,
+                accountNumber: beneficiaryAccount,
+                ifscCode: beneficiaryIFSC,
+                ip,
+                httpStatus: response.status,
+                reason: mismatchMessage
+            });
+            await insertBankVerificationLog(req, {
+                mobileNumber: beneficiaryMobile,
+                beneficiaryName,
+                accountLast4: beneficiaryAccount.slice(-4) || null,
+                ifscCode: beneficiaryIFSC || null,
+                requestPayload,
+                responsePayload: data,
+                verificationStatus: 'FAILED',
+                reason: mismatchMessage,
+                providerReferenceId: result.signzyReferenceId || null
+            });
+            return res.status(400).json({
+                success: false,
+                message: mismatchMessage,
+                verification: result
+            });
+        }
+
+        const finalMessage = 'Bank account verified successfully.';
+
+        logBankVerificationEvent('verified', {
             mobile: beneficiaryMobile,
             accountNumber: beneficiaryAccount,
             ifscCode: beneficiaryIFSC,
             ip,
             httpStatus: response.status,
-            reason
+            reason: finalMessage
         });
         await insertBankVerificationLog(req, {
             mobileNumber: beneficiaryMobile,
@@ -2337,14 +2493,14 @@ app.post('/api/verify-bank-account', async (req, res) => {
             ifscCode: beneficiaryIFSC || null,
             requestPayload,
             responsePayload: data,
-            verificationStatus: statusLabel,
-            reason,
+            verificationStatus: 'SUCCESS',
+            reason: finalMessage,
             providerReferenceId: result.signzyReferenceId || null
         });
 
         return res.json({
-            success: isActive,
-            message: reason,
+            success: true,
+            message: finalMessage,
             verification: result
         });
     } catch (error) {
@@ -2366,6 +2522,169 @@ app.post('/api/verify-bank-account', async (req, res) => {
             reason: error.message
         });
         return res.status(500).json({ success: false, message: 'Bank verification request failed', error: error.message });
+    }
+});
+
+app.post('/api/penny-drop', async (req, res) => {
+    const beneficiaryAccount = String(req.body?.beneficiaryAccount || '').replace(/\D/g, '');
+    const beneficiaryIFSC = String(req.body?.beneficiaryIFSC || '').trim().toUpperCase();
+    const beneficiaryMobile = String(req.body?.beneficiaryMobile || '').trim();
+    const beneficiaryName = String(req.body?.beneficiaryName || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const ip = getClientIp(req) || 'unknown';
+    const requestPayload = {
+        beneficiaryAccount,
+        beneficiaryIFSC,
+        beneficiaryMobile,
+        beneficiaryName,
+        email,
+        nameFuzzy: true
+    };
+
+    logBankVerificationEvent('penny_drop_triggered', {
+        mobile: beneficiaryMobile,
+        accountNumber: beneficiaryAccount,
+        ifscCode: beneficiaryIFSC,
+        ip
+    });
+    logBankVerificationDetails('penny_drop_request', {
+        endpoint: SIGNZY_PENNY_DROP_URL,
+        ip,
+        beneficiaryAccount,
+        beneficiaryIFSC,
+        beneficiaryMobile,
+        beneficiaryName,
+        email,
+        requestPayload
+    });
+
+    if (!beneficiaryAccount || !beneficiaryIFSC) {
+        return res.status(400).json({ success: false, message: 'Account number and IFSC are required for penny drop' });
+    }
+    if (!SIGNZY_BANK_VERIFICATION_AUTH_TOKEN) {
+        return res.status(500).json({ success: false, message: 'Signzy bank verification token is not configured' });
+    }
+
+    try {
+        const pennyDropPayload = {
+            beneficiaryAccount,
+            beneficiaryIFSC,
+            beneficiaryName,
+            nameFuzzy: true
+        };
+
+        if (beneficiaryMobile) pennyDropPayload.beneficiaryMobile = beneficiaryMobile;
+        if (email) pennyDropPayload.email = email;
+
+        const pennyDropResponse = await fetch(SIGNZY_PENNY_DROP_URL, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Authorization: SIGNZY_BANK_VERIFICATION_AUTH_TOKEN
+            },
+            body: JSON.stringify(pennyDropPayload)
+        });
+        const pennyDropRaw = await pennyDropResponse.text();
+        let pennyDropData = {};
+        try {
+            pennyDropData = pennyDropRaw ? JSON.parse(pennyDropRaw) : {};
+        } catch (_error) {
+            pennyDropData = { raw: pennyDropRaw };
+        }
+
+        if (!pennyDropResponse.ok) {
+            const pennyDropMessage = pennyDropData?.message || pennyDropData?.error || pennyDropData?.result?.reason || `Penny drop failed with HTTP ${pennyDropResponse.status}`;
+            logBankVerificationEvent('penny_drop_failed', {
+                mobile: beneficiaryMobile,
+                accountNumber: beneficiaryAccount,
+                ifscCode: beneficiaryIFSC,
+                ip,
+                httpStatus: pennyDropResponse.status,
+                reason: pennyDropMessage
+            });
+            logBankVerificationDetails('penny_drop_failure', {
+                endpoint: SIGNZY_PENNY_DROP_URL,
+                statusCode: pennyDropResponse.status,
+                requestPayload,
+                responsePayload: pennyDropData
+            });
+            await insertBankVerificationLog(req, {
+                mobileNumber: beneficiaryMobile,
+                beneficiaryName,
+                accountLast4: beneficiaryAccount.slice(-4) || null,
+                ifscCode: beneficiaryIFSC || null,
+                requestPayload,
+                responsePayload: { pennyDrop: pennyDropData },
+                verificationStatus: 'FAILED',
+                reason: pennyDropMessage,
+                providerReferenceId: pennyDropData?.result?.signzyReferenceId || null
+            });
+            return res.status(pennyDropResponse.status).json({ success: false, message: pennyDropMessage, pennyDrop: pennyDropData?.result || null });
+        }
+
+        const pennyDropResult = pennyDropData?.result || {};
+        const pennyDropActive = String(pennyDropResult.active || '').toLowerCase() === 'yes';
+        const finalMessage = pennyDropActive ? 'Penny drop completed successfully.' : (pennyDropResult.reason || 'Penny drop failed');
+        logBankVerificationDetails('penny_drop_response', {
+            endpoint: SIGNZY_PENNY_DROP_URL,
+            statusCode: pennyDropResponse.status,
+            requestPayload,
+            responseSummary: {
+                active: pennyDropResult.active,
+                reason: pennyDropResult.reason,
+                signzyReferenceId: pennyDropResult.signzyReferenceId,
+                bankRRN: pennyDropResult?.bankTransfer?.bankRRN || pennyDropResult?.auditTrail?.value || null,
+                beneficiaryName: pennyDropResult?.bankTransfer?.beneName || null,
+                beneficiaryIFSC: pennyDropResult?.bankTransfer?.beneIFSC || null,
+                bankResponse: pennyDropResult?.bankTransfer?.response || null
+            },
+            responsePayload: pennyDropData
+        });
+
+        logBankVerificationEvent(pennyDropActive ? 'penny_drop_verified' : 'penny_drop_failed', {
+            mobile: beneficiaryMobile,
+            accountNumber: beneficiaryAccount,
+            ifscCode: beneficiaryIFSC,
+            ip,
+            httpStatus: pennyDropResponse.status,
+            reason: finalMessage
+        });
+        await insertBankVerificationLog(req, {
+            mobileNumber: beneficiaryMobile,
+            beneficiaryName,
+            accountLast4: beneficiaryAccount.slice(-4) || null,
+            ifscCode: beneficiaryIFSC || null,
+            requestPayload,
+            responsePayload: { pennyDrop: pennyDropData },
+            verificationStatus: pennyDropActive ? 'SUCCESS' : 'FAILED',
+            reason: finalMessage,
+            providerReferenceId: pennyDropResult.signzyReferenceId || null
+        });
+
+        if (!pennyDropActive) {
+            return res.status(400).json({ success: false, message: finalMessage, pennyDrop: pennyDropResult });
+        }
+
+        return res.json({ success: true, message: finalMessage, pennyDrop: pennyDropResult });
+    } catch (error) {
+        logBankVerificationEvent('penny_drop_failed', {
+            mobile: beneficiaryMobile,
+            accountNumber: beneficiaryAccount,
+            ifscCode: beneficiaryIFSC,
+            ip,
+            reason: error.message
+        });
+        await insertBankVerificationLog(req, {
+            mobileNumber: beneficiaryMobile,
+            beneficiaryName,
+            accountLast4: beneficiaryAccount.slice(-4) || null,
+            ifscCode: beneficiaryIFSC || null,
+            requestPayload,
+            responsePayload: { error: error.message },
+            verificationStatus: 'FAILED',
+            reason: error.message
+        });
+        return res.status(500).json({ success: false, message: 'Penny drop request failed', error: error.message });
     }
 });
 

@@ -58,10 +58,7 @@ function getPool() {
         console.log(`[DB Debug] User: ${dbUser}`);
         console.log(`[DB Debug] Database: ${dbName}`);
 
-        if (dbPass) {
-            const redactedPass = dbPass.substring(0, 3) + '*'.repeat(Math.max(0, dbPass.length - 3));
-            console.log(`[DB Debug] Password (redacted): ${redactedPass} (Length: ${dbPass.length})`);
-        } else {
+        if (!dbPass) {
             console.warn('[DB Debug] WARNING: No DB_PASSWORD found!');
         }
 

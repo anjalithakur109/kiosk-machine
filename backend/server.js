@@ -212,6 +212,28 @@ const getClientIp = (req) => {
     return req.ip || req.connection?.remoteAddress || null;
 };
 
+const maskMobile = (mobile) => {
+    const digits = String(mobile || '').replace(/\D/g, '');
+    if (digits.length < 10) return 'unknown';
+    return `${digits.slice(0, 2)}******${digits.slice(-2)}`;
+};
+
+const maskEmail = (email) => {
+    const value = String(email || '').trim().toLowerCase();
+    const [localPart, domain = ''] = value.split('@');
+    if (!localPart || !domain) return 'unknown';
+    const visible = localPart.length <= 2 ? localPart[0] || '*' : `${localPart[0]}${'*'.repeat(Math.max(1, localPart.length - 2))}${localPart.slice(-1)}`;
+    return `${visible}@${domain}`;
+};
+
+const logOtpEvent = (channel, event, context = {}) => {
+    const ip = context.ip || 'unknown';
+    const target = channel === 'sms' ? maskMobile(context.mobile) : maskEmail(context.email);
+    const purpose = context.purpose ? ` purpose=${context.purpose}` : '';
+    const reason = context.reason ? ` reason=${context.reason}` : '';
+    console.log(`[OTP] channel=${channel} event=${event} target=${target} ip=${ip}${purpose}${reason}`);
+};
+
 const csvEscape = (value) => {
     const str = String(value ?? '');
     if (!/[",\n]/.test(str)) return str;
@@ -1656,13 +1678,17 @@ app.post('/api/signup', async (req, res) => {
 // 2. Send OTP Route
 app.post('/api/send-otp', async (req, res) => {
     const { mobile, purpose } = req.body;
+    const ip = getClientIp(req) || 'unknown';
+    logOtpEvent('sms', 'triggered', { mobile, ip, purpose });
     if (!mobile || mobile.length !== 10) {
+        logOtpEvent('sms', 'rejected', { mobile, ip, purpose, reason: 'invalid_mobile' });
         return res.status(400).json({ message: 'Invalid mobile number' });
     }
-    const ip = getClientIp(req) || 'unknown';
+
     const sendOtpRateKey = `send-otp:${ip}:${mobile}`;
     const sendOtpRate = hitRateLimit(sendOtpRateKey, 5, 10 * 60 * 1000);
     if (sendOtpRate.blocked) {
+        logOtpEvent('sms', 'rate_limited', { mobile, ip, purpose, reason: `retry_${sendOtpRate.retryAfterSec}s` });
         return res.status(429).json({ success: false, message: `Too many OTP requests. Retry in ${sendOtpRate.retryAfterSec}s.` });
     }
 
@@ -1678,12 +1704,14 @@ app.post('/api/send-otp', async (req, res) => {
         const response = await dispatchSms(smsConfig, mobile, otpSmsConfig.message, otpSmsConfig.templateId);
 
         if (isSmsSuccess(response)) {
+            logOtpEvent('sms', 'sent', { mobile, ip, purpose });
             return res.json({ success: true, message: 'OTP sent successfully' });
         }
 
         throw new Error(`SMS Request Failed: ${response.body || `HTTP ${response.statusCode}`}`);
     } catch (error) {
         console.error('OTP Send Error:', error.message);
+        logOtpEvent('sms', 'failed', { mobile, ip, purpose, reason: 'provider_error' });
         if (ALLOW_MOCK_OTP) {
             return res.status(503).json({ success: false, message: 'SMS service unavailable. Please retry shortly.' });
         }
@@ -1693,13 +1721,17 @@ app.post('/api/send-otp', async (req, res) => {
 
 app.post('/api/send-email-otp', async (req, res) => {
     const email = String(req.body?.email || '').trim().toLowerCase();
+    const ip = getClientIp(req) || 'unknown';
+    logOtpEvent('email', 'triggered', { email, ip });
     if (!EMAIL_REGEX.test(email)) {
+        logOtpEvent('email', 'rejected', { email, ip, reason: 'invalid_email' });
         return res.status(400).json({ success: false, message: 'Invalid email address' });
     }
-    const ip = getClientIp(req) || 'unknown';
+
     const sendEmailOtpRateKey = `send-email-otp:${ip}:${email}`;
     const sendEmailOtpRate = hitRateLimit(sendEmailOtpRateKey, 5, 10 * 60 * 1000);
     if (sendEmailOtpRate.blocked) {
+        logOtpEvent('email', 'rate_limited', { email, ip, reason: `retry_${sendEmailOtpRate.retryAfterSec}s` });
         return res.status(429).json({ success: false, message: `Too many email OTP requests. Retry in ${sendEmailOtpRate.retryAfterSec}s.` });
     }
 
@@ -1711,9 +1743,11 @@ app.post('/api/send-email-otp', async (req, res) => {
             [email, otp]
         );
         await sendEmailOtp(email, otp);
+        logOtpEvent('email', 'sent', { email, ip });
         return res.json({ success: true, message: 'Email OTP sent successfully' });
     } catch (error) {
         console.error('Email OTP Send Error:', error.message);
+        logOtpEvent('email', 'failed', { email, ip, reason: 'provider_error' });
         if (ALLOW_MOCK_OTP) {
             return res.status(503).json({ success: false, message: 'Email service unavailable. Please retry shortly.' });
         }
@@ -2065,6 +2099,7 @@ app.use((err, req, res, next) => {
 if (!process.env.VERCEL) {
     app.listen(port, () => {
         console.log(`Server running on port ${port}`);
+        console.log('[OTP] event logging enabled');
     });
 }
 

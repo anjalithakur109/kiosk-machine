@@ -38,10 +38,14 @@ function LandingPage() {
   const navigate = useNavigate();
   const getLandingWheelSize = () => {
     const isPortrait = window.innerHeight > window.innerWidth;
-    if (isPortrait) {
-      return Math.max(460, Math.min(590, Math.floor(window.innerWidth * 0.84)));
-    }
+    // if (isPortrait) {
+    //   return Math.max(460, Math.min(590, Math.floor(window.innerWidth * 0.84)));
+    // }
     // return 460;
+      if (isPortrait) {
+    return Math.max(700, Math.min(900, Math.floor(window.innerWidth * 0.95)));
+  }
+
     return 700;
   };
 

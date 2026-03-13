@@ -13,7 +13,7 @@ const IDLE_CAROUSEL_DELAY = 10 * 1000;
 const slides = [
   { image: slide3, text: "No CIBIL Required \n Apply now" },
   { image: process.env.PUBLIC_URL + '/image3_corporate_final.png', text: "Zero Paperwork for Salaried Employees \n Apply now" },
-  { image: process.env.PUBLIC_URL + '/Rahul_Sir.png', text: "Simple Process. Quick Disbursal. Trusted by Professionals \n Apply now" },
+  { image: process.env.PUBLIC_URL + '/Rahul_Sir1.png', text: "Simple Process. Quick Disbursal. Trusted by Professionals \n Apply now" },
   { image: process.env.PUBLIC_URL + '/Depresd.png', text: "Expenses More Than Salary? Get a Top-up instantly! \n Apply now" },
   { image: slide1, text: "Upgrade Your Lifestyle Today \n Apply now" },
   { image: process.env.PUBLIC_URL + '/travling.jpg', text: "Salary khatam ho gayi,Pahado pe jana hai \n Apply now" },
@@ -29,12 +29,10 @@ const slides = [
 
 // ── Spin Wheel segments ──
 const SEGMENTS = [
-  { label: '₹50\nCoupon', color: '#8b5cf6', textColor: '#fff', emoji: '💸' },
-  { label: '₹100\nCoupon', color: '#3b82f6', textColor: '#fff', emoji: '💰' },
-  { label: '₹150\nCoupon', color: '#10b981', textColor: '#fff', emoji: '🎉' },
-  { label: 'Better Luck\nNext Time', color: '#cbd5e1', textColor: '#475569', emoji: '🍀' },
-  { label: '₹200\nCoupon', color: '#ef4444', textColor: '#fff', emoji: '🏆' },
-  { label: '10%\nProcessing Fee', color: '#f59e0b', textColor: '#fff', emoji: '🎁' },
+  { label: '🎁 Amazon\n₹1000\nVoucher', color: '#ef4444', textColor: '#fff', emoji: '💸' },
+  { label: '🛍️ Flipkart\n₹1500\nVoucher', color: '#3b82f6', textColor: '#fff', emoji: '💰' },
+  { label: '💻 Croma\n₹2000\nVoucher', color: '#10b981', textColor: '#fff', emoji: '🎉' },
+  { label: '20%\nProcessing Fee', color: '#f59e0b', textColor: '#fff', emoji: '🎁' },
 ];
 
 function LandingPage() {

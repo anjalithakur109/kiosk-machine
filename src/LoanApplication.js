@@ -38,10 +38,18 @@ function LoanApplication() {
     const [bankConsent, setBankConsent] = useState(false);
     const [aadhaarConsent, setAadhaarConsent] = useState(false);
     const [selectedOffer, setSelectedOffer] = useState(null);
+    const [loanJourney, setLoanJourney] = useState(null);
     const [bankDetails, setBankDetails] = useState({
         accountNumber: '',
         ifscCode: ''
     });
+    const [savedBankSuggestion, setSavedBankSuggestion] = useState(null);
+    const [pennyDropStatus, setPennyDropStatus] = useState({
+        started: false,
+        completed: false,
+        message: ''
+    });
+    const [showSanctionPreview, setShowSanctionPreview] = useState(false);
     const [confetti, setConfetti] = useState([]);
     const [popup, setPopup] = useState({ show: false, message: '', type: 'info' });
     const [cameraReady, setCameraReady] = useState(false);
@@ -70,12 +78,14 @@ function LoanApplication() {
                 const r = await fetch(`${baseUrl}/api/user-data?mobile=${encodeURIComponent(mobile)}`);
                 const d = await r.json();
                 if (d.success && d.user) {
+                    const savedSuggestion = d.user.saved_bank_suggestion || null;
                     setFetchedData({
                         name: d.user.full_name || storedUser.full_name || 'User',
                         pan: d.user.pan_number || storedUser.pan_number || '--',
                         mobile: d.user.mobile_number || mobile,
                         cibil: (typeof d.user.cibil_score === 'number' ? d.user.cibil_score : '--')
                     });
+                    setSavedBankSuggestion(savedSuggestion);
                 } else {
                     setFetchedData({
                         name: storedUser.full_name || 'User',
@@ -83,6 +93,7 @@ function LoanApplication() {
                         mobile,
                         cibil: '--'
                     });
+                    setSavedBankSuggestion(null);
                 }
             } catch (err) {
                 console.error('Failed to fetch loan details:', err);
@@ -93,6 +104,7 @@ function LoanApplication() {
                     mobile: storedUser.mobile_number || '--',
                     cibil: '--'
                 });
+                setSavedBankSuggestion(null);
             } finally {
                 setLoading(false);
             }
@@ -166,16 +178,47 @@ function LoanApplication() {
     }, [step, livePhoto]);
 
 
-    // Penny Drop Simulation (now Step 7)
+    // Real penny drop at Step 7 before disbursement
     useEffect(() => {
-        if (step === 7) {
+        if (step !== 7 || pennyDropStatus.started || pennyDropStatus.completed) return;
+
+        const runPennyDrop = async () => {
+            setPennyDropStatus({ started: true, completed: false, message: 'Initiating penny drop...' });
             setLoading(true);
-            setTimeout(() => {
+            try {
+                const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+                const baseUrl = getApiBaseUrl();
+                const response = await fetch(`${baseUrl}/api/penny-drop`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        beneficiaryAccount: bankDetails.accountNumber,
+                        beneficiaryIFSC: bankDetails.ifscCode,
+                        beneficiaryMobile: storedUser.mobile_number || fetchedData?.mobile || '',
+                        beneficiaryName: fetchedData?.name || storedUser.full_name || '',
+                        email: storedUser.email || ''
+                    })
+                });
+                const data = await response.json();
+                if (!response.ok || !data.success) {
+                    setPennyDropStatus({ started: true, completed: false, message: data.message || 'Penny drop failed.' });
+                    showPopup(data.message || "Penny drop failed. Please try again.", "error");
+                    return;
+                }
+
+                setPennyDropStatus({ started: true, completed: true, message: data.message || 'Penny drop completed successfully.' });
+                setStep(8);
+            } catch (error) {
+                console.error("Penny drop failed:", error);
+                setPennyDropStatus({ started: true, completed: false, message: 'Penny drop failed.' });
+                showPopup("Unable to complete penny drop right now. Please try again.", "error");
+            } finally {
                 setLoading(false);
-                setStep(8); // Advance to Disbursement Review
-            }, 3000);
-        }
-    }, [step]);
+            }
+        };
+
+        runPennyDrop();
+    }, [step, pennyDropStatus.started, pennyDropStatus.completed, bankDetails.accountNumber, bankDetails.ifscCode, fetchedData]);
 
     // Celebration effect for final step
     useEffect(() => {
@@ -208,7 +251,7 @@ function LoanApplication() {
         setStep(3);
     };
 
-    const handleBankDetailsSubmit = (e) => {
+    const handleBankDetailsSubmit = async (e) => {
         e.preventDefault();
         if (bankDetails.accountNumber.length < 10 || bankDetails.ifscCode.length !== 11) {
             showPopup("Please enter valid account number and 11-digit IFSC code.", "error");
@@ -218,7 +261,43 @@ function LoanApplication() {
             showPopup("Please provide the consent to continue.", "error");
             return;
         }
-        setStep(4);
+
+        setLoading(true);
+        try {
+            const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+            const baseUrl = getApiBaseUrl();
+            const response = await fetch(`${baseUrl}/api/verify-bank-account`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    beneficiaryAccount: bankDetails.accountNumber,
+                    beneficiaryIFSC: bankDetails.ifscCode,
+                    beneficiaryMobile: storedUser.mobile_number || fetchedData?.mobile || '',
+                    beneficiaryName: fetchedData?.name || storedUser.full_name || '',
+                    email: storedUser.email || ''
+                })
+            });
+            const data = await response.json();
+            if (!response.ok || !data.success) {
+                showPopup(data.message || "Bank account verification failed. Please check account number and IFSC.", "error");
+                return;
+            }
+
+            setSavedBankSuggestion({
+                accountNumber: bankDetails.accountNumber,
+                accountLast4: bankDetails.accountNumber.slice(-4),
+                ifscCode: bankDetails.ifscCode,
+                beneficiaryName: fetchedData?.name || storedUser.full_name || '',
+                verifiedAt: new Date().toISOString()
+            });
+            showPopup(data.message || "Bank account verified successfully.", "success");
+            setStep(4);
+        } catch (error) {
+            console.error("Bank verification failed:", error);
+            showPopup("Unable to verify bank account right now. Please try again.", "error");
+        } finally {
+            setLoading(false);
+        }
     };
 
     const handleCapture = () => {
@@ -386,6 +465,33 @@ function LoanApplication() {
                     showPopup(data.message || "Invalid or expired email OTP.", "error");
                     return;
                 }
+                const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+                const selectedAmount = Number(String(selectedOffer?.amount || '').replace(/[^\d.-]/g, '')) || 0;
+                const requestAmount = Number(selectedAmount || requestedAmount || 0);
+                const customerNameForLoan = String(fetchedData?.name || storedUser.full_name || 'Customer').trim();
+                const journeyResponse = await fetch(`${baseUrl}/api/loan-journey/initiate`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        userId: storedUser.id || null,
+                        mobile: storedUser.mobile_number || fetchedData?.mobile || '',
+                        email,
+                        panNumber: storedUser.pan_number || fetchedData?.pan || '',
+                        aadhaar,
+                        requestedAmount: requestAmount,
+                        bankName: selectedOffer?.bank || 'IDFC First Bank',
+                        accountNumber: bankDetails.accountNumber,
+                        ifscCode: bankDetails.ifscCode,
+                        customerName: customerNameForLoan
+                    })
+                });
+                const journeyData = await journeyResponse.json();
+                if (!journeyResponse.ok || !journeyData.success || !journeyData.loan?.loanId) {
+                    showPopup(journeyData.message || "Could not create loan ID. Please retry.", "error");
+                    return;
+                }
+                setLoanJourney(journeyData.loan);
+                setShowSanctionPreview(true);
                 setStep(6); // Advance to Loan Summary
             } catch (error) {
                 console.error("Email OTP verify failed:", error);
@@ -404,7 +510,49 @@ function LoanApplication() {
         }, 2000);
     };
 
+    const handleConfirmAndVerifyAccount = async () => {
+        if (!loanJourney?.loanId) {
+            showPopup("Loan ID not found. Please retry verification step.", "error");
+            return;
+        }
+        setLoading(true);
+        try {
+            const baseUrl = getApiBaseUrl();
+            const response = await fetch(`${baseUrl}/api/loan-journey/send-sanction-email`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ loanId: loanJourney.loanId })
+            });
+            const data = await response.json();
+            if (!response.ok || !data.success) {
+                showPopup(data.message || "Failed to send sanction letter email.", "error");
+                return;
+            }
+            setShowSanctionPreview(false);
+            showPopup("Sanction letter sent to your email address.", "success");
+            setPennyDropStatus({ started: false, completed: false, message: '' });
+            setStep(7);
+        } catch (error) {
+            console.error("Sanction email send failed:", error);
+            showPopup("Unable to send sanction letter email. Please try again.", "error");
+        } finally {
+            setLoading(false);
+        }
+    };
+
     const formatINR = (amt) => `₹${Number(amt).toLocaleString('en-IN')}`;
+    const formatDate = (value) => {
+        if (!value) return '--';
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) return value;
+        return date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    };
+    const escapePreviewHtml = (value) => String(value || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
     const computeCharges = (amount) => {
         const processingFee = amount * PROCESSING_FEE_RATE;
         const gst = processingFee * GST_ON_FEE_RATE;
@@ -437,6 +585,44 @@ function LoanApplication() {
     }
     const resolvedCustomerName = (fetchedData?.name || storedUserName || 'Customer').trim();
     const displayCustomerName = resolvedCustomerName.split(' ')[0] || 'Customer';
+    const tenureDays = Number(String(loanJourney?.tenureDays || selectedOffer?.tenure || '30').replace(/\D/g, '')) || 30;
+    const sanctionedAmount = loanJourney?.sanctionedAmount ?? breakdown?.principal ?? requestedAmount;
+    const processingFee = loanJourney?.processingFee ?? breakdown?.processingFee ?? 0;
+    const gstAmount = loanJourney?.gstAmount ?? breakdown?.gst ?? 0;
+    const finalDisbursement = loanJourney?.finalDisbursement ?? breakdown?.finalDisbursement ?? 0;
+    const totalInterestCharge = loanJourney?.totalInterestCharge ?? Math.round(sanctionedAmount * 0.01 * tenureDays);
+    const totalRepaymentAmount = loanJourney?.totalRepaymentAmount ?? Math.round(sanctionedAmount + totalInterestCharge);
+    const repaymentDate = loanJourney?.repaymentDate || (() => {
+        const date = new Date();
+        date.setDate(date.getDate() + tenureDays);
+        return formatDate(date);
+    })();
+    const sanctionPreviewHtml = loanJourney?.sanctionLetterHtml || `
+        <div style="margin:0;padding:20px;background:#f8fafc;font-family:Arial,sans-serif;color:#0f172a;">
+            <div style="max-width:720px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
+                <div style="padding:18px 22px;background:#fff7ed;border-bottom:1px solid #fed7aa;">
+                    <div style="font-size:20px;font-weight:800;color:#9a3412;">Sanction Letter Cum Key Fact Statement</div>
+                    <div style="font-size:13px;color:#7c2d12;margin-top:4px;">Reference: ${escapePreviewHtml(loanJourney?.loanId || '--')} | Date: ${escapePreviewHtml(loanJourney?.sanctionDate || formatDate(new Date()))}</div>
+                </div>
+                <div style="padding:22px;">
+                    <p style="margin:0 0 10px;font-size:14px;">Dear <strong>${escapePreviewHtml(resolvedCustomerName)}</strong>,</p>
+                    <p style="margin:0 0 12px;font-size:14px;color:#334155;">Sub: Personal Loan Sanction.</p>
+                    <p style="margin:0 0 18px;font-size:14px;color:#334155;">Your sanction letter has been prepared with your verified customer details and approved loan values.</p>
+                    <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="font-size:14px;border-collapse:collapse;">
+                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Borrower Name</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${escapePreviewHtml(resolvedCustomerName)}</td></tr>
+                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Loan ID</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${escapePreviewHtml(loanJourney?.loanId || '--')}</td></tr>
+                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Loan Amount</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${formatINR(sanctionedAmount)}</td></tr>
+                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Processing Fee</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${formatINR(processingFee)}</td></tr>
+                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">GST</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${formatINR(gstAmount)}</td></tr>
+                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Net Disbursed Amount</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${formatINR(finalDisbursement)}</td></tr>
+                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Total Interest Charge</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${formatINR(totalInterestCharge)}</td></tr>
+                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Total Repayment Amount</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${formatINR(totalRepaymentAmount)}</td></tr>
+                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Repayment Date</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${repaymentDate}</td></tr>
+                    </table>
+                </div>
+            </div>
+        </div>
+    `;
     const getJourneyPosition = () => {
         if (step === 1) return 1;
         if (step === 3) return 2;
@@ -538,6 +724,47 @@ function LoanApplication() {
                     </div>
                 </div>
             )}
+            {showSanctionPreview && step === 6 && (
+                <div className="sanction-preview-overlay">
+                    <div className="sanction-preview-window">
+                        <div className="sanction-preview-header">
+                            <div>
+                                <h3>Sanction Letter Preview</h3>
+                                <p>{resolvedCustomerName} | {loanJourney?.loanId || 'Pending Loan ID'}</p>
+                            </div>
+                            <button
+                                type="button"
+                                className="sanction-preview-close"
+                                onClick={() => setShowSanctionPreview(false)}
+                                aria-label="Close sanction letter preview"
+                            >
+                                ×
+                            </button>
+                        </div>
+                        <div
+                            className="sanction-preview-body"
+                            dangerouslySetInnerHTML={{ __html: sanctionPreviewHtml }}
+                        />
+                        <div className="sanction-preview-actions">
+                            <button
+                                type="button"
+                                className="secondary-btn"
+                                onClick={() => setShowSanctionPreview(false)}
+                            >
+                                Close Preview
+                            </button>
+                            <button
+                                type="button"
+                                className="action-btn"
+                                onClick={handleConfirmAndVerifyAccount}
+                                disabled={loading}
+                            >
+                                {loading ? 'Sending Sanction Letter...' : 'Send Letter & Verify Account →'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
             <div className="loan-app-header">
                 <h2>
                     {step === 1 ? 'Fetching Details...' :
@@ -629,6 +856,35 @@ function LoanApplication() {
 
 
                     <form className="bank-form" onSubmit={handleBankDetailsSubmit}>
+                        {savedBankSuggestion?.accountNumber && savedBankSuggestion?.ifscCode && (
+                            <div
+                                style={{
+                                    marginBottom: '16px',
+                                    padding: '12px 14px',
+                                    border: '1px solid #cbd5e1',
+                                    borderRadius: '12px',
+                                    background: '#f8fafc'
+                                }}
+                            >
+                                <div style={{ fontSize: '0.9rem', fontWeight: '700', color: '#0f172a', marginBottom: '6px' }}>
+                                    Suggested verified bank details
+                                </div>
+                                <div style={{ fontSize: '0.9rem', color: '#334155', marginBottom: '10px' }}>
+                                    Account: {savedBankSuggestion.accountNumber} | IFSC: {savedBankSuggestion.ifscCode}
+                                </div>
+                                <button
+                                    type="button"
+                                    className="action-btn"
+                                    style={{ minWidth: 'auto', padding: '10px 14px' }}
+                                    onClick={() => setBankDetails({
+                                        accountNumber: savedBankSuggestion.accountNumber,
+                                        ifscCode: savedBankSuggestion.ifscCode
+                                    })}
+                                >
+                                    Use Saved Details
+                                </button>
+                            </div>
+                        )}
                         <div className="form-group">
                             <label htmlFor="accountNumber">Account Number</label>
                             <input
@@ -919,35 +1175,71 @@ function LoanApplication() {
                         <div style={{ fontSize: '3rem', marginBottom: '15px', textAlign: 'center' }}>📄</div>
                         <h3 style={{ fontSize: '1.5rem', color: '#1e293b', textAlign: 'center', marginBottom: '25px' }}>Loan Summary</h3>
 
+                        {loanJourney?.loanId && (
+                            <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '16px', marginBottom: '18px' }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
+                                    <span style={{ color: '#64748b' }}>Loan ID</span>
+                                    <strong style={{ color: '#0f172a' }}>{loanJourney.loanId}</strong>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
+                                    <span style={{ color: '#64748b' }}>Sanction Date</span>
+                                    <strong style={{ color: '#0f172a' }}>{loanJourney.sanctionDate || '--'}</strong>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
+                                    <span style={{ color: '#64748b' }}>Bank / IFSC</span>
+                                    <strong style={{ color: '#0f172a' }}>{loanJourney.bankName || '--'} / {loanJourney.ifscCode || '--'}</strong>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                                    <span style={{ color: '#64748b' }}>Account</span>
+                                    <strong style={{ color: '#0f172a' }}>XXXXXX{loanJourney.accountLast4 || '----'}</strong>
+                                </div>
+                            </div>
+                        )}
+
                         <div className="breakdown-list" style={{ color: '#475569' }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '15px', fontSize: '1.1rem' }}>
                                 <span>Sanctioned Loan Amount</span>
-                                <strong style={{ color: '#1e293b' }}>{formatINR(breakdown.principal)}</strong>
+                                <strong style={{ color: '#1e293b' }}>{formatINR(sanctionedAmount)}</strong>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
                                 <span>Processing Fee (10%)</span>
-                                <strong>- {formatINR(breakdown.processingFee)}</strong>
+                                <strong>- {formatINR(processingFee)}</strong>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '20px', paddingBottom: '15px', borderBottom: '1px solid #e2e8f0' }}>
                                 <span>GST on Processing Fee (18%)</span>
-                                <strong>- {formatINR(breakdown.gst)}</strong>
+                                <strong>- {formatINR(gstAmount)}</strong>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '1.4rem' }}>
                                 <span style={{ fontWeight: '600', color: '#1e293b' }}>Final Disbursement Amount</span>
-                                <strong style={{ color: '#10b981' }}>{formatINR(breakdown.finalDisbursement)}</strong>
+                                <strong style={{ color: '#10b981' }}>{formatINR(finalDisbursement)}</strong>
                             </div>
                         </div>
 
+                        <div className="sanction-preview-inline">
+                            <div>
+                                <strong>Client-specific sanction letter</strong>
+                                <p>Name, loan amount, repayment date, fees, and verified account details are filled automatically.</p>
+                            </div>
+                            <button
+                                type="button"
+                                className="secondary-btn"
+                                onClick={() => setShowSanctionPreview(true)}
+                            >
+                                View Preview
+                            </button>
+                        </div>
+
                         <p style={{ marginTop: '25px', fontSize: '0.85rem', color: '#64748b', textAlign: 'center', fontStyle: 'italic' }}>
-                            *By clicking next, you agree to the loan terms and conditions and initiate the account verification transfer.
+                            *By clicking next, sanction letter will be sent to your verified email and account verification transfer will start.
                         </p>
 
                         <button
                             className="action-btn"
                             style={{ width: '100%', marginTop: '30px' }}
-                            onClick={() => setStep(7)}
+                            onClick={handleConfirmAndVerifyAccount}
+                            disabled={loading}
                         >
-                            Confirm \u0026 Verify Account →
+                            {loading ? 'Sending Sanction Letter...' : 'Confirm \u0026 Verify Account →'}
                         </button>
                     </div>
                 </div>
@@ -960,6 +1252,11 @@ function LoanApplication() {
                     <p style={{ color: '#64748b', maxWidth: '400px', margin: '15px auto' }}>
                         We are transferring ₹1 to <strong>{bankDetails.accountNumber.slice(-4).padStart(bankDetails.accountNumber.length, 'X')}</strong> to verify your account.
                     </p>
+                    {pennyDropStatus.message && (
+                        <p style={{ color: '#0f172a', fontWeight: '600', maxWidth: '460px', margin: '0 auto 16px' }}>
+                            {pennyDropStatus.message}
+                        </p>
+                    )}
                     <div className="verification-steps">
                         <div className="v-step active">Checking Bank Status...</div>
                         <div className="v-step">Initiating ₹1 Transfer...</div>

@@ -129,6 +129,119 @@
     transition: width 0.3s ease;
 }
 
+.sanction-preview-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.58);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    z-index: 1200;
+}
+
+.sanction-preview-window {
+    width: min(760px, 100%);
+    max-height: 85vh;
+    background: #fff;
+    border-radius: 24px;
+    box-shadow: 0 30px 80px rgba(15, 23, 42, 0.28);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+}
+
+.sanction-preview-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 18px 22px;
+    border-bottom: 1px solid #e2e8f0;
+    background: #fffaf5;
+}
+
+.sanction-preview-header h3 {
+    margin: 0 0 4px;
+    color: #111827;
+}
+
+.sanction-preview-header p {
+    margin: 0;
+    font-size: 0.88rem;
+    color: #64748b;
+}
+
+.sanction-preview-close {
+    border: none;
+    background: transparent;
+    color: #475569;
+    font-size: 1.8rem;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0;
+}
+
+.sanction-preview-body {
+    overflow-y: auto;
+    background: #e2e8f0;
+}
+
+.sanction-preview-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 12px;
+    padding: 18px 22px 22px;
+    border-top: 1px solid #e2e8f0;
+    background: #fff;
+}
+
+.sanction-preview-inline {
+    margin-top: 22px;
+    padding: 14px 16px;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    background: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+.sanction-preview-inline strong {
+    display: block;
+    margin-bottom: 4px;
+    color: #0f172a;
+}
+
+.sanction-preview-inline p {
+    margin: 0;
+    color: #64748b;
+    font-size: 0.9rem;
+}
+
+@media (max-width: 640px) {
+    .sanction-preview-window {
+        max-height: 90vh;
+        border-radius: 18px;
+    }
+
+    .sanction-preview-actions {
+        flex-direction: column-reverse;
+    }
+
+    .sanction-preview-actions .action-btn,
+    .sanction-preview-actions .secondary-btn,
+    .sanction-preview-inline .secondary-btn {
+        width: 100%;
+    }
+
+    .sanction-preview-inline {
+        flex-direction: column;
+        align-items: stretch;
+    }
+}
+
 /* Step 1: Loading & Details */
 .fetching-state {
     text-align: center;

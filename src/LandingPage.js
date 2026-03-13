@@ -22,7 +22,9 @@ const slides = [
   { image: process.env.PUBLIC_URL + '/Birthday2.png', text: "Apke bacche ka birthday hai \n Salary khatam ho gayi \n Apply now" },
   { image: process.env.PUBLIC_URL + '/school.jpg', text: "Bacche ki school fees bharni hai? \n Salary khatam ho gayi \n Apply now" },
   { image: process.env.PUBLIC_URL + '/hospital.jpg', text: "Medical Emergency? \n We are here to help \n Apply now" },
-    { image: process.env.PUBLIC_URL + '/loan_rejection.png', text: "Loan Rejection se Pareshan Don't worry meri jaan? \n Apply now" }
+  { image: process.env.PUBLIC_URL + '/loan_rejection.png', text: "Loan Rejection se Pareshan Don't worry meri jaan? \n Apply now" },
+  { image: process.env.PUBLIC_URL + '/Insurance_Due.png', text: "Insurance Premium due Pareshan Kyu? \n Apply now" }
+
 ];
 
 // ── Spin Wheel segments ──

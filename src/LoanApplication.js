@@ -49,6 +49,7 @@ function LoanApplication() {
         completed: false,
         message: ''
     });
+    const [showSanctionPreview, setShowSanctionPreview] = useState(false);
     const [confetti, setConfetti] = useState([]);
     const [popup, setPopup] = useState({ show: false, message: '', type: 'info' });
     const [cameraReady, setCameraReady] = useState(false);
@@ -490,6 +491,7 @@ function LoanApplication() {
                     return;
                 }
                 setLoanJourney(journeyData.loan);
+                setShowSanctionPreview(true);
                 setStep(6); // Advance to Loan Summary
             } catch (error) {
                 console.error("Email OTP verify failed:", error);
@@ -526,6 +528,7 @@ function LoanApplication() {
                 showPopup(data.message || "Failed to send sanction letter email.", "error");
                 return;
             }
+            setShowSanctionPreview(false);
             showPopup("Sanction letter sent to your email address.", "success");
             setPennyDropStatus({ started: false, completed: false, message: '' });
             setStep(7);
@@ -538,6 +541,18 @@ function LoanApplication() {
     };
 
     const formatINR = (amt) => `₹${Number(amt).toLocaleString('en-IN')}`;
+    const formatDate = (value) => {
+        if (!value) return '--';
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) return value;
+        return date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    };
+    const escapePreviewHtml = (value) => String(value || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
     const computeCharges = (amount) => {
         const processingFee = amount * PROCESSING_FEE_RATE;
         const gst = processingFee * GST_ON_FEE_RATE;
@@ -570,6 +585,44 @@ function LoanApplication() {
     }
     const resolvedCustomerName = (fetchedData?.name || storedUserName || 'Customer').trim();
     const displayCustomerName = resolvedCustomerName.split(' ')[0] || 'Customer';
+    const tenureDays = Number(String(loanJourney?.tenureDays || selectedOffer?.tenure || '30').replace(/\D/g, '')) || 30;
+    const sanctionedAmount = loanJourney?.sanctionedAmount ?? breakdown?.principal ?? requestedAmount;
+    const processingFee = loanJourney?.processingFee ?? breakdown?.processingFee ?? 0;
+    const gstAmount = loanJourney?.gstAmount ?? breakdown?.gst ?? 0;
+    const finalDisbursement = loanJourney?.finalDisbursement ?? breakdown?.finalDisbursement ?? 0;
+    const totalInterestCharge = loanJourney?.totalInterestCharge ?? Math.round(sanctionedAmount * 0.01 * tenureDays);
+    const totalRepaymentAmount = loanJourney?.totalRepaymentAmount ?? Math.round(sanctionedAmount + totalInterestCharge);
+    const repaymentDate = loanJourney?.repaymentDate || (() => {
+        const date = new Date();
+        date.setDate(date.getDate() + tenureDays);
+        return formatDate(date);
+    })();
+    const sanctionPreviewHtml = loanJourney?.sanctionLetterHtml || `
+        <div style="margin:0;padding:20px;background:#f8fafc;font-family:Arial,sans-serif;color:#0f172a;">
+            <div style="max-width:720px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
+                <div style="padding:18px 22px;background:#fff7ed;border-bottom:1px solid #fed7aa;">
+                    <div style="font-size:20px;font-weight:800;color:#9a3412;">Sanction Letter Cum Key Fact Statement</div>
+                    <div style="font-size:13px;color:#7c2d12;margin-top:4px;">Reference: ${escapePreviewHtml(loanJourney?.loanId || '--')} | Date: ${escapePreviewHtml(loanJourney?.sanctionDate || formatDate(new Date()))}</div>
+                </div>
+                <div style="padding:22px;">
+                    <p style="margin:0 0 10px;font-size:14px;">Dear <strong>${escapePreviewHtml(resolvedCustomerName)}</strong>,</p>
+                    <p style="margin:0 0 12px;font-size:14px;color:#334155;">Sub: Personal Loan Sanction.</p>
+                    <p style="margin:0 0 18px;font-size:14px;color:#334155;">Your sanction letter has been prepared with your verified customer details and approved loan values.</p>
+                    <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="font-size:14px;border-collapse:collapse;">
+                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Borrower Name</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${escapePreviewHtml(resolvedCustomerName)}</td></tr>
+                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Loan ID</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${escapePreviewHtml(loanJourney?.loanId || '--')}</td></tr>
+                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Loan Amount</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${formatINR(sanctionedAmount)}</td></tr>
+                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Processing Fee</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${formatINR(processingFee)}</td></tr>
+                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">GST</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${formatINR(gstAmount)}</td></tr>
+                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Net Disbursed Amount</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${formatINR(finalDisbursement)}</td></tr>
+                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Total Interest Charge</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${formatINR(totalInterestCharge)}</td></tr>
+                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Total Repayment Amount</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${formatINR(totalRepaymentAmount)}</td></tr>
+                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Repayment Date</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${repaymentDate}</td></tr>
+                    </table>
+                </div>
+            </div>
+        </div>
+    `;
     const getJourneyPosition = () => {
         if (step === 1) return 1;
         if (step === 3) return 2;
@@ -668,6 +721,47 @@ function LoanApplication() {
                         </div>
                         <p>{popup.message}</p>
                         <button onClick={closePopup}>OK</button>
+                    </div>
+                </div>
+            )}
+            {showSanctionPreview && step === 6 && (
+                <div className="sanction-preview-overlay">
+                    <div className="sanction-preview-window">
+                        <div className="sanction-preview-header">
+                            <div>
+                                <h3>Sanction Letter Preview</h3>
+                                <p>{resolvedCustomerName} | {loanJourney?.loanId || 'Pending Loan ID'}</p>
+                            </div>
+                            <button
+                                type="button"
+                                className="sanction-preview-close"
+                                onClick={() => setShowSanctionPreview(false)}
+                                aria-label="Close sanction letter preview"
+                            >
+                                ×
+                            </button>
+                        </div>
+                        <div
+                            className="sanction-preview-body"
+                            dangerouslySetInnerHTML={{ __html: sanctionPreviewHtml }}
+                        />
+                        <div className="sanction-preview-actions">
+                            <button
+                                type="button"
+                                className="secondary-btn"
+                                onClick={() => setShowSanctionPreview(false)}
+                            >
+                                Close Preview
+                            </button>
+                            <button
+                                type="button"
+                                className="action-btn"
+                                onClick={handleConfirmAndVerifyAccount}
+                                disabled={loading}
+                            >
+                                {loading ? 'Sending Sanction Letter...' : 'Send Letter & Verify Account →'}
+                            </button>
+                        </div>
                     </div>
                 </div>
             )}
@@ -1105,20 +1199,34 @@ function LoanApplication() {
                         <div className="breakdown-list" style={{ color: '#475569' }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '15px', fontSize: '1.1rem' }}>
                                 <span>Sanctioned Loan Amount</span>
-                                <strong style={{ color: '#1e293b' }}>{formatINR(loanJourney?.sanctionedAmount ?? breakdown.principal)}</strong>
+                                <strong style={{ color: '#1e293b' }}>{formatINR(sanctionedAmount)}</strong>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
                                 <span>Processing Fee (10%)</span>
-                                <strong>- {formatINR(loanJourney?.processingFee ?? breakdown.processingFee)}</strong>
+                                <strong>- {formatINR(processingFee)}</strong>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '20px', paddingBottom: '15px', borderBottom: '1px solid #e2e8f0' }}>
                                 <span>GST on Processing Fee (18%)</span>
-                                <strong>- {formatINR(loanJourney?.gstAmount ?? breakdown.gst)}</strong>
+                                <strong>- {formatINR(gstAmount)}</strong>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '1.4rem' }}>
                                 <span style={{ fontWeight: '600', color: '#1e293b' }}>Final Disbursement Amount</span>
-                                <strong style={{ color: '#10b981' }}>{formatINR(loanJourney?.finalDisbursement ?? breakdown.finalDisbursement)}</strong>
+                                <strong style={{ color: '#10b981' }}>{formatINR(finalDisbursement)}</strong>
                             </div>
+                        </div>
+
+                        <div className="sanction-preview-inline">
+                            <div>
+                                <strong>Client-specific sanction letter</strong>
+                                <p>Name, loan amount, repayment date, fees, and verified account details are filled automatically.</p>
+                            </div>
+                            <button
+                                type="button"
+                                className="secondary-btn"
+                                onClick={() => setShowSanctionPreview(true)}
+                            >
+                                View Preview
+                            </button>
                         </div>
 
                         <p style={{ marginTop: '25px', fontSize: '0.85rem', color: '#64748b', textAlign: 'center', fontStyle: 'italic' }}>

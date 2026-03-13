@@ -682,6 +682,7 @@ const createLoanReferenceId = () => {
     return `FC${stamp}${random}`;
 };
 const toCurrency = (value) => `₹${Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+const DEFAULT_TENURE_DAYS = 30;
 const buildLoanFinancials = (requestedAmount) => {
     const sanctionedAmount = Math.max(0, Number(requestedAmount || 0));
     const processingFee = Math.round(sanctionedAmount * PROCESSING_FEE_RATE);
@@ -717,50 +718,86 @@ const buildSanctionLetterContent = ({
     const safeIfsc = escapeHtml(ifscCode || '--');
     const safeAccount = escapeHtml(accountLast4 ? `XXXXXX${accountLast4}` : '--');
     const safeLoanId = escapeHtml(loanId || '--');
+    const sanctionDate = new Date();
+    const repaymentDateValue = new Date(sanctionDate);
+    repaymentDateValue.setDate(repaymentDateValue.getDate() + DEFAULT_TENURE_DAYS);
+    const repaymentDate = repaymentDateValue.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    const dailyInterestRate = 0.01;
+    const penalInterestRate = 0.019;
+    const totalInterestCharge = Math.round(Number(sanctionedAmount || 0) * dailyInterestRate * DEFAULT_TENURE_DAYS);
+    const totalRepaymentAmount = Math.round(Number(sanctionedAmount || 0) + totalInterestCharge);
     const html = `
         <div style="margin:0;padding:24px;background:#f8fafc;font-family:Arial,sans-serif;color:#0f172a;">
-            <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:700px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
+            <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:760px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
                 <tr>
                     <td style="padding:20px 24px;background:#fff7ed;border-bottom:1px solid #fed7aa;">
-                        <div style="font-size:20px;font-weight:800;color:#9a3412;">Finncube Loan Sanction Letter</div>
+                        <div style="font-size:20px;font-weight:800;color:#9a3412;">Sanction Letter Cum Key Fact Statement</div>
                         <div style="font-size:13px;color:#7c2d12;margin-top:4px;">Reference: ${safeLoanId} | Date: ${escapeHtml(today)}</div>
                     </td>
                 </tr>
                 <tr>
                     <td style="padding:24px;">
                         <p style="margin:0 0 10px;font-size:14px;">Dear <strong>${safeName}</strong>,</p>
-                        <p style="margin:0 0 18px;font-size:14px;color:#334155;">Your loan has been sanctioned subject to final disbursal checks.</p>
-                        <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="font-size:14px;border-collapse:collapse;">
-                            <tr><td style="padding:8px;border-bottom:1px solid #e2e8f0;color:#64748b;">Loan ID</td><td style="padding:8px;border-bottom:1px solid #e2e8f0;font-weight:700;text-align:right;">${safeLoanId}</td></tr>
-                            <tr><td style="padding:8px;border-bottom:1px solid #e2e8f0;color:#64748b;">Email</td><td style="padding:8px;border-bottom:1px solid #e2e8f0;text-align:right;">${safeEmail}</td></tr>
-                            <tr><td style="padding:8px;border-bottom:1px solid #e2e8f0;color:#64748b;">PAN</td><td style="padding:8px;border-bottom:1px solid #e2e8f0;text-align:right;">${safePan}</td></tr>
-                            <tr><td style="padding:8px;border-bottom:1px solid #e2e8f0;color:#64748b;">Aadhaar</td><td style="padding:8px;border-bottom:1px solid #e2e8f0;text-align:right;">${safeAadhaar}</td></tr>
-                            <tr><td style="padding:8px;border-bottom:1px solid #e2e8f0;color:#64748b;">Bank</td><td style="padding:8px;border-bottom:1px solid #e2e8f0;text-align:right;">${safeBank}</td></tr>
-                            <tr><td style="padding:8px;border-bottom:1px solid #e2e8f0;color:#64748b;">IFSC</td><td style="padding:8px;border-bottom:1px solid #e2e8f0;text-align:right;">${safeIfsc}</td></tr>
-                            <tr><td style="padding:8px;border-bottom:1px solid #e2e8f0;color:#64748b;">Account</td><td style="padding:8px;border-bottom:1px solid #e2e8f0;text-align:right;">${safeAccount}</td></tr>
-                            <tr><td style="padding:10px;color:#64748b;">Sanctioned Amount</td><td style="padding:10px;text-align:right;font-weight:700;">${toCurrency(sanctionedAmount)}</td></tr>
-                            <tr><td style="padding:8px;color:#64748b;">Processing Fee (10%)</td><td style="padding:8px;text-align:right;">-${toCurrency(processingFee)}</td></tr>
-                            <tr><td style="padding:8px;color:#64748b;">GST on Fee (18%)</td><td style="padding:8px;text-align:right;">-${toCurrency(gstAmount)}</td></tr>
-                            <tr><td style="padding:12px;background:#ecfdf5;color:#065f46;font-weight:700;">Final Disbursement</td><td style="padding:12px;background:#ecfdf5;color:#065f46;text-align:right;font-weight:800;">${toCurrency(finalDisbursement)}</td></tr>
+                        <p style="margin:0 0 12px;font-size:14px;color:#334155;">Sub: Personal Loan Sanction.</p>
+                        <p style="margin:0 0 18px;font-size:14px;color:#334155;">With reference to your application, we are pleased to sanction a personal loan of <strong>${toCurrency(sanctionedAmount)}</strong> subject to the terms below.</p>
+                        <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin-bottom:20px;font-size:14px;border-collapse:collapse;">
+                            <tr><td style="padding:10px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Loan Amount</td><td style="padding:10px;border:1px solid #e2e8f0;text-align:right;font-weight:700;">${toCurrency(sanctionedAmount)}</td></tr>
+                            <tr><td style="padding:10px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Interest Rate</td><td style="padding:10px;border:1px solid #e2e8f0;text-align:right;">1% per day</td></tr>
+                            <tr><td style="padding:10px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Processing Fee</td><td style="padding:10px;border:1px solid #e2e8f0;text-align:right;">${toCurrency(processingFee + gstAmount)} inclusive of GST</td></tr>
+                            <tr><td style="padding:10px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Late Fee</td><td style="padding:10px;border:1px solid #e2e8f0;text-align:right;">1.9% per day on overdue amount</td></tr>
+                            <tr><td style="padding:10px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Maximum Interest Rate</td><td style="padding:10px;border:1px solid #e2e8f0;text-align:right;">30% per month</td></tr>
                         </table>
-                        <p style="margin:18px 0 0;font-size:12px;color:#64748b;">This is a system-generated sanction letter. For support, reply to this email.</p>
+                        <div style="font-size:15px;font-weight:800;color:#0f172a;margin-bottom:10px;">Key Fact Statement (KFS)</div>
+                        <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="font-size:14px;border-collapse:collapse;">
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Loan ID</td><td style="padding:8px;border:1px solid #e2e8f0;font-weight:700;text-align:right;">${safeLoanId}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Borrower Name</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${safeName}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Email</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${safeEmail}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">PAN</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${safePan}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Aadhaar</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${safeAadhaar}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Bank / IFSC</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${safeBank} / ${safeIfsc}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Account Number</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${safeAccount}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Sanctioned Amount</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${toCurrency(sanctionedAmount)}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Processing Fee</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${toCurrency(processingFee)}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">GST</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${toCurrency(gstAmount)}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Net Disbursed Amount</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${toCurrency(finalDisbursement)}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Total Interest Charge</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${toCurrency(totalInterestCharge)}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Total Repayment Amount</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${toCurrency(totalRepaymentAmount)}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Repayment Date</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${escapeHtml(repaymentDate)}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Tenure</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${DEFAULT_TENURE_DAYS} Days</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">ROI (% per day)</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${dailyInterestRate * 100}%</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Penal Charges</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${penalInterestRate * 100}% per day on delay</td></tr>
+                            <tr><td style="padding:12px;border:1px solid #e2e8f0;background:#ecfdf5;color:#065f46;font-weight:700;">Final Disbursement</td><td style="padding:12px;border:1px solid #e2e8f0;background:#ecfdf5;color:#065f46;text-align:right;font-weight:800;">${toCurrency(finalDisbursement)}</td></tr>
+                        </table>
+                        <p style="margin:18px 0 8px;font-size:12px;color:#64748b;">This sanction letter is system-generated and prepared specifically for the above borrower and loan values.</p>
+                        <p style="margin:0;font-size:12px;color:#64748b;">Kind Regards,<br />Authorized Signatory<br />Finncube Lending Desk</p>
                     </td>
                 </tr>
             </table>
         </div>
     `;
     const text = [
-        'Finncube Loan Sanction Letter',
+        'Sanction Letter Cum Key Fact Statement',
         `Reference: ${loanId}`,
         `Date: ${today}`,
         `Customer: ${customerName || 'Customer'}`,
         `Sanctioned Amount: ${toCurrency(sanctionedAmount)}`,
         `Processing Fee: ${toCurrency(processingFee)}`,
         `GST: ${toCurrency(gstAmount)}`,
-        `Final Disbursement: ${toCurrency(finalDisbursement)}`
+        `Final Disbursement: ${toCurrency(finalDisbursement)}`,
+        `Total Interest Charge: ${toCurrency(totalInterestCharge)}`,
+        `Repayment Date: ${repaymentDate}`,
+        `Tenure: ${DEFAULT_TENURE_DAYS} Days`
     ].join('\n');
 
-    return { html, text, today };
+    return {
+        html,
+        text,
+        today,
+        repaymentDate,
+        tenureDays: DEFAULT_TENURE_DAYS,
+        totalInterestCharge,
+        totalRepaymentAmount
+    };
 };
 const normalizeKioskIdInput = (value) => String(value || '').trim();
 const isNumeric = (value) => /^[0-9]+$/.test(String(value || '').trim());
@@ -2465,7 +2502,12 @@ app.post('/api/loan-journey/initiate', async (req, res) => {
                 processingFee,
                 gstAmount,
                 finalDisbursement,
-                sanctionDate: sanctionLetter.today
+                sanctionDate: sanctionLetter.today,
+                repaymentDate: sanctionLetter.repaymentDate,
+                tenureDays: sanctionLetter.tenureDays,
+                totalInterestCharge: sanctionLetter.totalInterestCharge,
+                totalRepaymentAmount: sanctionLetter.totalRepaymentAmount,
+                sanctionLetterHtml: sanctionLetter.html
             }
         });
     } catch (error) {

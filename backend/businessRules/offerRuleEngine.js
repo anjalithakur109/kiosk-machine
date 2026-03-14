@@ -1,0 +1,159 @@
+function envNumber(name, fallback) {
+  const value = process.env[name];
+  if (value === null || typeof value === 'undefined' || value === '') return fallback;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+const DEFAULT_OFFER_RULE_CONFIG = {
+  defaultAmount: envNumber('BRE_OFFER_DEFAULT_AMOUNT', 15000),
+  highTierAmount: envNumber('BRE_OFFER_HIGH_TIER_AMOUNT', 50000),
+  score700TierAmount: envNumber('BRE_OFFER_SCORE_700_PLUS_AMOUNT', 40000),
+  score650TierAmount: envNumber('BRE_OFFER_SCORE_650_699_AMOUNT', 40000),
+  score600TierAmount: envNumber('BRE_OFFER_SCORE_600_649_AMOUNT', 30000),
+  minLargeLoanAmount: envNumber('BRE_MIN_LARGE_LOAN_AMOUNT', 500000),
+  minHighTierScore: envNumber('BRE_MIN_HIGH_TIER_SCORE', 700),
+  minScore650: envNumber('BRE_MIN_SCORE_650_TIER', 650),
+  minScore600: envNumber('BRE_MIN_SCORE_600_TIER', 600)
+};
+
+function toNumber(value) {
+  if (value === null || typeof value === 'undefined') return null;
+  const numeric = Number(String(value).replace(/[^\d.-]/g, ''));
+  return Number.isFinite(numeric) ? numeric : null;
+}
+
+function getPerformAttributesMap(accountSummary) {
+  const attrs = Array.isArray(accountSummary?.['PERFORM-ATTRIBUTES'])
+    ? accountSummary['PERFORM-ATTRIBUTES']
+    : [];
+  const map = {};
+  for (const item of attrs) {
+    const key = String(item?.['ATTR-NAME'] || '').trim().toUpperCase();
+    if (!key) continue;
+    map[key] = item?.['ATTR-VALUE'];
+  }
+  return map;
+}
+
+function computeNoCurrentOverdue(accountSummary) {
+  const primary = accountSummary?.['PRIMARY-ACCOUNTS-SUMMARY'] || {};
+  const overdueAccounts = toNumber(primary?.['OVERDUE-ACCOUNTS']);
+  const totalOverdueAmount = toNumber(primary?.['TOTAL-AMT-OVERDUE']);
+
+  const overdueAccountsOk = overdueAccounts === null || overdueAccounts <= 0;
+  const overdueAmountOk = totalOverdueAmount === null || totalOverdueAmount <= 0;
+  return overdueAccountsOk && overdueAmountOk;
+}
+
+function computeGoodRepaymentRecently(accountSummary) {
+  const attrs = getPerformAttributesMap(accountSummary);
+  const indicatorKeys = [
+    'NEW-DELINQ-ACCOUNT-IN-LAST-SIX-MONTHS',
+    'NUMBER-OF-LOANS-DELINQUENT-IN-LAST-12-MONTHS',
+    'MAX-DELINQ-INCREASE-12-MONTHS',
+    'TOTAL-DELINQ-INCREASE-12-MONTHS'
+  ];
+
+  let hasAnyIndicator = false;
+  for (const key of indicatorKeys) {
+    const value = toNumber(attrs[key]);
+    if (value === null) continue;
+    hasAnyIndicator = true;
+    if (value > 0) return false;
+  }
+
+  // If CRIF does not return these indicators, do not auto-promote to high tier.
+  return hasAnyIndicator;
+}
+
+function computeHasLargeAutoOrPersonalLoan(creditReport, config) {
+  if (creditReport?.hasLargeAutoOrPersonalLoan === true) return true;
+  const maxAutoOrPersonalLoanAmount = toNumber(creditReport?.maxAutoOrPersonalLoanAmount);
+  return maxAutoOrPersonalLoanAmount !== null && maxAutoOrPersonalLoanAmount >= config.minLargeLoanAmount;
+}
+
+function evaluateOfferFromCreditReport(creditReport, config = DEFAULT_OFFER_RULE_CONFIG) {
+  const score = toNumber(creditReport?.creditScore);
+  const accountSummary = creditReport?.accountSummary || null;
+  const noCurrentOverdue = computeNoCurrentOverdue(accountSummary);
+  const goodRepaymentHistoryRecently = computeGoodRepaymentRecently(accountSummary);
+  const hasLargeAutoOrPersonalLoan = computeHasLargeAutoOrPersonalLoan(creditReport, config);
+  const hasHighScoreForTopTier = score !== null && score > config.minHighTierScore;
+
+  if (
+    (hasLargeAutoOrPersonalLoan || hasHighScoreForTopTier) &&
+    noCurrentOverdue &&
+    goodRepaymentHistoryRecently
+  ) {
+    return {
+      amount: config.highTierAmount,
+      ruleCode: 'HIGH_TIER_50K',
+      reason: 'Top-tier profile based on CRIF checks',
+      score,
+      checks: {
+        hasLargeAutoOrPersonalLoan,
+        hasHighScoreForTopTier,
+        noCurrentOverdue,
+        goodRepaymentHistoryRecently
+      }
+    };
+  }
+
+  if (score !== null && score >= config.minHighTierScore) {
+    return {
+      amount: config.score700TierAmount,
+      ruleCode: 'SCORE_700_PLUS',
+      reason: 'Score tier fallback for >= 700',
+      score,
+      checks: {
+        hasLargeAutoOrPersonalLoan,
+        hasHighScoreForTopTier,
+        noCurrentOverdue,
+        goodRepaymentHistoryRecently
+      }
+    };
+  }
+
+  if (score !== null && score >= config.minScore650) {
+    return {
+      amount: config.score650TierAmount,
+      ruleCode: 'SCORE_650_699',
+      reason: 'Score between 650 and 699',
+      score,
+      checks: {
+        noCurrentOverdue,
+        goodRepaymentHistoryRecently
+      }
+    };
+  }
+
+  if (score !== null && score >= config.minScore600) {
+    return {
+      amount: config.score600TierAmount,
+      ruleCode: 'SCORE_600_649',
+      reason: 'Score between 600 and 649',
+      score,
+      checks: {
+        noCurrentOverdue,
+        goodRepaymentHistoryRecently
+      }
+    };
+  }
+
+  return {
+    amount: config.defaultAmount,
+    ruleCode: 'BASE_TIER_15K',
+    reason: 'Score below 600 or score unavailable',
+    score,
+    checks: {
+      noCurrentOverdue,
+      goodRepaymentHistoryRecently
+    }
+  };
+}
+
+module.exports = {
+  DEFAULT_OFFER_RULE_CONFIG,
+  evaluateOfferFromCreditReport
+};

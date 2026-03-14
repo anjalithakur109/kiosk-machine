@@ -153,6 +153,33 @@ CREATE TABLE IF NOT EXISTS pan_details (
     INDEX idx_pan_details_pan (pan)
 );
 
+-- Credit bureau pulls and full raw bureau responses
+CREATE TABLE IF NOT EXISTS credit_bureau_checks (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NULL,
+    mobile_number VARCHAR(15) NULL,
+    pan_number VARCHAR(10) NOT NULL,
+    provider_name VARCHAR(64) NOT NULL DEFAULT 'CRIF_HIGH_MARK',
+    inquiry_ref_no VARCHAR(64) NULL,
+    provider_reference_id VARCHAR(128) NULL,
+    bureau_status VARCHAR(64) NULL,
+    credit_score INT NULL,
+    applicant_name VARCHAR(255) NULL,
+    report_generated_at DATETIME NULL,
+    request_payload JSON NULL,
+    parsed_summary JSON NULL,
+    response_payload LONGTEXT NULL,
+    report_html LONGTEXT NULL,
+    decoded_report_type VARCHAR(32) NULL,
+    decoded_report_content LONGBLOB NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL,
+    INDEX idx_credit_bureau_user (user_id),
+    INDEX idx_credit_bureau_mobile (mobile_number),
+    INDEX idx_credit_bureau_pan (pan_number),
+    INDEX idx_credit_bureau_created (created_at)
+);
+
 -- 5. OTPs Table (Persistent storage for OTPs)
 CREATE TABLE IF NOT EXISTS otps (
     id INT AUTO_INCREMENT PRIMARY KEY,

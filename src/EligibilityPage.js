@@ -24,6 +24,8 @@ const EligibilityPage = () => {
     });
 
     const [otpSent, setOtpSent] = useState(false);
+    const [checkingEligibility, setCheckingEligibility] = useState(false);
+    const [eligibilityResult, setEligibilityResult] = useState(null);
 
     const recordLead = async (mobile, pan = '') => {
         if (!mobile || mobile.length !== 10) return;
@@ -89,7 +91,7 @@ const EligibilityPage = () => {
         setOtpSent(true);
     };
 
-    const handleSubmit = (e) => {
+    const handleSubmit = async (e) => {
         e.preventDefault();
 
         // Validation
@@ -103,9 +105,31 @@ const EligibilityPage = () => {
         }
 
         if (otpSent && formData.otp) {
-            // Logic for checking eligibility
-            alert("Eligibility Check Initiated...");
-            // navigate('/result-page'); // Future flow
+            setCheckingEligibility(true);
+            setEligibilityResult(null);
+            try {
+                const baseUrl = getApiBaseUrl();
+                const response = await fetch(`${baseUrl}/api/check-eligibility`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        aadhaar: formData.aadhaar,
+                        pan: formData.pan,
+                        mobile: formData.mobile
+                    })
+                });
+                const data = await response.json();
+                if (!response.ok || !data.success) {
+                    alert(data.message || data.error || "Eligibility check failed.");
+                    return;
+                }
+                setEligibilityResult(data);
+            } catch (error) {
+                console.error("Eligibility check failed:", error);
+                alert("Unable to check eligibility right now.");
+            } finally {
+                setCheckingEligibility(false);
+            }
         } else {
             alert("Please verify OTP first.");
         }
@@ -209,7 +233,32 @@ const EligibilityPage = () => {
                         </div>
 
 
-                        <button type="submit" className="login-btn">Check Eligibility</button>
+                        <button type="submit" className="login-btn" disabled={checkingEligibility}>
+                            {checkingEligibility ? 'Checking Eligibility...' : 'Check Eligibility'}
+                        </button>
+
+                        {eligibilityResult && (
+                            <div style={{ marginTop: '18px', padding: '16px', borderRadius: '14px', background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.12)' }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', color: '#fff' }}>
+                                    <span>Credit Score</span>
+                                    <strong>{eligibilityResult.cibil ?? '--'}</strong>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', color: '#cbd5e1', fontSize: '0.92rem' }}>
+                                    <span>Eligibility</span>
+                                    <strong style={{ color: eligibilityResult.isEligible ? '#86efac' : '#fca5a5' }}>
+                                        {eligibilityResult.isEligible ? 'Eligible' : 'Needs Review'}
+                                    </strong>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', color: '#cbd5e1', fontSize: '0.92rem' }}>
+                                    <span>Inquiry Ref</span>
+                                    <strong>{eligibilityResult.inquiryRefNo || '--'}</strong>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', color: '#cbd5e1', fontSize: '0.92rem' }}>
+                                    <span>Status</span>
+                                    <strong>{eligibilityResult.bureauStatus || '--'}</strong>
+                                </div>
+                            </div>
+                        )}
 
                         <div style={{ marginTop: '20px', textAlign: 'center' }}>
                             <Link to="/" style={{ color: '#94a3b8', fontSize: '0.9rem', textDecoration: 'none' }}>← Back to Start</Link>

@@ -8,6 +8,8 @@ const http = require('http');
 const https = require('https');
 const { execFile } = require('child_process');
 const fs = require('fs');
+const os = require('os');
+const nodemailer = require('nodemailer');
 const { loadEnv } = require('./loadEnv');
 
 // Load env for local development. Vercel injects env vars at runtime.
@@ -22,6 +24,24 @@ const DIGITAP_PAN_AUTHORIZATION = process.env.DIGITAP_PAN_AUTHORIZATION || 'Nzg4
 const SIGNZY_BANK_VERIFICATION_URL = process.env.SIGNZY_BANK_VERIFICATION_URL || 'https://api-preproduction.signzy.app/api/v3/bankaccountverification/bankaccountverifications';
 const SIGNZY_PENNY_DROP_URL = process.env.SIGNZY_PENNY_DROP_URL || 'https://api-preproduction.signzy.app/api/v3/bankaccountverifications/advancedverification';
 const SIGNZY_BANK_VERIFICATION_AUTH_TOKEN = String(process.env.SIGNZY_BANK_VERIFICATION_AUTH_TOKEN || '').trim();
+const CRIF_API_URL = String(process.env.CRIF_API_URL || 'https://hub.crifhighmark.com/Inquiry/doGet.serviceJson/CIRProServiceSynchJson').trim();
+const CRIF_CUSTOMER_ID = String(process.env.CRIF_CUSTOMER_ID || '').trim();
+const CRIF_PRODUCT_TYPE = String(process.env.CRIF_PRODUCT_TYPE || 'CIR PRO V2').trim();
+const CRIF_PRODUCT_VER = String(process.env.CRIF_PRODUCT_VER || '2.0').trim();
+const CRIF_PASSWORD = String(process.env.CRIF_PASSWORD || '').trim();
+const CRIF_USER_ID = String(process.env.CRIF_USER_ID || '').trim();
+const CRIF_REQ_MBR = String(process.env.CRIF_REQ_MBR || 'NB').trim();
+const CRIF_REQ_VOL_TYPE = String(process.env.CRIF_REQ_VOL_TYPE || 'C04').trim();
+const CRIF_REQ_ACTN_TYPE = String(process.env.CRIF_REQ_ACTN_TYPE || 'AT01').trim();
+const CRIF_RES_FRMT = String(process.env.CRIF_RES_FRMT || 'HTML').trim();
+const CRIF_RES_FRMT_EMBD = String(process.env.CRIF_RES_FRMT_EMBD || 'Y').trim();
+const CRIF_REQ_SERVICES_TYPE = String(process.env.CRIF_REQ_SERVICES_TYPE || 'CIR').trim();
+const CRIF_PHONE_TYPE = String(process.env.CRIF_PHONE_TYPE || 'P03').trim();
+const CRIF_ADDRESS_TYPE = String(process.env.CRIF_ADDRESS_TYPE || 'D05').trim();
+const CRIF_ID_TYPE = String(process.env.CRIF_ID_TYPE || 'ID07').trim();
+const CRIF_CREDIT_PURPOSE_TYPE = String(process.env.CRIF_CREDIT_PURPOSE_TYPE || 'CP04').trim();
+const CRIF_LOAN_TYPE = String(process.env.CRIF_LOAN_TYPE || 'A01').trim();
+const CRIF_CACHE_HOURS = Number(process.env.CRIF_CACHE_HOURS || 168);
 const logDir = process.env.VERCEL ? '/tmp/backend-logs' : path.join(__dirname, 'logs');
 
 if (!fs.existsSync(logDir)) {
@@ -403,15 +423,62 @@ async function sendSanctionEmail(email, loanId, html, text) {
     const apiUrl = String(process.env.SENDCLEAN_API_URL || 'https://api.us1-mta1.sendclean.net/v1.0/messages/sendMail').trim();
     const ownerId = String(process.env.SENDCLEAN_OWNER_ID || '').trim();
     const token = String(process.env.SENDCLEAN_TOKEN || '').trim();
+    const smtpHost = String(process.env.SMTP_HOST || '').trim();
+    const smtpPort = Number(process.env.SMTP_PORT || 587);
+    const smtpPass = String(process.env.SMTP_PASS || '').trim();
     const smtpUserName = String(process.env.SENDCLEAN_SMTP_USER_NAME || process.env.SMTP_USER || '').trim();
     const fromEmail = String(process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'care@finncube.com').trim();
     const fromName = String(process.env.SENDCLEAN_FROM_NAME || 'Finncube').trim();
 
-    if (!apiUrl || !ownerId || !token || !smtpUserName || !fromEmail) {
-        throw new Error('SendClean email credentials are not configured.');
+    const localName = email.split('@')[0] || 'Client';
+    let generatedDocx = null;
+
+    try {
+        generatedDocx = await createSanctionLetterDocx(html, loanId);
+    } catch (error) {
+        console.error('DOCX generation failed for sanction letter:', error.message);
     }
 
-    const localName = email.split('@')[0] || 'Client';
+    if (smtpHost && smtpPort && smtpUserName && smtpPass && fromEmail) {
+        const transport = nodemailer.createTransport({
+            host: smtpHost,
+            port: smtpPort,
+            secure: smtpPort === 465,
+            auth: {
+                user: smtpUserName,
+                pass: smtpPass
+            }
+        });
+
+        await transport.sendMail({
+            from: `"${fromName}" <${fromEmail}>`,
+            to: email,
+            subject: `Loan Sanction Letter - ${loanId}`,
+            text,
+            html,
+            attachments: [
+                generatedDocx?.docxPath
+                    ? {
+                        filename: path.basename(generatedDocx.docxPath),
+                        path: generatedDocx.docxPath,
+                        contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+                    }
+                    : {
+                        filename: `loan-sanction-letter-${loanId}.html`,
+                        content: html,
+                        contentType: 'text/html; charset=utf-8'
+                    }
+            ]
+        });
+        await cleanupTemporaryFiles([generatedDocx?.tempDir]);
+        return;
+    }
+
+    if (!apiUrl || !ownerId || !token || !smtpUserName || !fromEmail) {
+        await cleanupTemporaryFiles([generatedDocx?.tempDir]);
+        throw new Error('Email credentials are not configured.');
+    }
+
     const payload = {
         message: {
             to: [{ email, name: localName, type: 'to' }],
@@ -446,8 +513,11 @@ async function sendSanctionEmail(email, loanId, html, text) {
 
     const statusText = String(parsed.status || '').toLowerCase();
     if (response.statusCode < 200 || response.statusCode >= 300 || !['queued', 'success'].includes(statusText)) {
+        await cleanupTemporaryFiles([generatedDocx?.tempDir]);
         throw new Error(parsed.message || `SendClean API failed (HTTP ${response.statusCode})`);
     }
+
+    await cleanupTemporaryFiles([generatedDocx?.tempDir]);
 }
 
 const safeLikeValue = (value) => `%${String(value || '').trim()}%`;
@@ -946,6 +1016,46 @@ async function ensurePennyDropLogsTable() {
     await db.execute(sql);
 }
 
+async function ensureCreditBureauChecksTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS credit_bureau_checks (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            user_id INT NULL,
+            mobile_number VARCHAR(15) NULL,
+            pan_number VARCHAR(10) NOT NULL,
+            provider_name VARCHAR(64) NOT NULL DEFAULT 'CRIF_HIGH_MARK',
+            inquiry_ref_no VARCHAR(64) NULL,
+            provider_reference_id VARCHAR(128) NULL,
+            bureau_status VARCHAR(64) NULL,
+            credit_score INT NULL,
+            applicant_name VARCHAR(255) NULL,
+            report_generated_at DATETIME NULL,
+            request_payload JSON NULL,
+            parsed_summary JSON NULL,
+            response_payload LONGTEXT NULL,
+            report_html LONGTEXT NULL,
+            decoded_report_type VARCHAR(32) NULL,
+            decoded_report_content LONGBLOB NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_credit_bureau_user (user_id),
+            INDEX idx_credit_bureau_mobile (mobile_number),
+            INDEX idx_credit_bureau_pan (pan_number),
+            INDEX idx_credit_bureau_created (created_at)
+        )
+    `;
+    await db.execute(sql);
+    try {
+        await db.getPool().execute('ALTER TABLE credit_bureau_checks ADD COLUMN decoded_report_type VARCHAR(32) NULL');
+    } catch (error) {
+        if (!(error && error.code === 'ER_DUP_FIELDNAME')) throw error;
+    }
+    try {
+        await db.getPool().execute('ALTER TABLE credit_bureau_checks ADD COLUMN decoded_report_content LONGBLOB NULL');
+    } catch (error) {
+        if (!(error && error.code === 'ER_DUP_FIELDNAME')) throw error;
+    }
+}
+
 async function ensureAdminOpsTables() {
     const safeMigrationExecute = async (sql) => {
         try {
@@ -1039,6 +1149,607 @@ async function verifyPanWithDigitap(pan, mobile) {
     };
 }
 
+async function getSavedPanVerification(pan, userId = null, mobile = null) {
+    if (!pan) return null;
+
+    const rows = await db.query(
+        `SELECT *
+         FROM pan_details
+         WHERE pan = ?
+           AND (
+               (? IS NOT NULL AND user_id = ?)
+               OR (? IS NOT NULL AND mobile_number = ?)
+               OR (? IS NULL AND ? IS NULL)
+           )
+         ORDER BY verified_at DESC, id DESC
+         LIMIT 1`,
+        [pan, userId, userId, mobile, mobile, userId, mobile]
+    );
+
+    if (!rows.length) return null;
+
+    const row = rows[0];
+    let responsePayload = null;
+    try {
+        responsePayload = typeof row.response_payload === 'string'
+            ? JSON.parse(row.response_payload)
+            : row.response_payload;
+    } catch (_error) {
+        responsePayload = null;
+    }
+
+    const result = {
+        pan: row.pan || pan,
+        pan_type: row.pan_type || null,
+        fullname: row.fullname || null,
+        first_name: row.first_name || null,
+        middle_name: row.middle_name || null,
+        last_name: row.last_name || null,
+        gender: row.gender || null,
+        aadhaar_number: row.aadhaar_number || null,
+        aadhaar_linked: typeof row.aadhaar_linked === 'boolean' ? row.aadhaar_linked : row.aadhaar_linked === 1,
+        dob: row.dob || null,
+        mobile: row.mobile || row.mobile_number || null,
+        email: row.email || null,
+        address: row.address_json || {}
+    };
+
+    return {
+        isValid: true,
+        fromCache: true,
+        clientRefNum: row.client_ref_num || null,
+        responseJson: responsePayload || {
+            result_code: row.api_result_code || 101,
+            request_id: row.request_id || null,
+            client_ref_num: row.client_ref_num || null,
+            result
+        }
+    };
+}
+
+function formatCrifDate(date = new Date()) {
+    const dd = String(date.getDate()).padStart(2, '0');
+    const mm = String(date.getMonth() + 1).padStart(2, '0');
+    const yyyy = String(date.getFullYear());
+    return `${dd}-${mm}-${yyyy}`;
+}
+
+function formatCrifDateTime(date = new Date()) {
+    const hh = String(date.getHours()).padStart(2, '0');
+    const mi = String(date.getMinutes()).padStart(2, '0');
+    const ss = String(date.getSeconds()).padStart(2, '0');
+    return `${formatCrifDate(date)} ${hh}:${mi}:${ss}`;
+}
+
+function normalizeDateOfBirthForCrif(rawDob) {
+    const value = String(rawDob || '').trim();
+    if (!value) return '';
+    if (/^\d{2}-\d{2}-\d{4}$/.test(value)) return value;
+    if (/^\d{2}\/\d{2}\/\d{4}$/.test(value)) {
+        const [dd, mm, yyyy] = value.split('/');
+        return `${dd}-${mm}-${yyyy}`;
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+        const [yyyy, mm, dd] = value.split('-');
+        return `${dd}-${mm}-${yyyy}`;
+    }
+    if (/^\d{4}\/\d{2}\/\d{2}$/.test(value)) {
+        const [yyyy, mm, dd] = value.split('/');
+        return `${dd}-${mm}-${yyyy}`;
+    }
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? value : formatCrifDate(parsed);
+}
+
+function extractPanAddress(address) {
+    if (!address) return {};
+    if (typeof address === 'string') {
+        try {
+            return JSON.parse(address);
+        } catch (_error) {
+            return { raw: address };
+        }
+    }
+    return address;
+}
+
+function buildAddressText(addressObj = {}) {
+    return [
+        addressObj.building_name,
+        addressObj.flat_no,
+        addressObj.locality,
+        addressObj.street_name,
+        addressObj.address,
+        addressObj.line1,
+        addressObj.line2,
+        addressObj.raw
+    ].map((x) => String(x || '').trim()).filter(Boolean).join(', ');
+}
+
+const CRIF_STATE_CODES = {
+    'ANDAMAN AND NICOBAR ISLANDS': 'AN',
+    'ANDHRA PRADESH': 'AP',
+    'ARUNACHAL PRADESH': 'AR',
+    ASSAM: 'AS',
+    BIHAR: 'BR',
+    CHANDIGARH: 'CH',
+    CHHATTISGARH: 'CG',
+    'DADRA AND NAGAR HAVELI': 'DN',
+    'DAMAN AND DIU': 'DD',
+    DELHI: 'DL',
+    GOA: 'GA',
+    GUJARAT: 'GJ',
+    HARYANA: 'HR',
+    'HIMACHAL PRADESH': 'HP',
+    'JAMMU AND KASHMIR': 'JK',
+    JHARKHAND: 'JH',
+    KARNATAKA: 'KA',
+    KERALA: 'KL',
+    LADAKH: 'LA',
+    LAKSHADWEEP: 'LD',
+    'MADHYA PRADESH': 'MP',
+    MAHARASHTRA: 'MH',
+    MANIPUR: 'MN',
+    MEGHALAYA: 'ML',
+    MIZORAM: 'MZ',
+    NAGALAND: 'NL',
+    ODISHA: 'OR',
+    ORISSA: 'OR',
+    PUDUCHERRY: 'PY',
+    PONDICHERRY: 'PY',
+    PUNJAB: 'PB',
+    RAJASTHAN: 'RJ',
+    SIKKIM: 'SK',
+    'TAMIL NADU': 'TN',
+    TELANGANA: 'TS',
+    TRIPURA: 'TR',
+    'UTTAR PRADESH': 'UP',
+    UTTARAKHAND: 'UK',
+    'WEST BENGAL': 'WB'
+};
+
+function normalizeCrifState(value) {
+    const raw = String(value || '').trim().toUpperCase();
+    if (!raw) return '';
+    if (raw.length === 2) return raw;
+    return CRIF_STATE_CODES[raw] || '';
+}
+
+function sanitizeCrifCity(value) {
+    return String(value || '').trim().toUpperCase();
+}
+
+function sanitizeCrifPin(value) {
+    const pin = String(value || '').replace(/\D/g, '').slice(0, 6);
+    return pin.length === 6 ? pin : '';
+}
+
+function getApplicantNames(panData = {}) {
+    const fullName = String(panData.fullname || panData.full_name || '').trim();
+    const firstName = String(panData.first_name || '').trim() || fullName.split(/\s+/)[0] || 'CUSTOMER';
+    const lastName = String(panData.last_name || '').trim() || fullName.split(/\s+/).slice(1).join(' ') || 'NA';
+    return { firstName, lastName };
+}
+
+function getCrifAddress(address = {}) {
+    const normalizedState = normalizeCrifState(address.state);
+    const normalizedPin = sanitizeCrifPin(address.pincode || address.pin);
+    const normalizedCity = sanitizeCrifCity(address.city || address.district || address.town);
+    const addressText = buildAddressText(address);
+    return {
+        normalizedState,
+        normalizedPin,
+        normalizedCity,
+        addressText
+    };
+}
+
+function buildCrifInquiryRef(date = new Date()) {
+    const yyyy = String(date.getFullYear());
+    const mm = String(date.getMonth() + 1).padStart(2, '0');
+    const dd = String(date.getDate()).padStart(2, '0');
+    const hh = String(date.getHours()).padStart(2, '0');
+    const mi = String(date.getMinutes()).padStart(2, '0');
+    const ss = String(date.getSeconds()).padStart(2, '0');
+    return `${yyyy}${mm}${dd}${hh}${mi}${ss}${CRIF_CUSTOMER_ID || 'CRIF'}`;
+}
+
+function buildCrifRequestPayload({ panNumber, mobile, panData = {} }) {
+    const now = new Date();
+    const inquiryRefNo = buildCrifInquiryRef(now);
+    const address = extractPanAddress(panData.address || panData.address_json);
+    const { firstName, lastName } = getApplicantNames(panData);
+    const { normalizedState, normalizedPin, normalizedCity, addressText } = getCrifAddress(address);
+    const dobDt = normalizeDateOfBirthForCrif(panData.dob);
+    const phoneValue = String(mobile || panData.mobile_number || panData.mobile || '').replace(/\D/g, '');
+
+    if (!dobDt) {
+        throw new Error('CRIF request blocked: DOB is missing');
+    }
+    if (!phoneValue || phoneValue.length < 10) {
+        throw new Error('CRIF request blocked: mobile number is missing or invalid');
+    }
+    if (!normalizedState || !normalizedPin || !normalizedCity || !addressText) {
+        throw new Error('CRIF request blocked: complete address with city, state code, and pin is required');
+    }
+
+    return {
+        inquiryRefNo,
+        payload: {
+            'REQUEST-FILE': {
+                'HEADER-SEGMENT': {
+                    'PRODUCT-TYPE': CRIF_PRODUCT_TYPE,
+                    'PRODUCT-VER': CRIF_PRODUCT_VER,
+                    'USER-ID': CRIF_USER_ID,
+                    'USER-PWD': CRIF_PASSWORD,
+                    'REQ-MBR': CRIF_REQ_MBR,
+                    'INQ-DT-TM': formatCrifDate(now),
+                    'REQ-VOL-TYPE': CRIF_REQ_VOL_TYPE,
+                    'REQ-ACTN-TYPE': CRIF_REQ_ACTN_TYPE,
+                    'AUTH-FLG': 'Y',
+                    'AUTH-TITLE': 'USER',
+                    'RES-FRMT': CRIF_RES_FRMT,
+                    'MEMBER-PREF-OVERRIDE': 'N',
+                    'RES-FRMT-EMBD': CRIF_RES_FRMT_EMBD,
+                    'LOS-NAME': 'INHOUSE',
+                    'LOS-VENDOR': '',
+                    'LOS-VERSION': '',
+                    'REQ-SERVICES-TYPE': CRIF_REQ_SERVICES_TYPE
+                },
+                INQUIRY: {
+                    'APPLICANT-SEGMENT': {
+                        'APPLICANT-ID': '1',
+                        'FIRST-NAME': firstName.toUpperCase(),
+                        'LAST-NAME': lastName.toUpperCase(),
+                        DOB: {
+                            'DOB-DT': dobDt
+                        },
+                        IDS: [
+                            {
+                                TYPE: CRIF_ID_TYPE,
+                                VALUE: panNumber
+                            }
+                        ],
+                        PHONES: [
+                            {
+                                TYPE: CRIF_PHONE_TYPE,
+                                VALUE: phoneValue
+                            }
+                        ],
+                        EMAILS: String(panData.email || '').trim() ? [{ EMAIL: String(panData.email || '').trim() }] : [],
+                        'ACCOUNT-NUMBER': '',
+                        ADDRESSES: [
+                            {
+                                TYPE: CRIF_ADDRESS_TYPE,
+                                'ADDRESS-TEXT': addressText,
+                                CITY: normalizedCity,
+                                LOCALITY: String(address.locality || '').trim(),
+                                STATE: normalizedState,
+                                PIN: normalizedPin,
+                                COUNTRY: String(address.country || 'INDIA').trim().toUpperCase()
+                            }
+                        ]
+                    },
+                    'APPLICATION-SEGMENT': {
+                        'INQUIRY-UNIQUE-REF-NO': inquiryRefNo,
+                        'CREDIT-RPT-ID': '',
+                        'CREDIT-RPT-TRN-DT-TM': formatCrifDateTime(now),
+                        'CREDIT-INQ-PURPS-TYPE': CRIF_CREDIT_PURPOSE_TYPE,
+                        'CREDIT-INQUIRY-STAGE': '',
+                        'CLIENT-CONTRIBUTOR-ID': '',
+                        'BRANCH-ID': '',
+                        'APPLICATION-ID': inquiryRefNo,
+                        'ACNT-OPEN-DT': '',
+                        'LOAN-AMT': '',
+                        'LTV': '',
+                        'TERM': '',
+                        'LOAN-TYPE': CRIF_LOAN_TYPE
+                    }
+                }
+            }
+        }
+    };
+}
+
+function findFirstNumericByKey(input, matcher) {
+    const stack = [input];
+    while (stack.length > 0) {
+        const current = stack.pop();
+        if (!current || typeof current !== 'object') continue;
+        for (const [key, value] of Object.entries(current)) {
+            if (matcher(key, value)) {
+                const numeric = Number(String(value).replace(/[^\d.-]/g, ''));
+                if (Number.isFinite(numeric)) return numeric;
+            }
+            if (value && typeof value === 'object') {
+                stack.push(value);
+            }
+        }
+    }
+    return null;
+}
+
+function findFirstStringByPredicate(input, predicate) {
+    const stack = [input];
+    while (stack.length > 0) {
+        const current = stack.pop();
+        if (!current) continue;
+        if (typeof current === 'string' && predicate(current)) return current;
+        if (typeof current === 'object') {
+            for (const value of Object.values(current)) {
+                if (value && typeof value === 'object') stack.push(value);
+                else if (typeof value === 'string' && predicate(value)) return value;
+            }
+        }
+    }
+    return null;
+}
+
+function collectStringValues(input, collector = []) {
+    if (input === null || typeof input === 'undefined') return collector;
+    if (typeof input === 'string') {
+        collector.push(input);
+        return collector;
+    }
+    if (typeof input === 'object') {
+        for (const value of Object.values(input)) {
+            collectStringValues(value, collector);
+        }
+    }
+    return collector;
+}
+
+function detectAndDecodeEmbeddedReport(responseJson) {
+    const candidates = collectStringValues(responseJson)
+        .map((value) => String(value || '').trim())
+        .filter((value) => value.length > 1000 && /^[A-Za-z0-9+/=\s]+$/.test(value));
+
+    for (const candidate of candidates) {
+        try {
+            const buffer = Buffer.from(candidate.replace(/\s+/g, ''), 'base64');
+            if (!buffer.length) continue;
+
+            const pdfHeader = buffer.slice(0, 5).toString('utf8');
+            if (pdfHeader === '%PDF-') {
+                return {
+                    type: 'pdf',
+                    content: buffer
+                };
+            }
+
+            const utf8 = buffer.toString('utf8');
+            if (utf8.toLowerCase().includes('<html') || utf8.toLowerCase().includes('<body') || utf8.toLowerCase().includes('<table')) {
+                return {
+                    type: 'html',
+                    content: Buffer.from(utf8, 'utf8')
+                };
+            }
+        } catch (_error) {
+            // Ignore invalid base64 candidates.
+        }
+    }
+
+    const inlineHtml = findFirstStringByPredicate(responseJson, (value) => {
+        const text = value.trim().toLowerCase();
+        return text.startsWith('<html') || text.includes('<body') || text.includes('<table');
+    });
+    if (inlineHtml) {
+        return {
+            type: 'html',
+            content: Buffer.from(inlineHtml, 'utf8')
+        };
+    }
+
+    return null;
+}
+
+function findFirstValueByKey(input, keyMatcher) {
+    const stack = [input];
+    while (stack.length > 0) {
+        const current = stack.pop();
+        if (!current || typeof current !== 'object') continue;
+        for (const [key, value] of Object.entries(current)) {
+            if (keyMatcher(key, value)) return value;
+            if (value && typeof value === 'object') stack.push(value);
+        }
+    }
+    return null;
+}
+
+function parseCrifResponseSummary(responseJson, rawText, fallbackInquiryRefNo) {
+    const cirReport = responseJson?.['CIR-REPORT-FILE'] || {};
+    const standardData = cirReport?.['REPORT-DATA']?.['STANDARD-DATA'] || {};
+    const decodedReport = detectAndDecodeEmbeddedReport(responseJson);
+    const scoreArray = Array.isArray(standardData?.SCORE) ? standardData.SCORE : [];
+    const creditScoreFromArray = scoreArray.find((item) => {
+        const numeric = Number(String(item?.VALUE || item?.['SCORE-VALUE'] || '').replace(/[^\d.-]/g, ''));
+        return Number.isFinite(numeric) && numeric >= 300 && numeric <= 950;
+    });
+    const creditScore = (creditScoreFromArray
+        ? Number(String(creditScoreFromArray.VALUE || creditScoreFromArray['SCORE-VALUE']).replace(/[^\d.-]/g, ''))
+        : null) || findFirstNumericByKey(responseJson, (key, value) => {
+        if (value === null || typeof value === 'object') return false;
+        const keyText = String(key || '').toLowerCase();
+        const numeric = Number(String(value).replace(/[^\d.-]/g, ''));
+        return Number.isFinite(numeric) && numeric >= 300 && numeric <= 950 && (
+            keyText.includes('score') ||
+            keyText.includes('cibil')
+        );
+    }) || (() => {
+        const match = String(rawText || '').match(/\b(?:credit score|cibil score|score)\D{0,20}([3-9]\d{2})\b/i);
+        return match ? Number(match[1]) : null;
+    })();
+
+    const reportHtml = decodedReport?.type === 'html' ? decodedReport.content.toString('utf8') : null;
+
+    const applicantSegment = cirReport?.['REQUEST-DATA']?.['APPLICANT-SEGMENT'] || {};
+    const applicantName = [
+        applicantSegment['FIRST-NAME'],
+        applicantSegment['MIDDLE-NAME'],
+        applicantSegment['LAST-NAME']
+    ].map((x) => String(x || '').trim()).filter(Boolean).join(' ') || null;
+    const providerReferenceId = cirReport?.['HEADER-SEGMENT']?.['REPORT-ID'] || null;
+    const bureauStatus = cirReport?.['HEADER-SEGMENT']?.STATUS
+        || cirReport?.ERRORS?.[0]?.['ERROR-CODE']
+        || null;
+    const tradelines = Array.isArray(standardData?.TRADELINES) ? standardData.TRADELINES : [];
+    const inquiryHistory = Array.isArray(standardData?.['INQUIRY-HISTORY']) ? standardData['INQUIRY-HISTORY'] : [];
+    const accountSummary = cirReport?.['REPORT-DATA']?.['ACCOUNTS-SUMMARY'] || null;
+
+    return {
+        creditScore: Number.isFinite(creditScore) ? creditScore : null,
+        applicantName: applicantName ? String(applicantName) : null,
+        providerReferenceId: providerReferenceId ? String(providerReferenceId) : null,
+        bureauStatus: bureauStatus ? String(bureauStatus) : null,
+        inquiryRefNo: fallbackInquiryRefNo || null,
+        reportHtml,
+        decodedReportType: decodedReport?.type || null,
+        decodedReportContent: decodedReport?.content || null,
+        tradelineCount: tradelines.length,
+        inquiryHistoryCount: inquiryHistory.length,
+        accountSummary,
+        requestErrors: cirReport?.ERRORS || []
+    };
+}
+
+function isCrifConfigured() {
+    return !!(CRIF_API_URL && CRIF_CUSTOMER_ID && CRIF_PASSWORD && CRIF_USER_ID);
+}
+
+async function getLatestCreditBureauCheck(userId, panNumber) {
+    const cacheHours = Number.isFinite(CRIF_CACHE_HOURS) ? CRIF_CACHE_HOURS : 168;
+    const cutoff = new Date(Date.now() - (cacheHours * 60 * 60 * 1000));
+    const sql = userId
+        ? `SELECT *
+           FROM credit_bureau_checks
+           WHERE (user_id = ? OR pan_number = ?)
+             AND credit_score IS NOT NULL
+             AND created_at >= ?
+           ORDER BY created_at DESC, id DESC
+           LIMIT 1`
+        : `SELECT *
+           FROM credit_bureau_checks
+           WHERE pan_number = ?
+             AND credit_score IS NOT NULL
+             AND created_at >= ?
+           ORDER BY created_at DESC, id DESC
+           LIMIT 1`;
+    const params = userId ? [userId, panNumber, cutoff] : [panNumber, cutoff];
+    const rows = await db.query(sql, params);
+    return rows[0] || null;
+}
+
+async function saveEligibilityCheck({ userId, aadhaar, panNumber, creditScore }) {
+    if (!panNumber || !Number.isFinite(creditScore)) return;
+    await db.execute(
+        `INSERT INTO eligibility_checks (user_id, aadhaar_number, pan_number, cibil_score, is_eligible)
+         VALUES (?, ?, ?, ?, ?)`,
+        [userId || null, aadhaar || 'NA', panNumber, creditScore, creditScore > 700]
+    );
+}
+
+async function fetchAndStoreCrifCreditReport({ userId, mobile, panNumber, panData = {}, aadhaar = null }) {
+    if (!panNumber) {
+        throw new Error('PAN number is required for CRIF check');
+    }
+    if (!isCrifConfigured()) {
+        throw new Error('CRIF credentials are not configured');
+    }
+
+    const panDetailRows = await db.query(
+        `SELECT *
+         FROM pan_details
+         WHERE (? IS NOT NULL AND user_id = ?) OR pan = ?
+         ORDER BY verified_at DESC, id DESC
+         LIMIT 1`,
+        [userId || null, userId || null, panNumber]
+    );
+    const mergedPanData = {
+        ...(panDetailRows[0] || {}),
+        ...panData
+    };
+
+    const cached = await getLatestCreditBureauCheck(userId, panNumber);
+    if (cached) {
+        if (Number.isFinite(Number(cached.credit_score))) {
+            await saveEligibilityCheck({
+                userId,
+                aadhaar,
+                panNumber,
+                creditScore: Number(cached.credit_score)
+            });
+        }
+        return {
+            fromCache: true,
+            creditScore: Number.isFinite(Number(cached.credit_score)) ? Number(cached.credit_score) : null,
+            bureauStatus: cached.bureau_status || null,
+            inquiryRefNo: cached.inquiry_ref_no || null,
+            applicantName: cached.applicant_name || null,
+            reportHtml: cached.report_html || null
+        };
+    }
+
+    const { inquiryRefNo, payload } = buildCrifRequestPayload({ panNumber, mobile, panData: mergedPanData });
+    const response = await fetch(CRIF_API_URL, {
+        method: 'POST',
+        headers: {
+            'CUSTOMER-ID': CRIF_CUSTOMER_ID,
+            'PRODUCT-TYPE': CRIF_PRODUCT_TYPE,
+            'PRODUCT-VER': CRIF_PRODUCT_VER,
+            'Content-Type': 'application/json',
+            password: CRIF_PASSWORD,
+            userId: CRIF_USER_ID
+        },
+        body: JSON.stringify(payload)
+    });
+
+    const rawText = await response.text();
+    let responseJson = {};
+    try {
+        responseJson = rawText ? JSON.parse(rawText) : {};
+    } catch (_error) {
+        responseJson = { raw: rawText };
+    }
+
+    const summary = parseCrifResponseSummary(responseJson, rawText, inquiryRefNo);
+    await db.execute(
+        `INSERT INTO credit_bureau_checks
+         (user_id, mobile_number, pan_number, provider_name, inquiry_ref_no, provider_reference_id, bureau_status, credit_score, applicant_name, report_generated_at, request_payload, parsed_summary, response_payload, report_html, decoded_report_type, decoded_report_content)
+         VALUES (?, ?, ?, 'CRIF_HIGH_MARK', ?, ?, ?, ?, ?, NOW(), ?, ?, ?, ?, ?, ?)`,
+        [
+            userId || null,
+            mobile || null,
+            panNumber,
+            inquiryRefNo,
+            summary.providerReferenceId,
+            summary.bureauStatus || `${response.status}`,
+            summary.creditScore,
+            summary.applicantName,
+            JSON.stringify(payload),
+            JSON.stringify(summary),
+            rawText,
+            summary.reportHtml,
+            summary.decodedReportType,
+            summary.decodedReportContent
+        ]
+    );
+
+    if (Number.isFinite(summary.creditScore)) {
+        await saveEligibilityCheck({
+            userId,
+            aadhaar,
+            panNumber,
+        creditScore: summary.creditScore
+        });
+    }
+
+    return {
+        fromCache: false,
+        ...summary,
+        httpStatus: response.status
+    };
+}
+
 async function createApprovalRequest({ action, targetAdminId, requestedBy, secondApprover }) {
     const otpCode = String(Math.floor(100000 + Math.random() * 900000));
     await db.execute(
@@ -1087,6 +1798,9 @@ ensureBankVerificationLogsTable().catch((err) => {
 });
 ensurePennyDropLogsTable().catch((err) => {
     console.error('Penny Drop Logs Table Init Error:', err.message);
+});
+ensureCreditBureauChecksTable().catch((err) => {
+    console.error('Credit Bureau Checks Table Init Error:', err.message);
 });
 
 // This app is client-only. Admin and kiosk-setup APIs are intentionally disabled.
@@ -2014,6 +2728,48 @@ function sendHttpRequest(url, options = {}, body = null) {
     });
 }
 
+function execFileAsync(command, args, options = {}) {
+    return new Promise((resolve, reject) => {
+        execFile(command, args, options, (error, stdout, stderr) => {
+            if (error) {
+                error.stdout = stdout;
+                error.stderr = stderr;
+                reject(error);
+                return;
+            }
+            resolve({ stdout, stderr });
+        });
+    });
+}
+
+async function createSanctionLetterDocx(html, loanId) {
+    const safeLoanId = String(loanId || 'loan').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), `sanction-${safeLoanId}-`));
+    const htmlPath = path.join(tempDir, `${safeLoanId}.html`);
+    const docxPath = path.join(tempDir, `loan-sanction-letter-${safeLoanId}.docx`);
+
+    await fs.promises.writeFile(htmlPath, html, 'utf8');
+    await execFileAsync('/usr/bin/textutil', [
+        '-convert', 'docx',
+        '-format', 'html',
+        htmlPath,
+        '-output', docxPath
+    ]);
+
+    return { tempDir, docxPath };
+}
+
+async function cleanupTemporaryFiles(pathsToRemove = []) {
+    await Promise.all(pathsToRemove.map(async (targetPath) => {
+        if (!targetPath) return;
+        try {
+            await fs.promises.rm(targetPath, { recursive: true, force: true });
+        } catch (_error) {
+            // Cleanup errors should not fail the main request path.
+        }
+    }));
+}
+
 function sendSmsRequest(url) {
     return sendHttpRequest(url, { method: 'GET' });
 }
@@ -2203,6 +2959,20 @@ app.get('/api/user-data', async (req, res) => {
                  LIMIT 1`,
                 [user.id]
             );
+            const creditBureauRows = await db.query(
+                `SELECT provider_name, inquiry_ref_no, bureau_status, credit_score, applicant_name, report_generated_at, parsed_summary
+                 FROM credit_bureau_checks
+                 WHERE (user_id = ? OR pan_number = ?)
+                   AND (
+                       credit_score IS NOT NULL
+                       OR bureau_status = 'SUCCESS'
+                       OR report_html IS NOT NULL
+                       OR decoded_report_type IS NOT NULL
+                   )
+                 ORDER BY created_at DESC, id DESC
+                 LIMIT 1`,
+                [user.id, user.pan_number || '']
+            );
             const bankVerificationRows = await db.query(
                 `SELECT beneficiary_name, ifsc_code, account_last4, request_payload, created_at
                  FROM bank_verification_logs
@@ -2276,6 +3046,7 @@ app.get('/api/user-data', async (req, res) => {
                     aadhaar_last4: aadhaarLast4,
                     pan_address: panAddress,
                     cibil_score: eligibilityRows[0]?.cibil_score ?? null,
+                    credit_report: creditBureauRows[0] || null,
                     saved_bank_suggestion: savedBankSuggestion
                 }
             });
@@ -2284,6 +3055,53 @@ app.get('/api/user-data', async (req, res) => {
         }
     } catch (error) {
         res.status(500).json({ success: false, error: 'Database error', details: error.message });
+    }
+});
+
+app.get('/api/credit-bureau-report/:id', async (req, res) => {
+    const checkId = Number(req.params.id);
+    if (!Number.isFinite(checkId) || checkId <= 0) {
+        return res.status(400).json({ success: false, message: 'Valid credit bureau check id is required' });
+    }
+
+    try {
+        const rows = await db.query(
+            `SELECT id, pan_number, inquiry_ref_no, decoded_report_type, decoded_report_content, report_html
+             FROM credit_bureau_checks
+             WHERE id = ?
+             LIMIT 1`,
+            [checkId]
+        );
+        if (!rows.length) {
+            return res.status(404).json({ success: false, message: 'Credit bureau report not found' });
+        }
+
+        const row = rows[0];
+        const download = String(req.query.download || '').trim() === '1';
+
+        if (row.decoded_report_type === 'pdf' && row.decoded_report_content) {
+            res.setHeader('Content-Type', 'application/pdf');
+            res.setHeader('Content-Disposition', `${download ? 'attachment' : 'inline'}; filename="crif-report-${row.inquiry_ref_no || row.id}.pdf"`);
+            return res.send(row.decoded_report_content);
+        }
+
+        if (row.decoded_report_type === 'html' && row.decoded_report_content) {
+            res.setHeader('Content-Type', 'text/html; charset=utf-8');
+            res.setHeader('Content-Disposition', `${download ? 'attachment' : 'inline'}; filename="crif-report-${row.inquiry_ref_no || row.id}.html"`);
+            return res.send(Buffer.isBuffer(row.decoded_report_content)
+                ? row.decoded_report_content.toString('utf8')
+                : row.decoded_report_content);
+        }
+
+        if (row.report_html) {
+            res.setHeader('Content-Type', 'text/html; charset=utf-8');
+            res.setHeader('Content-Disposition', `${download ? 'attachment' : 'inline'}; filename="crif-report-${row.inquiry_ref_no || row.id}.html"`);
+            return res.send(row.report_html);
+        }
+
+        return res.status(404).json({ success: false, message: 'Decoded report content not available for this bureau check' });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: 'Unable to load credit bureau report', error: error.message });
     }
 });
 
@@ -3119,7 +3937,14 @@ app.post('/api/login', async (req, res) => {
             if (!PAN_REGEX.test(panNumber)) {
                 return res.status(400).json({ success: false, message: 'Invalid PAN format' });
             }
-            panVerification = await verifyPanWithDigitap(panNumber, mobile);
+            panVerification = await getSavedPanVerification(
+                panNumber,
+                userResults[0]?.id || null,
+                mobile
+            );
+            if (!panVerification) {
+                panVerification = await verifyPanWithDigitap(panNumber, mobile);
+            }
             if (!panVerification.isValid) {
                 return res.status(400).json({
                     success: false,
@@ -3144,7 +3969,7 @@ app.post('/api/login', async (req, res) => {
                 await db.execute(`UPDATE users SET ${updateFields.join(', ')} WHERE id = ?`, updateValues);
             }
 
-            if (panVerification) {
+            if (panVerification && !panVerification.fromCache) {
                 const panResult = panVerification.responseJson.result || {};
                 await db.execute(
                     `INSERT INTO pan_details 
@@ -3174,16 +3999,32 @@ app.post('/api/login', async (req, res) => {
                 );
             }
 
+            let creditReport = null;
+            if (panVerification && panNumber) {
+                try {
+                    creditReport = await fetchAndStoreCrifCreditReport({
+                        userId: userResults[0].id,
+                        mobile,
+                        panNumber,
+                        panData: panVerification.responseJson.result || {}
+                    });
+                } catch (creditError) {
+                    console.error('CRIF bureau fetch failed for existing user:', creditError.message);
+                }
+            }
+
             const updatedUser = {
                 ...userResults[0],
                 full_name: verifiedName || userResults[0].full_name,
                 pan_number: panNumber || userResults[0].pan_number,
-                loan_target: PRE_APPROVED_LOAN_AMOUNT
+                loan_target: PRE_APPROVED_LOAN_AMOUNT,
+                cibil_score: creditReport?.creditScore ?? null,
+                credit_report: creditReport || null
             };
 
             res.json({
                 success: true,
-                message: `Congratulations ${updatedUser.full_name}, you are eligible for ₹${PRE_APPROVED_LOAN_AMOUNT.toLocaleString('en-IN')} pre-approved loan`,
+                message: `Congratulations ${updatedUser.full_name}, you are eligible for up to ₹${PRE_APPROVED_LOAN_AMOUNT.toLocaleString('en-IN')} pre-approved loan`,
                 user: updatedUser,
                 offeredAmount: PRE_APPROVED_LOAN_AMOUNT,
                 isNewUser: false
@@ -3197,7 +4038,7 @@ app.post('/api/login', async (req, res) => {
             const insertSql = `INSERT INTO users (full_name, mobile_number, pan_number, registered_at_kiosk_id, registration_location) VALUES (?, ?, ?, ?, ?)`;
             const insertResult = await db.execute(insertSql, [fullName, mobile, panNumber, resolvedKioskId, location]);
 
-            if (panVerification) {
+            if (panVerification && !panVerification.fromCache) {
                 const panResult = panVerification.responseJson.result || {};
                 await db.execute(
                     `INSERT INTO pan_details 
@@ -3227,18 +4068,34 @@ app.post('/api/login', async (req, res) => {
                 );
             }
 
+            let creditReport = null;
+            if (panVerification && panNumber) {
+                try {
+                    creditReport = await fetchAndStoreCrifCreditReport({
+                        userId: insertResult.insertId,
+                        mobile,
+                        panNumber,
+                        panData: panVerification.responseJson.result || {}
+                    });
+                } catch (creditError) {
+                    console.error('CRIF bureau fetch failed for new user:', creditError.message);
+                }
+            }
+
             const newUser = {
                 id: insertResult.insertId,
                 full_name: fullName,
                 mobile_number: mobile,
                 profile_pic_url: null,
                 pan_number: panNumber,
-                loan_target: PRE_APPROVED_LOAN_AMOUNT
+                loan_target: PRE_APPROVED_LOAN_AMOUNT,
+                cibil_score: creditReport?.creditScore ?? null,
+                credit_report: creditReport || null
             };
 
             res.json({
                 success: true,
-                message: `Congratulations ${fullName}, you are eligible for ₹${PRE_APPROVED_LOAN_AMOUNT.toLocaleString('en-IN')} pre-approved loan`,
+                message: `Congratulations ${fullName}, you are eligible for up to ₹${PRE_APPROVED_LOAN_AMOUNT.toLocaleString('en-IN')} pre-approved loan`,
                 user: newUser,
                 offeredAmount: PRE_APPROVED_LOAN_AMOUNT,
                 isNewUser: true
@@ -3254,18 +4111,50 @@ app.post('/api/login', async (req, res) => {
 app.post('/api/check-eligibility', async (req, res) => {
     const { userId, aadhaar, pan, mobile } = req.body;
     try {
-        const cibilScore = Math.floor(Math.random() * (900 - 600) + 600);
-        const isEligible = cibilScore > 700;
+        const panNumber = normalizePan(pan || '');
+        if (!panNumber) {
+            return res.status(400).json({ success: false, message: 'PAN is required' });
+        }
 
-        const sql = `INSERT INTO eligibility_checks (user_id, aadhaar_number, pan_number, cibil_score, is_eligible) VALUES (?, ?, ?, ?, ?)`;
-        const result = await db.execute(sql, [userId, aadhaar, pan, cibilScore, isEligible]);
+        const panRows = await db.query(
+            `SELECT *
+             FROM pan_details
+             WHERE user_id = ? OR pan = ?
+             ORDER BY verified_at DESC, id DESC
+             LIMIT 1`,
+            [userId || null, panNumber]
+        );
+        let panData = panRows[0] || {};
+        if (!panRows.length) {
+            const panVerification = await verifyPanWithDigitap(panNumber, mobile);
+            if (!panVerification.isValid) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'PAN verification failed before CRIF check',
+                    panCheck: panVerification.responseJson || null
+                });
+            }
+            panData = panVerification.responseJson.result || {};
+        }
+        const creditReport = await fetchAndStoreCrifCreditReport({
+            userId: userId || null,
+            mobile: String(mobile || panData.mobile_number || panData.mobile || '').trim(),
+            panNumber,
+            panData,
+            aadhaar
+        });
+        const cibilScore = creditReport?.creditScore ?? null;
+        const isEligible = Number.isFinite(cibilScore) ? cibilScore > 700 : false;
 
         res.json({
             success: true,
-            message: 'Eligibility checked',
+            message: creditReport?.fromCache ? 'Eligibility loaded from recent bureau report' : 'Eligibility checked via CRIF',
             cibil: cibilScore,
             isEligible,
-            checkId: result.insertId
+            inquiryRefNo: creditReport?.inquiryRefNo || null,
+            bureauStatus: creditReport?.bureauStatus || null,
+            applicantName: creditReport?.applicantName || null,
+            creditReport
         });
     } catch (error) {
         res.status(500).json({ success: false, error: error.message });

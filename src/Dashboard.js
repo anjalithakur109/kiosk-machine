@@ -6,6 +6,32 @@ import { getApiBaseUrl } from './apiBaseUrl';
 const PROCESSING_FEE_RATE = 0.10;
 const GST_ON_FEE_RATE = 0.18;
 
+const getCreditScoreMeta = (score) => {
+    const numericScore = Number(score);
+
+    if (!Number.isFinite(numericScore) || numericScore <= 0) {
+        return {
+            value: '--',
+            label: 'Bureau score unavailable',
+            color: '#94a3b8'
+        };
+    }
+
+    if (numericScore >= 750) {
+        return { value: numericScore, label: 'Excellent', color: '#10b981' };
+    }
+
+    if (numericScore >= 700) {
+        return { value: numericScore, label: 'Good', color: '#16a34a' };
+    }
+
+    if (numericScore >= 650) {
+        return { value: numericScore, label: 'Fair', color: '#f59e0b' };
+    }
+
+    return { value: numericScore, label: 'Needs improvement', color: '#ef4444' };
+};
+
 const UiIcon = ({ name, size = 22, stroke = 'currentColor' }) => {
     const common = {
         width: size,
@@ -59,7 +85,8 @@ function Dashboard() {
             panNumber: storedUser.pan_number || '--',
             joinedAt: storedUser.created_at || null,
             aadhaarLast4: storedUser.aadhaar_last4 || null,
-            panAddress: storedUser.pan_address || null
+            panAddress: storedUser.pan_address || null,
+            cibilScore: storedUser.cibil_score ?? null
         };
     });
 
@@ -81,7 +108,8 @@ function Dashboard() {
                             joinedAt: data.user.created_at || null,
                             loanTarget: Number(data.user.loan_target) || prev.loanTarget,
                             aadhaarLast4: data.user.aadhaar_last4 || null,
-                            panAddress: data.user.pan_address || null
+                            panAddress: data.user.pan_address || null,
+                            cibilScore: data.user.cibil_score ?? null
                         }));
                         // Update local storage too
                         localStorage.setItem('user', JSON.stringify(data.user));
@@ -103,6 +131,7 @@ function Dashboard() {
     const amountRangePercent = user.loanTarget > minSelectableAmount
         ? ((selectedAmount - minSelectableAmount) / (user.loanTarget - minSelectableAmount)) * 100
         : 100;
+    const creditScoreMeta = getCreditScoreMeta(user.cibilScore);
 
     const computeCharges = useCallback((amount) => {
         const processingFee = amount * PROCESSING_FEE_RATE;
@@ -161,8 +190,8 @@ function Dashboard() {
                         <section className="dashboard-overview-grid">
                             <section className="dashboard-hero dashboard-hero-refined">
                                 <div className="hero-content">
-                                    <p className="hero-kicker">Pre-approved Credit Line</p>
-                                    <h1>₹{user.loanTarget.toLocaleString()}</h1>
+                                    <p className="hero-kicker">Up To Pre-approved Credit Line</p>
+                                    <h1>Up to ₹{user.loanTarget.toLocaleString()}</h1>
                                     <p>Your profile is verified. You can continue the loan journey instantly.</p>
                                     <div className="hero-cta-row">
                                         <button className="apply-btn" onClick={handleApplyLoan}>
@@ -208,8 +237,8 @@ function Dashboard() {
                         <section className="stats-grid">
                             <div className="stat-card">
                                 <h3>Credit Score</h3>
-                                <div className="value positive">785</div>
-                                <small>Excellent</small>
+                                <div className="value positive" style={{ color: creditScoreMeta.color }}>{creditScoreMeta.value}</div>
+                                <small>{creditScoreMeta.label}</small>
                             </div>
                             <div className="stat-card">
                                 <h3>Profile Completion</h3>
@@ -291,7 +320,7 @@ function Dashboard() {
                             </div>
                             <div className="profile-stat-divider" />
                             <div className="profile-stat">
-                                <div className="profile-stat-value" style={{ color: '#ea580c' }}>₹50,000</div>
+                                <div className="profile-stat-value" style={{ color: '#ea580c' }}>Up to ₹{user.loanTarget.toLocaleString('en-IN')}</div>
                                 <div className="profile-stat-label">Available Limit</div>
                                 <div className="profile-stat-sub">Pre-approved</div>
                             </div>
@@ -400,14 +429,14 @@ function Dashboard() {
                         {/* Stats Row */}
                         <div className="profile-stats-row">
                             <div className="profile-stat">
-                                <div className="profile-stat-value" style={{ color: '#10b981' }}>785</div>
+                                <div className="profile-stat-value" style={{ color: creditScoreMeta.color }}>{creditScoreMeta.value}</div>
                                 <div className="profile-stat-label">CIBIL Score</div>
-                                <div className="profile-stat-sub">Excellent</div>
+                                <div className="profile-stat-sub">{creditScoreMeta.label}</div>
                             </div>
                             <div className="profile-stat-divider" />
                             <div className="profile-stat">
-                                <div className="profile-stat-value" style={{ color: '#ea580c' }}>₹50,000</div>
-                                <div className="profile-stat-label">Pre-approved Limit</div>
+                                <div className="profile-stat-value" style={{ color: '#ea580c' }}>Up to ₹{user.loanTarget.toLocaleString('en-IN')}</div>
+                                <div className="profile-stat-label">Up To Pre-approved Limit</div>
                                 <div className="profile-stat-sub">Available now</div>
                             </div>
                             <div className="profile-stat-divider" />
@@ -506,8 +535,8 @@ function Dashboard() {
                         </h2>
                         <p style={{ fontSize: '1.2rem', margin: '10px 0' }}>We have something special for you.</p>
                         <div style={{ padding: '20px', background: '#fff7ed', borderRadius: '20px', border: '1px dashed #f97316', margin: '20px 0' }}>
-                            <span style={{ color: '#94a3b8', fontSize: '0.9rem', textTransform: 'uppercase', letterSpacing: '1px' }}>Pre-approved Loan Limit</span>
-                            <span className="congrats-amount">₹{user.loanTarget.toLocaleString()}</span>
+                            <span style={{ color: '#94a3b8', fontSize: '0.9rem', textTransform: 'uppercase', letterSpacing: '1px' }}>Up To Pre-approved Loan Limit</span>
+                            <span className="congrats-amount">Up to ₹{user.loanTarget.toLocaleString()}</span>
                             <p style={{ color: '#10b981', fontWeight: '700', margin: 0 }}>✓ Instant Disbursement Available</p>
                         </div>
                         <button className="celebrate-btn" onClick={() => setShowCongrats(false)}>
@@ -530,7 +559,7 @@ function Dashboard() {
                             </div>
                         </div>
 
-                        <div className="loan-limit-pill">Max Eligibility: ₹{user.loanTarget.toLocaleString('en-IN')}</div>
+                        <div className="loan-limit-pill">Max Eligibility: Up to ₹{user.loanTarget.toLocaleString('en-IN')}</div>
 
                         <div className="loan-custom-fields">
                             <div className="loan-field">

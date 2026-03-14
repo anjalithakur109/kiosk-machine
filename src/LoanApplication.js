@@ -54,6 +54,12 @@ function LoanApplication() {
     const [popup, setPopup] = useState({ show: false, message: '', type: 'info' });
     const [cameraReady, setCameraReady] = useState(false);
     const videoRef = useRef(null);
+    const hasUsableCreditReport = Boolean(
+        fetchedData?.creditReport && (
+            typeof fetchedData.creditReport.credit_score === 'number' ||
+            fetchedData.creditReport.bureau_status === 'SUCCESS'
+        )
+    );
 
     const showPopup = (message, type = 'info') => setPopup({ show: true, message, type });
     const closePopup = () => setPopup(p => ({ ...p, show: false }));
@@ -83,7 +89,8 @@ function LoanApplication() {
                         name: d.user.full_name || storedUser.full_name || 'User',
                         pan: d.user.pan_number || storedUser.pan_number || '--',
                         mobile: d.user.mobile_number || mobile,
-                        cibil: (typeof d.user.cibil_score === 'number' ? d.user.cibil_score : '--')
+                        cibil: (typeof d.user.cibil_score === 'number' ? d.user.cibil_score : '--'),
+                        creditReport: d.user.credit_report || null
                     });
                     setSavedBankSuggestion(savedSuggestion);
                 } else {
@@ -803,6 +810,16 @@ function LoanApplication() {
                                 <label style={{ color: '#047857' }}>CIBIL Score</label>
                                 <strong style={{ color: '#065f46', fontSize: '1.5rem' }}>{fetchedData?.cibil}</strong>
                             </div>
+                            {hasUsableCreditReport && (
+                                <div className="detail-card" style={{ gridColumn: '1 / -1', background: '#eff6ff', borderColor: '#93c5fd' }}>
+                                    <label style={{ color: '#1d4ed8' }}>Latest Bureau Check</label>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: '16px', flexWrap: 'wrap', marginTop: '8px' }}>
+                                        <strong style={{ color: '#1e3a8a' }}>{fetchedData.creditReport.provider_name || 'CRIF_HIGH_MARK'}</strong>
+                                        <span style={{ color: '#1e40af' }}>Ref: {fetchedData.creditReport.inquiry_ref_no || '--'}</span>
+                                        <span style={{ color: '#1e40af' }}>Status: {fetchedData.creditReport.bureau_status || '--'}</span>
+                                    </div>
+                                </div>
+                            )}
 
                             {/* Loan Breakdown Summary */}
                             {(() => {
@@ -1225,8 +1242,19 @@ function LoanApplication() {
                                 className="secondary-btn"
                                 onClick={() => setShowSanctionPreview(true)}
                             >
-                                View Preview
+                                Open Larger Preview
                             </button>
+                        </div>
+
+                        <div className="sanction-preview-embed">
+                            <div className="sanction-preview-embed-header">
+                                <span>Visible sanction letter window</span>
+                                <strong>{loanJourney?.loanId || 'Pending Loan ID'}</strong>
+                            </div>
+                            <div
+                                className="sanction-preview-embed-body"
+                                dangerouslySetInnerHTML={{ __html: sanctionPreviewHtml }}
+                            />
                         </div>
 
                         <p style={{ marginTop: '25px', fontSize: '0.85rem', color: '#64748b', textAlign: 'center', fontStyle: 'italic' }}>

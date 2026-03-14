@@ -49,6 +49,9 @@ const CRIF_FALLBACK_CITY = String(process.env.CRIF_FALLBACK_CITY || 'GURGAON').t
 const CRIF_FALLBACK_STATE = String(process.env.CRIF_FALLBACK_STATE || 'HR').trim();
 const CRIF_FALLBACK_PIN = String(process.env.CRIF_FALLBACK_PIN || '122001').trim();
 const CRIF_FALLBACK_COUNTRY = String(process.env.CRIF_FALLBACK_COUNTRY || 'INDIA').trim();
+const SANCTION_EMAIL_RETRY_MAX_ATTEMPTS = Math.max(1, Number(process.env.SANCTION_EMAIL_RETRY_MAX_ATTEMPTS || 5));
+const SANCTION_EMAIL_RETRY_BASE_MINUTES = Math.max(1, Number(process.env.SANCTION_EMAIL_RETRY_BASE_MINUTES || 5));
+const SANCTION_EMAIL_RETRY_POLL_MS = Math.max(30000, Number(process.env.SANCTION_EMAIL_RETRY_POLL_MS || 120000));
 const logDir = process.env.VERCEL ? '/tmp/backend-logs' : path.join(__dirname, 'logs');
 
 if (!fs.existsSync(logDir)) {
@@ -541,6 +544,116 @@ async function sendSanctionEmail(email, loanId, html, text) {
     }
 }
 
+function getSanctionRetryDelayMinutes(nextAttemptCount) {
+    const multiplier = Math.pow(2, Math.max(0, Number(nextAttemptCount || 1) - 1));
+    return Math.min(240, SANCTION_EMAIL_RETRY_BASE_MINUTES * multiplier);
+}
+
+async function attemptSanctionEmailForLoan(loanId) {
+    const rows = await db.query(
+        `SELECT loan_id, email, sanction_letter_html
+         FROM loan_journeys
+         WHERE loan_id = ?
+         LIMIT 1`,
+        [loanId]
+    );
+    if (!rows.length) {
+        throw new Error('Loan ID not found');
+    }
+
+    const row = rows[0];
+    const normalizedEmail = String(row.email || '').trim().toLowerCase();
+    if (!normalizedEmail || !EMAIL_REGEX.test(normalizedEmail)) {
+        throw new Error('Loan journey email is missing or invalid');
+    }
+    if (!row.sanction_letter_html) {
+        throw new Error('Sanction letter content is missing for this loan');
+    }
+
+    const text = `Your Finncube loan sanction letter. Loan ID: ${row.loan_id}`;
+    await sendSanctionEmail(normalizedEmail, row.loan_id, row.sanction_letter_html || '', text);
+    await db.execute(
+        `UPDATE loan_journeys
+         SET stage = 'SUMMARY_CONFIRMED', sanction_letter_sent_at = NOW()
+         WHERE loan_id = ?`,
+        [loanId]
+    );
+
+    return row;
+}
+
+async function scheduleSanctionEmailRetry(loanId, errorMessage, currentAttemptCount = 0) {
+    const nextAttemptCount = Number(currentAttemptCount || 0) + 1;
+    const delayMins = getSanctionRetryDelayMinutes(nextAttemptCount);
+    const status = nextAttemptCount >= SANCTION_EMAIL_RETRY_MAX_ATTEMPTS ? 'FAILED' : 'PENDING';
+
+    await db.execute(
+        `INSERT INTO sanction_email_retry_jobs
+         (loan_id, status, attempt_count, next_attempt_at, last_attempt_at, last_error)
+         VALUES (?, ?, ?, DATE_ADD(NOW(), INTERVAL ? MINUTE), NOW(), ?)
+         ON DUPLICATE KEY UPDATE
+            status = VALUES(status),
+            attempt_count = VALUES(attempt_count),
+            next_attempt_at = VALUES(next_attempt_at),
+            last_attempt_at = VALUES(last_attempt_at),
+            last_error = VALUES(last_error)`,
+        [loanId, status, nextAttemptCount, delayMins, String(errorMessage || '').slice(0, 4000)]
+    );
+
+    return {
+        status,
+        nextAttemptCount,
+        delayMins
+    };
+}
+
+let sanctionRetryWorkerRunning = false;
+async function processSanctionEmailRetryJobs() {
+    if (sanctionRetryWorkerRunning) return;
+    sanctionRetryWorkerRunning = true;
+    try {
+        const jobs = await db.query(
+            `SELECT id, loan_id, attempt_count
+             FROM sanction_email_retry_jobs
+             WHERE status = 'PENDING'
+               AND next_attempt_at <= NOW()
+               AND attempt_count < ?
+             ORDER BY next_attempt_at ASC
+             LIMIT 10`,
+            [SANCTION_EMAIL_RETRY_MAX_ATTEMPTS]
+        );
+
+        for (const job of jobs) {
+            const loanId = String(job.loan_id || '').trim();
+            if (!loanId) continue;
+
+            try {
+                await attemptSanctionEmailForLoan(loanId);
+                await db.execute(
+                    `UPDATE sanction_email_retry_jobs
+                     SET status = 'SENT', last_attempt_at = NOW(), last_error = NULL
+                     WHERE id = ?`,
+                    [job.id]
+                );
+                console.log('[SANCTION_EMAIL_RETRY] Sent successfully', { loanId, attemptCount: Number(job.attempt_count || 0) + 1 });
+            } catch (error) {
+                const schedule = await scheduleSanctionEmailRetry(loanId, error.message, Number(job.attempt_count || 0));
+                console.error('[SANCTION_EMAIL_RETRY] Attempt failed', {
+                    loanId,
+                    nextAttemptCount: schedule.nextAttemptCount,
+                    status: schedule.status,
+                    retryInMins: schedule.delayMins,
+                    error: error.message
+                });
+            }
+        }
+    } catch (error) {
+        console.error('[SANCTION_EMAIL_RETRY] Worker error', error.message);
+    } finally {
+        sanctionRetryWorkerRunning = false;
+    }
+}
+
 const safeLikeValue = (value) => `%${String(value || '').trim()}%`;
 
 const getClientIp = (req) => {
@@ -977,6 +1090,25 @@ async function ensureLoanJourneysTable() {
             INDEX idx_loan_journeys_mobile (mobile_number),
             INDEX idx_loan_journeys_email (email),
             INDEX idx_loan_journeys_stage (stage)
+        )
+    `;
+    await db.execute(sql);
+}
+
+async function ensureSanctionEmailRetryJobsTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS sanction_email_retry_jobs (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            loan_id VARCHAR(32) NOT NULL UNIQUE,
+            status ENUM('PENDING', 'SENT', 'FAILED') NOT NULL DEFAULT 'PENDING',
+            attempt_count INT NOT NULL DEFAULT 0,
+            next_attempt_at DATETIME NOT NULL,
+            last_attempt_at DATETIME NULL,
+            last_error TEXT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_sanction_retry_status_next (status, next_attempt_at),
+            INDEX idx_sanction_retry_loan (loan_id)
         )
     `;
     await db.execute(sql);
@@ -2227,6 +2359,9 @@ ensureEmailOtpTable().catch((err) => {
 ensureLoanJourneysTable().catch((err) => {
     console.error('Loan Journeys Table Init Error:', err.message);
 });
+ensureSanctionEmailRetryJobsTable().catch((err) => {
+    console.error('Sanction Email Retry Jobs Table Init Error:', err.message);
+});
 ensureBankVerificationLogsTable().catch((err) => {
     console.error('Bank Verification Logs Table Init Error:', err.message);
 });
@@ -2240,6 +2375,15 @@ ensureCreditBureauChecksTable()
     .catch((err) => {
         console.error('Credit Bureau Checks Table Init Error:', err.message);
     });
+
+setInterval(() => {
+    processSanctionEmailRetryJobs().catch((error) => {
+        console.error('[SANCTION_EMAIL_RETRY] Unhandled interval error', error.message);
+    });
+}, SANCTION_EMAIL_RETRY_POLL_MS);
+processSanctionEmailRetryJobs().catch((error) => {
+    console.error('[SANCTION_EMAIL_RETRY] Initial run error', error.message);
+});
 
 // This app is client-only. Admin and kiosk-setup APIs are intentionally disabled.
 app.use('/api/admin', (_req, res) => {
@@ -4325,41 +4469,41 @@ app.post('/api/loan-journey/send-sanction-email', async (req, res) => {
 
     try {
         console.log('[SANCTION_EMAIL] Send requested', { loanId });
-        const rows = await db.query(
-            `SELECT loan_id, email, sanction_letter_html
-             FROM loan_journeys
-             WHERE loan_id = ?
-             LIMIT 1`,
-            [loanId]
-        );
-        if (!rows.length) {
-            console.warn('[SANCTION_EMAIL] Loan ID not found', { loanId });
-            return res.status(404).json({ success: false, message: 'Loan ID not found' });
-        }
-
-        const row = rows[0];
-        if (!row.email || !EMAIL_REGEX.test(String(row.email).trim().toLowerCase())) {
-            console.warn('[SANCTION_EMAIL] Missing/invalid email in loan_journeys', { loanId, email: row.email || null });
-            return res.status(400).json({ success: false, message: 'Loan journey email is missing or invalid' });
-        }
-        if (!row.sanction_letter_html) {
-            console.warn('[SANCTION_EMAIL] Missing sanction letter HTML in loan_journeys', { loanId });
-            return res.status(400).json({ success: false, message: 'Sanction letter content is missing for this loan' });
-        }
-        const text = `Your Finncube loan sanction letter. Loan ID: ${row.loan_id}`;
-        await sendSanctionEmail(row.email, row.loan_id, row.sanction_letter_html || '', text);
-        await db.execute(
-            `UPDATE loan_journeys
-             SET stage = 'SUMMARY_CONFIRMED', sanction_letter_sent_at = NOW()
-             WHERE loan_id = ?`,
-            [loanId]
-        );
+        const row = await attemptSanctionEmailForLoan(loanId);
 
         console.log('[SANCTION_EMAIL] Sent successfully', { loanId, email: row.email });
         return res.json({ success: true, message: 'Sanction letter sent to client email' });
     } catch (error) {
-        console.error('[SANCTION_EMAIL] Send failed', { loanId, error: error.message });
-        return res.status(500).json({ success: false, message: 'Failed to send sanction letter', error: error.message });
+        const existing = await db.query(
+            `SELECT attempt_count
+             FROM sanction_email_retry_jobs
+             WHERE loan_id = ?
+             LIMIT 1`,
+            [loanId]
+        );
+        const schedule = await scheduleSanctionEmailRetry(
+            loanId,
+            error.message,
+            Number(existing[0]?.attempt_count || 0)
+        );
+        console.error('[SANCTION_EMAIL] Send failed', {
+            loanId,
+            error: error.message,
+            retryStatus: schedule.status,
+            retryInMins: schedule.delayMins,
+            retryAttempt: schedule.nextAttemptCount
+        });
+        return res.status(202).json({
+            success: false,
+            message: schedule.status === 'FAILED'
+                ? 'Sanction letter failed and retry limit reached'
+                : 'Sanction letter failed; auto-retry has been scheduled',
+            error: error.message,
+            retryScheduled: schedule.status === 'PENDING',
+            retryStatus: schedule.status,
+            nextRetryInMinutes: schedule.delayMins,
+            retryAttempt: schedule.nextAttemptCount
+        });
     }
 });
 

@@ -388,7 +388,7 @@ async function sendEmailOtp(email, otp) {
     const localName = email.split('@')[0] || 'Client';
     const payload = {
         message: {
-            to: [{ email, name: localName, type: 'to' }],
+            to: [{ email: normalizedEmail, name: localName, type: 'to' }],
             html,
             text, // fallback only for clients that do not render HTML
             subject,
@@ -427,6 +427,10 @@ async function sendEmailOtp(email, otp) {
 }
 
 async function sendSanctionEmail(email, loanId, html, text) {
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    if (!EMAIL_REGEX.test(normalizedEmail)) {
+        throw new Error(`Invalid sanction email address for loan ${loanId}`);
+    }
     const apiUrl = String(process.env.SENDCLEAN_API_URL || 'https://api.us1-mta1.sendclean.net/v1.0/messages/sendMail').trim();
     const ownerId = String(process.env.SENDCLEAN_OWNER_ID || '').trim();
     const token = String(process.env.SENDCLEAN_TOKEN || '').trim();
@@ -437,7 +441,7 @@ async function sendSanctionEmail(email, loanId, html, text) {
     const fromEmail = String(process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'care@finncube.com').trim();
     const fromName = String(process.env.SENDCLEAN_FROM_NAME || 'Finncube').trim();
 
-    const localName = email.split('@')[0] || 'Client';
+    const localName = normalizedEmail.split('@')[0] || 'Client';
     let generatedDocx = null;
 
     try {
@@ -446,85 +450,95 @@ async function sendSanctionEmail(email, loanId, html, text) {
         console.error('DOCX generation failed for sanction letter:', error.message);
     }
 
-    if (smtpHost && smtpPort && smtpUserName && smtpPass && fromEmail) {
-        const transport = nodemailer.createTransport({
-            host: smtpHost,
-            port: smtpPort,
-            secure: smtpPort === 465,
-            auth: {
-                user: smtpUserName,
-                pass: smtpPass
+    const attachments = [
+        generatedDocx?.docxPath
+            ? {
+                filename: path.basename(generatedDocx.docxPath),
+                path: generatedDocx.docxPath,
+                contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
             }
-        });
+            : {
+                filename: `loan-sanction-letter-${loanId}.html`,
+                content: html,
+                contentType: 'text/html; charset=utf-8'
+            }
+    ];
 
-        await transport.sendMail({
-            from: `"${fromName}" <${fromEmail}>`,
-            to: email,
-            subject: `Loan Sanction Letter - ${loanId}`,
-            text,
-            html,
-            attachments: [
-                generatedDocx?.docxPath
-                    ? {
-                        filename: path.basename(generatedDocx.docxPath),
-                        path: generatedDocx.docxPath,
-                        contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-                    }
-                    : {
-                        filename: `loan-sanction-letter-${loanId}.html`,
-                        content: html,
-                        contentType: 'text/html; charset=utf-8'
-                    }
-            ]
-        });
-        await cleanupTemporaryFiles([generatedDocx?.tempDir]);
-        return;
-    }
+    const sendViaSendClean = async () => {
+        if (!apiUrl || !ownerId || !token || !smtpUserName || !fromEmail) {
+            throw new Error('Email credentials are not configured.');
+        }
 
-    if (!apiUrl || !ownerId || !token || !smtpUserName || !fromEmail) {
-        await cleanupTemporaryFiles([generatedDocx?.tempDir]);
-        throw new Error('Email credentials are not configured.');
-    }
+        const payload = {
+            message: {
+                to: [{ email: normalizedEmail, name: localName, type: 'to' }],
+                html,
+                text,
+                subject: `Loan Sanction Letter - ${loanId}`,
+                from_email: fromEmail,
+                from_name: fromName,
+                headers: {
+                    'X-STes-Autotext': 'no'
+                }
+            },
+            owner_id: ownerId,
+            token,
+            smtp_user_name: smtpUserName
+        };
 
-    const payload = {
-        message: {
-            to: [{ email, name: localName, type: 'to' }],
-            html,
-            text,
-            subject: `Loan Sanction Letter - ${loanId}`,
-            from_email: fromEmail,
-            from_name: fromName,
+        const response = await sendHttpRequest(apiUrl, {
+            method: 'POST',
             headers: {
-                'X-STes-Autotext': 'no'
+                'Content-Type': 'application/json',
+                'Content-Length': Buffer.byteLength(JSON.stringify(payload))
             }
-        },
-        owner_id: ownerId,
-        token,
-        smtp_user_name: smtpUserName
+        }, JSON.stringify(payload));
+
+        let parsed = {};
+        try {
+            parsed = response.body ? JSON.parse(response.body) : {};
+        } catch (_e) {
+            parsed = {};
+        }
+
+        const statusText = String(parsed.status || '').toLowerCase();
+        if (response.statusCode < 200 || response.statusCode >= 300 || !['queued', 'success'].includes(statusText)) {
+            throw new Error(parsed.message || `SendClean API failed (HTTP ${response.statusCode})`);
+        }
     };
 
-    const response = await sendHttpRequest(apiUrl, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'Content-Length': Buffer.byteLength(JSON.stringify(payload))
+    if (smtpHost && smtpPort && smtpUserName && smtpPass && fromEmail) {
+        try {
+            const transport = nodemailer.createTransport({
+                host: smtpHost,
+                port: smtpPort,
+                secure: smtpPort === 465,
+                auth: {
+                    user: smtpUserName,
+                    pass: smtpPass
+                }
+            });
+
+            await transport.sendMail({
+                from: `"${fromName}" <${fromEmail}>`,
+                to: normalizedEmail,
+                subject: `Loan Sanction Letter - ${loanId}`,
+                text,
+                html,
+                attachments
+            });
+            await cleanupTemporaryFiles([generatedDocx?.tempDir]);
+            return;
+        } catch (smtpError) {
+            console.error('[SANCTION_EMAIL] SMTP send failed, trying SendClean fallback:', smtpError.message);
         }
-    }, JSON.stringify(payload));
+    }
 
-    let parsed = {};
     try {
-        parsed = response.body ? JSON.parse(response.body) : {};
-    } catch (_e) {
-        parsed = {};
-    }
-
-    const statusText = String(parsed.status || '').toLowerCase();
-    if (response.statusCode < 200 || response.statusCode >= 300 || !['queued', 'success'].includes(statusText)) {
+        await sendViaSendClean();
+    } finally {
         await cleanupTemporaryFiles([generatedDocx?.tempDir]);
-        throw new Error(parsed.message || `SendClean API failed (HTTP ${response.statusCode})`);
     }
-
-    await cleanupTemporaryFiles([generatedDocx?.tempDir]);
 }
 
 const safeLikeValue = (value) => `%${String(value || '').trim()}%`;
@@ -3172,6 +3186,10 @@ async function createSanctionLetterDocx(html, loanId) {
     const htmlPath = path.join(tempDir, `${safeLoanId}.html`);
     const docxPath = path.join(tempDir, `loan-sanction-letter-${safeLoanId}.docx`);
 
+    if (!fs.existsSync('/usr/bin/textutil')) {
+        return { tempDir, docxPath: null };
+    }
+
     await fs.promises.writeFile(htmlPath, html, 'utf8');
     await execFileAsync('/usr/bin/textutil', [
         '-convert', 'docx',
@@ -4306,6 +4324,7 @@ app.post('/api/loan-journey/send-sanction-email', async (req, res) => {
     }
 
     try {
+        console.log('[SANCTION_EMAIL] Send requested', { loanId });
         const rows = await db.query(
             `SELECT loan_id, email, sanction_letter_html
              FROM loan_journeys
@@ -4314,10 +4333,19 @@ app.post('/api/loan-journey/send-sanction-email', async (req, res) => {
             [loanId]
         );
         if (!rows.length) {
+            console.warn('[SANCTION_EMAIL] Loan ID not found', { loanId });
             return res.status(404).json({ success: false, message: 'Loan ID not found' });
         }
 
         const row = rows[0];
+        if (!row.email || !EMAIL_REGEX.test(String(row.email).trim().toLowerCase())) {
+            console.warn('[SANCTION_EMAIL] Missing/invalid email in loan_journeys', { loanId, email: row.email || null });
+            return res.status(400).json({ success: false, message: 'Loan journey email is missing or invalid' });
+        }
+        if (!row.sanction_letter_html) {
+            console.warn('[SANCTION_EMAIL] Missing sanction letter HTML in loan_journeys', { loanId });
+            return res.status(400).json({ success: false, message: 'Sanction letter content is missing for this loan' });
+        }
         const text = `Your Finncube loan sanction letter. Loan ID: ${row.loan_id}`;
         await sendSanctionEmail(row.email, row.loan_id, row.sanction_letter_html || '', text);
         await db.execute(
@@ -4327,8 +4355,10 @@ app.post('/api/loan-journey/send-sanction-email', async (req, res) => {
             [loanId]
         );
 
+        console.log('[SANCTION_EMAIL] Sent successfully', { loanId, email: row.email });
         return res.json({ success: true, message: 'Sanction letter sent to client email' });
     } catch (error) {
+        console.error('[SANCTION_EMAIL] Send failed', { loanId, error: error.message });
         return res.status(500).json({ success: false, message: 'Failed to send sanction letter', error: error.message });
     }
 });

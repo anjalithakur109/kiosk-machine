@@ -42,6 +42,12 @@ const CRIF_ID_TYPE = String(process.env.CRIF_ID_TYPE || 'ID07').trim();
 const CRIF_CREDIT_PURPOSE_TYPE = String(process.env.CRIF_CREDIT_PURPOSE_TYPE || 'CP04').trim();
 const CRIF_LOAN_TYPE = String(process.env.CRIF_LOAN_TYPE || 'A01').trim();
 const CRIF_CACHE_HOURS = Number(process.env.CRIF_CACHE_HOURS || 168);
+const CRIF_ALLOW_ADDRESS_FALLBACK = String(process.env.CRIF_ALLOW_ADDRESS_FALLBACK || 'true').trim().toLowerCase() !== 'false';
+const CRIF_FALLBACK_ADDRESS_TEXT = String(process.env.CRIF_FALLBACK_ADDRESS_TEXT || 'GURGAON').trim();
+const CRIF_FALLBACK_CITY = String(process.env.CRIF_FALLBACK_CITY || 'GURGAON').trim();
+const CRIF_FALLBACK_STATE = String(process.env.CRIF_FALLBACK_STATE || 'HR').trim();
+const CRIF_FALLBACK_PIN = String(process.env.CRIF_FALLBACK_PIN || '122001').trim();
+const CRIF_FALLBACK_COUNTRY = String(process.env.CRIF_FALLBACK_COUNTRY || 'INDIA').trim();
 const logDir = process.env.VERCEL ? '/tmp/backend-logs' : path.join(__dirname, 'logs');
 
 if (!fs.existsSync(logDir)) {
@@ -1344,6 +1350,48 @@ function getCrifAddress(address = {}) {
     };
 }
 
+function getCrifFallbackAddress() {
+    const normalizedState = normalizeCrifState(CRIF_FALLBACK_STATE);
+    const normalizedPin = sanitizeCrifPin(CRIF_FALLBACK_PIN);
+    const normalizedCity = sanitizeCrifCity(CRIF_FALLBACK_CITY);
+    const addressText = String(CRIF_FALLBACK_ADDRESS_TEXT || CRIF_FALLBACK_CITY).trim();
+
+    return {
+        normalizedState,
+        normalizedPin,
+        normalizedCity,
+        addressText,
+        country: String(CRIF_FALLBACK_COUNTRY || 'INDIA').trim().toUpperCase()
+    };
+}
+
+function resolveCrifAddress(address = {}) {
+    const primary = getCrifAddress(address);
+    const hasPrimary = !!(primary.normalizedState && primary.normalizedPin && primary.normalizedCity && primary.addressText);
+    if (hasPrimary || !CRIF_ALLOW_ADDRESS_FALLBACK) {
+        return {
+            normalizedState: primary.normalizedState,
+            normalizedPin: primary.normalizedPin,
+            normalizedCity: primary.normalizedCity,
+            addressText: primary.addressText,
+            country: String(address.country || 'INDIA').trim().toUpperCase(),
+            locality: String(address.locality || '').trim(),
+            usedFallback: false
+        };
+    }
+
+    const fallback = getCrifFallbackAddress();
+    return {
+        normalizedState: primary.normalizedState || fallback.normalizedState,
+        normalizedPin: primary.normalizedPin || fallback.normalizedPin,
+        normalizedCity: primary.normalizedCity || fallback.normalizedCity,
+        addressText: primary.addressText || fallback.addressText,
+        country: String(address.country || fallback.country || 'INDIA').trim().toUpperCase(),
+        locality: String(address.locality || primary.normalizedCity || fallback.normalizedCity || '').trim(),
+        usedFallback: true
+    };
+}
+
 function buildCrifInquiryRef(date = new Date()) {
     const yyyy = String(date.getFullYear());
     const mm = String(date.getMonth() + 1).padStart(2, '0');
@@ -1359,7 +1407,8 @@ function buildCrifRequestPayload({ panNumber, mobile, panData = {} }) {
     const inquiryRefNo = buildCrifInquiryRef(now);
     const address = extractPanAddress(panData.address || panData.address_json);
     const { firstName, lastName } = getApplicantNames(panData);
-    const { normalizedState, normalizedPin, normalizedCity, addressText } = getCrifAddress(address);
+    const resolvedAddress = resolveCrifAddress(address);
+    const { normalizedState, normalizedPin, normalizedCity, addressText, country, locality, usedFallback } = resolvedAddress;
     const dobDt = normalizeDateOfBirthForCrif(panData.dob);
     const phoneValue = String(mobile || panData.mobile_number || panData.mobile || '').replace(/\D/g, '');
 
@@ -1370,7 +1419,10 @@ function buildCrifRequestPayload({ panNumber, mobile, panData = {} }) {
         throw new Error('CRIF request blocked: mobile number is missing or invalid');
     }
     if (!normalizedState || !normalizedPin || !normalizedCity || !addressText) {
-        throw new Error('CRIF request blocked: complete address with city, state code, and pin is required');
+        throw new Error('CRIF request blocked: address is missing and fallback address is not configured');
+    }
+    if (usedFallback) {
+        console.warn(`[CRIF] Address fallback used for PAN ${panNumber}. city=${normalizedCity} state=${normalizedState} pin=${normalizedPin}`);
     }
 
     return {
@@ -1423,10 +1475,10 @@ function buildCrifRequestPayload({ panNumber, mobile, panData = {} }) {
                                 TYPE: CRIF_ADDRESS_TYPE,
                                 'ADDRESS-TEXT': addressText,
                                 CITY: normalizedCity,
-                                LOCALITY: String(address.locality || '').trim(),
+                                LOCALITY: locality,
                                 STATE: normalizedState,
                                 PIN: normalizedPin,
-                                COUNTRY: String(address.country || 'INDIA').trim().toUpperCase()
+                                COUNTRY: country
                             }
                         ]
                     },

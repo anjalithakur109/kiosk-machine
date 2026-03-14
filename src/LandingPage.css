@@ -37,7 +37,7 @@ body {
   flex-direction: column;
   /* min-height: 100vh;
   min-height: 100dvh; */
-  height:100vh;
+  height: 100vh;
   width: 100%;
   position: relative;
 }
@@ -45,11 +45,11 @@ body {
 .kiosk-bottom {
   /* min-height: 100vh;
   min-height: 100dvh; */
-    height: 100vh;
-  height: 100dvh;   
+  height: 100vh;
+  height: 100dvh;
   width: 100%;
   /* padding: clamp(14px, 2.2vw, 40px); */
-    padding: clamp(13px, 2.2vw, 20px);
+  padding: clamp(13px, 2.2vw, 20px);
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
@@ -219,8 +219,8 @@ button:active {
 
 .lp-cta {
   width: 100%;
-  max-width: 1400px;   
-  min-height: 600px;  
+  max-width: 1400px;
+  min-height: 600px;
 
   margin-top: 80px;
   display: flex;
@@ -492,8 +492,8 @@ button:active {
 }
 
 .lp-spin-mascot {
-  width: 122px;
-  height: 122px;
+  width: 104px;
+  height: 104px;
   border-radius: 12px;
   overflow: hidden;
   position: absolute;
@@ -533,13 +533,27 @@ button:active {
 }
 
 @keyframes lpSparkle {
-  0%, 100% { transform: scale(0.6); opacity: 0.3; }
-  50% { transform: scale(1.05); opacity: 1; }
+
+  0%,
+  100% {
+    transform: scale(0.6);
+    opacity: 0.3;
+  }
+
+  50% {
+    transform: scale(1.05);
+    opacity: 1;
+  }
 }
 
 @keyframes lpOrbit {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 /* Result modal */
@@ -663,8 +677,8 @@ button:active {
   }
 
   .lp-spin-mascot {
-    width: 88px;
-    height: 88px;
+    width: 82px;
+    height: 82px;
     border-radius: 10px;
     right: 8px;
   }
@@ -684,5 +698,19 @@ button:active {
   .lp-spin-canvas {
     width: 550px;
     height: 550px;
+  }
+
+  .lp-spin-btn {
+    justify-content: flex-start;
+    padding-left: 44px;
+    padding-right: 156px;
+  }
+
+  .lp-spin-btn-copy {
+    transform: translateX(-10px);
+  }
+
+  .lp-spin-mascot {
+    right: 8px;
   }
 }

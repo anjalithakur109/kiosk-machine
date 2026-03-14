@@ -311,102 +311,163 @@ button:active {
 /* Spin wheel card */
 .lp-spin {
   margin-top: 18px;
-  padding: 0;
+  padding: 26px 20px 18px;
   display: grid;
   gap: 14px;
   justify-items: center;
   width: 100%;
+  background:
+    radial-gradient(circle at top, rgba(255, 241, 176, 0.55), transparent 45%),
+    linear-gradient(180deg, #ffe38f, #ffd166 52%, #ffc24a);
+  border: 1px solid rgba(249, 115, 22, 0.18);
+  border-radius: 32px;
+  box-shadow: 0 24px 60px rgba(217, 119, 6, 0.14);
+  overflow: hidden;
 }
 
 .lp-spin-header {
   text-align: center;
+  position: relative;
+  z-index: 1;
 }
 
 .lp-spin-badge {
   display: inline-block;
-  background: rgba(245, 158, 11, 0.15);
-  border: 1px solid rgba(245, 158, 11, 0.45);
-  color: #fbbf24;
+  background: linear-gradient(180deg, #fff1c8, #ffd978);
+  border: 1px solid rgba(217, 119, 6, 0.28);
+  color: #9a3412;
   border-radius: 999px;
-  padding: 6px 12px;
-  /* font-size: 0.9rem; */
-  font-size: 3rem;
+  padding: 10px 22px;
+  font-size: 2.2rem;
   font-weight: 700;
+  box-shadow: 0 10px 24px rgba(251, 146, 60, 0.18);
 }
 
 .lp-spin-title {
   margin: 10px 0 6px;
-  color: #4e4c4c;
+  color: #1f2937;
   font-weight: 800;
-  /* font-size: 1.45rem; */
   font-size: 4rem;
+  letter-spacing: -0.03em;
 }
 
 .lp-spin-sub {
   margin: 0;
-  color: var(--muted);
-  /* font-size: 0.95rem; */
-  font-size: 2rem;
+  color: #6b7280;
+  font-size: 1.7rem;
+  max-width: 28ch;
 }
 
 .lp-spin-arena {
   position: relative;
   display: grid;
   place-items: center;
-  /* width: 530px;
-  height: 530px; */
-    width: 850px;
+  width: 850px;
   height: 850px;
+  filter: drop-shadow(0 24px 38px rgba(249, 115, 22, 0.18));
 }
 
 .lp-spin-pointer {
   position: absolute;
-  top: 0;
+  top: 18px;
   left: 50%;
   transform: translateX(-50%);
-  color: #fbbf24;
-  font-size: 1.55rem;
+  color: #f97316;
+  font-size: 2rem;
   line-height: 1;
-  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
-  z-index: 2;
+  text-shadow: 0 8px 18px rgba(194, 65, 12, 0.28);
+  z-index: 4;
+}
+
+.lp-spin-spark {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.95), rgba(255, 214, 102, 0.15));
+  box-shadow: 0 0 0 10px rgba(255, 214, 102, 0.08);
+  animation: lpSparkle 2.4s ease-in-out infinite;
+  z-index: 3;
+}
+
+.lp-spin-spark-a {
+  top: 14%;
+  left: 17%;
+}
+
+.lp-spin-spark-b {
+  top: 20%;
+  right: 14%;
+  animation-delay: 0.7s;
+}
+
+.lp-spin-spark-c {
+  bottom: 18%;
+  left: 16%;
+  animation-delay: 1.2s;
 }
 
 .lp-spin-ring {
-  /* width: 510px;
-  height: 510px; */
-    width: 820px;
+  width: 820px;
   height: 820px;
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.03));
-  border: 2px solid rgba(255, 255, 255, 0.16);
+  background:
+    radial-gradient(circle at 50% 50%, rgba(255, 244, 184, 0.98), rgba(255, 213, 97, 0.9)),
+    conic-gradient(from 0deg, rgba(250, 204, 21, 0.5), rgba(249, 115, 22, 0.22), rgba(250, 204, 21, 0.5));
+  border: 4px solid rgba(251, 191, 36, 0.3);
+  position: relative;
+}
+
+.lp-spin-ring::before {
+  content: '';
+  position: absolute;
+  inset: 18px;
+  border-radius: 50%;
+  border: 2px dashed rgba(194, 65, 12, 0.18);
+  animation: lpOrbit 16s linear infinite;
 }
 
 .lp-spin-canvas {
-  /* width: 490px;
-  height: 490px; */
-    width: 700px;
+  width: 700px;
   height: 700px;
   border-radius: 50%;
   display: block;
+  position: relative;
+  z-index: 1;
 }
 
 .lp-spin-btn {
   margin-top: 4px;
   width: 100%;
   max-width: 450px;
-  padding: 22px 30px;
-  border-radius: 14px;
-  /* font-size: 1rem; */
-  font-size: 3rem;
+  min-height: 104px;
+  padding: 18px 26px;
+  border-radius: 22px;
+  font-size: 2.5rem;
   font-weight: 800;
   letter-spacing: 0.03em;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  background: linear-gradient(180deg, #f59e0b, #f97316);
-  color: #0f172a;
-  box-shadow: 0 8px 24px rgba(249, 115, 22, 0.25);
-  white-space: nowrap; 
+  border: 1px solid rgba(194, 65, 12, 0.18);
+  background:
+    radial-gradient(circle at top, rgba(255, 255, 255, 0.22), transparent 46%),
+    linear-gradient(180deg, #ffd166, #f59e0b 54%, #ea580c);
+  color: #1f2937;
+  box-shadow: 0 18px 28px rgba(234, 88, 12, 0.2);
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  position: relative;
+  overflow: visible;
+  transition: transform 180ms ease, box-shadow 180ms ease, filter 180ms ease;
+}
+
+.lp-spin-btn:hover:not(:disabled) {
+  transform: translateY(-2px) scale(1.01);
+  box-shadow: 0 24px 34px rgba(234, 88, 12, 0.24);
+  filter: saturate(1.05);
 }
 
 .lp-spin-btn:disabled {
@@ -415,13 +476,53 @@ button:active {
 }
 
 .lp-spin-btn.spinning {
-  background: linear-gradient(180deg, #38bdf8, #0ea5e9);
+  background: linear-gradient(180deg, #7dd3fc, #38bdf8 52%, #0284c7);
   color: #fff;
 }
 
 .lp-spin-btn.spun {
-  background: linear-gradient(180deg, #22c55e, #16a34a);
+  background: linear-gradient(180deg, #86efac, #22c55e 52%, #16a34a);
   color: #fff;
+}
+
+.lp-spin-btn-copy {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+}
+
+.lp-spin-mascot {
+  width: 122px;
+  height: 122px;
+  border-radius: 12px;
+  overflow: hidden;
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 2;
+  pointer-events: none;
+  border: 1px solid rgba(194, 65, 12, 0.18);
+  box-shadow: 0 6px 12px rgba(15, 23, 42, 0.12);
+  background: linear-gradient(180deg, #ffd166, #f59e0b 54%, #ea580c);
+}
+
+.lp-spin-btn.spinning .lp-spin-mascot {
+  background: linear-gradient(180deg, #7dd3fc, #38bdf8 52%, #0284c7);
+}
+
+.lp-spin-btn.spun .lp-spin-mascot {
+  background: linear-gradient(180deg, #86efac, #22c55e 52%, #16a34a);
+}
+
+.lp-spin-mascot-media {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  mix-blend-mode: multiply;
+  opacity: 0.84;
+  filter: saturate(1.08) contrast(1.05);
 }
 
 .lp-spin-teaser {
@@ -429,6 +530,16 @@ button:active {
   color: #6d7277;
   font-size: 2rem;
   text-align: center;
+}
+
+@keyframes lpSparkle {
+  0%, 100% { transform: scale(0.6); opacity: 0.3; }
+  50% { transform: scale(1.05); opacity: 1; }
+}
+
+@keyframes lpOrbit {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 
 /* Result modal */
@@ -542,6 +653,20 @@ button:active {
   .lp-spin-canvas {
     width: 410px;
     height: 410px;
+  }
+
+  .lp-spin-btn {
+    max-width: 100%;
+    min-height: 82px;
+    font-size: 1.6rem;
+    gap: 12px;
+  }
+
+  .lp-spin-mascot {
+    width: 88px;
+    height: 88px;
+    border-radius: 10px;
+    right: 8px;
   }
 }
 

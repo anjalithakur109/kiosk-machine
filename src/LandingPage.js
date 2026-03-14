@@ -29,10 +29,10 @@ const slides = [
 
 // ── Spin Wheel segments ──
 const SEGMENTS = [
-  { label: '🎁 Amazon\n₹1000\nVoucher', color: '#ef4444', textColor: '#fff', emoji: '💸' },
-  { label: '🛍️ Flipkart\n₹1500\nVoucher', color: '#3b82f6', textColor: '#fff', emoji: '💰' },
-  { label: '💻 Croma\n₹2000\nVoucher', color: '#10b981', textColor: '#fff', emoji: '🎉' },
-  { label: '20%\nProcessing Fee', color: '#f59e0b', textColor: '#fff', emoji: '🎁' },
+  { label: 'Amazon\n₹1000\nVoucher', color: '#ef4444', textColor: '#fff', emoji: '💸' },
+  { label: 'Flipkart\n₹1500\nVoucher', color: '#3b82f6', textColor: '#fff', emoji: '💰' },
+  { label: 'Croma\n₹2000\nVoucher', color: '#10b981', textColor: '#fff', emoji: '🎉' },
+  { label: '20%\nProcessing\nFee', color: '#f59e0b', textColor: '#fff', emoji: '🎁' },
 ];
 
 function LandingPage() {
@@ -102,27 +102,23 @@ function LandingPage() {
       ctx.lineWidth = 2;
       ctx.stroke();
 
-      // Emoji
-      ctx.save();
-      ctx.translate(cx + Math.cos(mid) * r * 0.80, cy + Math.sin(mid) * r * 0.80);
-      ctx.rotate(mid + Math.PI / 2);
-      ctx.font = `${size * 0.052}px serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(seg.emoji, 0, -size * 0.08);
-      ctx.restore();
-
       // Label
       ctx.save();
-      // Push label higher toward the outer ring so it doesn't look centered.
-      ctx.translate(cx + Math.cos(mid) * r * 0.64, cy + Math.sin(mid) * r * 0.64);
+      ctx.translate(cx + Math.cos(mid) * r * 0.60, cy + Math.sin(mid) * r * 0.60);
       ctx.rotate(mid + Math.PI / 2);
+      ctx.shadowColor = 'rgba(15, 23, 42, 0.3)';
+      ctx.shadowBlur = 8;
+      ctx.shadowOffsetY = 2;
       ctx.fillStyle = seg.textColor;
-      ctx.font = `700 ${size * 0.036}px Inter,sans-serif`;
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.22)';
+      ctx.lineWidth = Math.max(2, size * 0.003);
+      ctx.font = `800 ${size * 0.043}px Arial,sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       seg.label.split('\n').forEach((ln, li, arr) => {
-        ctx.fillText(ln, 0, (li - (arr.length - 1) / 2) * size * 0.043);
+        const y = (li - (arr.length - 1) / 2) * size * 0.05;
+        ctx.strokeText(ln, 0, y);
+        ctx.fillText(ln, 0, y);
       });
       ctx.restore();
     });
@@ -236,12 +232,15 @@ function LandingPage() {
               <div className="lp-spin-header">
                 <span className="lp-spin-badge">🎁 Lucky Draw</span>
                 <p className="lp-spin-title">Spin &amp; Win!</p>
-                <p className="lp-spin-sub">Win cashback &amp; fee discounts</p>
+                <p className="lp-spin-sub">Win cashback, fee cuts, and surprise perks in one quick spin.</p>
               </div>
 
               {/* Pointer + Canvas */}
               <div className="lp-spin-arena">
                 <div className="lp-spin-pointer">▼</div>
+                <div className="lp-spin-spark lp-spin-spark-a" />
+                <div className="lp-spin-spark lp-spin-spark-b" />
+                <div className="lp-spin-spark lp-spin-spark-c" />
                 <div className="lp-spin-ring">
                   <canvas
                     ref={canvasRef}
@@ -257,7 +256,20 @@ function LandingPage() {
                 onClick={handleSpin}
                 disabled={isSpinning || hasSpun}
               >
-                {isSpinning ? '🌀 Spinning…' : hasSpun ? '✅ Done!' : '🎰 SPIN NOW'}
+                <span className="lp-spin-mascot" aria-hidden="true">
+                  <video
+                    className="lp-spin-mascot-media"
+                    src={`${process.env.PUBLIC_URL}/dancing-fox.mov`}
+                    autoPlay
+                    muted
+                    loop
+                    playsInline
+                    preload="auto"
+                  />
+                </span>
+                <span className="lp-spin-btn-copy">
+                  {isSpinning ? 'Spinning…' : hasSpun ? 'Reward Locked In' : 'Spin Now'}
+                </span>
               </button>
 
               {hasSpun && !showResult && spinResult && (

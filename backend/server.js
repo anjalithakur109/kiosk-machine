@@ -1634,6 +1634,59 @@ function detectAndDecodeEmbeddedReport(responseJson) {
     return null;
 }
 
+function sanitizeCrifResponsePayloadForStorage(responseJson, rawText) {
+    const parsed = (responseJson && typeof responseJson === 'object')
+        ? responseJson
+        : (() => {
+            try {
+                return rawText ? JSON.parse(rawText) : {};
+            } catch (_error) {
+                return {};
+            }
+        })();
+
+    const sanitizeNode = (value) => {
+        if (Array.isArray(value)) {
+            const isByteArray = value.length > 200
+                && value.every((item) => Number.isInteger(item) && item >= 0 && item <= 255);
+            if (isByteArray) return null;
+            return value.map((item) => sanitizeNode(item));
+        }
+
+        if (value && typeof value === 'object') {
+            const out = {};
+            for (const [key, child] of Object.entries(value)) {
+                out[key] = sanitizeNode(child);
+            }
+            return out;
+        }
+
+        if (typeof value === 'string') {
+            const trimmed = value.trim();
+            if (trimmed.length > 500 && (/<html|<body|<table/i.test(trimmed))) {
+                return null;
+            }
+            const normalized = trimmed.replace(/\s+/g, '');
+            if (normalized.length > 1000 && normalized.length % 4 === 0 && /^[A-Za-z0-9+/=]+$/.test(normalized)) {
+                try {
+                    const decoded = Buffer.from(normalized, 'base64');
+                    const isPdf = decoded.slice(0, 5).toString('utf8') === '%PDF-';
+                    const decodedText = decoded.toString('utf8');
+                    const isHtml = /<html|<body|<table/i.test(decodedText);
+                    if (isPdf || isHtml) return null;
+                } catch (_error) {
+                    // Keep original string when decode fails.
+                }
+            }
+            return value;
+        }
+
+        return value;
+    };
+
+    return JSON.stringify(sanitizeNode(parsed));
+}
+
 function parseNumberLike(value) {
     if (value === null || typeof value === 'undefined') return null;
     const numeric = Number(String(value).replace(/[^\d.-]/g, ''));
@@ -1997,6 +2050,7 @@ async function fetchAndStoreCrifCreditReport({ userId, mobile, panNumber, panDat
 
     const summary = parseCrifResponseSummary(responseJson, rawText, inquiryRefNo);
     const summaryForStorage = buildCrifSummaryForStorage(summary);
+    const sanitizedResponsePayload = sanitizeCrifResponsePayloadForStorage(responseJson, rawText);
     const insertResult = await db.execute(
         `INSERT INTO credit_bureau_checks
          (user_id, mobile_number, pan_number, provider_name, inquiry_ref_no, provider_reference_id, bureau_status, credit_score, applicant_name, report_generated_at, request_payload, parsed_summary, response_payload, report_html, decoded_report_type, decoded_report_content)
@@ -2012,7 +2066,7 @@ async function fetchAndStoreCrifCreditReport({ userId, mobile, panNumber, panDat
             summary.applicantName,
             JSON.stringify(payload),
             JSON.stringify(summaryForStorage),
-            rawText,
+            sanitizedResponsePayload,
             null,
             summary.decodedReportType === 'pdf' ? summary.decodedReportType : null,
             summary.decodedReportType === 'pdf' ? summary.decodedReportContent : null

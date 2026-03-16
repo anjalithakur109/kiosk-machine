@@ -1007,7 +1007,7 @@ const buildSanctionLetterContent = ({
                             <tr><td style="padding:12px;border:1px solid #e2e8f0;background:#ecfdf5;color:#065f46;font-weight:700;">Final Disbursement</td><td style="padding:12px;border:1px solid #e2e8f0;background:#ecfdf5;color:#065f46;text-align:right;font-weight:800;">${toCurrency(finalDisbursement)}</td></tr>
                         </table>
                         <p style="margin:18px 0 8px;font-size:12px;color:#64748b;">This sanction letter is system-generated and prepared specifically for the above borrower and loan values.</p>
-                        <p style="margin:0;font-size:12px;color:#64748b;">Kind Regards,<br />Authorized Signatory<br />Finncube Lending Desk</p>
+                        <p style="margin:0;font-size:12px;color:#64748b;">Kind Regards,<br />Authorized Signatory<br />Pawansut Holding Limited</p>
                     </td>
                 </tr>
             </table>

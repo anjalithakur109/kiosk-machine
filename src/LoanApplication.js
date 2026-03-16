@@ -9,11 +9,12 @@ const GST_ON_FEE_RATE = 0.18;
 const JOURNEY_STAGES = [
     { id: 1, title: 'Profile Verified' },
     { id: 2, title: 'Bank Details' },
-    { id: 3, title: 'Selfie KYC' },
-    { id: 4, title: 'OTP Verification' },
-    { id: 5, title: 'Loan Summary' },
-    { id: 6, title: 'Penny Drop' },
-    { id: 7, title: 'Disbursement' }
+    { id: 3, title: 'Loan Selection' },
+    { id: 4, title: 'Selfie KYC' },
+    { id: 5, title: 'OTP Verification' },
+    { id: 6, title: 'Loan Summary' },
+    { id: 7, title: 'Penny Drop' },
+    { id: 8, title: 'Disbursement' }
 ];
 
 function LoanApplication() {
@@ -38,6 +39,8 @@ function LoanApplication() {
     const [bankConsent, setBankConsent] = useState(false);
     const [aadhaarConsent, setAadhaarConsent] = useState(false);
     const [selectedOffer, setSelectedOffer] = useState(null);
+    const [selectedAmount, setSelectedAmount] = useState(requestedAmount);
+    const [selectedTenure, setSelectedTenure] = useState(30);
     const [loanJourney, setLoanJourney] = useState(null);
     const [bankDetails, setBankDetails] = useState({
         accountNumber: '',
@@ -251,11 +254,10 @@ function LoanApplication() {
     }, [step, navigate]);
 
 
-    // Auto-select the only offer and go straight to step 3
     const handleProceedFromDetails = () => {
-        const defaultOffer = { bank: 'IDFC First Bank', amount: formatINR(requestedAmount), tenure: '30 Days', interest: '1% per day' };
-        setSelectedOffer(defaultOffer);
-        setStep(3);
+        setSelectedAmount(requestedAmount);
+        setSelectedTenure(30);
+        setStep(2);
     };
 
     const handleBankDetailsSubmit = async (e) => {
@@ -298,13 +300,24 @@ function LoanApplication() {
                 verifiedAt: new Date().toISOString()
             });
             showPopup(data.message || "Bank account verified successfully.", "success");
-            setStep(4);
+            setStep(3);
         } catch (error) {
             console.error("Bank verification failed:", error);
             showPopup("Unable to verify bank account right now. Please try again.", "error");
         } finally {
             setLoading(false);
         }
+    };
+
+    const handleLoanSelectionSubmit = () => {
+        const nextOffer = {
+            bank: 'IDFC First Bank',
+            amount: formatINR(selectedAmount),
+            tenure: `${selectedTenure} Days`,
+            interest: '1% per day'
+        };
+        setSelectedOffer(nextOffer);
+        setStep(4);
     };
 
     const handleCapture = () => {
@@ -548,6 +561,7 @@ function LoanApplication() {
     };
 
     const formatINR = (amt) => `₹${Number(amt).toLocaleString('en-IN')}`;
+    const minimumSelectableAmount = Math.min(1000, requestedAmount);
     const formatDate = (value) => {
         if (!value) return '--';
         const date = new Date(value);
@@ -569,9 +583,11 @@ function LoanApplication() {
 
     // Calculate Loan Numbers
     const calculateBreakdown = () => {
-        if (!selectedOffer) return null;
-        const principalStr = selectedOffer.amount.replace(/[^\d.-]/g, '');
-        const principal = parseFloat(principalStr) || 0;
+        const principal = Number(
+            selectedOffer
+                ? String(selectedOffer.amount || '').replace(/[^\d.-]/g, '')
+                : selectedAmount
+        ) || 0;
         const { processingFee, gst } = computeCharges(principal);
         const finalDisbursement = principal - (processingFee + gst);
 
@@ -592,7 +608,7 @@ function LoanApplication() {
     }
     const resolvedCustomerName = (fetchedData?.name || storedUserName || 'Customer').trim();
     const displayCustomerName = resolvedCustomerName.split(' ')[0] || 'Customer';
-    const tenureDays = Number(String(loanJourney?.tenureDays || selectedOffer?.tenure || '30').replace(/\D/g, '')) || 30;
+    const tenureDays = Number(String(loanJourney?.tenureDays || selectedOffer?.tenure || selectedTenure || '30').replace(/\D/g, '')) || 30;
     const sanctionedAmount = loanJourney?.sanctionedAmount ?? breakdown?.principal ?? requestedAmount;
     const processingFee = loanJourney?.processingFee ?? breakdown?.processingFee ?? 0;
     const gstAmount = loanJourney?.gstAmount ?? breakdown?.gst ?? 0;
@@ -632,12 +648,13 @@ function LoanApplication() {
     `;
     const getJourneyPosition = () => {
         if (step === 1) return 1;
-        if (step === 3) return 2;
-        if (step === 4) return 3;
-        if (step === 5) return 4;
-        if (step === 6) return 5;
-        if (step === 7 || step === 8) return 6;
-        if (step === 9) return 7;
+        if (step === 2) return 2;
+        if (step === 3) return 3;
+        if (step === 4) return 4;
+        if (step === 5) return 5;
+        if (step === 6) return 6;
+        if (step === 7) return 7;
+        if (step === 8 || step === 9) return 8;
         return 1;
     };
     const journeyPosition = getJourneyPosition();
@@ -775,11 +792,12 @@ function LoanApplication() {
             <div className="loan-app-header">
                 <h2>
                     {step === 1 ? 'Fetching Details...' :
-                        step === 3 ? 'Disbursement Bank' :
-                            step === 4 ? 'Complete Verification' :
-                                step === 5 ? 'Final Security Check' :
-                                    step === 6 ? 'Loan Summary' :
-                                        step === 7 ? 'Penny Drop Verification' : 'Disburse Funds'}
+                        step === 2 ? 'Disbursement Bank' :
+                            step === 3 ? 'Choose Loan Amount & Tenure' :
+                                step === 4 ? 'Complete Verification' :
+                                    step === 5 ? 'Final Security Check' :
+                                        step === 6 ? 'Loan Summary' :
+                                            step === 7 ? 'Penny Drop Verification' : 'Disburse Funds'}
                 </h2>
                 {renderJourneyTracker()}
             </div>
@@ -821,9 +839,9 @@ function LoanApplication() {
                                 </div>
                             )}
 
-                            {/* Loan Breakdown Summary */}
+                            {/* Indicative Loan Breakdown Summary */}
                             {(() => {
-                                const tenure = 30;
+                                const tenure = selectedTenure;
                                 const { processingFee, gst } = computeCharges(requestedAmount);
                                 const interest = requestedAmount * 0.01 * tenure;
                                 const youReceive = requestedAmount - processingFee - gst;
@@ -831,7 +849,7 @@ function LoanApplication() {
                                 const fmt = (n) => `₹${Math.round(n).toLocaleString('en-IN')}`;
                                 return (
                                     <div style={{ gridColumn: '1 / -1', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '20px', fontSize: '0.9rem' }}>
-                                        <p style={{ fontWeight: '700', color: '#1e293b', margin: '0 0 14px', fontSize: '1rem' }}>📋 Loan Breakdown</p>
+                                        <p style={{ fontWeight: '700', color: '#1e293b', margin: '0 0 14px', fontSize: '1rem' }}>📋 Indicative Loan Breakdown</p>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', color: '#475569' }}>
                                             <span>Loan Amount</span>
                                             <strong style={{ color: '#1e293b' }}>{formatINR(requestedAmount)}</strong>
@@ -868,10 +886,8 @@ function LoanApplication() {
 
 
 
-            {step === 3 && (
+            {step === 2 && (
                 <div className="bank-details-section">
-
-
                     <form className="bank-form" onSubmit={handleBankDetailsSubmit}>
                         {savedBankSuggestion?.accountNumber && savedBankSuggestion?.ifscCode && (
                             <div
@@ -915,8 +931,6 @@ function LoanApplication() {
                                 data-layout="numeric"
                                 autoComplete="off"
                             />
-
-
                         </div>
                         <div className="form-group">
                             <label htmlFor="ifscCode">IFSC Code</label>
@@ -932,8 +946,6 @@ function LoanApplication() {
                                 inputMode="none"
                                 data-layout="alphanumeric"
                             />
-
-
                         </div>
                         <div className="form-group" style={{ marginTop: '-4px' }}>
                             <label style={{ marginBottom: '8px', color: '#000' }}>Consent <span style={{ color: '#ef4444' }}>*</span></label>
@@ -968,9 +980,106 @@ function LoanApplication() {
                                 I consent to bank account verification and data processing.
                             </label>
                         </div>
-                        <button type="submit" className="action-btn">Next Step: Verification →</button>
-
+                        <div style={{ display: 'flex', gap: '15px' }}>
+                            <button type="button" className="secondary-btn" onClick={() => setStep(1)} style={{ flex: 0.35 }}>Back</button>
+                            <button type="submit" className="action-btn" style={{ flex: 1, marginTop: 0 }}>Verify Account & Continue →</button>
+                        </div>
                     </form>
+                </div>
+            )}
+
+            {step === 3 && (
+                <div className="loan-breakdown-section">
+                    <div className="summary-card" style={{ background: '#f8fafc', padding: '30px', borderRadius: '24px', border: '2px solid #e2e8f0' }}>
+                        <div style={{ fontSize: '3rem', marginBottom: '15px', textAlign: 'center' }}>🎚️</div>
+                        <h3 style={{ fontSize: '1.5rem', color: '#1e293b', textAlign: 'center', marginBottom: '8px' }}>Customize Your Loan</h3>
+                        <p style={{ color: '#64748b', textAlign: 'center', marginBottom: '24px' }}>
+                            Choose the amount and tenure after bank verification.
+                        </p>
+                        <div style={{ background: '#fff7ed', color: '#9a3412', padding: '10px 14px', borderRadius: '999px', display: 'inline-flex', margin: '0 auto 24px', fontWeight: '700' }}>
+                            Approved limit: {formatINR(requestedAmount)}
+                        </div>
+                        <div className="form-group">
+                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#1e293b', fontWeight: '700' }}>
+                                <label style={{ marginBottom: 0 }}>Loan Amount</label>
+                                <span>{formatINR(selectedAmount)}</span>
+                            </div>
+                            <input
+                                type="range"
+                                min={minimumSelectableAmount}
+                                max={requestedAmount}
+                                step="500"
+                                value={selectedAmount}
+                                onChange={(e) => setSelectedAmount(Number(e.target.value))}
+                                className="loan-range amount-range"
+                                style={{
+                                    background: `linear-gradient(to right, #ea580c 0%, #ea580c ${(selectedAmount / Math.max(requestedAmount, 1)) * 100}%, #e2e8f0 ${(selectedAmount / Math.max(requestedAmount, 1)) * 100}%, #e2e8f0 100%)`
+                                }}
+                            />
+                            <div style={{ display: 'flex', justifyContent: 'space-between', color: '#64748b', fontSize: '0.9rem' }}>
+                                <span>{formatINR(minimumSelectableAmount)}</span>
+                                <span>{formatINR(requestedAmount)}</span>
+                            </div>
+                        </div>
+                        <div className="form-group">
+                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#1e293b', fontWeight: '700' }}>
+                                <label style={{ marginBottom: 0 }}>Loan Tenure</label>
+                                <span>{selectedTenure} Days</span>
+                            </div>
+                            <input
+                                type="range"
+                                min="7"
+                                max="45"
+                                step="1"
+                                value={selectedTenure}
+                                onChange={(e) => setSelectedTenure(Number(e.target.value))}
+                                className="loan-range tenure-range"
+                            />
+                            <div style={{ display: 'flex', justifyContent: 'space-between', color: '#64748b', fontSize: '0.9rem' }}>
+                                <span>7 Days</span>
+                                <span>45 Days</span>
+                            </div>
+                        </div>
+                        {(() => {
+                            const { processingFee, gst } = computeCharges(selectedAmount);
+                            const interest = selectedAmount * 0.01 * selectedTenure;
+                            const youReceive = selectedAmount - processingFee - gst;
+                            const totalRepayable = youReceive + interest;
+                            const fmt = (n) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+                            return (
+                                <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '20px', marginTop: '18px' }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', color: '#475569' }}>
+                                        <span>Loan Amount</span>
+                                        <strong style={{ color: '#1e293b' }}>{fmt(selectedAmount)}</strong>
+                                    </div>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
+                                        <span>Processing Fee (10%)</span>
+                                        <strong style={{ color: '#ef4444' }}>− {fmt(processingFee)}</strong>
+                                    </div>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
+                                        <span>GST on Processing Fee (18%)</span>
+                                        <strong style={{ color: '#ef4444' }}>− {fmt(gst)}</strong>
+                                    </div>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '14px', paddingBottom: '14px', borderBottom: '1px dashed #e2e8f0', color: '#475569' }}>
+                                        <span>Interest (1%/day × {selectedTenure} days)</span>
+                                        <strong style={{ color: '#f59e0b' }}>+ {fmt(interest)}</strong>
+                                    </div>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
+                                        <span style={{ fontWeight: '700', color: '#1e293b' }}>You Will Receive</span>
+                                        <strong style={{ color: '#10b981', fontSize: '1.05rem' }}>{fmt(youReceive)}</strong>
+                                    </div>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', background: '#fff7ed', padding: '10px 14px', borderRadius: '10px' }}>
+                                        <span style={{ fontWeight: '700', color: '#ea580c' }}>Total Repayable</span>
+                                        <strong style={{ color: '#ea580c', fontSize: '1.1rem' }}>{fmt(totalRepayable)}</strong>
+                                    </div>
+                                </div>
+                            );
+                        })()}
+                        <div style={{ display: 'flex', gap: '15px', marginTop: '24px' }}>
+                            <button type="button" className="secondary-btn" onClick={() => setStep(2)} style={{ flex: 0.35 }}>Back</button>
+                            <button type="button" className="action-btn" onClick={handleLoanSelectionSubmit} style={{ flex: 1, marginTop: 0 }}>Proceed to Selfie Verification →</button>
+                        </div>
+                    </div>
                 </div>
             )}
 

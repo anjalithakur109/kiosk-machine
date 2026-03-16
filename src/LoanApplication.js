@@ -93,6 +93,7 @@ function LoanApplication() {
                         pan: d.user.pan_number || storedUser.pan_number || '--',
                         mobile: d.user.mobile_number || mobile,
                         cibil: (typeof d.user.cibil_score === 'number' ? d.user.cibil_score : '--'),
+                        panAddress: d.user.pan_address || '',
                         creditReport: d.user.credit_report || null
                     });
                     setSavedBankSuggestion(savedSuggestion);
@@ -101,6 +102,7 @@ function LoanApplication() {
                         name: storedUser.full_name || 'User',
                         pan: storedUser.pan_number || '--',
                         mobile,
+                        panAddress: '',
                         cibil: '--'
                     });
                     setSavedBankSuggestion(null);
@@ -112,6 +114,7 @@ function LoanApplication() {
                     name: storedUser.full_name || 'User',
                     pan: storedUser.pan_number || '--',
                     mobile: storedUser.mobile_number || '--',
+                    panAddress: '',
                     cibil: '--'
                 });
                 setSavedBankSuggestion(null);
@@ -488,7 +491,12 @@ function LoanApplication() {
                 const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
                 const selectedAmount = Number(String(selectedOffer?.amount || '').replace(/[^\d.-]/g, '')) || 0;
                 const requestAmount = Number(selectedAmount || requestedAmount || 0);
-                const customerNameForLoan = String(fetchedData?.name || storedUser.full_name || 'Customer').trim();
+                const customerNameForLoan = String(
+                    fetchedData?.creditReport?.applicant_name ||
+                    fetchedData?.name ||
+                    storedUser.full_name ||
+                    'Customer'
+                ).trim();
                 const journeyResponse = await fetch(`${baseUrl}/api/loan-journey/initiate`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -499,10 +507,12 @@ function LoanApplication() {
                         panNumber: storedUser.pan_number || fetchedData?.pan || '',
                         aadhaar,
                         requestedAmount: requestAmount,
+                        tenureDays,
                         bankName: selectedOffer?.bank || 'IDFC First Bank',
                         accountNumber: bankDetails.accountNumber,
                         ifscCode: bankDetails.ifscCode,
-                        customerName: customerNameForLoan
+                        customerName: customerNameForLoan,
+                        customerAddress: fetchedData?.panAddress || ''
                     })
                 });
                 const journeyData = await journeyResponse.json();

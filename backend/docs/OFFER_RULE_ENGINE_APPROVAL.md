@@ -11,6 +11,83 @@ Implementation reference:
 
 ## 2. Approved Decision Logic
 
+### Decision Flow Diagram
+```text
+Start
+  |
+  v
+Read CRIF credit report
+  |
+  v
+Is (Auto/Personal loan >= 5,00,000 OR credit score > 700)?
+  |\
+  | yes
+  |  \
+  |   v
+  |  No current overdue?
+  |    |\
+  |    | yes
+  |    |  \
+  |    |   v
+  |    |  Good recent repayment history?
+  |    |    |\
+  |    |    | yes --> Offer 50,000  [HIGH_TIER_50K]
+  |    |    |
+  |    |    no
+  |    |
+  |    no
+  |
+  no
+  |
+  v
+Is credit score >= 700?
+  |\
+  | yes --> Offer 40,000  [SCORE_700_PLUS]
+  |
+  no
+  |
+  v
+Is credit score between 650 and 699?
+  |\
+  | yes --> Offer 40,000  [SCORE_650_699]
+  |
+  no
+  |
+  v
+Is credit score between 600 and 649?
+  |\
+  | yes --> Offer 30,000  [SCORE_600_649]
+  |
+  no
+  |
+  v
+Offer 15,000  [BASE_TIER_15K]
+```
+
+### System Integration Diagram
+```text
+CRIF Response
+    |
+    v
+backend/server.js
+  /api/login
+  /api/check-eligibility
+    |
+    v
+backend/businessRules/offerRuleEngine.js
+    |
+    v
+Rule evaluation result
+  - offeredAmount
+  - offerRule.ruleCode
+  - offerRule.reason
+  - offerRule.score
+  - offerRule.checks
+    |
+    v
+API response + user.loan_target update
+```
+
 ### Rule A - High Tier Offer (`₹50,000`)
 Offer `₹50,000` only when **all** of the following are true:
 - (`Auto/Personal loan >= ₹5,00,000`) **OR** (`Credit score > 700`)
@@ -130,4 +207,3 @@ Status:
 - [ ] Conservative behavior for missing repayment indicators approved
 - [ ] API contract (`offeredAmount`, `offerRule`) approved
 - [ ] Production rollout + monitoring approved
-

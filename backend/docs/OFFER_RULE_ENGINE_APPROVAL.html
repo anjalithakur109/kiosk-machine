@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Offer Rule Engine - Approval Document</title>
+  <style>
+    body {
+      font-family: "Helvetica", Arial, sans-serif;
+      color: #111827;
+      margin: 40px;
+      line-height: 1.5;
+      font-size: 12pt;
+    }
+    h1, h2, h3 {
+      color: #0f172a;
+      margin-top: 24px;
+      margin-bottom: 10px;
+    }
+    h1 {
+      font-size: 22pt;
+      margin-top: 0;
+    }
+    h2 {
+      font-size: 16pt;
+      border-bottom: 1px solid #d1d5db;
+      padding-bottom: 4px;
+    }
+    h3 {
+      font-size: 13pt;
+    }
+    p, li {
+      margin-top: 4px;
+      margin-bottom: 4px;
+    }
+    ul, ol {
+      margin-top: 6px;
+      margin-bottom: 12px;
+    }
+    code {
+      font-family: "Menlo", "Courier New", monospace;
+      background: #f3f4f6;
+      padding: 1px 4px;
+      border-radius: 3px;
+    }
+    pre {
+      font-family: "Menlo", "Courier New", monospace;
+      background: #f8fafc;
+      border: 1px solid #d1d5db;
+      border-radius: 6px;
+      padding: 12px;
+      white-space: pre-wrap;
+      font-size: 10pt;
+    }
+  </style>
+</head>
+<body>
+  <h1>Offer Rule Engine - Approval Document</h1>
+
+  <h2>1. Objective</h2>
+  <p>Define and approve the production business rules used to compute the loan offer amount from CRIF credit response data.</p>
+  <p>Implementation reference:</p>
+  <ul>
+    <li>Rule engine: <code>backend/businessRules/offerRuleEngine.js</code></li>
+    <li>Integration points: <code>backend/server.js</code> (<code>/api/login</code>, <code>/api/check-eligibility</code>)</li>
+  </ul>
+
+  <h2>2. Approved Decision Logic</h2>
+
+  <h3>Decision Flow Diagram</h3>
+  <pre>Start
+  |
+  v
+Read CRIF credit report
+  |
+  v
+Is (Auto/Personal loan &gt;= 5,00,000 OR credit score &gt; 700)?
+  |\
+  | yes
+  |  \
+  |   v
+  |  No current overdue?
+  |    |\
+  |    | yes
+  |    |  \
+  |    |   v
+  |    |  Good recent repayment history?
+  |    |    |\
+  |    |    | yes --&gt; Offer 50,000  [HIGH_TIER_50K]
+  |    |    |
+  |    |    no
+  |    |
+  |    no
+  |
+  no
+  |
+  v
+Is credit score &gt;= 700?
+  |\
+  | yes --&gt; Offer 40,000  [SCORE_700_PLUS]
+  |
+  no
+  |
+  v
+Is credit score between 650 and 699?
+  |\
+  | yes --&gt; Offer 40,000  [SCORE_650_699]
+  |
+  no
+  |
+  v
+Is credit score between 600 and 649?
+  |\
+  | yes --&gt; Offer 30,000  [SCORE_600_649]
+  |
+  no
+  |
+  v
+Offer 15,000  [BASE_TIER_15K]</pre>
+
+  <h3>System Integration Diagram</h3>
+  <pre>CRIF Response
+    |
+    v
+backend/server.js
+  /api/login
+  /api/check-eligibility
+    |
+    v
+backend/businessRules/offerRuleEngine.js
+    |
+    v
+Rule evaluation result
+  - offeredAmount
+  - offerRule.ruleCode
+  - offerRule.reason
+  - offerRule.score
+  - offerRule.checks
+    |
+    v
+API response + user.loan_target update</pre>
+
+  <h3>Rule A - High Tier Offer (Rs. 50,000)</h3>
+  <p>Offer <code>Rs. 50,000</code> only when <strong>all</strong> of the following are true:</p>
+  <ul>
+    <li>(Auto/Personal loan &gt;= Rs. 5,00,000) <strong>OR</strong> (Credit score &gt; 700)</li>
+    <li>No current overdue</li>
+    <li>Good recent repayment history</li>
+  </ul>
+  <p>Rule code: <code>HIGH_TIER_50K</code></p>
+
+  <h3>Rule B - Score Tier (Rs. 40,000)</h3>
+  <p>Offer <code>Rs. 40,000</code> when:</p>
+  <ul>
+    <li>Credit score <code>&gt;= 700</code> (and Rule A did not pass), OR</li>
+    <li>Credit score between <code>650</code> and <code>699</code></li>
+  </ul>
+  <p>Rule codes:</p>
+  <ul>
+    <li><code>SCORE_700_PLUS</code></li>
+    <li><code>SCORE_650_699</code></li>
+  </ul>
+
+  <h3>Rule C - Score Tier (Rs. 30,000)</h3>
+  <p>Offer <code>Rs. 30,000</code> when:</p>
+  <ul>
+    <li>Credit score between <code>600</code> and <code>649</code></li>
+  </ul>
+  <p>Rule code: <code>SCORE_600_649</code></p>
+
+  <h3>Rule D - Base Tier (Rs. 15,000)</h3>
+  <p>Offer <code>Rs. 15,000</code> when:</p>
+  <ul>
+    <li>Credit score is below <code>600</code>, or unavailable</li>
+  </ul>
+  <p>Rule code: <code>BASE_TIER_15K</code></p>
+
+  <h2>3. Data Inputs Used</h2>
+  <p>From <code>creditReport</code>:</p>
+  <ul>
+    <li><code>creditScore</code></li>
+    <li><code>hasLargeAutoOrPersonalLoan</code></li>
+    <li><code>maxAutoOrPersonalLoanAmount</code></li>
+    <li><code>accountSummary.PRIMARY-ACCOUNTS-SUMMARY.OVERDUE-ACCOUNTS</code></li>
+    <li><code>accountSummary.PRIMARY-ACCOUNTS-SUMMARY.TOTAL-AMT-OVERDUE</code></li>
+    <li><code>accountSummary.PERFORM-ATTRIBUTES</code>:
+      <ul>
+        <li><code>NEW-DELINQ-ACCOUNT-IN-LAST-SIX-MONTHS</code></li>
+        <li><code>NUMBER-OF-LOANS-DELINQUENT-IN-LAST-12-MONTHS</code></li>
+        <li><code>MAX-DELINQ-INCREASE-12-MONTHS</code></li>
+        <li><code>TOTAL-DELINQ-INCREASE-12-MONTHS</code></li>
+      </ul>
+    </li>
+  </ul>
+
+  <h2>4. Configurable Parameters (Env-Based)</h2>
+  <p>Configured via <code>.env</code> (backend-loaded):</p>
+  <ul>
+    <li><code>BRE_OFFER_HIGH_TIER_AMOUNT</code> (default <code>50000</code>)</li>
+    <li><code>BRE_OFFER_SCORE_700_PLUS_AMOUNT</code> (default <code>40000</code>)</li>
+    <li><code>BRE_OFFER_SCORE_650_699_AMOUNT</code> (default <code>40000</code>)</li>
+    <li><code>BRE_OFFER_SCORE_600_649_AMOUNT</code> (default <code>30000</code>)</li>
+    <li><code>BRE_OFFER_DEFAULT_AMOUNT</code> (default <code>15000</code>)</li>
+    <li><code>BRE_MIN_LARGE_LOAN_AMOUNT</code> (default <code>500000</code>)</li>
+    <li><code>BRE_MIN_HIGH_TIER_SCORE</code> (default <code>700</code>)</li>
+    <li><code>BRE_MIN_SCORE_650_TIER</code> (default <code>650</code>)</li>
+    <li><code>BRE_MIN_SCORE_600_TIER</code> (default <code>600</code>)</li>
+  </ul>
+
+  <h2>5. API Output Contract</h2>
+  <p>Rule evaluation is returned in response payload:</p>
+  <ul>
+    <li><code>offeredAmount</code> (number)</li>
+    <li><code>offerRule</code> object:
+      <ul>
+        <li><code>ruleCode</code></li>
+        <li><code>reason</code></li>
+        <li><code>score</code></li>
+        <li><code>checks</code> (boolean diagnostics)</li>
+      </ul>
+    </li>
+  </ul>
+  <p>Applied in:</p>
+  <ul>
+    <li>Login flow response (<code>/api/login</code>)</li>
+    <li>Eligibility check response (<code>/api/check-eligibility</code>)</li>
+  </ul>
+  <p><code>user.loan_target</code> is also set from computed <code>offeredAmount</code>.</p>
+
+  <h2>6. Review Findings (For Approval)</h2>
+
+  <h3>Finding 1 (Medium): Missing repayment indicators block top-tier</h3>
+  <p>Current behavior: if recent repayment indicators are missing in CRIF, <code>goodRepaymentHistoryRecently=false</code>, so <code>Rs. 50,000</code> path is blocked.</p>
+  <p>Impact:</p>
+  <ul>
+    <li>Conservative decisioning.</li>
+    <li>Some otherwise strong profiles may downgrade to <code>Rs. 40,000</code>.</li>
+  </ul>
+  <p>Status:</p>
+  <ul>
+    <li>Intentional by current implementation (risk-control posture).</li>
+    <li>Requires business sign-off.</li>
+  </ul>
+
+  <h3>Finding 2 (Low): Missing overdue fields treated as no-overdue</h3>
+  <p>Current behavior: if overdue fields are missing, no-overdue check can pass.</p>
+  <p>Impact:</p>
+  <ul>
+    <li>Rare edge case where incomplete bureau data may still satisfy overdue gate.</li>
+  </ul>
+  <p>Status:</p>
+  <ul>
+    <li>Acceptable for now, but can be tightened in next revision if required.</li>
+  </ul>
+
+  <h2>7. Suggested Test Cases</h2>
+  <ol>
+    <li>Score <code>755</code>, no overdue, good repayment, no large loan -&gt; <code>Rs. 50,000</code> (via score&gt;700 path).</li>
+    <li>Score <code>710</code>, overdue present -&gt; <code>Rs. 40,000</code>.</li>
+    <li>Score <code>670</code> -&gt; <code>Rs. 40,000</code>.</li>
+    <li>Score <code>620</code> -&gt; <code>Rs. 30,000</code>.</li>
+    <li>Score <code>590</code> -&gt; <code>Rs. 15,000</code>.</li>
+    <li>Score missing -&gt; <code>Rs. 15,000</code>.</li>
+    <li>Large auto loan &gt;= <code>Rs. 5,00,000</code>, no overdue, good repayment, score <code>680</code> -&gt; <code>Rs. 50,000</code>.</li>
+  </ol>
+
+  <h2>8. Approval Checklist</h2>
+  <ul>
+    <li>[ ] Rule amounts approved (50k / 40k / 30k / 15k)</li>
+    <li>[ ] Thresholds approved (700, 650, 600, 5L)</li>
+    <li>[ ] Conservative behavior for missing repayment indicators approved</li>
+    <li>[ ] API contract (offeredAmount, offerRule) approved</li>
+    <li>[ ] Production rollout + monitoring approved</li>
+  </ul>
+</body>
+</html>

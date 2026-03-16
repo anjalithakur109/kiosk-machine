@@ -339,6 +339,10 @@ function clearAuthFailures(key) {
 }
 
 async function sendEmailOtp(email, otp) {
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    if (!EMAIL_REGEX.test(normalizedEmail)) {
+        throw new Error('Invalid email address');
+    }
     const apiUrl = String(process.env.SENDCLEAN_API_URL || 'https://api.us1-mta1.sendclean.net/v1.0/messages/sendMail').trim();
     const ownerId = String(process.env.SENDCLEAN_OWNER_ID || '').trim();
     const token = String(process.env.SENDCLEAN_TOKEN || '').trim();
@@ -388,7 +392,7 @@ async function sendEmailOtp(email, otp) {
         throw new Error('SendClean email credentials are not configured. Set SENDCLEAN_API_URL, SENDCLEAN_OWNER_ID, SENDCLEAN_TOKEN, SENDCLEAN_SMTP_USER_NAME, SENDCLEAN_FROM_EMAIL.');
     }
 
-    const localName = email.split('@')[0] || 'Client';
+    const localName = normalizedEmail.split('@')[0] || 'Client';
     const payload = {
         message: {
             to: [{ email: normalizedEmail, name: localName, type: 'to' }],
@@ -406,7 +410,7 @@ async function sendEmailOtp(email, otp) {
         smtp_user_name: smtpUserName
     };
 
-    console.log(`[OTP] channel=email event=template template=html_v2 to=${maskEmail(email)}`);
+    console.log(`[OTP] channel=email event=template template=html_v2 to=${maskEmail(normalizedEmail)}`);
 
     const response = await sendHttpRequest(apiUrl, {
         method: 'POST',
@@ -2383,6 +2387,29 @@ setInterval(() => {
 }, SANCTION_EMAIL_RETRY_POLL_MS);
 processSanctionEmailRetryJobs().catch((error) => {
     console.error('[SANCTION_EMAIL_RETRY] Initial run error', error.message);
+});
+
+const UNUSED_API_BLOCKLIST = new Set([
+    'GET /',
+    'POST /api/signup',
+    'POST /api/apply-loan'
+]);
+
+const isBlockedByUnusedApiPolicy = (method, pathName) => {
+    const exactKey = `${method} ${pathName}`;
+    if (UNUSED_API_BLOCKLIST.has(exactKey)) return true;
+
+    return false;
+};
+
+app.use((req, res, next) => {
+    if (isBlockedByUnusedApiPolicy(req.method, req.path)) {
+        return res.status(410).json({
+            success: false,
+            message: 'This API is disabled because it is not in active use'
+        });
+    }
+    return next();
 });
 
 // This app is client-only. Admin and kiosk-setup APIs are intentionally disabled.

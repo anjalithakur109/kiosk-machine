@@ -1,10 +1,7 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect } from 'react';
 import './Dashboard.css';
 import { useNavigate } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
-
-const PROCESSING_FEE_RATE = 0.10;
-const GST_ON_FEE_RATE = 0.18;
 
 const getCreditScoreMeta = (score) => {
     const numericScore = Number(score);
@@ -123,21 +120,8 @@ function Dashboard() {
     }, [user.mobile]);
 
     const [activeTab, setActiveTab] = useState('dashboard');
-    const [showAmountPopup, setShowAmountPopup] = useState(false);
     const [showCongrats, setShowCongrats] = useState(true);
-    const [selectedAmount, setSelectedAmount] = useState(user.loanTarget);
-    const [selectedTenure, setSelectedTenure] = useState(7);
-    const minSelectableAmount = Math.min(10000, user.loanTarget);
-    const amountRangePercent = user.loanTarget > minSelectableAmount
-        ? ((selectedAmount - minSelectableAmount) / (user.loanTarget - minSelectableAmount)) * 100
-        : 100;
     const creditScoreMeta = getCreditScoreMeta(user.cibilScore);
-
-    const computeCharges = useCallback((amount) => {
-        const processingFee = amount * PROCESSING_FEE_RATE;
-        const gst = processingFee * GST_ON_FEE_RATE;
-        return { processingFee, gst };
-    }, []);
 
     // Generate confetti particles
     useEffect(() => {
@@ -161,11 +145,7 @@ function Dashboard() {
     }, [showCongrats]);
 
     const handleApplyLoan = () => {
-        setShowAmountPopup(true);
-    };
-
-    const handleAmountConfirm = () => {
-        navigate('/apply-loan', { state: { requestedAmount: selectedAmount } });
+        navigate('/apply-loan', { state: { requestedAmount: user.loanTarget } });
     };
 
     const handleLogout = () => {
@@ -545,150 +525,6 @@ function Dashboard() {
                     </div>
                 </div>
             )}
-
-
-            {/* Amount Selection Popup */}
-            {showAmountPopup && (
-                <div className="popup-overlay">
-                    <div className="popup-box loan-custom-popup">
-                        <div className="loan-custom-head">
-                            <div className="loan-custom-icon"><UiIcon name="loans" size={24} /></div>
-                            <div>
-                                <h3>Loan Customization</h3>
-                                <p>Adjust amount and tenure within your approved limit.</p>
-                            </div>
-                        </div>
-
-                        <div className="loan-limit-pill">Max Eligibility: Up to ₹{user.loanTarget.toLocaleString('en-IN')}</div>
-
-                        <div className="loan-custom-fields">
-                            <div className="loan-field">
-                                <div className="loan-field-head">
-                                    <label>Amount Needed</label>
-                                </div>
-                                <div className="quick-chip-row">
-                                    {[0.25, 0.5, 0.75, 1].map((ratio) => {
-                                        const amt = ratio === 1
-                                            ? user.loanTarget
-                                            : Math.max(minSelectableAmount, Math.round(user.loanTarget * ratio));
-                                        return (
-                                            <button
-                                                key={ratio}
-                                                type="button"
-                                                className={`quick-chip ${selectedAmount === amt ? 'active' : ''}`}
-                                                onClick={() => setSelectedAmount(amt)}
-                                            >
-                                                {Math.round(ratio * 100)}% • ₹{amt.toLocaleString('en-IN')}
-                                            </button>
-                                        );
-                                    })}
-                                </div>
-                                <input
-                                    type="number"
-                                    value={selectedAmount}
-                                    onChange={(e) => {
-                                        const val = Math.max(minSelectableAmount, Math.min(Number(e.target.value), user.loanTarget));
-                                        setSelectedAmount(val);
-                                    }}
-                                    inputMode="none"
-                                    data-layout="numeric"
-                                    className="loan-amount-input"
-                                />
-                                <input
-                                    type="range"
-                                    min={minSelectableAmount}
-                                    max={user.loanTarget}
-                                    step="1"
-                                    value={selectedAmount}
-                                    onChange={(e) => setSelectedAmount(Number(e.target.value))}
-                                    className="loan-range amount-range"
-                                    style={{
-                                        background: `linear-gradient(to right, #ea580c 0%, #ea580c ${amountRangePercent}%, #e2e8f0 ${amountRangePercent}%, #e2e8f0 100%)`
-                                    }}
-                                />
-                                <div className="loan-range-hint">
-                                    <span>Min: ₹{Math.round(minSelectableAmount).toLocaleString('en-IN')}</span>
-                                    <span>Max: ₹{user.loanTarget.toLocaleString('en-IN')}</span>
-                                </div>
-                            </div>
-
-                            <div className="loan-field">
-                                <div className="loan-field-head">
-                                    <label>Loan Tenure</label>
-                                    <span className="loan-field-chip">{selectedTenure} Days</span>
-                                </div>
-                                <div className="quick-chip-row">
-                                    {[7, 15, 30, 45].map((days) => (
-                                        <button
-                                            key={days}
-                                            type="button"
-                                            className={`quick-chip ${selectedTenure === days ? 'active' : ''}`}
-                                            onClick={() => setSelectedTenure(days)}
-                                        >
-                                            {days} Days
-                                        </button>
-                                    ))}
-                                </div>
-                                <input
-                                    type="range"
-                                    min="7"
-                                    max="45"
-                                    step="1"
-                                    value={selectedTenure}
-                                    onChange={(e) => setSelectedTenure(Number(e.target.value))}
-                                    className="loan-range tenure-range"
-                                />
-                                <div className="loan-range-hint">
-                                    <span>Min: 7 Days</span>
-                                    <span>Max: 45 Days</span>
-                                </div>
-                            </div>
-
-                            {(() => {
-                                const { processingFee, gst } = computeCharges(selectedAmount);
-                                const interest = selectedAmount * 0.01 * selectedTenure;
-                                const disbursement = selectedAmount - processingFee - gst;
-                                const totalRepayable = disbursement + interest;
-                                const fmt = (n) => `₹${Math.round(n).toLocaleString('en-IN')}`;
-                                return (
-                                    <div className="loan-breakdown-card">
-                                        <div className="loan-breakdown-row">
-                                            <span>Loan Amount</span>
-                                            <strong>₹{selectedAmount.toLocaleString('en-IN')}</strong>
-                                        </div>
-                                        <div className="loan-breakdown-row">
-                                            <span>Processing Fee (10%)</span>
-                                            <strong className="minus">− {fmt(processingFee)}</strong>
-                                        </div>
-                                        <div className="loan-breakdown-row">
-                                            <span>GST on Fee (18%)</span>
-                                            <strong className="minus">− {fmt(gst)}</strong>
-                                        </div>
-                                        <div className="loan-breakdown-row dashed">
-                                            <span>Interest (1% x {selectedTenure} days)</span>
-                                            <strong className="plus">+ {fmt(interest)}</strong>
-                                        </div>
-                                        <div className="loan-breakdown-row">
-                                            <span className="key">You Will Receive</span>
-                                            <strong className="disbursement">{fmt(disbursement)}</strong>
-                                        </div>
-                                        <div className="loan-breakdown-total">
-                                            <span>Total Repayable</span>
-                                            <strong>{fmt(totalRepayable)}</strong>
-                                        </div>
-                                    </div>
-                                );
-                            })()}
-                        </div>
-
-                        <div className="loan-popup-actions">
-                            <button type="button" onClick={() => setShowAmountPopup(false)} className="loan-action-secondary">Back</button>
-                            <button type="button" onClick={handleAmountConfirm} className="loan-action-primary">Proceed to Offers</button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
 
             {/* Floating Sidebar */}
             <nav className="sidebar">

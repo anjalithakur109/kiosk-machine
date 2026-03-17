@@ -12,7 +12,7 @@ const os = require('os');
 const nodemailer = require('nodemailer');
 const HTMLtoDOCX = require('html-to-docx');
 const { loadEnv } = require('./loadEnv');
-const { evaluateOfferFromCreditReport } = require('./businessRules/offerRuleEngine');
+const { DEFAULT_OFFER_RULE_CONFIG, evaluateOfferFromCreditReport } = require('./businessRules/offerRuleEngine');
 
 // Load env for local development. Vercel injects env vars at runtime.
 loadEnv();
@@ -1876,6 +1876,86 @@ async function ensureCreditBureauReportsTable() {
     await db.execute(sql);
 }
 
+const BRE_SETTING_DEFINITIONS = {
+    defaultAmount: { valueType: 'number', defaultValue: DEFAULT_OFFER_RULE_CONFIG.defaultAmount, description: 'Fallback offer amount when no higher rule matches' },
+    highTierAmount: { valueType: 'number', defaultValue: DEFAULT_OFFER_RULE_CONFIG.highTierAmount, description: 'Offer amount for top-tier borrowers' },
+    score700TierAmount: { valueType: 'number', defaultValue: DEFAULT_OFFER_RULE_CONFIG.score700TierAmount, description: 'Offer amount for bureau score >= 700' },
+    score650TierAmount: { valueType: 'number', defaultValue: DEFAULT_OFFER_RULE_CONFIG.score650TierAmount, description: 'Offer amount for bureau score between 650 and 699' },
+    score600TierAmount: { valueType: 'number', defaultValue: DEFAULT_OFFER_RULE_CONFIG.score600TierAmount, description: 'Offer amount for bureau score between 600 and 649' },
+    minLargeLoanAmount: { valueType: 'number', defaultValue: DEFAULT_OFFER_RULE_CONFIG.minLargeLoanAmount, description: 'Minimum historical loan size treated as large loan signal' },
+    minHighTierScore: { valueType: 'number', defaultValue: DEFAULT_OFFER_RULE_CONFIG.minHighTierScore, description: 'Minimum high-tier bureau score threshold' },
+    minScore650: { valueType: 'number', defaultValue: DEFAULT_OFFER_RULE_CONFIG.minScore650, description: 'Lower bound for 650 offer tier' },
+    minScore600: { valueType: 'number', defaultValue: DEFAULT_OFFER_RULE_CONFIG.minScore600, description: 'Lower bound for 600 offer tier' }
+};
+
+async function ensureBreRuleSettingsTable() {
+    await db.execute(`
+        CREATE TABLE IF NOT EXISTS bre_rule_settings (
+            setting_key VARCHAR(100) PRIMARY KEY,
+            setting_value VARCHAR(255) NOT NULL,
+            value_type ENUM('number','string','boolean') NOT NULL DEFAULT 'number',
+            description VARCHAR(500) NULL,
+            updated_by VARCHAR(100) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        )
+    `);
+
+    for (const [settingKey, definition] of Object.entries(BRE_SETTING_DEFINITIONS)) {
+        await db.execute(
+            `INSERT INTO bre_rule_settings (setting_key, setting_value, value_type, description, updated_by)
+             VALUES (?, ?, ?, ?, 'system_seed')
+             ON DUPLICATE KEY UPDATE
+                value_type = VALUES(value_type),
+                description = VALUES(description)`,
+            [settingKey, String(definition.defaultValue), definition.valueType, definition.description]
+        );
+    }
+}
+
+function normalizeBreSettingValue(settingKey, rawValue) {
+    const definition = BRE_SETTING_DEFINITIONS[settingKey];
+    if (!definition) {
+        throw new Error(`Unsupported BRE setting: ${settingKey}`);
+    }
+    if (definition.valueType === 'number') {
+        const parsed = Number(rawValue);
+        if (!Number.isFinite(parsed)) {
+            throw new Error(`Invalid numeric value for ${settingKey}`);
+        }
+        return String(parsed);
+    }
+    if (definition.valueType === 'boolean') {
+        return String(String(rawValue).trim().toLowerCase() === 'true');
+    }
+    return String(rawValue ?? '');
+}
+
+async function getBreRuleConfigFromDb() {
+    const rows = await db.query(
+        `SELECT setting_key, setting_value
+         FROM bre_rule_settings
+         WHERE setting_key IN (?)`,
+        [Object.keys(BRE_SETTING_DEFINITIONS)]
+    );
+
+    const config = { ...DEFAULT_OFFER_RULE_CONFIG };
+    for (const row of rows) {
+        const key = String(row.setting_key || '').trim();
+        const definition = BRE_SETTING_DEFINITIONS[key];
+        if (!definition) continue;
+        if (definition.valueType === 'number') {
+            const parsed = Number(row.setting_value);
+            if (Number.isFinite(parsed)) config[key] = parsed;
+        } else if (definition.valueType === 'boolean') {
+            config[key] = String(row.setting_value || '').trim().toLowerCase() === 'true';
+        } else {
+            config[key] = row.setting_value;
+        }
+    }
+    return config;
+}
+
 async function ensureAdminOpsTables() {
     const safeMigrationExecute = async (sql) => {
         try {
@@ -3016,6 +3096,9 @@ ensureBankVerificationLogsTable().catch((err) => {
 ensurePennyDropLogsTable().catch((err) => {
     console.error('Penny Drop Logs Table Init Error:', err.message);
 });
+ensureBreRuleSettingsTable().catch((err) => {
+    console.error('BRE Rule Settings Table Init Error:', err.message);
+});
 ensureCreditBureauChecksTable()
     .then(() => ensureCreditBureauReportsTable())
     .then(() => cleanupLegacyCrifByteArraysInParsedSummary())
@@ -3640,6 +3723,47 @@ app.post('/api/admin/client/update-controls', async (req, res) => {
             message: 'Client controls updated',
             client: { id: clientId, is_blocked: is_blocked ? 1 : 0, risk_level: normalizedRisk, admin_note: safeNote }
         });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.get('/api/admin/bre-config', async (_req, res) => {
+    try {
+        const config = await getBreRuleConfigFromDb();
+        const settings = Object.entries(BRE_SETTING_DEFINITIONS).map(([key, definition]) => ({
+            key,
+            value: config[key],
+            valueType: definition.valueType,
+            description: definition.description
+        }));
+        res.json({ success: true, config, settings });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.post('/api/admin/bre-config', async (req, res) => {
+    const updates = req.body?.config && typeof req.body.config === 'object' ? req.body.config : null;
+    const performedBy = String(req.body?.performedBy || 'System').trim();
+    if (!updates || !Object.keys(updates).length) {
+        return res.status(400).json({ success: false, message: 'config object is required' });
+    }
+
+    try {
+        const beforeConfig = await getBreRuleConfigFromDb();
+        for (const [key, rawValue] of Object.entries(updates)) {
+            const normalizedValue = normalizeBreSettingValue(key, rawValue);
+            await db.execute(
+                `UPDATE bre_rule_settings
+                 SET setting_value = ?, updated_by = ?
+                 WHERE setting_key = ?`,
+                [normalizedValue, performedBy || 'System', key]
+            );
+        }
+        const afterConfig = await getBreRuleConfigFromDb();
+        await logAudit(req, performedBy || 'System', 'BRE_RULE_ENGINE', 'UPDATE_BRE_CONFIG', { updatedKeys: Object.keys(updates) }, beforeConfig, afterConfig);
+        res.json({ success: true, message: 'BRE configuration updated', config: afterConfig });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
     }
@@ -5342,8 +5466,9 @@ app.post('/api/login', async (req, res) => {
                     console.error('CRIF bureau fetch failed for existing user:', creditError.message);
                 }
             }
+            const breConfig = await getBreRuleConfigFromDb();
             const offerDecision = creditReport
-                ? evaluateOfferFromCreditReport(creditReport)
+                ? evaluateOfferFromCreditReport(creditReport, breConfig)
                 : { amount: PRE_APPROVED_LOAN_AMOUNT, ruleCode: 'FALLBACK_DEFAULT' };
             const offeredAmount = Number(offerDecision.amount || PRE_APPROVED_LOAN_AMOUNT);
 
@@ -5416,8 +5541,9 @@ app.post('/api/login', async (req, res) => {
                     console.error('CRIF bureau fetch failed for new user:', creditError.message);
                 }
             }
+            const breConfig = await getBreRuleConfigFromDb();
             const offerDecision = creditReport
-                ? evaluateOfferFromCreditReport(creditReport)
+                ? evaluateOfferFromCreditReport(creditReport, breConfig)
                 : { amount: PRE_APPROVED_LOAN_AMOUNT, ruleCode: 'FALLBACK_DEFAULT' };
             const offeredAmount = Number(offerDecision.amount || PRE_APPROVED_LOAN_AMOUNT);
 
@@ -5485,7 +5611,8 @@ app.post('/api/check-eligibility', async (req, res) => {
         });
         const cibilScore = creditReport?.creditScore ?? null;
         const isEligible = Number.isFinite(cibilScore) ? cibilScore > 700 : false;
-        const offerDecision = evaluateOfferFromCreditReport(creditReport);
+        const breConfig = await getBreRuleConfigFromDb();
+        const offerDecision = evaluateOfferFromCreditReport(creditReport, breConfig);
         const offeredAmount = Number(offerDecision.amount || PRE_APPROVED_LOAN_AMOUNT);
 
         res.json({

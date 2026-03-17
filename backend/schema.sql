@@ -235,6 +235,17 @@ CREATE TABLE IF NOT EXISTS loan_journeys (
     INDEX idx_loan_journeys_stage (stage)
 );
 
+-- 7b. BRE rule settings (database-backed offer engine config editable by admin)
+CREATE TABLE IF NOT EXISTS bre_rule_settings (
+    setting_key VARCHAR(100) PRIMARY KEY,
+    setting_value VARCHAR(255) NOT NULL,
+    value_type ENUM('number','string','boolean') NOT NULL DEFAULT 'number',
+    description VARCHAR(500) NULL,
+    updated_by VARCHAR(100) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
 -- 8. Bank verification logs (request/response tracking for account + IFSC checks)
 CREATE TABLE IF NOT EXISTS bank_verification_logs (
     id INT AUTO_INCREMENT PRIMARY KEY,

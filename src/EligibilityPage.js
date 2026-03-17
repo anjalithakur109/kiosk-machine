@@ -26,6 +26,19 @@ const EligibilityPage = () => {
     const [otpSent, setOtpSent] = useState(false);
     const [checkingEligibility, setCheckingEligibility] = useState(false);
     const [eligibilityResult, setEligibilityResult] = useState(null);
+    const [popup, setPopup] = useState({
+        show: false,
+        message: '',
+        type: 'info'
+    });
+
+    const showPopup = (message, type = 'info') => {
+        setPopup({ show: true, message, type });
+    };
+
+    const closePopup = () => {
+        setPopup((prev) => ({ ...prev, show: false }));
+    };
 
     const recordLead = async (mobile, pan = '') => {
         if (!mobile || mobile.length !== 10) return;
@@ -83,11 +96,11 @@ const EligibilityPage = () => {
 
     const handleSendOtp = () => {
         if (formData.mobile.length !== 10) {
-            alert("Please enter a valid 10-digit mobile number.");
+            showPopup("Please enter a valid 10-digit mobile number.", "error");
             return;
         }
         // Simulate OTP send
-        alert(`OTP sent to ${formData.mobile}`);
+        showPopup(`OTP sent to ${formData.mobile}`, "success");
         setOtpSent(true);
     };
 
@@ -96,11 +109,11 @@ const EligibilityPage = () => {
 
         // Validation
         if (formData.aadhaar.length !== 12) {
-            alert("Aadhaar number must be 12 digits.");
+            showPopup("Aadhaar number must be 12 digits.", "error");
             return;
         }
         if (formData.pan.length !== 10) {
-            alert("PAN number must be 10 characters.");
+            showPopup("PAN number must be 10 characters.", "error");
             return;
         }
 
@@ -120,23 +133,34 @@ const EligibilityPage = () => {
                 });
                 const data = await response.json();
                 if (!response.ok || !data.success) {
-                    alert(data.message || data.error || "Eligibility check failed.");
+                    showPopup(data.message || data.error || "Eligibility check failed.", "error");
                     return;
                 }
                 setEligibilityResult(data);
             } catch (error) {
                 console.error("Eligibility check failed:", error);
-                alert("Unable to check eligibility right now.");
+                showPopup("Unable to check eligibility right now.", "error");
             } finally {
                 setCheckingEligibility(false);
             }
         } else {
-            alert("Please verify OTP first.");
+            showPopup("Please verify OTP first.", "error");
         }
     };
 
     return (
         <div className="login-page">
+            {popup.show && (
+                <div className="popup-overlay">
+                    <div className={`popup-box ${popup.type}`}>
+                        <div className="popup-icon">
+                            {popup.type === 'success' ? '✓' : popup.type === 'error' ? '✕' : '!'}
+                        </div>
+                        <p>{popup.message}</p>
+                        <button onClick={closePopup}>OK</button>
+                    </div>
+                </div>
+            )}
             <div className="login-carousel-container">
                 <Carousel slides={slides} interval={3500} />
             </div>

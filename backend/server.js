@@ -1885,7 +1885,8 @@ const BRE_SETTING_DEFINITIONS = {
     minLargeLoanAmount: { valueType: 'number', defaultValue: DEFAULT_OFFER_RULE_CONFIG.minLargeLoanAmount, description: 'Minimum historical loan size treated as large loan signal' },
     minHighTierScore: { valueType: 'number', defaultValue: DEFAULT_OFFER_RULE_CONFIG.minHighTierScore, description: 'Minimum high-tier bureau score threshold' },
     minScore650: { valueType: 'number', defaultValue: DEFAULT_OFFER_RULE_CONFIG.minScore650, description: 'Lower bound for 650 offer tier' },
-    minScore600: { valueType: 'number', defaultValue: DEFAULT_OFFER_RULE_CONFIG.minScore600, description: 'Lower bound for 600 offer tier' }
+    minScore600: { valueType: 'number', defaultValue: DEFAULT_OFFER_RULE_CONFIG.minScore600, description: 'Lower bound for 600 offer tier' },
+    maxEligibleAge: { valueType: 'number', defaultValue: DEFAULT_OFFER_RULE_CONFIG.maxEligibleAge, description: 'Maximum eligible borrower age in years' }
 };
 
 async function ensureBreRuleSettingsTable() {
@@ -5467,9 +5468,18 @@ app.post('/api/login', async (req, res) => {
                 }
             }
             const breConfig = await getBreRuleConfigFromDb();
-            const offerDecision = creditReport
-                ? evaluateOfferFromCreditReport(creditReport, breConfig)
-                : { amount: PRE_APPROVED_LOAN_AMOUNT, ruleCode: 'FALLBACK_DEFAULT' };
+            const breInput = {
+                ...(creditReport || {}),
+                dateOfBirth: panVerification?.dob || panVerification?.responseJson?.result?.dob || null
+            };
+            const offerDecision = evaluateOfferFromCreditReport(breInput, breConfig);
+            if (offerDecision.ruleCode === 'AGE_ABOVE_LIMIT') {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Your age is above the limit',
+                    offerRule: offerDecision
+                });
+            }
             const offeredAmount = Number(offerDecision.amount || PRE_APPROVED_LOAN_AMOUNT);
 
             const updatedUser = {
@@ -5542,9 +5552,18 @@ app.post('/api/login', async (req, res) => {
                 }
             }
             const breConfig = await getBreRuleConfigFromDb();
-            const offerDecision = creditReport
-                ? evaluateOfferFromCreditReport(creditReport, breConfig)
-                : { amount: PRE_APPROVED_LOAN_AMOUNT, ruleCode: 'FALLBACK_DEFAULT' };
+            const breInput = {
+                ...(creditReport || {}),
+                dateOfBirth: panVerification?.dob || panVerification?.responseJson?.result?.dob || null
+            };
+            const offerDecision = evaluateOfferFromCreditReport(breInput, breConfig);
+            if (offerDecision.ruleCode === 'AGE_ABOVE_LIMIT') {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Your age is above the limit',
+                    offerRule: offerDecision
+                });
+            }
             const offeredAmount = Number(offerDecision.amount || PRE_APPROVED_LOAN_AMOUNT);
 
             const newUser = {
@@ -5609,10 +5628,21 @@ app.post('/api/check-eligibility', async (req, res) => {
             panData,
             aadhaar
         });
+        const breConfig = await getBreRuleConfigFromDb();
+        const breInput = {
+            ...(creditReport || {}),
+            dateOfBirth: panData?.dob || null
+        };
+        const offerDecision = evaluateOfferFromCreditReport(breInput, breConfig);
+        if (offerDecision.ruleCode === 'AGE_ABOVE_LIMIT') {
+            return res.status(400).json({
+                success: false,
+                message: 'Your age is above the limit',
+                offerRule: offerDecision
+            });
+        }
         const cibilScore = creditReport?.creditScore ?? null;
         const isEligible = Number.isFinite(cibilScore) ? cibilScore > 700 : false;
-        const breConfig = await getBreRuleConfigFromDb();
-        const offerDecision = evaluateOfferFromCreditReport(creditReport, breConfig);
         const offeredAmount = Number(offerDecision.amount || PRE_APPROVED_LOAN_AMOUNT);
 
         res.json({

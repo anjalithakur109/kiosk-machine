@@ -14,7 +14,8 @@ const DEFAULT_OFFER_RULE_CONFIG = {
   minLargeLoanAmount: envNumber('BRE_MIN_LARGE_LOAN_AMOUNT', 500000),
   minHighTierScore: envNumber('BRE_MIN_HIGH_TIER_SCORE', 700),
   minScore650: envNumber('BRE_MIN_SCORE_650_TIER', 650),
-  minScore600: envNumber('BRE_MIN_SCORE_600_TIER', 600)
+  minScore600: envNumber('BRE_MIN_SCORE_600_TIER', 600),
+  maxEligibleAge: envNumber('BRE_MAX_ELIGIBLE_AGE', 59)
 };
 
 function toNumber(value) {
@@ -73,13 +74,62 @@ function computeHasLargeAutoOrPersonalLoan(creditReport, config) {
   return maxAutoOrPersonalLoanAmount !== null && maxAutoOrPersonalLoanAmount >= config.minLargeLoanAmount;
 }
 
+function parseDateOfBirth(rawValue) {
+  if (!rawValue) return null;
+  const value = String(rawValue).trim();
+  if (!value) return null;
+
+  const isoMatch = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (isoMatch) {
+    const date = new Date(Date.UTC(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3])));
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
+
+  const slashMatch = value.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (slashMatch) {
+    const date = new Date(Date.UTC(Number(slashMatch[3]), Number(slashMatch[2]) - 1, Number(slashMatch[1])));
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
+
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+}
+
+function computeAgeYears(rawDateOfBirth) {
+  const dob = parseDateOfBirth(rawDateOfBirth);
+  if (!dob) return null;
+
+  const today = new Date();
+  let age = today.getUTCFullYear() - dob.getUTCFullYear();
+  const monthDiff = today.getUTCMonth() - dob.getUTCMonth();
+  const dayDiff = today.getUTCDate() - dob.getUTCDate();
+  if (monthDiff < 0 || (monthDiff === 0 && dayDiff < 0)) {
+    age -= 1;
+  }
+  return age >= 0 ? age : null;
+}
+
 function evaluateOfferFromCreditReport(creditReport, config = DEFAULT_OFFER_RULE_CONFIG) {
   const score = toNumber(creditReport?.creditScore);
   const accountSummary = creditReport?.accountSummary || null;
+  const age = computeAgeYears(creditReport?.dateOfBirth || creditReport?.dob);
   const noCurrentOverdue = computeNoCurrentOverdue(accountSummary);
   const goodRepaymentHistoryRecently = computeGoodRepaymentRecently(accountSummary);
   const hasLargeAutoOrPersonalLoan = computeHasLargeAutoOrPersonalLoan(creditReport, config);
   const hasHighScoreForTopTier = score !== null && score > config.minHighTierScore;
+
+  if (age !== null && age > config.maxEligibleAge) {
+    return {
+      amount: 0,
+      ruleCode: 'AGE_ABOVE_LIMIT',
+      reason: 'Your age is above the limit',
+      score,
+      age,
+      checks: {
+        maxEligibleAge: config.maxEligibleAge
+      }
+    };
+  }
 
   if (
     (hasLargeAutoOrPersonalLoan || hasHighScoreForTopTier) &&
@@ -91,6 +141,7 @@ function evaluateOfferFromCreditReport(creditReport, config = DEFAULT_OFFER_RULE
       ruleCode: 'HIGH_TIER_50K',
       reason: 'Top-tier profile based on CRIF checks',
       score,
+      age,
       checks: {
         hasLargeAutoOrPersonalLoan,
         hasHighScoreForTopTier,
@@ -106,6 +157,7 @@ function evaluateOfferFromCreditReport(creditReport, config = DEFAULT_OFFER_RULE
       ruleCode: 'SCORE_700_PLUS',
       reason: 'Score tier fallback for >= 700',
       score,
+      age,
       checks: {
         hasLargeAutoOrPersonalLoan,
         hasHighScoreForTopTier,
@@ -121,6 +173,7 @@ function evaluateOfferFromCreditReport(creditReport, config = DEFAULT_OFFER_RULE
       ruleCode: 'SCORE_650_699',
       reason: 'Score between 650 and 699',
       score,
+      age,
       checks: {
         noCurrentOverdue,
         goodRepaymentHistoryRecently
@@ -134,6 +187,7 @@ function evaluateOfferFromCreditReport(creditReport, config = DEFAULT_OFFER_RULE
       ruleCode: 'SCORE_600_649',
       reason: 'Score between 600 and 649',
       score,
+      age,
       checks: {
         noCurrentOverdue,
         goodRepaymentHistoryRecently
@@ -146,6 +200,7 @@ function evaluateOfferFromCreditReport(creditReport, config = DEFAULT_OFFER_RULE
     ruleCode: 'BASE_TIER_15K',
     reason: 'Score below 600 or score unavailable',
     score,
+    age,
     checks: {
       noCurrentOverdue,
       goodRepaymentHistoryRecently

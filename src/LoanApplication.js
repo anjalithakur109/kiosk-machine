@@ -92,6 +92,7 @@ function LoanApplication() {
                         name: d.user.full_name || storedUser.full_name || 'User',
                         pan: d.user.pan_number || storedUser.pan_number || '--',
                         mobile: d.user.mobile_number || mobile,
+                        dob: d.user.dob || '',
                         cibil: (typeof d.user.cibil_score === 'number' ? d.user.cibil_score : '--'),
                         panAddress: d.user.pan_address || '',
                         creditReport: d.user.credit_report || null
@@ -102,6 +103,7 @@ function LoanApplication() {
                         name: storedUser.full_name || 'User',
                         pan: storedUser.pan_number || '--',
                         mobile,
+                        dob: '',
                         panAddress: '',
                         cibil: '--'
                     });
@@ -114,6 +116,7 @@ function LoanApplication() {
                     name: storedUser.full_name || 'User',
                     pan: storedUser.pan_number || '--',
                     mobile: storedUser.mobile_number || '--',
+                    dob: '',
                     panAddress: '',
                     cibil: '--'
                 });
@@ -512,7 +515,8 @@ function LoanApplication() {
                         accountNumber: bankDetails.accountNumber,
                         ifscCode: bankDetails.ifscCode,
                         customerName: customerNameForLoan,
-                        customerAddress: fetchedData?.panAddress || ''
+                        customerAddress: fetchedData?.panAddress || '',
+                        dateOfBirth: fetchedData?.dob || ''
                     })
                 });
                 const journeyData = await journeyResponse.json();
@@ -1322,6 +1326,10 @@ function LoanApplication() {
                                     <strong style={{ color: '#0f172a' }}>{loanJourney.sanctionDate || '--'}</strong>
                                 </div>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
+                                    <span style={{ color: '#64748b' }}>Date of Birth</span>
+                                    <strong style={{ color: '#0f172a' }}>{loanJourney.dateOfBirth || fetchedData?.dob || '--'}</strong>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
                                     <span style={{ color: '#64748b' }}>Bank / IFSC</span>
                                     <strong style={{ color: '#0f172a' }}>{loanJourney.bankName || '--'} / {loanJourney.ifscCode || '--'}</strong>
                                 </div>
@@ -1354,7 +1362,7 @@ function LoanApplication() {
                         <div className="sanction-preview-inline">
                             <div>
                                 <strong>Client-specific sanction letter</strong>
-                                <p>Name, loan amount, repayment date, fees, and verified account details are filled automatically.</p>
+                                <p>Name, date of birth, loan amount, repayment date, fees, and verified account details are filled automatically.</p>
                             </div>
                             <button
                                 type="button"
@@ -1377,7 +1385,7 @@ function LoanApplication() {
                         </div>
 
                         <p style={{ marginTop: '25px', fontSize: '0.85rem', color: '#64748b', textAlign: 'center', fontStyle: 'italic' }}>
-                            *By clicking next, sanction letter will be sent to your verified email and account verification transfer will start.
+                            *By clicking next, the sanction letter preview will be eSigned, sent to your verified email, and account verification transfer will start.
                         </p>
 
                         <button
@@ -1386,7 +1394,7 @@ function LoanApplication() {
                             onClick={handleConfirmAndVerifyAccount}
                             disabled={loading}
                         >
-                            {loading ? 'Sending Sanction Letter...' : 'Confirm \u0026 Verify Account →'}
+                            {loading ? 'eSigning & Sending Letter...' : 'eSign Sanction Letter & Verify Account →'}
                         </button>
                     </div>
                 </div>

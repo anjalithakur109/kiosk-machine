@@ -10,6 +10,7 @@ const { execFile } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const nodemailer = require('nodemailer');
+const HTMLtoDOCX = require('html-to-docx');
 const { loadEnv } = require('./loadEnv');
 const { evaluateOfferFromCreditReport } = require('./businessRules/offerRuleEngine');
 
@@ -469,7 +470,14 @@ async function sendSanctionEmail(email, loanId, letterContent) {
 
     const localName = normalizedEmail.split('@')[0] || 'Client';
     let generatedPdf = null;
+    let generatedDocx = null;
     let signedPdf = null;
+
+    try {
+        generatedDocx = await createSanctionLetterDocx(html, loanId);
+    } catch (error) {
+        console.error('DOCX generation failed for sanction letter:', error.message);
+    }
 
     try {
         generatedPdf = await createSanctionLetterPdf({
@@ -500,25 +508,34 @@ async function sendSanctionEmail(email, loanId, letterContent) {
         ? `${text}\n\nSigned sanction letter: ${signedPdfUrl}`
         : text;
 
-    const attachments = [
-        signedPdf?.signedPdfUrl
-            ? {
-                filename: `loan-sanction-letter-${loanId}-signed.pdf`,
-                href: signedPdf.signedPdfUrl,
-                contentType: 'application/pdf'
-            }
-            : generatedPdf?.pdfPath
-            ? {
-                filename: path.basename(generatedPdf.pdfPath),
-                path: generatedPdf.pdfPath,
-                contentType: 'application/pdf'
-            }
-            : {
-                filename: `loan-sanction-letter-${loanId}.html`,
-                content: html,
-                contentType: 'text/html; charset=utf-8'
-            }
-    ];
+    const attachments = [];
+    if (signedPdf?.signedPdfUrl) {
+        attachments.push({
+            filename: `loan-sanction-letter-${loanId}-signed.pdf`,
+            href: signedPdf.signedPdfUrl,
+            contentType: 'application/pdf'
+        });
+    } else if (generatedPdf?.pdfPath) {
+        attachments.push({
+            filename: path.basename(generatedPdf.pdfPath),
+            path: generatedPdf.pdfPath,
+            contentType: 'application/pdf'
+        });
+    } else {
+        attachments.push({
+            filename: `loan-sanction-letter-${loanId}.html`,
+            content: html,
+            contentType: 'text/html; charset=utf-8'
+        });
+    }
+
+    if (generatedDocx?.docxPath) {
+        attachments.push({
+            filename: path.basename(generatedDocx.docxPath),
+            path: generatedDocx.docxPath,
+            contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        });
+    }
 
     const sendViaSendClean = async () => {
         if (!apiUrl || !ownerId || !token || !smtpUserName || !fromEmail) {
@@ -583,7 +600,7 @@ async function sendSanctionEmail(email, loanId, letterContent) {
                 html: htmlWithSignedLink,
                 attachments
             });
-            await cleanupTemporaryFiles([generatedPdf?.tempDir]);
+            await cleanupTemporaryFiles([generatedPdf?.tempDir, generatedDocx?.tempDir]);
             return;
         } catch (smtpError) {
             console.error('[SANCTION_EMAIL] SMTP send failed, trying SendClean fallback:', smtpError.message);
@@ -593,7 +610,7 @@ async function sendSanctionEmail(email, loanId, letterContent) {
     try {
         await sendViaSendClean();
     } finally {
-        await cleanupTemporaryFiles([generatedPdf?.tempDir]);
+        await cleanupTemporaryFiles([generatedPdf?.tempDir, generatedDocx?.tempDir]);
     }
 }
 
@@ -935,7 +952,7 @@ function getSanctionRetryDelayMinutes(nextAttemptCount) {
 
 async function attemptSanctionEmailForLoan(loanId) {
     const rows = await db.query(
-        `SELECT loan_id, email, mobile_number, customer_name, customer_address, pan_number, aadhaar_last4,
+        `SELECT loan_id, email, mobile_number, customer_name, customer_address, date_of_birth, pan_number, aadhaar_last4,
                 sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days,
                 total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4,
                 ifsc_code, sanction_letter_html
@@ -958,6 +975,7 @@ async function attemptSanctionEmailForLoan(loanId) {
         loanId: row.loan_id,
         customerName: row.customer_name,
         customerAddress: row.customer_address,
+        dateOfBirth: row.date_of_birth,
         mobile: row.mobile_number,
         email: normalizedEmail,
         panNumber: row.pan_number,
@@ -1304,6 +1322,7 @@ const buildSanctionLetterContent = ({
     loanId,
     customerName,
     customerAddress,
+    dateOfBirth,
     mobile,
     email,
     panNumber,
@@ -1318,8 +1337,16 @@ const buildSanctionLetterContent = ({
     tenureDays = DEFAULT_TENURE_DAYS
 }) => {
     const today = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    const acceptedAt = new Date().toLocaleString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+    });
     const safeName = escapeHtml(customerName || 'Customer');
     const safeAddress = escapeHtml(customerAddress || '--');
+    const safeDateOfBirth = escapeHtml(dateOfBirth || '--');
     const safeMobile = escapeHtml(mobile || '--');
     const safeEmail = escapeHtml(email || '--');
     const safePan = escapeHtml(panNumber || '--');
@@ -1362,6 +1389,7 @@ const buildSanctionLetterContent = ({
                         <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="font-size:14px;border-collapse:collapse;">
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Loan ID</td><td style="padding:8px;border:1px solid #e2e8f0;font-weight:700;text-align:right;">${safeLoanId}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Borrower Name</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${safeName}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Date of Birth</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${safeDateOfBirth}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Mobile</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${safeMobile}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Email</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${safeEmail}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">PAN</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${safePan}</td></tr>
@@ -1386,6 +1414,19 @@ const buildSanctionLetterContent = ({
                     </td>
                 </tr>
             </table>
+            <div style="page-break-before:always;max-width:760px;margin:24px auto 0;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:24px;">
+                <div style="font-size:20px;font-weight:800;color:#0f172a;margin-bottom:12px;">Borrower Acceptance</div>
+                <p style="margin:0 0 10px;font-size:14px;color:#334155;line-height:1.7;">In witness whereof, the Borrower hereby accepts the terms and conditions of this agreement.</p>
+                <p style="margin:0 0 10px;font-size:14px;color:#334155;line-height:1.7;">I/We acknowledge that I/We are well versed in and fully understand the English language, that a copy of the loan documents has been furnished to me/us in English, and that I/we have read and understood the contents of the loan documents and hereby agree, accept, and undertake to abide by the same.</p>
+                <div style="margin-top:42px;padding:18px 20px;border-radius:14px;background:#fff7ed;border:1px solid #fdba74;">
+                    <div style="font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#9a3412;">eSigned By</div>
+                    <div style="margin-top:8px;font-size:24px;font-weight:800;color:#7c2d12;">${safeName}</div>
+                    <div style="margin-top:10px;font-size:13px;color:#7c2d12;">Loan ID: ${safeLoanId}</div>
+                    <div style="margin-top:4px;font-size:13px;color:#7c2d12;">Date of Birth: ${safeDateOfBirth}</div>
+                    <div style="margin-top:4px;font-size:13px;color:#7c2d12;">Mobile: ${safeMobile} | Email: ${safeEmail}</div>
+                    <div style="margin-top:4px;font-size:13px;color:#7c2d12;">Accepted on: ${escapeHtml(acceptedAt)}</div>
+                </div>
+            </div>
         </div>
     `;
     const text = [
@@ -1393,6 +1434,7 @@ const buildSanctionLetterContent = ({
         `Reference: ${loanId}`,
         `Date: ${today}`,
         `Customer: ${customerName || 'Customer'}`,
+        `Date of Birth: ${dateOfBirth || '--'}`,
         `Mobile: ${mobile || '--'}`,
         `Sanctioned Amount: ${toCurrency(sanctionedAmount)}`,
         `Processing Fee: ${toCurrency(processingFee)}`,
@@ -1401,7 +1443,12 @@ const buildSanctionLetterContent = ({
         `Total Interest Charge: ${toCurrency(totalInterestCharge)}`,
         `Repayment Date: ${repaymentDate}`,
         `Tenure: ${resolvedTenureDays} Days`,
-        `Total Repayment Amount: ${toCurrency(totalRepaymentAmount)}`
+        `Total Repayment Amount: ${toCurrency(totalRepaymentAmount)}`,
+        '',
+        'Borrower Acceptance',
+        'Borrower accepts the terms and conditions of this agreement.',
+        `eSigned By: ${customerName || 'Customer'}`,
+        `Accepted on: ${acceptedAt}`
     ].join('\n');
 
     return {
@@ -1409,6 +1456,7 @@ const buildSanctionLetterContent = ({
         text,
         customerName,
         customerAddress,
+        dateOfBirth,
         mobile,
         email,
         panNumber,
@@ -1503,6 +1551,7 @@ async function createSanctionLetterPdf(letterData, loanId) {
         { text: `Loan ID: ${loanId}`, bold: true, gapAfter: 8 },
         { text: `Date: ${letterData.today}` },
         { text: `Borrower Name: ${letterData.customerName || 'Customer'}` },
+        { text: `Date of Birth: ${letterData.dateOfBirth || '--'}` },
         { text: `Mobile: ${letterData.mobile || '--'}` },
         { text: `Email: ${letterData.email || '--'}` },
         { text: `PAN: ${letterData.panNumber || '--'}` },
@@ -1519,7 +1568,17 @@ async function createSanctionLetterPdf(letterData, loanId) {
         { text: `Total Interest Charge: ${toCurrency(letterData.totalInterestCharge)}` },
         { text: `Total Repayment Amount: ${toCurrency(letterData.totalRepaymentAmount)}` },
         { text: `Repayment Date: ${letterData.repaymentDate}`, gapAfter: 8 },
-        { text: 'This sanction letter is system-generated from Finncube loan journey data and prepared specifically for the above borrower and selected loan values.' }
+        { text: 'This sanction letter is system-generated from Finncube loan journey data and prepared specifically for the above borrower and selected loan values.' },
+        { pageBreak: true },
+        { text: 'Borrower Acceptance', bold: true, size: 16, gapAfter: 8 },
+        { text: 'In witness whereof, the Borrower hereby accepts the terms and conditions of this agreement.' },
+        { text: 'I/We acknowledge that I/We are well versed in and fully understand the English language, that a copy of the loan documents has been furnished to me/us in English, and that I/we have read and understood the contents of the loan documents and hereby agree, accept, and undertake to abide by the same.', gapAfter: 12 },
+        { text: `eSigned by: ${letterData.customerName || 'Customer'}`, bold: true, size: 14 },
+        { text: `Loan ID: ${loanId}` },
+        { text: `Date of Birth: ${letterData.dateOfBirth || '--'}` },
+        { text: `Mobile: ${letterData.mobile || '--'}` },
+        { text: `Email: ${letterData.email || '--'}` },
+        { text: `Accepted on: ${new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}` }
     ];
 
     const pageContents = [];
@@ -1534,6 +1593,13 @@ async function createSanctionLetterPdf(letterData, loanId) {
     };
 
     rows.forEach((row) => {
+        if (row.pageBreak) {
+            content += 'ET\n';
+            pageContents.push(content);
+            content = 'BT\n';
+            y = 800;
+            return;
+        }
         const wrapped = wrapPdfLine(row.text, row.bold ? 70 : 88);
         wrapped.forEach((line, index) => {
             if (y < 60) {
@@ -1627,6 +1693,7 @@ async function ensureLoanJourneysTable() {
             email VARCHAR(255) NOT NULL,
             customer_name VARCHAR(255) NULL,
             customer_address TEXT NULL,
+            date_of_birth VARCHAR(50) NULL,
             pan_number VARCHAR(10) NULL,
             aadhaar_last4 VARCHAR(4) NULL,
             stage ENUM('EMAIL_AADHAAR_VERIFIED','SUMMARY_CONFIRMED','DISBURSEMENT_READY','DISBURSED') DEFAULT 'EMAIL_AADHAAR_VERIFIED',
@@ -1655,6 +1722,7 @@ async function ensureLoanJourneysTable() {
 
     await ensureTableColumn('loan_journeys', 'customer_name', 'VARCHAR(255) NULL');
     await ensureTableColumn('loan_journeys', 'customer_address', 'TEXT NULL');
+    await ensureTableColumn('loan_journeys', 'date_of_birth', 'VARCHAR(50) NULL');
     await ensureTableColumn('loan_journeys', 'tenure_days', 'INT NOT NULL DEFAULT 30');
     await ensureTableColumn('loan_journeys', 'total_interest_charge', 'DECIMAL(15, 2) NOT NULL DEFAULT 0');
     await ensureTableColumn('loan_journeys', 'total_repayment_amount', 'DECIMAL(15, 2) NOT NULL DEFAULT 0');
@@ -3930,20 +3998,13 @@ function execFileAsync(command, args, options = {}) {
 async function createSanctionLetterDocx(html, loanId) {
     const safeLoanId = String(loanId || 'loan').replace(/[^a-zA-Z0-9_-]/g, '_');
     const tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), `sanction-${safeLoanId}-`));
-    const htmlPath = path.join(tempDir, `${safeLoanId}.html`);
     const docxPath = path.join(tempDir, `loan-sanction-letter-${safeLoanId}.docx`);
-
-    if (!fs.existsSync('/usr/bin/textutil')) {
-        return { tempDir, docxPath: null };
-    }
-
-    await fs.promises.writeFile(htmlPath, html, 'utf8');
-    await execFileAsync('/usr/bin/textutil', [
-        '-convert', 'docx',
-        '-format', 'html',
-        htmlPath,
-        '-output', docxPath
-    ]);
+    const docxBuffer = await HTMLtoDOCX(html, null, {
+        table: { row: { cantSplit: true } },
+        footer: false,
+        pageNumber: false
+    });
+    await fs.promises.writeFile(docxPath, docxBuffer);
 
     return { tempDir, docxPath };
 }
@@ -4133,7 +4194,7 @@ app.get('/api/user-data', async (req, res) => {
         if (results.length > 0) {
             const user = results[0];
             const panRows = await db.query(
-                `SELECT aadhaar_number, address_json, pan, fullname
+                `SELECT aadhaar_number, address_json, pan, fullname, dob
                  FROM pan_details 
                  WHERE user_id = ? OR mobile_number = ? 
                  ORDER BY verified_at DESC, id DESC 
@@ -4232,6 +4293,7 @@ app.get('/api/user-data', async (req, res) => {
                     ...user,
                     full_name: fullNameFromPanDetails || user.full_name,
                     pan_number: panFromDetails || user.pan_number,
+                    dob: panRows[0]?.dob || null,
                     aadhaar_last4: aadhaarLast4,
                     pan_address: panAddress,
                     cibil_score: eligibilityRows[0]?.cibil_score ?? null,
@@ -4455,6 +4517,7 @@ app.post('/api/loan-journey/initiate', async (req, res) => {
     const accountNumber = String(req.body?.accountNumber || '').replace(/\D/g, '');
     const customerName = String(req.body?.customerName || 'Customer').trim();
     const customerAddress = String(req.body?.customerAddress || '').trim();
+    const dateOfBirth = String(req.body?.dateOfBirth || '').trim();
 
     if (!EMAIL_REGEX.test(email)) {
         return res.status(400).json({ success: false, message: 'Valid email is required' });
@@ -4474,6 +4537,7 @@ app.post('/api/loan-journey/initiate', async (req, res) => {
         loanId,
         customerName,
         customerAddress,
+        dateOfBirth,
         mobile,
         email,
         panNumber,
@@ -4491,8 +4555,8 @@ app.post('/api/loan-journey/initiate', async (req, res) => {
     try {
         await db.execute(
             `INSERT INTO loan_journeys
-             (loan_id, user_id, mobile_number, email, customer_name, customer_address, pan_number, aadhaar_last4, stage, sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days, total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code, sanction_letter_html)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'EMAIL_AADHAAR_VERIFIED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             (loan_id, user_id, mobile_number, email, customer_name, customer_address, date_of_birth, pan_number, aadhaar_last4, stage, sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days, total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code, sanction_letter_html)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'EMAIL_AADHAAR_VERIFIED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
                 loanId,
                 Number.isFinite(userId) ? userId : null,
@@ -4500,6 +4564,7 @@ app.post('/api/loan-journey/initiate', async (req, res) => {
                 email,
                 customerName || null,
                 customerAddress || null,
+                dateOfBirth || null,
                 panNumber || null,
                 aadhaarLast4 || null,
                 sanctionedAmount,
@@ -4525,6 +4590,7 @@ app.post('/api/loan-journey/initiate', async (req, res) => {
                 stage: 'EMAIL_AADHAAR_VERIFIED',
                 customerName,
                 customerAddress,
+                dateOfBirth,
                 email,
                 mobile,
                 panNumber,

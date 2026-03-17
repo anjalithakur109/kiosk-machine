@@ -1,0 +1,220 @@
+.esign-page {
+    min-height: 100vh;
+    height: 100vh;
+    overflow-y: auto;
+    background:
+        radial-gradient(circle at top left, rgba(251, 191, 36, 0.32), transparent 28%),
+        radial-gradient(circle at top right, rgba(249, 115, 22, 0.18), transparent 24%),
+        linear-gradient(180deg, #fff7ed 0%, #fffaf0 48%, #f8fafc 100%);
+    color: #1f2937;
+}
+
+.esign-shell {
+    width: min(1180px, calc(100vw - 40px));
+    margin: 0 auto;
+    padding: 36px 0 48px;
+}
+
+.esign-hero {
+    display: flex;
+    gap: 20px;
+    align-items: flex-start;
+    margin-bottom: 24px;
+}
+
+.esign-back {
+    border: 0;
+    border-radius: 999px;
+    padding: 12px 18px;
+    background: #111827;
+    color: #fff;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 14px 30px rgba(17, 24, 39, 0.18);
+}
+
+.esign-kicker {
+    margin: 0 0 8px;
+    color: #c2410c;
+    font-size: 0.86rem;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.esign-hero h1 {
+    margin: 0 0 10px;
+    font-size: clamp(2rem, 3vw, 3rem);
+    color: #111827;
+}
+
+.esign-subtitle {
+    margin: 0;
+    max-width: 760px;
+    color: #4b5563;
+    font-size: 1rem;
+    line-height: 1.6;
+}
+
+.esign-grid {
+    display: grid;
+    grid-template-columns: 1.4fr 1fr;
+    gap: 22px;
+}
+
+.esign-card {
+    background: rgba(255, 255, 255, 0.88);
+    border: 1px solid rgba(251, 146, 60, 0.24);
+    border-radius: 24px;
+    padding: 24px;
+    box-shadow: 0 26px 60px rgba(251, 146, 60, 0.12);
+    backdrop-filter: blur(10px);
+}
+
+.esign-card-secondary {
+    background: rgba(255, 255, 255, 0.92);
+}
+
+.esign-card-head h2 {
+    margin: 0;
+    color: #111827;
+}
+
+.esign-card-head p {
+    margin: 8px 0 0;
+    color: #6b7280;
+}
+
+.esign-form {
+    margin-top: 20px;
+}
+
+.esign-field-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+}
+
+.esign-field-row + .esign-field-row,
+.esign-field + .esign-field-row,
+.esign-field-row + .esign-field,
+.esign-field + .esign-field {
+    margin-top: 14px;
+}
+
+.esign-field {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.esign-field span {
+    font-size: 0.92rem;
+    font-weight: 700;
+    color: #374151;
+}
+
+.esign-field input,
+.esign-field select {
+    width: 100%;
+    border: 1px solid #d1d5db;
+    border-radius: 14px;
+    padding: 13px 14px;
+    background: #fff;
+    color: #111827;
+    font-size: 0.98rem;
+}
+
+.esign-field input:focus,
+.esign-field select:focus {
+    outline: none;
+    border-color: #f97316;
+    box-shadow: 0 0 0 4px rgba(249, 115, 22, 0.14);
+}
+
+.esign-primary,
+.esign-secondary {
+    width: 100%;
+    margin-top: 18px;
+    border: 0;
+    border-radius: 16px;
+    padding: 15px 18px;
+    font-size: 1rem;
+    font-weight: 800;
+    cursor: pointer;
+}
+
+.esign-primary {
+    background: linear-gradient(135deg, #ea580c 0%, #f97316 100%);
+    color: #fff;
+}
+
+.esign-secondary {
+    background: #111827;
+    color: #fff;
+}
+
+.esign-primary:disabled,
+.esign-secondary:disabled {
+    opacity: 0.6;
+    cursor: wait;
+}
+
+.esign-message {
+    margin: 16px 0 0;
+    padding: 12px 14px;
+    border-radius: 14px;
+    font-weight: 600;
+}
+
+.esign-error {
+    background: #fef2f2;
+    color: #b91c1c;
+    border: 1px solid #fecaca;
+}
+
+.esign-result {
+    margin-top: 18px;
+    padding: 16px;
+    border-radius: 18px;
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+}
+
+.esign-result p {
+    margin: 0 0 8px;
+    font-weight: 800;
+    color: #1d4ed8;
+}
+
+.esign-result a,
+.esign-result code {
+    color: #1e3a8a;
+    word-break: break-word;
+}
+
+@media (max-width: 920px) {
+    .esign-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .esign-shell {
+        width: min(100vw - 24px, 1180px);
+        padding-top: 24px;
+    }
+
+    .esign-hero {
+        flex-direction: column;
+    }
+}
+
+@media (max-width: 640px) {
+    .esign-field-row {
+        grid-template-columns: 1fr;
+    }
+
+    .esign-card {
+        padding: 18px;
+        border-radius: 20px;
+    }
+}

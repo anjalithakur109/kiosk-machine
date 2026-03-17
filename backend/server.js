@@ -24,12 +24,15 @@ const DIGITAP_PAN_URL = process.env.DIGITAP_PAN_URL || 'https://svc.digitap.ai/v
 const DIGITAP_PAN_AUTHORIZATION = process.env.DIGITAP_PAN_AUTHORIZATION || 'Nzg4NTk1ODY6QmN2cVpFOG9LWU5lNzIyMzNmcjNaZmtwUkJKbGpmSG8=';
 const SIGNZY_BANK_VERIFICATION_URL = process.env.SIGNZY_BANK_VERIFICATION_URL || 'https://api-preproduction.signzy.app/api/v3/bankaccountverification/bankaccountverifications';
 const SIGNZY_PENNY_DROP_URL = process.env.SIGNZY_PENNY_DROP_URL || 'https://api-preproduction.signzy.app/api/v3/bankaccountverifications/advancedverification';
+const SIGNZY_UPLOAD_DOC_SIGN_CONFIG_URL = String(process.env.SIGNZY_UPLOAD_DOC_SIGN_CONFIG_URL || 'https://api-preproduction.signzy.app/api/v3/esign/uploadDocSignConfig').trim();
 const SIGNZY_BANK_VERIFICATION_AUTH_TOKEN = String(process.env.SIGNZY_BANK_VERIFICATION_AUTH_TOKEN || '').trim();
 const SIGNZY_DOC_SIGNER_URL = String(process.env.SIGNZY_DOC_SIGNER_URL || 'https://api-preproduction.signzy.app/api/v3/esign/docSigner').trim();
 const SIGNZY_DOC_SIGNER_AUTH_TOKEN = String(process.env.SIGNZY_DOC_SIGNER_AUTH_TOKEN || '').trim();
-const SIGNZY_DOC_SIGNER_CERTIFICATE_ID = String(process.env.SIGNZY_DOC_SIGNER_CERTIFICATE_ID || '').trim();
 const SIGNZY_DOC_SIGNER_SIGNATURE_OPTION = String(process.env.SIGNZY_DOC_SIGNER_SIGNATURE_OPTION || 'docSignerClass3').trim();
 const SIGNZY_DOC_SIGNER_LOGO_URL = String(process.env.SIGNZY_DOC_SIGNER_LOGO_URL || '').trim();
+const SIGNZY_DOC_SIGNER_SIGNER_NAME = String(process.env.SIGNZY_DOC_SIGNER_SIGNER_NAME || '').trim();
+const SIGNZY_DOC_SIGNER_SIGNER_DESIGNATION = String(process.env.SIGNZY_DOC_SIGNER_SIGNER_DESIGNATION || '').trim();
+const SIGNZY_DOC_SIGNER_CERTIFICATE_TYPE = String(process.env.SIGNZY_DOC_SIGNER_CERTIFICATE_TYPE || 'ORG').trim().toUpperCase();
 const SIGNZY_DOC_SIGNER_FILE_TTL = String(process.env.SIGNZY_DOC_SIGNER_FILE_TTL || '2 days').trim();
 const SIGNZY_DOC_SIGNER_REASON = String(process.env.SIGNZY_DOC_SIGNER_REASON || 'Loan Sanction Letter').trim();
 const SIGNZY_DOC_SIGNER_LOCATION = String(process.env.SIGNZY_DOC_SIGNER_LOCATION || 'Bangalore').trim();
@@ -188,8 +191,8 @@ app.use(cors({
         return callback(null, false);
     }
 }));
-app.use(bodyParser.json());
-app.use(bodyParser.urlencoded({ extended: true }));
+app.use(bodyParser.json({ limit: '25mb' }));
+app.use(bodyParser.urlencoded({ extended: true, limit: '25mb' }));
 
 const runtimeMetrics = {
     totalRequests: 0,
@@ -597,8 +600,9 @@ async function sendSanctionEmail(email, loanId, letterContent) {
 function isSignzyDocSignerEnabled() {
     return Boolean(
         SIGNZY_DOC_SIGNER_AUTH_TOKEN &&
-        SIGNZY_DOC_SIGNER_CERTIFICATE_ID &&
-        SIGNZY_DOC_SIGNER_LOGO_URL
+        SIGNZY_DOC_SIGNER_LOGO_URL &&
+        SIGNZY_DOC_SIGNER_SIGNER_NAME &&
+        SIGNZY_DOC_SIGNER_SIGNER_DESIGNATION
     );
 }
 
@@ -624,7 +628,7 @@ function buildSignzyDocSignerPayload(pdfBase64, context = {}) {
     const payload = {
         pdf: pdfBase64,
         signatureOptions: SIGNZY_DOC_SIGNER_SIGNATURE_OPTION,
-        certificateId: SIGNZY_DOC_SIGNER_CERTIFICATE_ID,
+        certificateId: '',
         signatures: [signature],
         logoUrl: SIGNZY_DOC_SIGNER_LOGO_URL,
         fileTtl: SIGNZY_DOC_SIGNER_FILE_TTL
@@ -638,19 +642,151 @@ function buildSignzyDocSignerPayload(pdfBase64, context = {}) {
     return payload;
 }
 
-async function signSanctionLetterPdfViaSignzy(pdfPath, context = {}) {
-    if (!isSignzyDocSignerEnabled()) {
-        return null;
+const SIGNZY_SIGNATURE_POSITIONS = new Set([
+    'TOPLEFT',
+    'TOPCENTER',
+    'TOPRIGHT',
+    'MIDDLELEFT',
+    'MIDDLECENTER',
+    'MIDDLERIGHT',
+    'BOTTOMLEFT',
+    'BOTTOMCENTER',
+    'BOTTOMRIGHT',
+    'CUSTOMIZE'
+]);
+
+function createApiError(statusCode, message, details = null) {
+    const error = new Error(message);
+    error.statusCode = statusCode;
+    if (details !== null) {
+        error.details = details;
+    }
+    return error;
+}
+
+function normalizePdfInput(pdfValue) {
+    const raw = String(pdfValue || '').trim();
+    if (!raw) {
+        throw createApiError(400, 'pdf is required');
     }
 
-    const pdfBuffer = await fs.promises.readFile(pdfPath);
-    const payload = buildSignzyDocSignerPayload(pdfBuffer.toString('base64'), context);
+    if (/^https?:\/\//i.test(raw)) {
+        return raw;
+    }
+
+    const dataUrlMatch = raw.match(/^data:application\/pdf;base64,(.+)$/i);
+    const normalized = (dataUrlMatch ? dataUrlMatch[1] : raw).replace(/\s+/g, '');
+    if (!/^[A-Za-z0-9+/=]+$/.test(normalized)) {
+        throw createApiError(400, 'pdf must be a public URL or base64 encoded PDF');
+    }
+
+    return normalized;
+}
+
+function normalizeSignzyPageValue(value, fallbackValue) {
+    const raw = String(value == null ? fallbackValue : value).trim();
+    if (!raw) return fallbackValue;
+
+    const upper = raw.toUpperCase();
+    if (upper === 'LAST' || upper === 'ALL') {
+        return upper;
+    }
+
+    const parsed = Number.parseInt(raw, 10);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+        throw createApiError(400, 'pageNo must contain positive page numbers, LAST, or ALL');
+    }
+
+    return parsed;
+}
+
+function normalizeSignzySignatures(signaturesInput) {
+    const fallbackPage = SIGNZY_DOC_SIGNER_PAGE_NO.toUpperCase() === 'LAST'
+        ? 'LAST'
+        : SIGNZY_DOC_SIGNER_PAGE_NO.toUpperCase() === 'ALL'
+            ? 'ALL'
+            : parseInteger(SIGNZY_DOC_SIGNER_PAGE_NO, 1);
+    const fallbackPosition = String(SIGNZY_DOC_SIGNER_SIGNATURE_POSITION || 'BOTTOMRIGHT').trim().toUpperCase();
+    const defaults = [{
+        pageNo: [fallbackPage],
+        signaturePosition: [fallbackPosition],
+        height: SIGNZY_DOC_SIGNER_HEIGHT,
+        width: SIGNZY_DOC_SIGNER_WIDTH,
+        ...(fallbackPosition === 'CUSTOMIZE'
+            ? {
+                xCoordinate: [SIGNZY_DOC_SIGNER_X],
+                yCoordinate: [SIGNZY_DOC_SIGNER_Y]
+            }
+            : {})
+    }];
+    const source = Array.isArray(signaturesInput) && signaturesInput.length ? signaturesInput : defaults;
+
+    return source.map((item, index) => {
+        const pagesSource = Array.isArray(item?.pageNo) && item.pageNo.length ? item.pageNo : defaults[0].pageNo;
+        const positionSource = Array.isArray(item?.signaturePosition) && item.signaturePosition.length
+            ? item.signaturePosition[0]
+            : defaults[0].signaturePosition[0];
+        const signaturePosition = String(positionSource || '').trim().toUpperCase();
+        if (!SIGNZY_SIGNATURE_POSITIONS.has(signaturePosition)) {
+            throw createApiError(400, `signatures[${index}].signaturePosition is invalid`);
+        }
+
+        const signature = {
+            pageNo: pagesSource.map((page) => normalizeSignzyPageValue(page, fallbackPage)),
+            signaturePosition: [signaturePosition],
+            height: Math.max(1, parseInteger(item?.height, SIGNZY_DOC_SIGNER_HEIGHT)),
+            width: Math.max(1, parseInteger(item?.width, SIGNZY_DOC_SIGNER_WIDTH))
+        };
+
+        if (signaturePosition === 'CUSTOMIZE') {
+            const xCoordinates = Array.isArray(item?.xCoordinate) && item.xCoordinate.length ? item.xCoordinate : [SIGNZY_DOC_SIGNER_X];
+            const yCoordinates = Array.isArray(item?.yCoordinate) && item.yCoordinate.length ? item.yCoordinate : [SIGNZY_DOC_SIGNER_Y];
+            signature.xCoordinate = xCoordinates.map((value) => parseInteger(value, SIGNZY_DOC_SIGNER_X));
+            signature.yCoordinate = yCoordinates.map((value) => parseInteger(value, SIGNZY_DOC_SIGNER_Y));
+        }
+
+        return signature;
+    });
+}
+
+function buildGenericSignzyDocSignerPayload(input = {}) {
+    const signatureOptions = String(input.signatureOptions || SIGNZY_DOC_SIGNER_SIGNATURE_OPTION || 'docSignerClass3').trim();
+    const logoUrl = String(input.logoUrl || SIGNZY_DOC_SIGNER_LOGO_URL || '').trim();
+    const fileTtl = String(input.fileTtl || SIGNZY_DOC_SIGNER_FILE_TTL || '2 days').trim();
+    const pdf = normalizePdfInput(input.pdf);
+
+    if (!logoUrl) {
+        throw createApiError(400, 'logoUrl is required');
+    }
+
+    const payload = {
+        pdf,
+        signatureOptions,
+        signatures: normalizeSignzySignatures(input.signatures),
+        logoUrl,
+        fileTtl
+    };
+
+    if (signatureOptions === 'docSignerClass3') {
+        payload.reason = String(input.reason || SIGNZY_DOC_SIGNER_REASON || 'Loan Agreement').trim().slice(0, 250);
+        payload.location = String(input.location || SIGNZY_DOC_SIGNER_LOCATION || 'Delhi').trim().slice(0, 250);
+    }
+
+    return payload;
+}
+
+async function callSignzyJsonApi(url, payload, authToken = SIGNZY_DOC_SIGNER_AUTH_TOKEN) {
+    const token = String(authToken || '').trim();
+    if (!token) {
+        throw createApiError(500, 'SIGNZY auth token is not configured');
+    }
+
     const serializedPayload = JSON.stringify(payload);
-    const response = await sendHttpRequest(SIGNZY_DOC_SIGNER_URL, {
+    const response = await sendHttpRequest(url, {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
-            'Authorization': SIGNZY_DOC_SIGNER_AUTH_TOKEN,
+            'Authorization': token,
             'Content-Length': Buffer.byteLength(serializedPayload)
         }
     }, serializedPayload);
@@ -663,13 +799,123 @@ async function signSanctionLetterPdfViaSignzy(pdfPath, context = {}) {
     }
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw new Error(parsed.message || `Doc signer failed (HTTP ${response.statusCode})`);
+        const message = parsed.message || parsed.error || `Signzy API failed (HTTP ${response.statusCode})`;
+        const statusCode = [400, 401, 409].includes(response.statusCode) ? response.statusCode : 502;
+        throw createApiError(statusCode, message, {
+            upstreamStatus: response.statusCode,
+            upstreamResponse: parsed
+        });
     }
 
+    return parsed;
+}
+
+async function signPdfViaSignzy(input = {}) {
+    const payload = buildGenericSignzyDocSignerPayload(input);
+    payload.certificateId = await resolveSignzyCertificateId(input);
+    const parsed = await callSignzyJsonApi(SIGNZY_DOC_SIGNER_URL, payload, input.authorizationToken || SIGNZY_DOC_SIGNER_AUTH_TOKEN);
     const signedPdfUrl = String(parsed.signedPdf || '').trim();
+
     if (!signedPdfUrl) {
-        throw new Error('Doc signer response did not include signedPdf');
+        throw createApiError(502, 'Signzy response did not include signedPdf', parsed);
     }
+
+    return {
+        signedPdf: signedPdfUrl,
+        signatureOptions: parsed.signatureOptions || payload.signatureOptions,
+        pdf: parsed.pdf || payload.pdf,
+        raw: parsed
+    };
+}
+
+async function createSignzyDocSignCertificate(input = {}) {
+    const signatureOptions = String(input.signatureOptions || SIGNZY_DOC_SIGNER_SIGNATURE_OPTION || 'docSignerClass3').trim();
+    const signerName = String(input.signerName || '').trim();
+    const signerDesignation = String(input.signerDesignation || '').trim();
+    const certificateType = String(input.certificateType || 'ORG').trim().toUpperCase();
+    const reason = String(input.reason || SIGNZY_DOC_SIGNER_REASON || 'Loan Agreement Signing').trim();
+    const location = String(input.location || SIGNZY_DOC_SIGNER_LOCATION || 'Delhi').trim();
+
+    if (!signerName) {
+        throw createApiError(400, 'signerName is required');
+    }
+    if (!signerDesignation) {
+        throw createApiError(400, 'signerDesignation is required');
+    }
+
+    const payload = {
+        signatureOptions,
+        signerName,
+        signerDesignation,
+        certificateType,
+        reason,
+        location
+    };
+
+    const parsed = await callSignzyJsonApi(
+        SIGNZY_UPLOAD_DOC_SIGN_CONFIG_URL,
+        payload,
+        input.authorizationToken || SIGNZY_DOC_SIGNER_AUTH_TOKEN
+    );
+    const certificateId = String(parsed.certificateId || '').trim();
+
+    if (!certificateId) {
+        throw createApiError(502, 'Signzy response did not include certificateId', parsed);
+    }
+
+    return {
+        certificateId,
+        raw: parsed
+    };
+}
+
+async function resolveSignzyCertificateId(input = {}) {
+    const explicitCertificateId = String(input.certificateId || '').trim();
+    if (explicitCertificateId) {
+        return explicitCertificateId;
+    }
+
+    const signerName = String(input.signerName || input.certificateConfig?.signerName || SIGNZY_DOC_SIGNER_SIGNER_NAME || '').trim();
+    const signerDesignation = String(input.signerDesignation || input.certificateConfig?.signerDesignation || SIGNZY_DOC_SIGNER_SIGNER_DESIGNATION || '').trim();
+    const certificateType = String(input.certificateType || input.certificateConfig?.certificateType || SIGNZY_DOC_SIGNER_CERTIFICATE_TYPE || 'ORG').trim().toUpperCase();
+    const signatureOptions = String(input.signatureOptions || input.certificateConfig?.signatureOptions || SIGNZY_DOC_SIGNER_SIGNATURE_OPTION || 'docSignerClass3').trim();
+    const reason = String(input.certificateReason || input.certificateConfig?.reason || input.reason || SIGNZY_DOC_SIGNER_REASON || 'Loan Agreement Signing').trim();
+    const location = String(input.certificateLocation || input.certificateConfig?.location || input.location || SIGNZY_DOC_SIGNER_LOCATION || 'Delhi').trim();
+
+    if (!signerName || !signerDesignation) {
+        throw createApiError(400, 'certificateId is required unless signerName and signerDesignation are provided');
+    }
+
+    const result = await createSignzyDocSignCertificate({
+        signatureOptions,
+        signerName,
+        signerDesignation,
+        certificateType,
+        reason,
+        location,
+        authorizationToken: input.authorizationToken
+    });
+
+    return result.certificateId;
+}
+
+async function signSanctionLetterPdfViaSignzy(pdfPath, context = {}) {
+    if (!isSignzyDocSignerEnabled()) {
+        return null;
+    }
+
+    const pdfBuffer = await fs.promises.readFile(pdfPath);
+    const payload = buildSignzyDocSignerPayload(pdfBuffer.toString('base64'), context);
+    payload.certificateId = await resolveSignzyCertificateId({
+        signatureOptions: payload.signatureOptions,
+        signerName: SIGNZY_DOC_SIGNER_SIGNER_NAME,
+        signerDesignation: SIGNZY_DOC_SIGNER_SIGNER_DESIGNATION,
+        certificateType: SIGNZY_DOC_SIGNER_CERTIFICATE_TYPE,
+        reason: payload.reason,
+        location: payload.location
+    });
+    const parsed = await callSignzyJsonApi(SIGNZY_DOC_SIGNER_URL, payload, SIGNZY_DOC_SIGNER_AUTH_TOKEN);
+    const signedPdfUrl = String(parsed.signedPdf || '').trim();
 
     console.log('[SANCTION_EMAIL] Signzy Doc Signer success', {
         loanId: context.loanId || null,
@@ -4828,6 +5074,42 @@ app.post('/api/penny-drop', async (req, res) => {
             responsePayload: { error: error.message }
         });
         return res.status(500).json({ success: false, message: 'Penny drop request failed', error: error.message });
+    }
+});
+
+app.post('/api/esign/certificate', async (req, res) => {
+    try {
+        const result = await createSignzyDocSignCertificate(req.body || {});
+        res.status(201).json({
+            success: true,
+            certificateId: result.certificateId
+        });
+    } catch (error) {
+        console.error('[ESIGN_CERTIFICATE_ERROR]', error.message, error.details || null);
+        res.status(error.statusCode || 500).json({
+            success: false,
+            message: error.message,
+            details: error.details || null
+        });
+    }
+});
+
+app.post('/api/esign', async (req, res) => {
+    try {
+        const result = await signPdfViaSignzy(req.body || {});
+        res.status(200).json({
+            success: true,
+            pdf: result.pdf,
+            signatureOptions: result.signatureOptions,
+            signedPdf: result.signedPdf
+        });
+    } catch (error) {
+        console.error('[ESIGN_ERROR]', error.message, error.details || null);
+        res.status(error.statusCode || 500).json({
+            success: false,
+            message: error.message,
+            details: error.details || null
+        });
     }
 });
 

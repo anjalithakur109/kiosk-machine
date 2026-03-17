@@ -184,7 +184,7 @@ curl -X POST "http://localhost:5001/api/loan-journey/send-sanction-email" \
   -d '{"loanId":"FC202603141234560001"}'
 ```
 Optional eSign flow:
-- If `SIGNZY_DOC_SIGNER_AUTH_TOKEN`, `SIGNZY_DOC_SIGNER_CERTIFICATE_ID`, and `SIGNZY_DOC_SIGNER_LOGO_URL` are configured in backend env, the generated sanction PDF is first sent to Signzy Doc Signer.
+- If `SIGNZY_DOC_SIGNER_AUTH_TOKEN`, `SIGNZY_DOC_SIGNER_LOGO_URL`, `SIGNZY_DOC_SIGNER_SIGNER_NAME`, and `SIGNZY_DOC_SIGNER_SIGNER_DESIGNATION` are configured in backend env, the generated sanction PDF is first sent to Signzy Doc Signer.
 - On success, the signed PDF URL returned by Signzy is attached in SMTP mode and added as a download link in the email body.
 - On Signzy failure or missing config, the existing unsigned PDF attachment flow is used.
 
@@ -196,6 +196,33 @@ Minimal response (retry scheduled):
 ```json
 {"success":false,"retryScheduled":true,"retryStatus":"PENDING"}
 ```
+
+### POST `/api/esign/certificate`
+Purpose: Create a Signzy DocSigner certificate configuration and return `certificateId`.
+```bash
+curl -X POST "http://localhost:5001/api/esign/certificate" \
+  -H "Content-Type: application/json" \
+  -d '{"signerName":"Your Company Name","signerDesignation":"Authorized Signatory","certificateType":"ORG","reason":"Loan Agreement Signing","location":"Delhi"}'
+```
+Minimal response:
+```json
+{"success":true,"certificateId":"64f8c2b12345abcd6789"}
+```
+
+### POST `/api/esign`
+Purpose: Send a PDF URL or base64 PDF to Signzy DocSigner and get the signed PDF URL.
+```bash
+curl -X POST "http://localhost:5001/api/esign" \
+  -H "Content-Type: application/json" \
+  -d '{"pdf":"<BASE64_OR_URL>","signatureOptions":"docSignerClass3","logoUrl":"https://yourdomain.com/logo.png","signerName":"Your Company Name","signerDesignation":"Authorized Signatory","certificateType":"ORG","reason":"Loan Agreement","location":"Delhi","signatures":[{"pageNo":[1],"signaturePosition":["BOTTOMRIGHT"],"height":70,"width":130}]}'
+```
+Minimal response:
+```json
+{"success":true,"signedPdf":"https://signed-file-url"}
+```
+Notes:
+- `certificateId` is optional on `/api/esign`.
+- If `certificateId` is omitted, the backend generates one through Signzy using `signerName` and `signerDesignation` from the request, or from backend env defaults.
 
 ### POST `/api/apply-loan`
 Purpose: Persist final loan application.

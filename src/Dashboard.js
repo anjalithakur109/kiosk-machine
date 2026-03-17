@@ -253,6 +253,13 @@ function Dashboard() {
                                     <p>Download PDF</p>
                                 </div>
                             </div>
+                            <div className="action-card" onClick={() => navigate('/esign')}>
+                                <div className="icon-box" style={{ background: '#f5f3ff', color: '#7c3aed' }}><UiIcon name="statement" /></div>
+                                <div className="action-info">
+                                    <h4>eSign PDF</h4>
+                                    <p>Upload and sign</p>
+                                </div>
+                            </div>
                             <div className="action-card" onClick={() => alert("Support agent connecting...")}>
                                 <div className="icon-box" style={{ background: '#fff7ed', color: '#f97316' }}><UiIcon name="support" /></div>
                                 <div className="action-info">

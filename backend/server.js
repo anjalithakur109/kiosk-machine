@@ -25,6 +25,20 @@ const DIGITAP_PAN_AUTHORIZATION = process.env.DIGITAP_PAN_AUTHORIZATION || 'Nzg4
 const SIGNZY_BANK_VERIFICATION_URL = process.env.SIGNZY_BANK_VERIFICATION_URL || 'https://api-preproduction.signzy.app/api/v3/bankaccountverification/bankaccountverifications';
 const SIGNZY_PENNY_DROP_URL = process.env.SIGNZY_PENNY_DROP_URL || 'https://api-preproduction.signzy.app/api/v3/bankaccountverifications/advancedverification';
 const SIGNZY_BANK_VERIFICATION_AUTH_TOKEN = String(process.env.SIGNZY_BANK_VERIFICATION_AUTH_TOKEN || '').trim();
+const SIGNZY_DOC_SIGNER_URL = String(process.env.SIGNZY_DOC_SIGNER_URL || 'https://api-preproduction.signzy.app/api/v3/esign/docSigner').trim();
+const SIGNZY_DOC_SIGNER_AUTH_TOKEN = String(process.env.SIGNZY_DOC_SIGNER_AUTH_TOKEN || '').trim();
+const SIGNZY_DOC_SIGNER_CERTIFICATE_ID = String(process.env.SIGNZY_DOC_SIGNER_CERTIFICATE_ID || '').trim();
+const SIGNZY_DOC_SIGNER_SIGNATURE_OPTION = String(process.env.SIGNZY_DOC_SIGNER_SIGNATURE_OPTION || 'docSignerClass3').trim();
+const SIGNZY_DOC_SIGNER_LOGO_URL = String(process.env.SIGNZY_DOC_SIGNER_LOGO_URL || '').trim();
+const SIGNZY_DOC_SIGNER_FILE_TTL = String(process.env.SIGNZY_DOC_SIGNER_FILE_TTL || '2 days').trim();
+const SIGNZY_DOC_SIGNER_REASON = String(process.env.SIGNZY_DOC_SIGNER_REASON || 'Loan Sanction Letter').trim();
+const SIGNZY_DOC_SIGNER_LOCATION = String(process.env.SIGNZY_DOC_SIGNER_LOCATION || 'Bangalore').trim();
+const SIGNZY_DOC_SIGNER_PAGE_NO = String(process.env.SIGNZY_DOC_SIGNER_PAGE_NO || 'LAST').trim();
+const SIGNZY_DOC_SIGNER_SIGNATURE_POSITION = String(process.env.SIGNZY_DOC_SIGNER_SIGNATURE_POSITION || 'BOTTOMRIGHT').trim();
+const SIGNZY_DOC_SIGNER_X = Number.isFinite(Number.parseInt(process.env.SIGNZY_DOC_SIGNER_X, 10)) ? Number.parseInt(process.env.SIGNZY_DOC_SIGNER_X, 10) : 10;
+const SIGNZY_DOC_SIGNER_Y = Number.isFinite(Number.parseInt(process.env.SIGNZY_DOC_SIGNER_Y, 10)) ? Number.parseInt(process.env.SIGNZY_DOC_SIGNER_Y, 10) : 10;
+const SIGNZY_DOC_SIGNER_HEIGHT = Math.max(70, Number.isFinite(Number.parseInt(process.env.SIGNZY_DOC_SIGNER_HEIGHT, 10)) ? Number.parseInt(process.env.SIGNZY_DOC_SIGNER_HEIGHT, 10) : 70);
+const SIGNZY_DOC_SIGNER_WIDTH = Math.max(130, Number.isFinite(Number.parseInt(process.env.SIGNZY_DOC_SIGNER_WIDTH, 10)) ? Number.parseInt(process.env.SIGNZY_DOC_SIGNER_WIDTH, 10) : 130);
 const CRIF_API_URL = String(process.env.CRIF_API_URL || 'https://hub.crifhighmark.com/Inquiry/doGet.serviceJson/CIRProServiceSynchJson').trim();
 const CRIF_CUSTOMER_ID = String(process.env.CRIF_CUSTOMER_ID || '').trim();
 const CRIF_PRODUCT_TYPE = String(process.env.CRIF_PRODUCT_TYPE || 'CIR PRO V2').trim();
@@ -389,7 +403,7 @@ async function sendEmailOtp(email, otp) {
     `;
 
     if (!apiUrl || !ownerId || !token || !smtpUserName || !fromEmail) {
-        throw new Error('SendClean email credentials are not configured. Set SENDCLEAN_API_URL, SENDCLEAN_OWNER_ID, SENDCLEAN_TOKEN, SENDCLEAN_SMTP_USER_NAME, SENDCLEAN_FROM_EMAIL.');
+        throw new Error('Email delivery is configured as SMTP preferred, SendClean API fallback. Missing SendClean fallback settings: SENDCLEAN_API_URL, SENDCLEAN_OWNER_ID, SENDCLEAN_TOKEN, SENDCLEAN_SMTP_USER_NAME, SENDCLEAN_FROM_EMAIL.');
     }
 
     const localName = normalizedEmail.split('@')[0] || 'Client';
@@ -452,6 +466,7 @@ async function sendSanctionEmail(email, loanId, letterContent) {
 
     const localName = normalizedEmail.split('@')[0] || 'Client';
     let generatedPdf = null;
+    let signedPdf = null;
 
     try {
         generatedPdf = await createSanctionLetterPdf({
@@ -462,8 +477,34 @@ async function sendSanctionEmail(email, loanId, letterContent) {
         console.error('PDF generation failed for sanction letter:', error.message);
     }
 
+    if (generatedPdf?.pdfPath) {
+        try {
+            signedPdf = await signSanctionLetterPdfViaSignzy(generatedPdf.pdfPath, {
+                loanId,
+                customerName: letterContent?.customerName,
+                customerEmail: normalizedEmail
+            });
+        } catch (error) {
+            console.error('[SANCTION_EMAIL] Signzy Doc Signer failed, continuing with unsigned PDF:', error.message);
+        }
+    }
+
+    const signedPdfUrl = String(signedPdf?.signedPdfUrl || '').trim();
+    const htmlWithSignedLink = signedPdfUrl
+        ? `${html}<p style="margin-top:16px;font-size:14px;">Signed sanction letter: <a href="${signedPdfUrl}">${signedPdfUrl}</a></p>`
+        : html;
+    const textWithSignedLink = signedPdfUrl
+        ? `${text}\n\nSigned sanction letter: ${signedPdfUrl}`
+        : text;
+
     const attachments = [
-        generatedPdf?.pdfPath
+        signedPdf?.signedPdfUrl
+            ? {
+                filename: `loan-sanction-letter-${loanId}-signed.pdf`,
+                href: signedPdf.signedPdfUrl,
+                contentType: 'application/pdf'
+            }
+            : generatedPdf?.pdfPath
             ? {
                 filename: path.basename(generatedPdf.pdfPath),
                 path: generatedPdf.pdfPath,
@@ -478,14 +519,14 @@ async function sendSanctionEmail(email, loanId, letterContent) {
 
     const sendViaSendClean = async () => {
         if (!apiUrl || !ownerId || !token || !smtpUserName || !fromEmail) {
-            throw new Error('Email credentials are not configured.');
+            throw new Error('Email delivery is configured as SMTP preferred, SendClean API fallback. SendClean fallback credentials are not configured.');
         }
 
         const payload = {
             message: {
                 to: [{ email: normalizedEmail, name: localName, type: 'to' }],
-                html,
-                text,
+                html: htmlWithSignedLink,
+                text: textWithSignedLink,
                 subject: `Loan Sanction Letter - ${loanId}`,
                 from_email: fromEmail,
                 from_name: fromName,
@@ -535,8 +576,8 @@ async function sendSanctionEmail(email, loanId, letterContent) {
                 from: `"${fromName}" <${fromEmail}>`,
                 to: normalizedEmail,
                 subject: `Loan Sanction Letter - ${loanId}`,
-                text,
-                html,
+                text: textWithSignedLink,
+                html: htmlWithSignedLink,
                 attachments
             });
             await cleanupTemporaryFiles([generatedPdf?.tempDir]);
@@ -551,6 +592,94 @@ async function sendSanctionEmail(email, loanId, letterContent) {
     } finally {
         await cleanupTemporaryFiles([generatedPdf?.tempDir]);
     }
+}
+
+function isSignzyDocSignerEnabled() {
+    return Boolean(
+        SIGNZY_DOC_SIGNER_AUTH_TOKEN &&
+        SIGNZY_DOC_SIGNER_CERTIFICATE_ID &&
+        SIGNZY_DOC_SIGNER_LOGO_URL
+    );
+}
+
+function buildSignzyDocSignerPayload(pdfBase64, context = {}) {
+    const pageNo = SIGNZY_DOC_SIGNER_PAGE_NO.toUpperCase() === 'LAST'
+        ? 'LAST'
+        : SIGNZY_DOC_SIGNER_PAGE_NO.toUpperCase() === 'ALL'
+            ? 'ALL'
+            : parseInteger(SIGNZY_DOC_SIGNER_PAGE_NO, 1);
+    const signaturePosition = String(SIGNZY_DOC_SIGNER_SIGNATURE_POSITION || 'BOTTOMRIGHT').trim().toUpperCase();
+    const signature = {
+        pageNo: [pageNo],
+        signaturePosition: [signaturePosition],
+        height: SIGNZY_DOC_SIGNER_HEIGHT,
+        width: SIGNZY_DOC_SIGNER_WIDTH
+    };
+
+    if (signaturePosition === 'CUSTOMIZE') {
+        signature.xCoordinate = [SIGNZY_DOC_SIGNER_X];
+        signature.yCoordinate = [SIGNZY_DOC_SIGNER_Y];
+    }
+
+    const payload = {
+        pdf: pdfBase64,
+        signatureOptions: SIGNZY_DOC_SIGNER_SIGNATURE_OPTION,
+        certificateId: SIGNZY_DOC_SIGNER_CERTIFICATE_ID,
+        signatures: [signature],
+        logoUrl: SIGNZY_DOC_SIGNER_LOGO_URL,
+        fileTtl: SIGNZY_DOC_SIGNER_FILE_TTL
+    };
+
+    if (SIGNZY_DOC_SIGNER_SIGNATURE_OPTION === 'docSignerClass3') {
+        payload.reason = String(context.reason || SIGNZY_DOC_SIGNER_REASON || 'Loan Sanction Letter').slice(0, 250);
+        payload.location = String(context.location || SIGNZY_DOC_SIGNER_LOCATION || 'Bangalore').slice(0, 250);
+    }
+
+    return payload;
+}
+
+async function signSanctionLetterPdfViaSignzy(pdfPath, context = {}) {
+    if (!isSignzyDocSignerEnabled()) {
+        return null;
+    }
+
+    const pdfBuffer = await fs.promises.readFile(pdfPath);
+    const payload = buildSignzyDocSignerPayload(pdfBuffer.toString('base64'), context);
+    const serializedPayload = JSON.stringify(payload);
+    const response = await sendHttpRequest(SIGNZY_DOC_SIGNER_URL, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'Authorization': SIGNZY_DOC_SIGNER_AUTH_TOKEN,
+            'Content-Length': Buffer.byteLength(serializedPayload)
+        }
+    }, serializedPayload);
+
+    let parsed = {};
+    try {
+        parsed = response.body ? JSON.parse(response.body) : {};
+    } catch (_error) {
+        parsed = {};
+    }
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw new Error(parsed.message || `Doc signer failed (HTTP ${response.statusCode})`);
+    }
+
+    const signedPdfUrl = String(parsed.signedPdf || '').trim();
+    if (!signedPdfUrl) {
+        throw new Error('Doc signer response did not include signedPdf');
+    }
+
+    console.log('[SANCTION_EMAIL] Signzy Doc Signer success', {
+        loanId: context.loanId || null,
+        email: context.customerEmail || null
+    });
+
+    return {
+        signedPdfUrl,
+        provider: 'signzy'
+    };
 }
 
 function getSanctionRetryDelayMinutes(nextAttemptCount) {

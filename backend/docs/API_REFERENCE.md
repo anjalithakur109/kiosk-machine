@@ -183,6 +183,11 @@ curl -X POST "http://localhost:5001/api/loan-journey/send-sanction-email" \
   -H "Content-Type: application/json" \
   -d '{"loanId":"FC202603141234560001"}'
 ```
+Optional eSign flow:
+- If `SIGNZY_DOC_SIGNER_AUTH_TOKEN`, `SIGNZY_DOC_SIGNER_CERTIFICATE_ID`, and `SIGNZY_DOC_SIGNER_LOGO_URL` are configured in backend env, the generated sanction PDF is first sent to Signzy Doc Signer.
+- On success, the signed PDF URL returned by Signzy is attached in SMTP mode and added as a download link in the email body.
+- On Signzy failure or missing config, the existing unsigned PDF attachment flow is used.
+
 Minimal response (success):
 ```json
 {"success":true,"message":"Sanction letter sent to client email"}
@@ -418,8 +423,9 @@ curl --location "<SIGNZY_PENNY_DROP_URL>" \
 
 ### SendClean / SMTP
 - Purpose: Send OTP email and sanction email.
-- Primary URL env: `SENDCLEAN_API_URL` (default used in code: `https://api.us1-mta1.sendclean.net/v1.0/messages/sendMail`)
-- Fallback: SMTP (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`)
+- Delivery order: SMTP preferred, SendClean API fallback.
+- SMTP envs: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`
+- SendClean fallback envs: `SENDCLEAN_API_URL` (default used in code: `https://api.us1-mta1.sendclean.net/v1.0/messages/sendMail`), `SENDCLEAN_OWNER_ID`, `SENDCLEAN_TOKEN`, `SENDCLEAN_SMTP_USER_NAME`, `SENDCLEAN_FROM_EMAIL`, `SENDCLEAN_FROM_NAME`
 - Sample SendClean cURL:
 ```bash
 curl --location "https://api.us1-mta1.sendclean.net/v1.0/messages/sendMail" \

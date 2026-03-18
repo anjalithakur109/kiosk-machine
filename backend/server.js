@@ -443,36 +443,45 @@ async function sendEmailOtp(email, otp) {
     const smtpUserName = String(process.env.SENDCLEAN_SMTP_USER_NAME || process.env.SMTP_USER || '').trim();
     const fromEmail = String(process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || '').trim();
     const fromName = String(process.env.SENDCLEAN_FROM_NAME || 'Finncube').trim();
-    const logoUrl = String(process.env.SENDCLEAN_LOGO_URL || '').trim();
-    const subject = 'OTP Finncube';
-    const text = `Your OTP from Finncube is ${otp}.`;
+    const subject = 'Your Finncube verification code';
+    const text = [
+        'Your Finncube verification code is below.',
+        '',
+        `Code: ${otp}`,
+        'Valid for 10 minutes.',
+        '',
+        'If you did not request this code, you can ignore this email.',
+        '',
+        'Finncube'
+    ].join('\n');
     const html = `
-        <div style="margin:0;padding:0;background:#f5f7fb;">
-            <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="background:#f5f7fb;padding:24px 0;">
+        <div style="margin:0;padding:0;background:#f8fafc;">
+            <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="background:#f8fafc;padding:24px 0;">
                 <tr>
                     <td align="center">
-                        <table role="presentation" cellpadding="0" cellspacing="0" width="600" style="max-width:600px;width:100%;background:#ffffff;border:1px solid #e5e7eb;border-radius:12px;padding:24px;font-family:Arial,sans-serif;color:#0f172a;">
+                        <table role="presentation" cellpadding="0" cellspacing="0" width="560" style="max-width:560px;width:100%;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;padding:28px;font-family:Arial,sans-serif;color:#0f172a;">
                             <tr>
-                                <td align="left" style="padding-bottom:18px;">
-                                    <img src="${logoUrl}" alt="Finncube" style="display:block;width:140px;height:auto;border:0;outline:none;text-decoration:none;" />
+                                <td align="left" style="padding-bottom:16px;font-size:18px;line-height:1.4;font-weight:700;color:#0f172a;">
+                                    Finncube
                                 </td>
                             </tr>
                             <tr>
-                                <td align="center" style="padding:8px 0 8px;">
-                                    <p style="margin:0;font-size:22px;line-height:1.3;font-weight:700;color:#1e293b;">Your OTP is</p>
+                                <td align="left" style="padding:0 0 8px;">
+                                    <p style="margin:0;font-size:20px;line-height:1.4;font-weight:700;color:#1e293b;">Your verification code</p>
                                 </td>
                             </tr>
                             <tr>
-                                <td align="center" style="padding:8px 0 16px;">
-                                    <div style="display:inline-block;padding:12px 26px;border-radius:10px;background:#fff7ed;border:1px solid #fdba74;font-size:32px;line-height:1;font-weight:800;letter-spacing:6px;color:#c2410c;">
+                                <td align="left" style="padding:6px 0 18px;">
+                                    <div style="display:inline-block;padding:12px 18px;border-radius:10px;background:#fff7ed;border:1px solid #fdba74;font-size:30px;line-height:1;font-weight:800;letter-spacing:4px;color:#9a3412;">
                                         ${otp}
                                     </div>
                                 </td>
                             </tr>
                             <tr>
-                                <td align="center" style="padding-top:6px;">
-                                    <p style="margin:0;font-size:14px;line-height:1.5;color:#64748b;">This OTP is valid for 10 minutes.</p>
-                                    <p style="margin:14px 0 0;font-size:14px;line-height:1.5;color:#334155;">Thanks,<br/><strong>Finncube Team</strong></p>
+                                <td align="left" style="padding-top:0;">
+                                    <p style="margin:0 0 12px;font-size:14px;line-height:1.6;color:#475569;">Use this code to continue your verification. It is valid for 10 minutes.</p>
+                                    <p style="margin:0 0 12px;font-size:14px;line-height:1.6;color:#475569;">If you did not request this code, you can safely ignore this email.</p>
+                                    <p style="margin:0;font-size:14px;line-height:1.6;color:#334155;">Finncube</p>
                                 </td>
                             </tr>
                         </table>
@@ -496,7 +505,9 @@ async function sendEmailOtp(email, otp) {
             from_email: fromEmail,
             from_name: fromName,
             headers: {
-                'X-STes-Autotext': 'no'
+                'X-STes-Autotext': 'no',
+                'Auto-Submitted': 'auto-generated',
+                'X-Auto-Response-Suppress': 'All'
             }
         },
         owner_id: ownerId,

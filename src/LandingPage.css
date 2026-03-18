@@ -441,13 +441,13 @@ button:active {
 .lp-spin-btn {
   margin-top: 4px;
   width: 100%;
-  max-width: 450px;
-  min-height: 104px;
-  padding: 18px 26px;
-  border-radius: 22px;
-  font-size: 2.5rem;
-  font-weight: 800;
-  letter-spacing: 0.03em;
+  max-width: 600px;
+  min-height: 140px;
+  padding: 24px 32px;
+  border-radius: 28px;
+  font-size: 3.2rem;
+  font-weight: 900;
+  letter-spacing: 0.04em;
   border: 1px solid rgba(194, 65, 12, 0.18);
   background:
     radial-gradient(circle at top, rgba(255, 255, 255, 0.22), transparent 46%),
@@ -458,10 +458,16 @@ button:active {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0;
+  gap: 16px; 
   position: relative;
   overflow: visible;
   transition: transform 180ms ease, box-shadow 180ms ease, filter 180ms ease;
+}
+
+.lp-spin-btn-copy {
+  flex: 1;
+  text-align: center;
+  padding-right: 40px; /* Make space for mascot if needed */
 }
 
 .lp-spin-btn:hover:not(:disabled) {
@@ -519,10 +525,45 @@ button:active {
   width: 100%;
   height: 100%;
   display: block;
-  object-fit: cover;
-  mix-blend-mode: multiply;
-  opacity: 0.84;
-  filter: saturate(1.08) contrast(1.05);
+  object-fit: contain;
+  mix-blend-mode: normal;
+  opacity: 1;
+  filter: drop-shadow(0 4px 8px rgba(0,0,0,0.2));
+}
+
+.lp-spin-teaser-container {
+  margin-top: 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  animation: slideUpFade 0.6s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.lp-fox-celebration {
+  width: 180px;
+  height: 180px;
+  position: relative;
+  animation: bounceIn 0.8s cubic-bezier(0.36, 0, 0.66, -0.56) both;
+}
+
+.lp-fox-celebration-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 10px 20px rgba(0,0,0,0.15));
+}
+
+@keyframes slideUpFade {
+  from { opacity: 0; transform: translateY(20px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes bounceIn {
+  0% { transform: scale(0.3); opacity: 0; }
+  50% { transform: scale(1.05); opacity: 1; }
+  70% { transform: scale(0.9); }
+  100% { transform: scale(1); }
 }
 
 .lp-spin-teaser {

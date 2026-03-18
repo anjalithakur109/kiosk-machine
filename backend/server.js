@@ -184,7 +184,9 @@ warnMissingEnvVars([
     'SENDCLEAN_TOKEN',
     'SMS_PROVIDER_URL',
     'SMS_API_ID',
-    'SMS_API_PASSWORD'
+    'SMS_API_PASSWORD',
+    'SMS_TEMPLATE_ID_SIGNUP',
+    'SMS_TEMPLATE_ID_LOGIN'
 ]);
 
 // Ensure uploads directory exists - safer for serverless
@@ -4290,6 +4292,8 @@ const upload = multer({
 
 
 const SMS_TIMEOUT_MS = Number(process.env.SMS_TIMEOUT_MS || 25000);
+const SMS_TEMPLATE_ID_SIGNUP = String(process.env.SMS_TEMPLATE_ID_SIGNUP || '').trim();
+const SMS_TEMPLATE_ID_LOGIN = String(process.env.SMS_TEMPLATE_ID_LOGIN || '').trim();
 
 function sendHttpRequest(url, options = {}, body = null) {
     const client = url.startsWith('https') ? https : http;
@@ -4446,13 +4450,13 @@ const getOtpSmsConfig = (purpose, otp) => {
 
     if (normalizedPurpose === 'signup') {
         return {
-            templateId: String(process.env.SMS_TEMPLATE_ID_SIGNUP || '1707177314374542478').trim(),
+            templateId: SMS_TEMPLATE_ID_SIGNUP,
             message: `Dear customer your otp for signup to Finncube is ${otp}`
         };
     }
 
     return {
-        templateId: String(process.env.SMS_TEMPLATE_ID_LOGIN || '707177314380304009').trim(),
+        templateId: SMS_TEMPLATE_ID_LOGIN,
         message: `Dear customer your otp for login to Finncube kiosk is ${otp}`
     };
 };

@@ -1,6 +1,8 @@
 const express = require('express');
 const cors = require('cors');
 const bodyParser = require('body-parser');
+const helmet = require('helmet');
+const rateLimit = require('express-rate-limit');
 const db = require('./db');
 const multer = require('multer');
 const path = require('path');
@@ -21,13 +23,13 @@ const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 const PRE_APPROVED_LOAN_AMOUNT = 50000;
 const PROCESSING_FEE_RATE = 0.10;
 const GST_ON_FEE_RATE = 0.18;
-const DIGITAP_PAN_URL = process.env.DIGITAP_PAN_URL || 'https://svc.digitap.ai/validation/kyc/v1/pan_details';
-const DIGITAP_PAN_AUTHORIZATION = process.env.DIGITAP_PAN_AUTHORIZATION || 'Nzg4NTk1ODY6QmN2cVpFOG9LWU5lNzIyMzNmcjNaZmtwUkJKbGpmSG8=';
-const SIGNZY_BANK_VERIFICATION_URL = process.env.SIGNZY_BANK_VERIFICATION_URL || 'https://api-preproduction.signzy.app/api/v3/bankaccountverification/bankaccountverifications';
-const SIGNZY_PENNY_DROP_URL = process.env.SIGNZY_PENNY_DROP_URL || 'https://api-preproduction.signzy.app/api/v3/bankaccountverifications/advancedverification';
-const SIGNZY_UPLOAD_DOC_SIGN_CONFIG_URL = String(process.env.SIGNZY_UPLOAD_DOC_SIGN_CONFIG_URL || 'https://api-preproduction.signzy.app/api/v3/esign/uploadDocSignConfig').trim();
+const DIGITAP_PAN_URL = String(process.env.DIGITAP_PAN_URL || '').trim();
+const DIGITAP_PAN_AUTHORIZATION = String(process.env.DIGITAP_PAN_AUTHORIZATION || '').trim();
+const SIGNZY_BANK_VERIFICATION_URL = String(process.env.SIGNZY_BANK_VERIFICATION_URL || '').trim();
+const SIGNZY_PENNY_DROP_URL = String(process.env.SIGNZY_PENNY_DROP_URL || '').trim();
+const SIGNZY_UPLOAD_DOC_SIGN_CONFIG_URL = String(process.env.SIGNZY_UPLOAD_DOC_SIGN_CONFIG_URL || '').trim();
 const SIGNZY_BANK_VERIFICATION_AUTH_TOKEN = String(process.env.SIGNZY_BANK_VERIFICATION_AUTH_TOKEN || '').trim();
-const SIGNZY_DOC_SIGNER_URL = String(process.env.SIGNZY_DOC_SIGNER_URL || 'https://api-preproduction.signzy.app/api/v3/esign/docSigner').trim();
+const SIGNZY_DOC_SIGNER_URL = String(process.env.SIGNZY_DOC_SIGNER_URL || '').trim();
 const SIGNZY_DOC_SIGNER_AUTH_TOKEN = String(process.env.SIGNZY_DOC_SIGNER_AUTH_TOKEN || '').trim();
 const SIGNZY_DOC_SIGNER_SIGNATURE_OPTION = String(process.env.SIGNZY_DOC_SIGNER_SIGNATURE_OPTION || 'docSignerClass3').trim();
 const SIGNZY_DOC_SIGNER_LOGO_URL = String(process.env.SIGNZY_DOC_SIGNER_LOGO_URL || '').trim();
@@ -43,7 +45,7 @@ const SIGNZY_DOC_SIGNER_X = Number.isFinite(Number.parseInt(process.env.SIGNZY_D
 const SIGNZY_DOC_SIGNER_Y = Number.isFinite(Number.parseInt(process.env.SIGNZY_DOC_SIGNER_Y, 10)) ? Number.parseInt(process.env.SIGNZY_DOC_SIGNER_Y, 10) : 10;
 const SIGNZY_DOC_SIGNER_HEIGHT = Math.max(70, Number.isFinite(Number.parseInt(process.env.SIGNZY_DOC_SIGNER_HEIGHT, 10)) ? Number.parseInt(process.env.SIGNZY_DOC_SIGNER_HEIGHT, 10) : 70);
 const SIGNZY_DOC_SIGNER_WIDTH = Math.max(130, Number.isFinite(Number.parseInt(process.env.SIGNZY_DOC_SIGNER_WIDTH, 10)) ? Number.parseInt(process.env.SIGNZY_DOC_SIGNER_WIDTH, 10) : 130);
-const CRIF_API_URL = String(process.env.CRIF_API_URL || 'https://hub.crifhighmark.com/Inquiry/doGet.serviceJson/CIRProServiceSynchJson').trim();
+const CRIF_API_URL = String(process.env.CRIF_API_URL || '').trim();
 const CRIF_CUSTOMER_ID = String(process.env.CRIF_CUSTOMER_ID || '').trim();
 const CRIF_PRODUCT_TYPE = String(process.env.CRIF_PRODUCT_TYPE || 'CIR PRO V2').trim();
 const CRIF_PRODUCT_VER = String(process.env.CRIF_PRODUCT_VER || '2.0').trim();
@@ -148,6 +150,43 @@ console.info = (...args) => {
     originalConsole.info(...args);
 };
 
+const warnMissingEnvVars = (names) => {
+    const missing = names.filter((name) => !String(process.env[name] || '').trim());
+    if (missing.length) {
+        console.warn(`[CONFIG] Missing env vars: ${missing.join(', ')}`);
+    }
+};
+
+warnMissingEnvVars([
+    'DB_HOST',
+    'DB_USER',
+    'DB_PASSWORD',
+    'DB_NAME',
+    'DIGITAP_PAN_URL',
+    'DIGITAP_PAN_AUTHORIZATION',
+    'CRIF_API_URL',
+    'CRIF_CUSTOMER_ID',
+    'CRIF_PASSWORD',
+    'CRIF_USER_ID',
+    'SIGNZY_BANK_VERIFICATION_URL',
+    'SIGNZY_BANK_VERIFICATION_AUTH_TOKEN',
+    'SIGNZY_PENNY_DROP_URL',
+    'SIGNZY_UPLOAD_DOC_SIGN_CONFIG_URL',
+    'SIGNZY_DOC_SIGNER_URL',
+    'SIGNZY_DOC_SIGNER_AUTH_TOKEN',
+    'SMTP_HOST',
+    'SMTP_PORT',
+    'SMTP_USER',
+    'SMTP_PASS',
+    'SMTP_FROM',
+    'SENDCLEAN_API_URL',
+    'SENDCLEAN_OWNER_ID',
+    'SENDCLEAN_TOKEN',
+    'SMS_PROVIDER_URL',
+    'SMS_API_ID',
+    'SMS_API_PASSWORD'
+]);
+
 // Ensure uploads directory exists - safer for serverless
 const uploadDir = process.env.VERCEL ? '/tmp/uploads' : path.join(__dirname, 'uploads');
 if (!fs.existsSync(uploadDir)) {
@@ -159,6 +198,7 @@ if (!fs.existsSync(uploadDir)) {
 }
 const app = express();
 const port = 5001;
+app.set('trust proxy', 1);
 
 const parseAllowedOrigins = () => {
     const configured = String(process.env.CORS_ALLOWED_ORIGINS || '')
@@ -185,6 +225,9 @@ const parseAllowedOrigins = () => {
 };
 
 const allowedOrigins = parseAllowedOrigins();
+app.use(helmet({
+    crossOriginResourcePolicy: false
+}));
 app.use(cors({
     origin(origin, callback) {
         if (!origin) return callback(null, true); // curl/postman/no-origin
@@ -192,6 +235,37 @@ app.use(cors({
         return callback(null, false);
     }
 }));
+
+const createRateLimiter = (max, message) => rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: {
+        success: false,
+        message
+    }
+});
+
+const apiLimiter = createRateLimiter(300, 'Too many requests. Please try again later.');
+const sensitiveApiLimiter = createRateLimiter(20, 'Too many attempts for this operation. Please wait and retry.');
+
+app.use('/api', apiLimiter);
+app.use([
+    '/api/signup',
+    '/api/login',
+    '/api/send-otp',
+    '/api/verify-otp',
+    '/api/send-email-otp',
+    '/api/verify-email-otp',
+    '/api/verify-pan',
+    '/api/check-eligibility',
+    '/api/verify-bank-account',
+    '/api/penny-drop',
+    '/api/esign',
+    '/api/esign/certificate'
+], sensitiveApiLimiter);
+
 app.use(bodyParser.json({ limit: '25mb' }));
 app.use(bodyParser.urlencoded({ extended: true, limit: '25mb' }));
 
@@ -361,13 +435,13 @@ async function sendEmailOtp(email, otp) {
     if (!EMAIL_REGEX.test(normalizedEmail)) {
         throw new Error('Invalid email address');
     }
-    const apiUrl = String(process.env.SENDCLEAN_API_URL || 'https://api.us1-mta1.sendclean.net/v1.0/messages/sendMail').trim();
+    const apiUrl = String(process.env.SENDCLEAN_API_URL || '').trim();
     const ownerId = String(process.env.SENDCLEAN_OWNER_ID || '').trim();
     const token = String(process.env.SENDCLEAN_TOKEN || '').trim();
     const smtpUserName = String(process.env.SENDCLEAN_SMTP_USER_NAME || process.env.SMTP_USER || '').trim();
-    const fromEmail = String(process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'care@finncube.com').trim();
+    const fromEmail = String(process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || '').trim();
     const fromName = String(process.env.SENDCLEAN_FROM_NAME || 'Finncube').trim();
-    const logoUrl = String(process.env.SENDCLEAN_LOGO_URL || 'https://kiosk-frontend-livid.vercel.app/fintech_cloud_logo.svg').trim();
+    const logoUrl = String(process.env.SENDCLEAN_LOGO_URL || '').trim();
     const subject = 'OTP Finncube';
     const text = `Your OTP from Finncube is ${otp}.`;
     const html = `
@@ -456,14 +530,14 @@ async function sendSanctionEmail(email, loanId, letterContent) {
     if (!EMAIL_REGEX.test(normalizedEmail)) {
         throw new Error(`Invalid sanction email address for loan ${loanId}`);
     }
-    const apiUrl = String(process.env.SENDCLEAN_API_URL || 'https://api.us1-mta1.sendclean.net/v1.0/messages/sendMail').trim();
+    const apiUrl = String(process.env.SENDCLEAN_API_URL || '').trim();
     const ownerId = String(process.env.SENDCLEAN_OWNER_ID || '').trim();
     const token = String(process.env.SENDCLEAN_TOKEN || '').trim();
     const smtpHost = String(process.env.SMTP_HOST || '').trim();
     const smtpPort = Number(process.env.SMTP_PORT || 587);
     const smtpPass = String(process.env.SMTP_PASS || '').trim();
     const smtpUserName = String(process.env.SENDCLEAN_SMTP_USER_NAME || process.env.SMTP_USER || '').trim();
-    const fromEmail = String(process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'care@finncube.com').trim();
+    const fromEmail = String(process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || '').trim();
     const fromName = String(process.env.SENDCLEAN_FROM_NAME || 'Finncube').trim();
     const html = String(letterContent?.html || '').trim();
     const text = String(letterContent?.text || `Your Finncube loan sanction letter. Loan ID: ${loanId}`).trim();
@@ -4151,7 +4225,7 @@ app.get('/api/admin/reports/export.csv', async (req, res) => {
 app.get('/api/health', async (req, res) => {
     try {
         await db.query('SELECT 1 AS ok');
-        res.json({ backend: 'ok', db: 'ok', status: 'ok', database: process.env.DB_NAME || 'livekiosk' });
+        res.json({ backend: 'ok', db: 'ok', status: 'ok', database: process.env.DB_NAME || null });
     } catch (err) {
         res.status(500).json({ backend: 'ok', db: 'error', status: 'error', error: err.message });
     }
@@ -4319,7 +4393,7 @@ function sendSmsViaCurl(url, method = 'GET', formBody = '') {
 
 const buildSmsProviderConfig = () => {
     const method = String(process.env.SMS_PROVIDER_METHOD || 'POST').trim().toUpperCase();
-    const apiUrl = String(process.env.SMS_PROVIDER_URL || 'https://bulksmsplans.com/api/send_sms').trim();
+    const apiUrl = String(process.env.SMS_PROVIDER_URL || '').trim();
     const apiId = String(process.env.SMS_API_ID || '').trim();
     const apiPassword = String(process.env.SMS_API_PASSWORD || '').trim();
     const smsType = String(process.env.SMS_TYPE || 'Transactional').trim();

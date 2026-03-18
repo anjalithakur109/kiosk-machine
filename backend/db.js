@@ -42,23 +42,29 @@ function logDbError(op, error) {
 
 function getPool() {
     if (!pool) {
-        const dbHost = String(process.env.DB_HOST || 'localhost').trim();
-        const dbUser = String(process.env.DB_USER || 'root').trim();
+        const dbHost = String(process.env.DB_HOST || '').trim();
+        const dbUser = String(process.env.DB_USER || '').trim();
         let dbPass = String(process.env.DB_PASSWORD || '').trim();
-        const dbName = String(process.env.DB_NAME || 'livekiosk').trim();
+        const dbName = String(process.env.DB_NAME || '').trim();
         const dbPort = Number.parseInt(process.env.DB_PORT || '3306', 10) || 3306;
 
         // SANITIZE: Remove accidental single or double quotes from the password
         if (dbPass.startsWith("'") && dbPass.endsWith("'")) dbPass = dbPass.slice(1, -1);
         if (dbPass.startsWith('"') && dbPass.endsWith('"')) dbPass = dbPass.slice(1, -1);
 
-        console.log(`[DB Debug] Attempting connection:`);
-        console.log(`[DB Debug] Host: ${dbHost}`);
-        console.log(`[DB Debug] Port: ${dbPort}`);
-        console.log(`[DB Debug] User: ${dbUser}`);
-        console.log(`[DB Debug] Database: ${dbName}`);
+        if (!dbHost || !dbUser || !dbName) {
+            throw new Error('Database configuration is incomplete. Set DB_HOST, DB_USER, DB_PASSWORD, and DB_NAME.');
+        }
 
-        if (!dbPass) {
+        if (process.env.NODE_ENV !== 'production') {
+            console.log(`[DB Debug] Attempting connection:`);
+            console.log(`[DB Debug] Host: ${dbHost}`);
+            console.log(`[DB Debug] Port: ${dbPort}`);
+            console.log(`[DB Debug] User: ${dbUser}`);
+            console.log(`[DB Debug] Database: ${dbName}`);
+        }
+
+        if (!dbPass && process.env.NODE_ENV !== 'production') {
             console.warn('[DB Debug] WARNING: No DB_PASSWORD found!');
         }
 

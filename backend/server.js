@@ -839,6 +839,7 @@ async function signPdfViaSignzy(input = {}) {
 
     return {
         signedPdf: signedPdfUrl,
+        certificateId: payload.certificateId,
         signatureOptions: parsed.signatureOptions || payload.signatureOptions,
         pdf: parsed.pdf || payload.pdf,
         raw: parsed
@@ -923,26 +924,69 @@ async function signSanctionLetterPdfViaSignzy(pdfPath, context = {}) {
 
     const pdfBuffer = await fs.promises.readFile(pdfPath);
     const payload = buildSignzyDocSignerPayload(pdfBuffer.toString('base64'), context);
-    payload.certificateId = await resolveSignzyCertificateId({
+    const certificateContext = {
         signatureOptions: payload.signatureOptions,
         signerName: SIGNZY_DOC_SIGNER_SIGNER_NAME,
         signerDesignation: SIGNZY_DOC_SIGNER_SIGNER_DESIGNATION,
         certificateType: SIGNZY_DOC_SIGNER_CERTIFICATE_TYPE,
         reason: payload.reason,
         location: payload.location
-    });
-    const parsed = await callSignzyJsonApi(SIGNZY_DOC_SIGNER_URL, payload, SIGNZY_DOC_SIGNER_AUTH_TOKEN);
-    const signedPdfUrl = String(parsed.signedPdf || '').trim();
-
-    console.log('[SANCTION_EMAIL] Signzy Doc Signer success', {
-        loanId: context.loanId || null,
-        email: context.customerEmail || null
-    });
-
-    return {
-        signedPdfUrl,
-        provider: 'signzy'
     };
+    payload.certificateId = await resolveSignzyCertificateId(certificateContext);
+
+    try {
+        const parsed = await callSignzyJsonApi(SIGNZY_DOC_SIGNER_URL, payload, SIGNZY_DOC_SIGNER_AUTH_TOKEN);
+        const signedPdfUrl = String(parsed.signedPdf || '').trim();
+
+        await insertEsignLog(null, {
+            endpoint: '/api/esign',
+            flowType: 'SANCTION_EMAIL',
+            loanId: context.loanId || null,
+            userId: context.userId || null,
+            mobileNumber: context.customerMobile || null,
+            email: context.customerEmail || null,
+            customerName: context.customerName || null,
+            signerName: certificateContext.signerName,
+            signerDesignation: certificateContext.signerDesignation,
+            certificateId: payload.certificateId || null,
+            providerReferenceId: String(parsed.signzyReferenceId || parsed.referenceId || '').trim() || null,
+            requestPayload: payload,
+            responsePayload: parsed,
+            status: signedPdfUrl ? 'SUCCESS' : 'FAILED',
+            reason: signedPdfUrl ? 'Signed PDF generated for sanction email' : 'Signzy response did not include signedPdf'
+        });
+
+        console.log('[SANCTION_EMAIL] Signzy Doc Signer success', {
+            loanId: context.loanId || null,
+            email: context.customerEmail || null
+        });
+
+        return {
+            signedPdfUrl,
+            provider: 'signzy'
+        };
+    } catch (error) {
+        await insertEsignLog(null, {
+            endpoint: '/api/esign',
+            flowType: 'SANCTION_EMAIL',
+            loanId: context.loanId || null,
+            userId: context.userId || null,
+            mobileNumber: context.customerMobile || null,
+            email: context.customerEmail || null,
+            customerName: context.customerName || null,
+            signerName: certificateContext.signerName,
+            signerDesignation: certificateContext.signerDesignation,
+            certificateId: payload.certificateId || null,
+            requestPayload: payload,
+            responsePayload: {
+                message: error.message,
+                details: error.details || null
+            },
+            status: 'FAILED',
+            reason: error.message
+        });
+        throw error;
+    }
 }
 
 function getSanctionRetryDelayMinutes(nextAttemptCount) {
@@ -1172,6 +1216,64 @@ const getUserByMobile = async (mobile) => {
     } catch (error) {
         console.error('User Lookup Error:', error.message);
         return null;
+    }
+};
+
+function sanitizeEsignPayloadForLog(payload = {}) {
+    if (!payload || typeof payload !== 'object') return {};
+
+    const sanitized = { ...payload };
+    const rawPdf = sanitized.pdf;
+    if (typeof rawPdf === 'string' && rawPdf.trim()) {
+        const trimmedPdf = rawPdf.trim();
+        sanitized.pdf = {
+            kind: /^https?:\/\//i.test(trimmedPdf) ? 'url' : 'base64',
+            length: trimmedPdf.length
+        };
+    }
+
+    if (Array.isArray(sanitized.signatures)) {
+        sanitized.signatures = sanitized.signatures.map((item) => ({
+            pageNo: item?.pageNo || [],
+            signaturePosition: item?.signaturePosition || [],
+            height: item?.height ?? null,
+            width: item?.width ?? null,
+            xCoordinate: item?.xCoordinate || null,
+            yCoordinate: item?.yCoordinate || null
+        }));
+    }
+
+    return sanitized;
+}
+
+const insertEsignLog = async (req, details = {}) => {
+    try {
+        await db.execute(
+            `INSERT INTO esign_logs
+             (endpoint, flow_type, loan_id, user_id, mobile_number, email, customer_name, signer_name, signer_designation, certificate_id, provider_reference_id, request_payload, response_payload, status, reason, ip_address, user_agent)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+                details.endpoint || null,
+                details.flowType || null,
+                details.loanId || null,
+                details.userId || null,
+                details.mobileNumber || null,
+                details.email || null,
+                details.customerName || null,
+                details.signerName || null,
+                details.signerDesignation || null,
+                details.certificateId || null,
+                details.providerReferenceId || null,
+                JSON.stringify(sanitizeEsignPayloadForLog(details.requestPayload || {})),
+                JSON.stringify(details.responsePayload || {}),
+                details.status || null,
+                details.reason || null,
+                details.ipAddress || (req ? getClientIp(req) : null),
+                String(details.userAgent || req?.headers?.['user-agent'] || '').slice(0, 500)
+            ]
+        );
+    } catch (error) {
+        console.error('eSign Log Error:', error.message);
     }
 };
 
@@ -1812,6 +1914,39 @@ async function ensurePennyDropLogsTable() {
             INDEX idx_penny_drop_pan (pan_number),
             INDEX idx_penny_drop_status (penny_drop_status),
             INDEX idx_penny_drop_created_at (created_at)
+        )
+    `;
+    await db.execute(sql);
+}
+
+async function ensureEsignLogsTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS esign_logs (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            endpoint VARCHAR(64) NOT NULL,
+            flow_type VARCHAR(32) NULL,
+            loan_id VARCHAR(32) NULL,
+            user_id INT NULL,
+            mobile_number VARCHAR(15) NULL,
+            email VARCHAR(255) NULL,
+            customer_name VARCHAR(255) NULL,
+            signer_name VARCHAR(255) NULL,
+            signer_designation VARCHAR(255) NULL,
+            certificate_id VARCHAR(255) NULL,
+            provider_reference_id VARCHAR(128) NULL,
+            request_payload JSON NULL,
+            response_payload LONGTEXT NULL,
+            status VARCHAR(32) NULL,
+            reason VARCHAR(255) NULL,
+            ip_address VARCHAR(64) NULL,
+            user_agent VARCHAR(512) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_esign_logs_endpoint (endpoint),
+            INDEX idx_esign_logs_flow_type (flow_type),
+            INDEX idx_esign_logs_loan_id (loan_id),
+            INDEX idx_esign_logs_mobile (mobile_number),
+            INDEX idx_esign_logs_status (status),
+            INDEX idx_esign_logs_created_at (created_at)
         )
     `;
     await db.execute(sql);
@@ -3096,6 +3231,9 @@ ensureBankVerificationLogsTable().catch((err) => {
 });
 ensurePennyDropLogsTable().catch((err) => {
     console.error('Penny Drop Logs Table Init Error:', err.message);
+});
+ensureEsignLogsTable().catch((err) => {
+    console.error('eSign Logs Table Init Error:', err.message);
 });
 ensureBreRuleSettingsTable().catch((err) => {
     console.error('BRE Rule Settings Table Init Error:', err.message);
@@ -5271,12 +5409,38 @@ app.post('/api/penny-drop', async (req, res) => {
 app.post('/api/esign/certificate', async (req, res) => {
     try {
         const result = await createSignzyDocSignCertificate(req.body || {});
+        await insertEsignLog(req, {
+            endpoint: '/api/esign/certificate',
+            flowType: 'API',
+            signerName: String(req.body?.signerName || '').trim() || null,
+            signerDesignation: String(req.body?.signerDesignation || '').trim() || null,
+            certificateId: result.certificateId || null,
+            providerReferenceId: String(result.raw?.signzyReferenceId || result.raw?.referenceId || '').trim() || null,
+            requestPayload: req.body || {},
+            responsePayload: result.raw || { certificateId: result.certificateId },
+            status: 'SUCCESS',
+            reason: 'Certificate generated successfully'
+        });
         res.status(201).json({
             success: true,
             certificateId: result.certificateId
         });
     } catch (error) {
         console.error('[ESIGN_CERTIFICATE_ERROR]', error.message, error.details || null);
+        await insertEsignLog(req, {
+            endpoint: '/api/esign/certificate',
+            flowType: 'API',
+            signerName: String(req.body?.signerName || '').trim() || null,
+            signerDesignation: String(req.body?.signerDesignation || '').trim() || null,
+            certificateId: String(req.body?.certificateId || '').trim() || null,
+            requestPayload: req.body || {},
+            responsePayload: {
+                message: error.message,
+                details: error.details || null
+            },
+            status: 'FAILED',
+            reason: error.message
+        });
         res.status(error.statusCode || 500).json({
             success: false,
             message: error.message,
@@ -5288,6 +5452,21 @@ app.post('/api/esign/certificate', async (req, res) => {
 app.post('/api/esign', async (req, res) => {
     try {
         const result = await signPdfViaSignzy(req.body || {});
+        await insertEsignLog(req, {
+            endpoint: '/api/esign',
+            flowType: 'API',
+            mobileNumber: String(req.body?.mobileNumber || '').trim() || null,
+            email: String(req.body?.email || '').trim() || null,
+            customerName: String(req.body?.customerName || req.body?.applicantName || '').trim() || null,
+            signerName: String(req.body?.signerName || SIGNZY_DOC_SIGNER_SIGNER_NAME || '').trim() || null,
+            signerDesignation: String(req.body?.signerDesignation || SIGNZY_DOC_SIGNER_SIGNER_DESIGNATION || '').trim() || null,
+            certificateId: result.certificateId || String(req.body?.certificateId || '').trim() || null,
+            providerReferenceId: String(result.raw?.signzyReferenceId || result.raw?.referenceId || '').trim() || null,
+            requestPayload: req.body || {},
+            responsePayload: result.raw || { signedPdf: result.signedPdf },
+            status: 'SUCCESS',
+            reason: 'Document signed successfully'
+        });
         res.status(200).json({
             success: true,
             pdf: result.pdf,
@@ -5296,6 +5475,23 @@ app.post('/api/esign', async (req, res) => {
         });
     } catch (error) {
         console.error('[ESIGN_ERROR]', error.message, error.details || null);
+        await insertEsignLog(req, {
+            endpoint: '/api/esign',
+            flowType: 'API',
+            mobileNumber: String(req.body?.mobileNumber || '').trim() || null,
+            email: String(req.body?.email || '').trim() || null,
+            customerName: String(req.body?.customerName || req.body?.applicantName || '').trim() || null,
+            signerName: String(req.body?.signerName || SIGNZY_DOC_SIGNER_SIGNER_NAME || '').trim() || null,
+            signerDesignation: String(req.body?.signerDesignation || SIGNZY_DOC_SIGNER_SIGNER_DESIGNATION || '').trim() || null,
+            certificateId: String(req.body?.certificateId || '').trim() || null,
+            requestPayload: req.body || {},
+            responsePayload: {
+                message: error.message,
+                details: error.details || null
+            },
+            status: 'FAILED',
+            reason: error.message
+        });
         res.status(error.statusCode || 500).json({
             success: false,
             message: error.message,

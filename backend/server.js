@@ -31,6 +31,12 @@ const SIGNZY_UPLOAD_DOC_SIGN_CONFIG_URL = String(process.env.SIGNZY_UPLOAD_DOC_S
 const SIGNZY_BANK_VERIFICATION_AUTH_TOKEN = String(process.env.SIGNZY_BANK_VERIFICATION_AUTH_TOKEN || '').trim();
 const SIGNZY_DOC_SIGNER_URL = String(process.env.SIGNZY_DOC_SIGNER_URL || '').trim();
 const SIGNZY_DOC_SIGNER_AUTH_TOKEN = String(process.env.SIGNZY_DOC_SIGNER_AUTH_TOKEN || '').trim();
+const SIGNZY_DIGILOCKER_GET_EAADHAAR_URL = String(process.env.SIGNZY_DIGILOCKER_GET_EAADHAAR_URL || '').trim();
+const SIGNZY_DIGILOCKER_AUTH_TOKEN = String(process.env.SIGNZY_DIGILOCKER_AUTH_TOKEN || '').trim();
+const SIGNZY_DIGILOCKER_EXTRA_CERT_PARAMS = String(process.env.SIGNZY_DIGILOCKER_EXTRA_CERT_PARAMS || 'true').trim().toLowerCase() !== 'false';
+const SIGNZY_DIGILOCKER_GET_PDF = String(process.env.SIGNZY_DIGILOCKER_GET_PDF || 'true').trim().toLowerCase() !== 'false';
+const SIGNZY_DIGILOCKER_GET_JPEG = String(process.env.SIGNZY_DIGILOCKER_GET_JPEG || 'true').trim().toLowerCase() !== 'false';
+const SIGNZY_DIGILOCKER_GET_BASE64_FILES = String(process.env.SIGNZY_DIGILOCKER_GET_BASE64_FILES || 'false').trim().toLowerCase() === 'true';
 const SIGNZY_DOC_SIGNER_SIGNATURE_OPTION = String(process.env.SIGNZY_DOC_SIGNER_SIGNATURE_OPTION || 'docSignerClass3').trim();
 const SIGNZY_DOC_SIGNER_LOGO_URL = String(process.env.SIGNZY_DOC_SIGNER_LOGO_URL || '').trim();
 const SIGNZY_DOC_SIGNER_SIGNER_NAME = String(process.env.SIGNZY_DOC_SIGNER_SIGNER_NAME || '').trim();
@@ -171,6 +177,8 @@ warnMissingEnvVars([
     'SIGNZY_BANK_VERIFICATION_URL',
     'SIGNZY_BANK_VERIFICATION_AUTH_TOKEN',
     'SIGNZY_PENNY_DROP_URL',
+    'SIGNZY_DIGILOCKER_GET_EAADHAAR_URL',
+    'SIGNZY_DIGILOCKER_AUTH_TOKEN',
     'SIGNZY_UPLOAD_DOC_SIGN_CONFIG_URL',
     'SIGNZY_DOC_SIGNER_URL',
     'SIGNZY_DOC_SIGNER_AUTH_TOKEN',
@@ -264,6 +272,7 @@ app.use([
     '/api/check-eligibility',
     '/api/verify-bank-account',
     '/api/penny-drop',
+    '/api/digilocker/eaadhaar',
     '/api/esign',
     '/api/esign/certificate'
 ], sensitiveApiLimiter);
@@ -1553,31 +1562,43 @@ const buildSanctionLetterContent = ({
     const resolvedTenureDays = Math.max(1, Number(tenureDays || DEFAULT_TENURE_DAYS));
     const totalInterestCharge = Math.round(Number(sanctionedAmount || 0) * dailyInterestRate * resolvedTenureDays);
     const totalRepaymentAmount = Math.round(Number(sanctionedAmount || 0) + totalInterestCharge);
+    const totalFees = Math.round(Number(processingFee || 0) + Number(gstAmount || 0));
+    const lenderName = escapeHtml(SIGNZY_DOC_SIGNER_SIGNER_NAME || 'Pawansut Holding Limited');
+    const signatoryName = escapeHtml(SIGNZY_DOC_SIGNER_SIGNER_NAME || 'Pawansut Holding Limited');
+    const signatoryRole = escapeHtml(SIGNZY_DOC_SIGNER_SIGNER_DESIGNATION || 'Authorized Signatory');
+    const brandName = escapeHtml(String(process.env.SENDCLEAN_FROM_NAME || 'Finncube').trim());
+    const supportEmail = escapeHtml(String(process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'care@example.com').trim());
+    const grievanceEmail = escapeHtml(String(process.env.GRIEVANCE_EMAIL || process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'grievance@example.com').trim());
+    const supportPhone = escapeHtml(String(process.env.GRIEVANCE_PHONE || '').trim() || '--');
+    const sanctionDateText = escapeHtml(today);
     const html = `
         <div style="margin:0;padding:24px;background:#f8fafc;font-family:Arial,sans-serif;color:#0f172a;">
             <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:760px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
                 <tr>
                     <td style="padding:20px 24px;background:#fff7ed;border-bottom:1px solid #fed7aa;">
-                        <div style="font-size:20px;font-weight:800;color:#9a3412;">Sanction Letter Cum Key Fact Statement</div>
-                        <div style="font-size:13px;color:#7c2d12;margin-top:4px;">Reference: ${safeLoanId} | Date: ${escapeHtml(today)}</div>
+                        <div style="font-size:22px;font-weight:800;color:#9a3412;">Sanction Letter</div>
+                        <div style="font-size:13px;color:#7c2d12;margin-top:4px;">Reference: ${safeLoanId} | Date: ${sanctionDateText}</div>
                     </td>
                 </tr>
                 <tr>
                     <td style="padding:24px;">
                         <p style="margin:0 0 10px;font-size:14px;">Dear <strong>${safeName}</strong>,</p>
-                        <p style="margin:0 0 12px;font-size:14px;color:#334155;">Sub: Personal Loan Sanction.</p>
-                        <p style="margin:0 0 18px;font-size:14px;color:#334155;">With reference to your application, we are pleased to sanction a personal loan of <strong>${toCurrency(sanctionedAmount)}</strong> subject to the terms below.</p>
+                        <p style="margin:0 0 12px;font-size:14px;color:#334155;">Sub: Short Term Personal Loan from ${lenderName}.</p>
+                        <p style="margin:0 0 18px;font-size:14px;color:#334155;">With reference to your application, we are pleased to sanction you an amount of <strong>${toCurrency(sanctionedAmount)}</strong> subject to the following terms and conditions.</p>
                         <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin-bottom:20px;font-size:14px;border-collapse:collapse;">
                             <tr><td style="padding:10px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Loan Amount</td><td style="padding:10px;border:1px solid #e2e8f0;text-align:right;font-weight:700;">${toCurrency(sanctionedAmount)}</td></tr>
                             <tr><td style="padding:10px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Interest Rate</td><td style="padding:10px;border:1px solid #e2e8f0;text-align:right;">1% per day</td></tr>
-                            <tr><td style="padding:10px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Processing Fee</td><td style="padding:10px;border:1px solid #e2e8f0;text-align:right;">${toCurrency(processingFee + gstAmount)} inclusive of GST</td></tr>
+                            <tr><td style="padding:10px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Processing Fee</td><td style="padding:10px;border:1px solid #e2e8f0;text-align:right;">${toCurrency(totalFees)} inclusive of GST</td></tr>
                             <tr><td style="padding:10px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Late Fee</td><td style="padding:10px;border:1px solid #e2e8f0;text-align:right;">1.9% per day on overdue amount</td></tr>
                             <tr><td style="padding:10px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Maximum Interest Rate</td><td style="padding:10px;border:1px solid #e2e8f0;text-align:right;">30% per month</td></tr>
                         </table>
+                        <p style="margin:0 0 18px;font-size:13px;line-height:1.7;color:#475569;">The lender may at its sole discretion waive or reduce the charges mentioned above on a case-to-case basis. For any queries, you may write to us at ${supportEmail}, ${grievanceEmail}.</p>
                         <div style="font-size:15px;font-weight:800;color:#0f172a;margin-bottom:10px;">Key Fact Statement (KFS)</div>
                         <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="font-size:14px;border-collapse:collapse;">
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Loan ID</td><td style="padding:8px;border:1px solid #e2e8f0;font-weight:700;text-align:right;">${safeLoanId}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Name of the Lender</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${lenderName}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Borrower Name</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${safeName}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Loan Service Provider / DLA</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${brandName}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Loan ID</td><td style="padding:8px;border:1px solid #e2e8f0;font-weight:700;text-align:right;">${safeLoanId}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Date of Birth</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${safeDateOfBirth}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Mobile</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${safeMobile}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Email</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${safeEmail}</td></tr>
@@ -1589,55 +1610,87 @@ const buildSanctionLetterContent = ({
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Sanctioned Amount</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${toCurrency(sanctionedAmount)}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Processing Fee</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${toCurrency(processingFee)}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">GST</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${toCurrency(gstAmount)}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Total Fees</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${toCurrency(totalFees)}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Net Disbursed Amount</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${toCurrency(finalDisbursement)}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Total Interest Charge</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${toCurrency(totalInterestCharge)}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Total Repayment Amount</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${toCurrency(totalRepaymentAmount)}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Repayment Date</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${escapeHtml(repaymentDate)}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Tenure</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${resolvedTenureDays} Days</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Repayment Frequency</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">One Time Only</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Number of Installments</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">1</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">ROI (% per day)</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${dailyInterestRate * 100}%</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Penal Charges</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${penalInterestRate * 100}% per day on delay</td></tr>
                             <tr><td style="padding:12px;border:1px solid #e2e8f0;background:#ecfdf5;color:#065f46;font-weight:700;">Final Disbursement</td><td style="padding:12px;border:1px solid #e2e8f0;background:#ecfdf5;color:#065f46;text-align:right;font-weight:800;">${toCurrency(finalDisbursement)}</td></tr>
                         </table>
-                        <p style="margin:18px 0 8px;font-size:12px;color:#64748b;">This sanction letter is system-generated and prepared specifically for the above borrower and loan values.</p>
-                        <p style="margin:0;font-size:12px;color:#64748b;">Kind Regards,<br />Authorized Signatory<br />Pawansut Holding Limited</p>
+                        <div style="margin-top:18px;padding:16px 18px;border:1px solid #e2e8f0;border-radius:12px;background:#f8fafc;">
+                            <div style="font-size:14px;font-weight:800;color:#0f172a;margin-bottom:8px;">Grievance Redressal Mechanism</div>
+                            <p style="margin:0;font-size:13px;line-height:1.7;color:#475569;">For any grievance related to this loan, please write to ${supportEmail} or ${grievanceEmail}. Contact number: ${supportPhone}.</p>
+                        </div>
+                        <div style="margin-top:18px;padding:16px 18px;border:1px solid #e2e8f0;border-radius:12px;background:#ffffff;">
+                            <div style="font-size:14px;font-weight:800;color:#0f172a;margin-bottom:8px;">Repayment Schedule</div>
+                            <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="font-size:13px;border-collapse:collapse;">
+                                <tr>
+                                    <td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;">Principal</td>
+                                    <td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;">Interest</td>
+                                    <td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;">Fees</td>
+                                    <td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;">Due Date</td>
+                                    <td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;">Repayable</td>
+                                </tr>
+                                <tr>
+                                    <td style="padding:8px;border:1px solid #e2e8f0;">${toCurrency(sanctionedAmount)}</td>
+                                    <td style="padding:8px;border:1px solid #e2e8f0;">${toCurrency(totalInterestCharge)}</td>
+                                    <td style="padding:8px;border:1px solid #e2e8f0;">${toCurrency(totalFees)}</td>
+                                    <td style="padding:8px;border:1px solid #e2e8f0;">${escapeHtml(repaymentDate)}</td>
+                                    <td style="padding:8px;border:1px solid #e2e8f0;">${toCurrency(totalRepaymentAmount)}</td>
+                                </tr>
+                            </table>
+                        </div>
+                        <p style="margin:18px 0 8px;font-size:12px;color:#64748b;">This sanction letter is generated using the borrower details, loan values, PAN and verified bank information available in the loan journey.</p>
+                        <p style="margin:0;font-size:12px;color:#64748b;">Kind Regards,<br />${signatoryRole}<br />${signatoryName}</p>
                     </td>
                 </tr>
             </table>
             <div style="page-break-before:always;max-width:760px;margin:24px auto 0;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:24px;">
-                <div style="font-size:20px;font-weight:800;color:#0f172a;margin-bottom:12px;">Borrower Acceptance</div>
-                <p style="margin:0 0 10px;font-size:14px;color:#334155;line-height:1.7;">In witness whereof, the Borrower hereby accepts the terms and conditions of this agreement.</p>
-                <p style="margin:0 0 10px;font-size:14px;color:#334155;line-height:1.7;">I/We acknowledge that I/We are well versed in and fully understand the English language, that a copy of the loan documents has been furnished to me/us in English, and that I/we have read and understood the contents of the loan documents and hereby agree, accept, and undertake to abide by the same.</p>
+                <div style="font-size:20px;font-weight:800;color:#0f172a;margin-bottom:12px;">Loan Cum Commercial Terms</div>
+                <p style="margin:0 0 10px;font-size:14px;color:#334155;line-height:1.7;">By proceeding with this loan, the borrower confirms having read, understood and accepted the terms, key fact statement, repayment schedule and recovery mechanism communicated by the lender.</p>
+                <p style="margin:0 0 10px;font-size:14px;color:#334155;line-height:1.7;">The borrower confirms that the information and documents provided including name, PAN, date of birth, address, mobile number and bank details are true and complete, and that the sanctioned loan shall be used for the declared purpose only.</p>
+                <p style="margin:0 0 10px;font-size:14px;color:#334155;line-height:1.7;">Default or delayed repayment may attract penal charges and may be reported to credit bureaus and other authorities as required by law.</p>
                 <div style="margin-top:42px;padding:18px 20px;border-radius:14px;background:#fff7ed;border:1px solid #fdba74;">
-                    <div style="font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#9a3412;">eSigned By</div>
-                    <div style="margin-top:8px;font-size:24px;font-weight:800;color:#7c2d12;">${safeName}</div>
-                    <div style="margin-top:10px;font-size:13px;color:#7c2d12;">Loan ID: ${safeLoanId}</div>
-                    <div style="margin-top:4px;font-size:13px;color:#7c2d12;">Date of Birth: ${safeDateOfBirth}</div>
-                    <div style="margin-top:4px;font-size:13px;color:#7c2d12;">Mobile: ${safeMobile} | Email: ${safeEmail}</div>
-                    <div style="margin-top:4px;font-size:13px;color:#7c2d12;">Accepted on: ${escapeHtml(acceptedAt)}</div>
+                    <div style="font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#9a3412;">Document eSigned By</div>
+                    <div style="margin-top:8px;font-size:24px;font-weight:800;color:#7c2d12;">${signatoryName}</div>
+                    <div style="margin-top:10px;font-size:13px;color:#7c2d12;">Designation: ${signatoryRole}</div>
+                    <div style="margin-top:4px;font-size:13px;color:#7c2d12;">On behalf of: ${lenderName}</div>
+                    <div style="margin-top:4px;font-size:13px;color:#7c2d12;">Borrower: ${safeName} | PAN: ${safePan}</div>
+                    <div style="margin-top:4px;font-size:13px;color:#7c2d12;">Loan ID: ${safeLoanId} | Loan Amount: ${toCurrency(sanctionedAmount)}</div>
+                    <div style="margin-top:4px;font-size:13px;color:#7c2d12;">Signed on: ${escapeHtml(acceptedAt)}</div>
                 </div>
             </div>
         </div>
     `;
     const text = [
-        'Sanction Letter Cum Key Fact Statement',
+        'Sanction Letter',
         `Reference: ${loanId}`,
         `Date: ${today}`,
-        `Customer: ${customerName || 'Customer'}`,
+        `Lender: ${SIGNZY_DOC_SIGNER_SIGNER_NAME || 'Pawansut Holding Limited'}`,
+        `Borrower: ${customerName || 'Customer'}`,
         `Date of Birth: ${dateOfBirth || '--'}`,
         `Mobile: ${mobile || '--'}`,
+        `Email: ${email || '--'}`,
+        `PAN: ${panNumber || '--'}`,
         `Sanctioned Amount: ${toCurrency(sanctionedAmount)}`,
         `Processing Fee: ${toCurrency(processingFee)}`,
         `GST: ${toCurrency(gstAmount)}`,
+        `Total Fees: ${toCurrency(totalFees)}`,
         `Final Disbursement: ${toCurrency(finalDisbursement)}`,
         `Total Interest Charge: ${toCurrency(totalInterestCharge)}`,
         `Repayment Date: ${repaymentDate}`,
         `Tenure: ${resolvedTenureDays} Days`,
         `Total Repayment Amount: ${toCurrency(totalRepaymentAmount)}`,
         '',
-        'Borrower Acceptance',
+        'Loan Cum Commercial Terms',
         'Borrower accepts the terms and conditions of this agreement.',
-        `eSigned By: ${customerName || 'Customer'}`,
-        `Accepted on: ${acceptedAt}`
+        `Document eSigned By: ${SIGNZY_DOC_SIGNER_SIGNER_NAME || 'Pawansut Holding Limited'} (${SIGNZY_DOC_SIGNER_SIGNER_DESIGNATION || 'Authorized Signatory'})`,
+        `Signed on: ${acceptedAt}`
     ].join('\n');
 
     return {
@@ -1658,6 +1711,7 @@ const buildSanctionLetterContent = ({
         gstAmount,
         finalDisbursement,
         today,
+        totalFees,
         repaymentDate,
         tenureDays: resolvedTenureDays,
         totalInterestCharge,
@@ -1735,10 +1789,26 @@ async function createSanctionLetterPdf(letterData, loanId) {
     const safeLoanId = String(loanId || 'loan').replace(/[^a-zA-Z0-9_-]/g, '_');
     const tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), `sanction-pdf-${safeLoanId}-`));
     const pdfPath = path.join(tempDir, `loan-sanction-letter-${safeLoanId}.pdf`);
+    const lenderName = String(SIGNZY_DOC_SIGNER_SIGNER_NAME || 'Pawansut Holding Limited').trim();
+    const signatoryRole = String(SIGNZY_DOC_SIGNER_SIGNER_DESIGNATION || 'Authorized Signatory').trim();
+    const brandName = String(process.env.SENDCLEAN_FROM_NAME || 'Finncube').trim();
+    const supportEmail = String(process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'care@example.com').trim();
+    const grievanceEmail = String(process.env.GRIEVANCE_EMAIL || process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'grievance@example.com').trim();
+    const supportPhone = String(process.env.GRIEVANCE_PHONE || '').trim() || '--';
+    const processingFeeInclusive = Number(letterData.totalFees || (Number(letterData.processingFee || 0) + Number(letterData.gstAmount || 0)));
+    const acceptedAt = new Date().toLocaleString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+    });
     const rows = [
-        { text: 'Finncube Loan Sanction Letter', bold: true, size: 18 },
+        { text: 'SANCTION LETTER', bold: true, size: 18 },
         { text: `Loan ID: ${loanId}`, bold: true, gapAfter: 8 },
         { text: `Date: ${letterData.today}` },
+        { text: `Subject: Short Term Personal Loan from ${lenderName}`, gapAfter: 8 },
+        { text: `Lender: ${lenderName}` },
         { text: `Borrower Name: ${letterData.customerName || 'Customer'}` },
         { text: `Date of Birth: ${letterData.dateOfBirth || '--'}` },
         { text: `Mobile: ${letterData.mobile || '--'}` },
@@ -1748,26 +1818,49 @@ async function createSanctionLetterPdf(letterData, loanId) {
         { text: `Aadhaar: ${letterData.aadhaarLast4 ? `XXXX XXXX ${letterData.aadhaarLast4}` : '--'}` },
         { text: `Bank / IFSC: ${letterData.bankName || '--'} / ${letterData.ifscCode || '--'}` },
         { text: `Account Number: ${letterData.accountLast4 ? `XXXXXX${letterData.accountLast4}` : '--'}`, gapAfter: 8 },
-        { text: 'Loan Details', bold: true, size: 14 },
-        { text: `Selected Loan Amount: ${toCurrency(letterData.sanctionedAmount)}` },
-        { text: `Selected Tenure: ${letterData.tenureDays} Days` },
+        { text: 'Sanction Summary', bold: true, size: 14 },
+        { text: `Loan Amount: ${toCurrency(letterData.sanctionedAmount)}` },
+        { text: 'Interest Rate: 1% per day' },
+        { text: `Processing Fee inclusive of GST: ${toCurrency(processingFeeInclusive)}` },
+        { text: 'Late Fee: 1.9% per day on overdue amount' },
+        { text: 'Maximum Interest Rate: 30% per month', gapAfter: 8 },
+        { text: 'Key Fact Statement (KFS)', bold: true, size: 14 },
+        { text: `Name of Lender: ${lenderName}` },
+        { text: `Loan Service Provider / DLA: ${brandName}` },
+        { text: `Sanctioned Amount: ${toCurrency(letterData.sanctionedAmount)}` },
         { text: `Processing Fee: ${toCurrency(letterData.processingFee)}` },
         { text: `GST: ${toCurrency(letterData.gstAmount)}` },
+        { text: `Total Fees: ${toCurrency(processingFeeInclusive)}` },
         { text: `Net Disbursed Amount: ${toCurrency(letterData.finalDisbursement)}` },
         { text: `Total Interest Charge: ${toCurrency(letterData.totalInterestCharge)}` },
         { text: `Total Repayment Amount: ${toCurrency(letterData.totalRepaymentAmount)}` },
-        { text: `Repayment Date: ${letterData.repaymentDate}`, gapAfter: 8 },
-        { text: 'This sanction letter is system-generated from Finncube loan journey data and prepared specifically for the above borrower and selected loan values.' },
+        { text: `Repayment Date: ${letterData.repaymentDate}` },
+        { text: `Tenure: ${letterData.tenureDays} Days` },
+        { text: 'Repayment Frequency: One Time Only' },
+        { text: 'Number of Installments: 1', gapAfter: 8 },
+        { text: 'Grievance Redressal Mechanism', bold: true, size: 14 },
+        { text: `For support, write to ${supportEmail} or ${grievanceEmail}. Contact number: ${supportPhone}.`, gapAfter: 8 },
+        { text: 'Repayment Schedule', bold: true, size: 14 },
+        { text: `Principal: ${toCurrency(letterData.sanctionedAmount)}` },
+        { text: `Interest: ${toCurrency(letterData.totalInterestCharge)}` },
+        { text: `Fees: ${toCurrency(processingFeeInclusive)}` },
+        { text: `Due Date: ${letterData.repaymentDate}` },
+        { text: `Repayable: ${toCurrency(letterData.totalRepaymentAmount)}`, gapAfter: 8 },
+        { text: 'This sanction letter is generated from the borrower profile, PAN, bank verification and selected loan values captured in the loan journey.' },
         { pageBreak: true },
-        { text: 'Borrower Acceptance', bold: true, size: 16, gapAfter: 8 },
-        { text: 'In witness whereof, the Borrower hereby accepts the terms and conditions of this agreement.' },
-        { text: 'I/We acknowledge that I/We are well versed in and fully understand the English language, that a copy of the loan documents has been furnished to me/us in English, and that I/we have read and understood the contents of the loan documents and hereby agree, accept, and undertake to abide by the same.', gapAfter: 12 },
-        { text: `eSigned by: ${letterData.customerName || 'Customer'}`, bold: true, size: 14 },
+        { text: 'Loan Cum Commercial Terms', bold: true, size: 16, gapAfter: 8 },
+        { text: 'By proceeding with this loan, the borrower confirms having read, understood and accepted the terms, key fact statement, repayment schedule and recovery mechanism communicated by the lender.' },
+        { text: 'The borrower confirms that the information and documents provided including name, PAN, date of birth, address, mobile number and bank details are true and complete, and that the sanctioned loan shall be used for the declared purpose only.' },
+        { text: 'Default or delayed repayment may attract penal charges and may be reported to credit bureaus and other authorities as required by law.', gapAfter: 12 },
+        { text: 'DOCUMENT ESIGNED BY', bold: true, size: 14 },
+        { text: `${lenderName}`, bold: true, size: 14 },
+        { text: `Designation: ${signatoryRole}` },
+        { text: `On behalf of: ${lenderName}` },
+        { text: `Borrower: ${letterData.customerName || 'Customer'}` },
         { text: `Loan ID: ${loanId}` },
-        { text: `Date of Birth: ${letterData.dateOfBirth || '--'}` },
-        { text: `Mobile: ${letterData.mobile || '--'}` },
-        { text: `Email: ${letterData.email || '--'}` },
-        { text: `Accepted on: ${new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}` }
+        { text: `PAN: ${letterData.panNumber || '--'}` },
+        { text: `Loan Amount: ${toCurrency(letterData.sanctionedAmount)}` },
+        { text: `Accepted on: ${acceptedAt}` }
     ];
 
     const pageContents = [];
@@ -1884,6 +1977,7 @@ async function ensureLoanJourneysTable() {
             customer_address TEXT NULL,
             date_of_birth VARCHAR(50) NULL,
             pan_number VARCHAR(10) NULL,
+            aadhaar_request_id VARCHAR(100) NULL,
             aadhaar_last4 VARCHAR(4) NULL,
             stage ENUM('EMAIL_AADHAAR_VERIFIED','SUMMARY_CONFIRMED','DISBURSEMENT_READY','DISBURSED') DEFAULT 'EMAIL_AADHAAR_VERIFIED',
             sanctioned_amount DECIMAL(15, 2) NOT NULL,
@@ -1912,10 +2006,45 @@ async function ensureLoanJourneysTable() {
     await ensureTableColumn('loan_journeys', 'customer_name', 'VARCHAR(255) NULL');
     await ensureTableColumn('loan_journeys', 'customer_address', 'TEXT NULL');
     await ensureTableColumn('loan_journeys', 'date_of_birth', 'VARCHAR(50) NULL');
+    await ensureTableColumn('loan_journeys', 'aadhaar_request_id', 'VARCHAR(100) NULL');
     await ensureTableColumn('loan_journeys', 'tenure_days', 'INT NOT NULL DEFAULT 30');
     await ensureTableColumn('loan_journeys', 'total_interest_charge', 'DECIMAL(15, 2) NOT NULL DEFAULT 0');
     await ensureTableColumn('loan_journeys', 'total_repayment_amount', 'DECIMAL(15, 2) NOT NULL DEFAULT 0');
     await ensureTableColumn('loan_journeys', 'repayment_date', 'VARCHAR(32) NULL');
+}
+
+async function ensureEAadhaarVerificationsTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS e_aadhaar_verifications (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            request_id VARCHAR(100) NOT NULL UNIQUE,
+            user_id INT NULL,
+            mobile_number VARCHAR(15) NULL,
+            email VARCHAR(255) NULL,
+            name VARCHAR(255) NULL,
+            masked_uid VARCHAR(20) NULL,
+            aadhaar_last4 VARCHAR(4) NULL,
+            dob VARCHAR(20) NULL,
+            gender VARCHAR(20) NULL,
+            address TEXT NULL,
+            district VARCHAR(120) NULL,
+            city VARCHAR(120) NULL,
+            state VARCHAR(120) NULL,
+            pincode VARCHAR(12) NULL,
+            country VARCHAR(120) NULL,
+            photo_url TEXT NULL,
+            aadhaar_pdf_url TEXT NULL,
+            aadhaar_jpeg_url TEXT NULL,
+            x509_subject_name VARCHAR(255) NULL,
+            valid_aadhaar_dsc VARCHAR(10) NULL,
+            response_payload JSON NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_e_aadhaar_mobile (mobile_number),
+            INDEX idx_e_aadhaar_email (email)
+        )
+    `;
+    await db.execute(sql);
 }
 
 async function ensureTableColumn(tableName, columnName, definitionSql) {
@@ -2096,6 +2225,130 @@ async function ensureCreditBureauReportsTable() {
         )
     `;
     await db.execute(sql);
+}
+
+const flattenAddressPart = (value) => {
+    if (Array.isArray(value)) {
+        return value
+            .map((item) => flattenAddressPart(item))
+            .filter(Boolean)
+            .join(', ');
+    }
+    return String(value || '').trim();
+};
+
+const parseEAadhaarResult = (result = {}) => {
+    const maskedUid = String(result.uid || '').trim();
+    const uidDigits = maskedUid.replace(/\D/g, '');
+    const splitAddress = result.splitAddress || {};
+    return {
+        name: String(result.name || '').trim() || null,
+        maskedUid: maskedUid || null,
+        aadhaarLast4: uidDigits.length >= 4 ? uidDigits.slice(-4) : null,
+        dob: String(result.dob || '').trim() || null,
+        gender: String(result.gender || '').trim() || null,
+        address: String(result.address || splitAddress.addressLine || '').trim() || null,
+        district: flattenAddressPart(splitAddress.district) || null,
+        city: flattenAddressPart(splitAddress.city) || null,
+        state: flattenAddressPart(splitAddress.state) || null,
+        pincode: String(splitAddress.pincode || '').trim() || null,
+        country: flattenAddressPart(splitAddress.country) || null,
+        photoUrl: String(result.photo || '').trim() || null,
+        aadhaarPdfUrl: String(result.aadhaarPdf || '').trim() || null,
+        aadhaarJpegUrl: String(result.aadhaarJpeg || '').trim() || null,
+        x509SubjectName: String(result.x509Data?.subjectName || '').trim() || null,
+        validAadhaarDsc: String(result.x509Data?.validAadhaarDSC || '').trim() || null
+    };
+};
+
+async function fetchEAadhaarFromSignzy(requestId) {
+    if (!SIGNZY_DIGILOCKER_GET_EAADHAAR_URL || !SIGNZY_DIGILOCKER_AUTH_TOKEN) {
+        throw new Error('Signzy Digilocker e-Aadhaar is not configured');
+    }
+    const response = await fetch(SIGNZY_DIGILOCKER_GET_EAADHAAR_URL, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            Authorization: SIGNZY_DIGILOCKER_AUTH_TOKEN
+        },
+        body: JSON.stringify({
+            requestId,
+            extraDigitalCertificateParams: SIGNZY_DIGILOCKER_EXTRA_CERT_PARAMS,
+            getBase64Files: SIGNZY_DIGILOCKER_GET_BASE64_FILES,
+            getEAadhaarPdf: SIGNZY_DIGILOCKER_GET_PDF,
+            getEAadhaarJpeg: SIGNZY_DIGILOCKER_GET_JPEG
+        })
+    });
+
+    const rawText = await response.text();
+    let payload = {};
+    try {
+        payload = rawText ? JSON.parse(rawText) : {};
+    } catch (_error) {
+        payload = { raw: rawText };
+    }
+
+    if (!response.ok) {
+        const message = payload?.message || payload?.error || payload?.reason || `Signzy geteAadhaar failed with status ${response.status}`;
+        const err = new Error(message);
+        err.statusCode = response.status;
+        err.payload = payload;
+        throw err;
+    }
+
+    return payload;
+}
+
+async function upsertEAadhaarVerification({ requestId, userId, mobile, email, parsed, payload }) {
+    await db.execute(
+        `INSERT INTO e_aadhaar_verifications
+         (request_id, user_id, mobile_number, email, name, masked_uid, aadhaar_last4, dob, gender, address, district, city, state, pincode, country, photo_url, aadhaar_pdf_url, aadhaar_jpeg_url, x509_subject_name, valid_aadhaar_dsc, response_payload)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+            user_id = VALUES(user_id),
+            mobile_number = VALUES(mobile_number),
+            email = VALUES(email),
+            name = VALUES(name),
+            masked_uid = VALUES(masked_uid),
+            aadhaar_last4 = VALUES(aadhaar_last4),
+            dob = VALUES(dob),
+            gender = VALUES(gender),
+            address = VALUES(address),
+            district = VALUES(district),
+            city = VALUES(city),
+            state = VALUES(state),
+            pincode = VALUES(pincode),
+            country = VALUES(country),
+            photo_url = VALUES(photo_url),
+            aadhaar_pdf_url = VALUES(aadhaar_pdf_url),
+            aadhaar_jpeg_url = VALUES(aadhaar_jpeg_url),
+            x509_subject_name = VALUES(x509_subject_name),
+            valid_aadhaar_dsc = VALUES(valid_aadhaar_dsc),
+            response_payload = VALUES(response_payload)`,
+        [
+            requestId,
+            Number.isFinite(userId) ? userId : null,
+            mobile || null,
+            email || null,
+            parsed.name,
+            parsed.maskedUid,
+            parsed.aadhaarLast4,
+            parsed.dob,
+            parsed.gender,
+            parsed.address,
+            parsed.district,
+            parsed.city,
+            parsed.state,
+            parsed.pincode,
+            parsed.country,
+            parsed.photoUrl,
+            parsed.aadhaarPdfUrl,
+            parsed.aadhaarJpegUrl,
+            parsed.x509SubjectName,
+            parsed.validAadhaarDsc,
+            JSON.stringify(payload || {})
+        ]
+    );
 }
 
 const BRE_SETTING_DEFINITIONS = {
@@ -3309,6 +3562,9 @@ ensureEmailOtpTable().catch((err) => {
 });
 ensureLoanJourneysTable().catch((err) => {
     console.error('Loan Journeys Table Init Error:', err.message);
+});
+ensureEAadhaarVerificationsTable().catch((err) => {
+    console.error('e-Aadhaar Verifications Table Init Error:', err.message);
 });
 ensureSanctionEmailRetryJobsTable().catch((err) => {
     console.error('Sanction Email Retry Jobs Table Init Error:', err.message);
@@ -4856,12 +5112,68 @@ app.post('/api/verify-email-otp', async (req, res) => {
     }
 });
 
+app.post('/api/digilocker/eaadhaar', async (req, res) => {
+    const requestId = String(req.body?.requestId || '').trim();
+    const userId = req.body?.userId ? Number(req.body.userId) : null;
+    const mobile = String(req.body?.mobile || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+
+    if (!requestId) {
+        return res.status(400).json({ success: false, message: 'Digilocker requestId is required' });
+    }
+
+    try {
+        const payload = await fetchEAadhaarFromSignzy(requestId);
+        const parsed = parseEAadhaarResult(payload?.result || {});
+
+        await upsertEAadhaarVerification({
+            requestId,
+            userId,
+            mobile,
+            email,
+            parsed,
+            payload
+        });
+
+        return res.json({
+            success: true,
+            message: 'e-Aadhaar fetched successfully',
+            aadhaar: {
+                requestId,
+                name: parsed.name,
+                maskedUid: parsed.maskedUid,
+                aadhaarLast4: parsed.aadhaarLast4,
+                dob: parsed.dob,
+                gender: parsed.gender,
+                address: parsed.address,
+                district: parsed.district,
+                city: parsed.city,
+                state: parsed.state,
+                pincode: parsed.pincode,
+                country: parsed.country,
+                photoUrl: parsed.photoUrl,
+                aadhaarPdfUrl: parsed.aadhaarPdfUrl,
+                aadhaarJpegUrl: parsed.aadhaarJpegUrl,
+                x509SubjectName: parsed.x509SubjectName,
+                validAadhaarDsc: parsed.validAadhaarDsc
+            }
+        });
+    } catch (error) {
+        console.error('Signzy e-Aadhaar Fetch Error:', error.message);
+        return res.status(error.statusCode || 500).json({
+            success: false,
+            message: error.message || 'Failed to fetch e-Aadhaar',
+            error: error.payload || null
+        });
+    }
+});
+
 app.post('/api/loan-journey/initiate', async (req, res) => {
     const userId = req.body?.userId ? Number(req.body.userId) : null;
     const mobile = String(req.body?.mobile || '').trim();
     const email = String(req.body?.email || '').trim().toLowerCase();
     const panNumber = normalizePan(req.body?.panNumber || '');
-    const aadhaar = String(req.body?.aadhaar || '').replace(/\D/g, '');
+    const aadhaarRequestId = String(req.body?.aadhaarRequestId || '').trim();
     const requestedAmount = Number(req.body?.requestedAmount || 0);
     const tenureDays = Math.max(1, Number(req.body?.tenureDays || DEFAULT_TENURE_DAYS));
     const bankName = String(req.body?.bankName || 'IDFC First Bank').trim();
@@ -4877,47 +5189,97 @@ app.post('/api/loan-journey/initiate', async (req, res) => {
     if (!requestedAmount || requestedAmount <= 0) {
         return res.status(400).json({ success: false, message: 'Valid requested amount is required' });
     }
-    if (aadhaar.length !== 12) {
-        return res.status(400).json({ success: false, message: 'Valid Aadhaar number is required' });
+    if (!aadhaarRequestId) {
+        return res.status(400).json({ success: false, message: 'Verified Digilocker requestId is required' });
     }
 
     const loanId = createLoanReferenceId();
-    const aadhaarLast4 = aadhaar.slice(-4);
     const accountLast4 = accountNumber.length >= 4 ? accountNumber.slice(-4) : '';
-    const { sanctionedAmount, processingFee, gstAmount, finalDisbursement } = buildLoanFinancials(requestedAmount);
-    const sanctionLetter = buildSanctionLetterContent({
-        loanId,
-        customerName,
-        customerAddress,
-        dateOfBirth,
-        mobile,
-        email,
-        panNumber,
-        aadhaarLast4,
-        bankName,
-        ifscCode,
-        accountLast4,
-        sanctionedAmount,
-        processingFee,
-        gstAmount,
-        finalDisbursement,
-        tenureDays
-    });
 
     try {
+        let eAadhaarRow = (await db.query(
+            `SELECT request_id, name, masked_uid, aadhaar_last4, dob, gender, address, district, city, state, pincode, country,
+                    photo_url, aadhaar_pdf_url, aadhaar_jpeg_url, x509_subject_name, valid_aadhaar_dsc, response_payload
+             FROM e_aadhaar_verifications
+             WHERE request_id = ?
+             LIMIT 1`,
+            [aadhaarRequestId]
+        ))[0];
+
+        if (!eAadhaarRow) {
+            const payload = await fetchEAadhaarFromSignzy(aadhaarRequestId);
+            const parsed = parseEAadhaarResult(payload?.result || {});
+            await upsertEAadhaarVerification({
+                requestId: aadhaarRequestId,
+                userId,
+                mobile,
+                email,
+                parsed,
+                payload
+            });
+            eAadhaarRow = {
+                request_id: aadhaarRequestId,
+                name: parsed.name,
+                masked_uid: parsed.maskedUid,
+                aadhaar_last4: parsed.aadhaarLast4,
+                dob: parsed.dob,
+                gender: parsed.gender,
+                address: parsed.address,
+                district: parsed.district,
+                city: parsed.city,
+                state: parsed.state,
+                pincode: parsed.pincode,
+                country: parsed.country,
+                photo_url: parsed.photoUrl,
+                aadhaar_pdf_url: parsed.aadhaarPdfUrl,
+                aadhaar_jpeg_url: parsed.aadhaarJpegUrl,
+                x509_subject_name: parsed.x509SubjectName,
+                valid_aadhaar_dsc: parsed.validAadhaarDsc
+            };
+        }
+
+        if (!eAadhaarRow?.aadhaar_last4) {
+            return res.status(400).json({ success: false, message: 'Could not resolve Aadhaar details from Digilocker requestId' });
+        }
+
+        const resolvedCustomerName = String(eAadhaarRow.name || customerName || 'Customer').trim();
+        const resolvedCustomerAddress = String(eAadhaarRow.address || customerAddress || '').trim();
+        const resolvedDateOfBirth = String(eAadhaarRow.dob || dateOfBirth || '').trim();
+        const aadhaarLast4 = String(eAadhaarRow.aadhaar_last4 || '').trim();
+        const { sanctionedAmount, processingFee, gstAmount, finalDisbursement } = buildLoanFinancials(requestedAmount);
+        const sanctionLetter = buildSanctionLetterContent({
+            loanId,
+            customerName: resolvedCustomerName,
+            customerAddress: resolvedCustomerAddress,
+            dateOfBirth: resolvedDateOfBirth,
+            mobile,
+            email,
+            panNumber,
+            aadhaarLast4,
+            bankName,
+            ifscCode,
+            accountLast4,
+            sanctionedAmount,
+            processingFee,
+            gstAmount,
+            finalDisbursement,
+            tenureDays
+        });
+
         await db.execute(
             `INSERT INTO loan_journeys
-             (loan_id, user_id, mobile_number, email, customer_name, customer_address, date_of_birth, pan_number, aadhaar_last4, stage, sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days, total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code, sanction_letter_html)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'EMAIL_AADHAAR_VERIFIED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             (loan_id, user_id, mobile_number, email, customer_name, customer_address, date_of_birth, pan_number, aadhaar_request_id, aadhaar_last4, stage, sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days, total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code, sanction_letter_html)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'EMAIL_AADHAAR_VERIFIED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
                 loanId,
                 Number.isFinite(userId) ? userId : null,
                 mobile || null,
                 email,
-                customerName || null,
-                customerAddress || null,
-                dateOfBirth || null,
+                resolvedCustomerName || null,
+                resolvedCustomerAddress || null,
+                resolvedDateOfBirth || null,
                 panNumber || null,
+                aadhaarRequestId || null,
                 aadhaarLast4 || null,
                 sanctionedAmount,
                 processingFee,
@@ -4940,16 +5302,23 @@ app.post('/api/loan-journey/initiate', async (req, res) => {
             loan: {
                 loanId,
                 stage: 'EMAIL_AADHAAR_VERIFIED',
-                customerName,
-                customerAddress,
-                dateOfBirth,
+                customerName: resolvedCustomerName,
+                customerAddress: resolvedCustomerAddress,
+                dateOfBirth: resolvedDateOfBirth,
                 email,
                 mobile,
                 panNumber,
+                aadhaarRequestId,
                 aadhaarLast4,
                 bankName,
                 ifscCode,
                 accountLast4,
+                aadhaarName: eAadhaarRow.name || null,
+                aadhaarMaskedUid: eAadhaarRow.masked_uid || null,
+                aadhaarGender: eAadhaarRow.gender || null,
+                aadhaarPhotoUrl: eAadhaarRow.photo_url || null,
+                aadhaarPdfUrl: eAadhaarRow.aadhaar_pdf_url || null,
+                aadhaarJpegUrl: eAadhaarRow.aadhaar_jpeg_url || null,
                 sanctionedAmount,
                 processingFee,
                 gstAmount,

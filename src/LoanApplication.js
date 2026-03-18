@@ -27,17 +27,20 @@ function LoanApplication() {
     const [livePhoto, setLivePhoto] = useState(null);
     const [fetchedData, setFetchedData] = useState(null);
     const [verificationData, setVerificationData] = useState({
-        aadhaar: '',
-        aadhaarOtp: '',
+        aadhaarRequestId: '',
         officialEmail: '',
         emailOtp: ''
     });
     const [otpStatus, setOtpStatus] = useState({
-        aadhaarSent: false,
         emailSent: false
     });
     const [bankConsent, setBankConsent] = useState(false);
     const [aadhaarConsent, setAadhaarConsent] = useState(false);
+    const [aadhaarFetchState, setAadhaarFetchState] = useState({
+        loading: false,
+        fetched: false,
+        details: null
+    });
     const [selectedOffer, setSelectedOffer] = useState(null);
     const [selectedAmount, setSelectedAmount] = useState(requestedAmount);
     const [selectedTenure, setSelectedTenure] = useState(30);
@@ -426,53 +429,88 @@ function LoanApplication() {
 
 
     const handleSendOtp = async (type) => {
-        if (type === 'aadhaar') {
-            if (verificationData.aadhaar.length !== 12) {
-                showPopup("Please enter a valid 12-digit Aadhaar number.", "error");
+        const email = (verificationData.officialEmail || '').trim();
+        if (!email.includes('@') || !email.includes('.')) {
+            showPopup("Please enter a valid personal or corporate email address.", "error");
+            return;
+        }
+        try {
+            const baseUrl = getApiBaseUrl();
+            const response = await fetch(`${baseUrl}/api/send-email-otp`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email })
+            });
+            const data = await response.json();
+            if (response.ok && data.success) {
+                setOtpStatus((prev) => ({ ...prev, emailSent: true }));
+                showPopup(`OTP sent to email: ${email}`, "success");
+            } else if (data.devOtp) {
+                setOtpStatus((prev) => ({ ...prev, emailSent: true }));
+                showPopup(`Email service unavailable. Test OTP: ${data.devOtp}`, "info");
+            } else {
+                showPopup(data.message || "Failed to send email OTP.", "error");
+            }
+        } catch (error) {
+            console.error("Email OTP send failed:", error);
+            showPopup("Unable to send email OTP. Please try again.", "error");
+        }
+    };
+
+    const handleFetchEAadhaar = async () => {
+        const requestId = String(verificationData.aadhaarRequestId || '').trim();
+        if (!requestId) {
+            showPopup("Please enter the Digilocker requestId.", "error");
+            return;
+        }
+
+        setAadhaarFetchState({ loading: true, fetched: false, details: null });
+        try {
+            const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+            const baseUrl = getApiBaseUrl();
+            const response = await fetch(`${baseUrl}/api/digilocker/eaadhaar`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    requestId,
+                    userId: storedUser.id || null,
+                    mobile: storedUser.mobile_number || fetchedData?.mobile || '',
+                    email: verificationData.officialEmail || ''
+                })
+            });
+            const data = await response.json();
+            if (!response.ok || !data.success || !data.aadhaar?.aadhaarLast4) {
+                setAadhaarFetchState({ loading: false, fetched: false, details: null });
+                showPopup(data.message || "Failed to fetch e-Aadhaar details.", "error");
                 return;
             }
-            setOtpStatus((prev) => ({ ...prev, aadhaarSent: true }));
-            showPopup(`OTP sent to mobile linked with Aadhaar: ${verificationData.aadhaar}`, "success");
-        } else {
-            const email = (verificationData.officialEmail || '').trim();
-            if (!email.includes('@') || !email.includes('.')) {
-                showPopup("Please enter a valid personal or corporate email address.", "error");
-                return;
-            }
-            try {
-                const baseUrl = getApiBaseUrl();
-                const response = await fetch(`${baseUrl}/api/send-email-otp`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ email })
-                });
-                const data = await response.json();
-                if (response.ok && data.success) {
-                    setOtpStatus((prev) => ({ ...prev, emailSent: true }));
-                    showPopup(`OTP sent to email: ${email}`, "success");
-                } else if (data.devOtp) {
-                    setOtpStatus((prev) => ({ ...prev, emailSent: true }));
-                    showPopup(`Email service unavailable. Test OTP: ${data.devOtp}`, "info");
-                } else {
-                    showPopup(data.message || "Failed to send email OTP.", "error");
-                }
-            } catch (error) {
-                console.error("Email OTP send failed:", error);
-                showPopup("Unable to send email OTP. Please try again.", "error");
-            }
+            setAadhaarFetchState({
+                loading: false,
+                fetched: true,
+                details: data.aadhaar
+            });
+            showPopup(`e-Aadhaar fetched for ${data.aadhaar.name || 'customer'}`, "success");
+        } catch (error) {
+            console.error("e-Aadhaar fetch failed:", error);
+            setAadhaarFetchState({ loading: false, fetched: false, details: null });
+            showPopup("Unable to fetch e-Aadhaar. Please try again.", "error");
         }
     };
 
     const handleFinalVerificationSubmit = (e) => {
         e.preventDefault();
-        const { aadhaar, aadhaarOtp, officialEmail, emailOtp } = verificationData;
+        const { aadhaarRequestId, officialEmail, emailOtp } = verificationData;
 
-        if (aadhaar.length !== 12 || !aadhaarOtp || !officialEmail || !emailOtp) {
-            showPopup("Please fill in all details and verify both OTPs.", "error");
+        if (!aadhaarRequestId || !officialEmail || !emailOtp) {
+            showPopup("Please fill in all details and complete email verification.", "error");
             return;
         }
         if (!aadhaarConsent) {
             showPopup("Please provide the consent to continue.", "error");
+            return;
+        }
+        if (!aadhaarFetchState.fetched || !aadhaarFetchState.details?.aadhaarLast4) {
+            showPopup("Please fetch verified e-Aadhaar details from Digilocker before continuing.", "error");
             return;
         }
 
@@ -508,7 +546,7 @@ function LoanApplication() {
                         mobile: storedUser.mobile_number || fetchedData?.mobile || '',
                         email,
                         panNumber: storedUser.pan_number || fetchedData?.pan || '',
-                        aadhaar,
+                        aadhaarRequestId,
                         requestedAmount: requestAmount,
                         tenureDays,
                         bankName: selectedOffer?.bank || 'IDFC First Bank',
@@ -1167,7 +1205,7 @@ function LoanApplication() {
                         <div style={{ fontSize: '3rem', marginBottom: '15px', textAlign: 'center' }}>🛡️</div>
                         <h3 style={{ fontSize: '1.5rem', color: '#1e293b', textAlign: 'center' }}>Final Verification</h3>
                         <p style={{ color: '#64748b', marginBottom: '25px', textAlign: 'center' }}>
-                            Complete the security checks to initiate disbursement.
+                            Verify email OTP and fetch e-Aadhaar from Digilocker to initiate disbursement.
                         </p>
 
                         <form onSubmit={handleFinalVerificationSubmit}>
@@ -1215,50 +1253,45 @@ function LoanApplication() {
 
                             <hr style={{ margin: '25px 0', border: 'none', borderTop: '1px solid #e2e8f0' }} />
 
-                            {/* Aadhaar Verification */}
+                            {/* Digilocker e-Aadhaar Verification */}
                             <div className="form-group">
-                                <label>Aadhaar Number</label>
+                                <label>Digilocker Request ID</label>
                                 <div style={{ display: 'flex', gap: '10px' }}>
                                     <input
                                         type="text"
-                                        placeholder="1234 5678 9012"
-                                        value={verificationData.aadhaar}
-                                        onChange={(e) => setVerificationData({ ...verificationData, aadhaar: e.target.value.replace(/\D/g, '').slice(0, 12) })}
+                                        placeholder="Enter Digilocker requestId"
+                                        value={verificationData.aadhaarRequestId}
+                                        onChange={(e) => {
+                                            setVerificationData({ ...verificationData, aadhaarRequestId: e.target.value });
+                                            setAadhaarFetchState({ loading: false, fetched: false, details: null });
+                                        }}
                                         required
                                         style={{ flex: 1 }}
-                                        inputMode="none"
-                                        data-layout="numeric"
                                         autoComplete="off"
                                     />
-
 
                                     <button
                                         type="button"
                                         className="secondary-btn"
-                                        onClick={() => handleSendOtp('aadhaar')}
+                                        onClick={handleFetchEAadhaar}
+                                        disabled={aadhaarFetchState.loading}
                                         style={{ width: 'auto', padding: '0 15px', fontSize: '0.85rem' }}
                                     >
-                                        {otpStatus.aadhaarSent ? 'Resend' : 'Send OTP'}
+                                        {aadhaarFetchState.loading ? 'Fetching...' : (aadhaarFetchState.fetched ? 'Refetch' : 'Fetch e-Aadhaar')}
                                     </button>
                                 </div>
                             </div>
 
-                            {otpStatus.aadhaarSent && (
+                            {aadhaarFetchState.fetched && aadhaarFetchState.details && (
                                 <div className="form-group slide-down">
-                                    <label>Aadhaar OTP</label>
-                                    <input
-                                        type="text"
-                                        placeholder="Enter 4-digit OTP"
-                                        value={verificationData.aadhaarOtp}
-                                        onChange={(e) => setVerificationData({ ...verificationData, aadhaarOtp: e.target.value.replace(/\D/g, '').slice(0, 4) })}
-                                        required
-                                        maxLength="4"
-                                        inputMode="none"
-                                        data-layout="numeric"
-                                        autoComplete="one-time-code"
-                                    />
-
-
+                                    <label>Verified e-Aadhaar Details</label>
+                                    <div style={{ border: '1px solid #dbeafe', background: '#eff6ff', borderRadius: '14px', padding: '14px 16px', color: '#1e3a8a' }}>
+                                        <div><strong>Name:</strong> {aadhaarFetchState.details.name || '--'}</div>
+                                        <div><strong>Masked Aadhaar:</strong> {aadhaarFetchState.details.maskedUid || `XXXX XXXX ${aadhaarFetchState.details.aadhaarLast4 || '--'}`}</div>
+                                        <div><strong>DOB:</strong> {aadhaarFetchState.details.dob || '--'}</div>
+                                        <div><strong>Address:</strong> {aadhaarFetchState.details.address || '--'}</div>
+                                        <div><strong>DSC Valid:</strong> {aadhaarFetchState.details.validAadhaarDsc || '--'}</div>
+                                    </div>
                                 </div>
                             )}
 
@@ -1292,7 +1325,7 @@ function LoanApplication() {
                                     >
                                         {aadhaarConsent ? '✓' : ''}
                                     </span>
-                                    I consent to Aadhaar verification and data processing.
+                                    I consent to Digilocker e-Aadhaar verification and data processing.
                                 </label>
                             </div>
 

@@ -211,7 +211,9 @@ CREATE TABLE IF NOT EXISTS loan_journeys (
     email VARCHAR(255) NOT NULL,
     customer_name VARCHAR(255) NULL,
     customer_address TEXT NULL,
+    date_of_birth VARCHAR(50) NULL,
     pan_number VARCHAR(10) NULL,
+    aadhaar_request_id VARCHAR(100) NULL,
     aadhaar_last4 VARCHAR(4) NULL,
     stage ENUM('EMAIL_AADHAAR_VERIFIED','SUMMARY_CONFIRMED','DISBURSEMENT_READY','DISBURSED') DEFAULT 'EMAIL_AADHAAR_VERIFIED',
     sanctioned_amount DECIMAL(15, 2) NOT NULL,
@@ -233,6 +235,36 @@ CREATE TABLE IF NOT EXISTS loan_journeys (
     INDEX idx_loan_journeys_mobile (mobile_number),
     INDEX idx_loan_journeys_email (email),
     INDEX idx_loan_journeys_stage (stage)
+);
+
+-- 7a. Digilocker e-Aadhaar verification cache
+CREATE TABLE IF NOT EXISTS e_aadhaar_verifications (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    request_id VARCHAR(100) NOT NULL UNIQUE,
+    user_id INT NULL,
+    mobile_number VARCHAR(15) NULL,
+    email VARCHAR(255) NULL,
+    name VARCHAR(255) NULL,
+    masked_uid VARCHAR(20) NULL,
+    aadhaar_last4 VARCHAR(4) NULL,
+    dob VARCHAR(20) NULL,
+    gender VARCHAR(20) NULL,
+    address TEXT NULL,
+    district VARCHAR(120) NULL,
+    city VARCHAR(120) NULL,
+    state VARCHAR(120) NULL,
+    pincode VARCHAR(12) NULL,
+    country VARCHAR(120) NULL,
+    photo_url TEXT NULL,
+    aadhaar_pdf_url TEXT NULL,
+    aadhaar_jpeg_url TEXT NULL,
+    x509_subject_name VARCHAR(255) NULL,
+    valid_aadhaar_dsc VARCHAR(10) NULL,
+    response_payload JSON NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_e_aadhaar_mobile (mobile_number),
+    INDEX idx_e_aadhaar_email (email)
 );
 
 -- 7b. BRE rule settings (database-backed offer engine config editable by admin)

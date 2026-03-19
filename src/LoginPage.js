@@ -399,7 +399,7 @@ const LoginPage = () => {
                                         background: formData.consent ? '#16a34a' : '#fff',
                                         color: '#fff',
                                         fontWeight: '800',
-                                        fontSize: '15px',
+                                        fontSize: '20px',
                                         lineHeight: 1
                                     }}
                                 >

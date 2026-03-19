@@ -127,7 +127,7 @@ const TroubleLoginPage = () => {
 
             <div className="login-form-container">
                 <div className="form-wrapper">
-                    <p className="brand-tag">Fintect Cloud</p>
+                    <p className="brand-tag">FinnCube Technologies</p>
                     <h2>Trouble Logging In?</h2>
                     <p className="subtitle">Submit your details and we'll help you get back in.</p>
 

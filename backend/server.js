@@ -49,6 +49,31 @@ function extractProviderErrorMessage(payload, fallbackMessage) {
 
     return fallbackMessage;
 }
+
+function buildDigilockerSmsMessage(url) {
+    return `Finncube Aadhaar verification link: ${url} Open this secure link to continue Digilocker authorization.`;
+}
+
+function isDigilockerAuthorizationPendingError(error) {
+    const message = String(error?.message || '').trim().toLowerCase();
+    if (!message) return false;
+
+    const pendingMarkers = [
+        'pending',
+        'authorize',
+        'authorise',
+        'consent',
+        'not completed',
+        'not complete',
+        'try again later',
+        'request not found',
+        'no data found',
+        'not found',
+        'expired'
+    ];
+
+    return pendingMarkers.some((marker) => message.includes(marker));
+}
 const DIGITAP_PAN_URL = String(process.env.DIGITAP_PAN_URL || '').trim();
 const DIGITAP_PAN_AUTHORIZATION = String(process.env.DIGITAP_PAN_AUTHORIZATION || '').trim();
 const SIGNZY_BANK_VERIFICATION_URL = String(process.env.SIGNZY_BANK_VERIFICATION_URL || '').trim();
@@ -2397,6 +2422,57 @@ async function createDigilockerUrlViaSignzy({ internalId } = {}) {
     return payload;
 }
 
+async function saveDigilockerSession({ requestId, userId, mobile, email, payload }) {
+    await db.execute(
+        `INSERT INTO e_aadhaar_verifications
+         (request_id, user_id, mobile_number, email, response_payload)
+         VALUES (?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+            user_id = VALUES(user_id),
+            mobile_number = VALUES(mobile_number),
+            email = VALUES(email),
+            response_payload = VALUES(response_payload)`,
+        [
+            requestId,
+            Number.isFinite(userId) ? userId : null,
+            mobile || null,
+            email || null,
+            JSON.stringify(payload || {})
+        ]
+    );
+}
+
+async function findLatestDigilockerSession({ userId, mobile, email }) {
+    const conditions = [];
+    const params = [];
+
+    if (Number.isFinite(userId)) {
+        conditions.push('user_id = ?');
+        params.push(userId);
+    }
+    if (mobile) {
+        conditions.push('mobile_number = ?');
+        params.push(mobile);
+    }
+    if (email) {
+        conditions.push('email = ?');
+        params.push(email);
+    }
+    if (!conditions.length) return null;
+
+    const rows = await db.query(
+        `SELECT request_id, user_id, mobile_number, email, name, masked_uid, aadhaar_last4, dob, gender, address, district, city, state, pincode, country,
+                photo_url, aadhaar_pdf_url, aadhaar_jpeg_url, x509_subject_name, valid_aadhaar_dsc, created_at, updated_at
+         FROM e_aadhaar_verifications
+         WHERE ${conditions.join(' OR ')}
+         ORDER BY updated_at DESC, id DESC
+         LIMIT 1`,
+        params
+    );
+
+    return rows[0] || null;
+}
+
 async function upsertEAadhaarVerification({ requestId, userId, mobile, email, parsed, payload }) {
     await db.execute(
         `INSERT INTO e_aadhaar_verifications
@@ -2447,6 +2523,28 @@ async function upsertEAadhaarVerification({ requestId, userId, mobile, email, pa
             JSON.stringify(payload || {})
         ]
     );
+}
+
+function mapEAadhaarRowToResponse(row = {}) {
+    return {
+        requestId: String(row.request_id || '').trim() || null,
+        name: row.name || null,
+        maskedUid: row.masked_uid || null,
+        aadhaarLast4: row.aadhaar_last4 || null,
+        dob: row.dob || null,
+        gender: row.gender || null,
+        address: row.address || null,
+        district: row.district || null,
+        city: row.city || null,
+        state: row.state || null,
+        pincode: row.pincode || null,
+        country: row.country || null,
+        photoUrl: row.photo_url || null,
+        aadhaarPdfUrl: row.aadhaar_pdf_url || null,
+        aadhaarJpegUrl: row.aadhaar_jpeg_url || null,
+        x509SubjectName: row.x509_subject_name || null,
+        validAadhaarDsc: row.valid_aadhaar_dsc || null
+    };
 }
 
 const BRE_SETTING_DEFINITIONS = {
@@ -5266,10 +5364,105 @@ app.post('/api/digilocker/eaadhaar', async (req, res) => {
     }
 });
 
+app.post('/api/digilocker/status', async (req, res) => {
+    const requestId = String(req.body?.requestId || '').trim();
+    const userId = req.body?.userId ? Number(req.body.userId) : null;
+    const mobile = String(req.body?.mobile || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+
+    try {
+        let sessionRow = null;
+
+        if (requestId) {
+            const rows = await db.query(
+                `SELECT request_id, user_id, mobile_number, email, name, masked_uid, aadhaar_last4, dob, gender, address, district, city, state, pincode, country,
+                        photo_url, aadhaar_pdf_url, aadhaar_jpeg_url, x509_subject_name, valid_aadhaar_dsc, created_at, updated_at
+                 FROM e_aadhaar_verifications
+                 WHERE request_id = ?
+                 LIMIT 1`,
+                [requestId]
+            );
+            sessionRow = rows[0] || null;
+        } else {
+            sessionRow = await findLatestDigilockerSession({ userId, mobile, email });
+        }
+
+        if (!sessionRow?.request_id) {
+            return res.status(404).json({ success: false, message: 'No Digilocker session found for this user' });
+        }
+
+        if (sessionRow.aadhaar_last4) {
+            return res.json({
+                success: true,
+                authorized: true,
+                pending: false,
+                aadhaar: mapEAadhaarRowToResponse(sessionRow)
+            });
+        }
+
+        try {
+            const payload = await fetchEAadhaarFromSignzy(sessionRow.request_id);
+            const parsed = parseEAadhaarResult(payload?.result || {});
+
+            if (parsed.aadhaarLast4) {
+                await upsertEAadhaarVerification({
+                    requestId: sessionRow.request_id,
+                    userId: Number.isFinite(userId) ? userId : sessionRow.user_id,
+                    mobile: mobile || sessionRow.mobile_number || '',
+                    email: email || sessionRow.email || '',
+                    parsed,
+                    payload
+                });
+
+                return res.json({
+                    success: true,
+                    authorized: true,
+                    pending: false,
+                    aadhaar: {
+                        requestId: sessionRow.request_id,
+                        ...parsed
+                    }
+                });
+            }
+        } catch (error) {
+            if (isDigilockerAuthorizationPendingError(error)) {
+                return res.json({
+                    success: true,
+                    authorized: false,
+                    pending: true,
+                    requestId: sessionRow.request_id,
+                    message: 'Awaiting Digilocker authorization on the customer device.'
+                });
+            }
+
+            return res.status(error.statusCode || 502).json({
+                success: false,
+                message: error.message || 'Unable to resolve Digilocker authorization status',
+                error: error.payload || null
+            });
+        }
+
+        return res.json({
+            success: true,
+            authorized: false,
+            pending: true,
+            requestId: sessionRow.request_id,
+            message: 'Digilocker authorization is still pending.'
+        });
+    } catch (error) {
+        return res.status(500).json({
+            success: false,
+            message: 'Unable to check Digilocker status',
+            error: error.message
+        });
+    }
+});
+
 app.post('/api/digilocker/create-url', async (req, res) => {
     const userId = req.body?.userId ? Number(req.body.userId) : null;
     const mobile = String(req.body?.mobile || '').trim();
     const email = String(req.body?.email || '').trim().toLowerCase();
+    const sendSms = String(req.body?.sendSms || 'false').trim().toLowerCase() === 'true';
     const internalId = String(
         req.body?.internalId ||
         [userId || null, mobile || null, email || null].filter(Boolean).join(':')
@@ -5278,13 +5471,34 @@ app.post('/api/digilocker/create-url', async (req, res) => {
     try {
         const payload = await createDigilockerUrlViaSignzy({ internalId });
         const result = payload?.result || {};
+        const url = String(result.url || '').trim() || null;
+        const requestId = String(result.requestId || '').trim() || null;
+
+        if (requestId) {
+            await saveDigilockerSession({ requestId, userId, mobile, email, payload });
+        }
+
+        let sms = { attempted: false, sent: false, message: '' };
+        if (sendSms && mobile && url) {
+            sms.attempted = true;
+            try {
+                const smsConfig = buildSmsProviderConfig();
+                const smsResponse = await dispatchSms(smsConfig, mobile, buildDigilockerSmsMessage(url));
+                sms.sent = isSmsSuccess(smsResponse);
+                sms.message = sms.sent ? 'Digilocker link sent to mobile number' : 'SMS provider did not confirm delivery';
+            } catch (error) {
+                sms.message = error.message || 'Failed to send Digilocker SMS';
+            }
+        }
+
         return res.json({
             success: true,
             message: 'Digilocker URL created successfully',
             digilocker: {
-                url: String(result.url || '').trim() || null,
-                requestId: String(result.requestId || '').trim() || null
-            }
+                url,
+                requestId
+            },
+            sms
         });
     } catch (error) {
         console.error('Signzy Digilocker Create URL Error:', error.message);

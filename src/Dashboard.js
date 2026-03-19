@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import './Dashboard.css';
 import { useNavigate } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
@@ -68,6 +68,26 @@ const UiIcon = ({ name, size = 22, stroke = 'currentColor' }) => {
     }
 };
 
+const PayURedirectForm = ({ params }) => {
+    const formRef = useRef(null);
+
+    useEffect(() => {
+        if (!params || !formRef.current) return undefined;
+        formRef.current.submit();
+        return undefined;
+    }, [params]);
+
+    if (!params) return null;
+
+    return (
+        <form method="POST" action={params.action} ref={formRef} style={{ display: 'none' }}>
+            {Object.entries(params).map(([key, value]) => (
+                key === 'action' ? null : <input key={key} type="hidden" name={key} value={String(value ?? '')} />
+            ))}
+        </form>
+    );
+};
+
 function Dashboard() {
     const navigate = useNavigate();
     const [confetti, setConfetti] = useState([]);
@@ -121,7 +141,48 @@ function Dashboard() {
 
     const [activeTab, setActiveTab] = useState('dashboard');
     const [showCongrats, setShowCongrats] = useState(true);
+    const [repaymentState, setRepaymentState] = useState({
+        loading: false,
+        initiating: '',
+        loans: [],
+        paymentParams: null,
+        error: ''
+    });
     const creditScoreMeta = getCreditScoreMeta(user.cibilScore);
+    const activeLoanCount = repaymentState.loans.filter((loan) => Number(loan.dueAmount || 0) > 0).length;
+
+    useEffect(() => {
+        const fetchRepayments = async () => {
+            if (!user.id && (!user.mobile || user.mobile === '--')) return;
+            setRepaymentState((prev) => ({ ...prev, loading: true, error: '' }));
+            try {
+                const baseUrl = getApiBaseUrl();
+                const query = new URLSearchParams();
+                if (user.id) query.set('userId', String(user.id));
+                if (user.mobile && user.mobile !== '--') query.set('mobile', user.mobile);
+                const response = await fetch(`${baseUrl}/api/repayments?${query.toString()}`);
+                const data = await response.json();
+                if (!response.ok || !data.success) {
+                    throw new Error(data.message || 'Failed to load repayment data');
+                }
+                setRepaymentState((prev) => ({
+                    ...prev,
+                    loading: false,
+                    loans: Array.isArray(data.loans) ? data.loans : [],
+                    error: ''
+                }));
+            } catch (error) {
+                console.error('Failed to fetch repayment data:', error);
+                setRepaymentState((prev) => ({
+                    ...prev,
+                    loading: false,
+                    loans: [],
+                    error: error.message || 'Unable to load repayment data'
+                }));
+            }
+        };
+        fetchRepayments();
+    }, [user.id, user.mobile]);
 
     // Generate confetti particles
     useEffect(() => {
@@ -149,7 +210,43 @@ function Dashboard() {
     };
 
     const handleLogout = () => {
-        navigate('/');
+        localStorage.removeItem('user');
+        localStorage.removeItem('token');
+        sessionStorage.clear();
+        navigate('/login', { replace: true });
+    };
+
+    const handleInitiatePayment = async (loan) => {
+        if (!loan?.loanId) return;
+        setRepaymentState((prev) => ({ ...prev, initiating: loan.loanId, error: '' }));
+        try {
+            const baseUrl = getApiBaseUrl();
+            const response = await fetch(`${baseUrl}/api/create-payment`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    loanId: loan.loanId,
+                    userId: user.id || null,
+                    mobile: user.mobile || ''
+                })
+            });
+            const data = await response.json();
+            if (!response.ok || !data.success) {
+                throw new Error(data.message || 'Unable to start payment');
+            }
+            setRepaymentState((prev) => ({
+                ...prev,
+                initiating: '',
+                paymentParams: data
+            }));
+        } catch (error) {
+            console.error('Payment initiation failed:', error);
+            setRepaymentState((prev) => ({
+                ...prev,
+                initiating: '',
+                error: error.message || 'Unable to start payment'
+            }));
+        }
     };
 
     const renderContent = () => {
@@ -227,8 +324,8 @@ function Dashboard() {
                             </div>
                             <div className="stat-card">
                                 <h3>Active Loans</h3>
-                                <div className="value">0</div>
-                                <small>No active liabilities</small>
+                                <div className="value">{activeLoanCount}</div>
+                                <small>{activeLoanCount ? 'Repayment available' : 'No active liabilities'}</small>
                             </div>
                             <div className="stat-card">
                                 <h3>Next Milestone</h3>
@@ -239,11 +336,11 @@ function Dashboard() {
 
                         <h3 className="section-title">Quick Actions</h3>
                         <section className="action-grid">
-                            <div className="action-card" onClick={() => alert("Make a Payment feature coming soon!")}>
+                            <div className="action-card" onClick={() => setActiveTab('repayment')}>
                                 <div className="icon-box" style={{ background: '#ecfdf5', color: '#10b981' }}><UiIcon name="pay" /></div>
                                 <div className="action-info">
-                                    <h4>Pay EMI</h4>
-                                    <p>No dues pending</p>
+                                    <h4>Repayment Service</h4>
+                                    <p>{activeLoanCount ? `${activeLoanCount} loan${activeLoanCount > 1 ? 's' : ''} ready for payment` : 'View loans and dues'}</p>
                                 </div>
                             </div>
                             <div className="action-card" onClick={() => alert("Statement download started...")}>
@@ -274,36 +371,71 @@ function Dashboard() {
             case 'loans':
                 return (
                     <div className="profile-section">
-                        {/* Header */}
                         <div className="profile-header-card" style={{ background: 'linear-gradient(135deg, #1d4ed8 0%, #3b82f6 100%)' }}>
                             <div className="profile-avatar" style={{ background: 'rgba(255,255,255,0.2)', fontSize: '2.5rem' }}>💰</div>
                             <div className="profile-header-info">
                                 <h2>My Loans</h2>
-                                <span className="kyc-badge" style={{ background: 'rgba(255,255,255,0.15)', color: 'white', border: '1px solid rgba(255,255,255,0.3)' }}>0 Active Loans</span>
-                                <p style={{ color: 'rgba(255,255,255,0.7)', margin: '6px 0 0', fontSize: '0.9rem' }}>No outstanding liabilities</p>
+                                <span className="kyc-badge" style={{ background: 'rgba(255,255,255,0.15)', color: 'white', border: '1px solid rgba(255,255,255,0.3)' }}>
+                                    {activeLoanCount} Active Loan{activeLoanCount > 1 ? 's' : ''}
+                                </span>
+                                <p style={{ color: 'rgba(255,255,255,0.7)', margin: '6px 0 0', fontSize: '0.9rem' }}>
+                                    {activeLoanCount ? 'Repayment-ready loans are listed below' : 'No outstanding liabilities'}
+                                </p>
                             </div>
                         </div>
 
-                        {/* Empty State Card */}
-                        <div style={{ background: 'white', border: '2px dashed #e2e8f0', borderRadius: '20px', padding: '50px 30px', textAlign: 'center' }}>
-                            <div style={{ fontSize: '4rem', marginBottom: '16px' }}>🏦</div>
-                            <h3 style={{ color: '#1e293b', fontSize: '1.4rem', marginBottom: '10px' }}>No Active Loans</h3>
-                            <p style={{ color: '#64748b', marginBottom: '28px', lineHeight: '1.6' }}>You don't have any active loans right now.<br />Apply instantly with your pre-approved limit.</p>
-                            <button className="primary-btn" onClick={() => setActiveTab('dashboard')} style={{ padding: '14px 40px', fontSize: '1rem' }}>Apply Now →</button>
-                        </div>
+                        {repaymentState.loans.length ? (
+                            <div className="repayment-loan-grid">
+                                {repaymentState.loans.map((loan) => (
+                                    <div key={loan.loanId} className="repayment-loan-card">
+                                        <div className="repayment-loan-head">
+                                            <div>
+                                                <h3>{loan.loanId}</h3>
+                                                <p>{loan.customerName || user.name}</p>
+                                            </div>
+                                            <span className={`repayment-status-pill ${Number(loan.dueAmount || 0) > 0 ? 'pending' : 'paid'}`}>
+                                                {Number(loan.dueAmount || 0) > 0 ? 'Active' : 'Closed'}
+                                            </span>
+                                        </div>
+                                        <div className="repayment-loan-metrics">
+                                            <div>
+                                                <span>Sanctioned</span>
+                                                <strong>₹{Number(loan.sanctionedAmount || 0).toLocaleString('en-IN')}</strong>
+                                            </div>
+                                            <div>
+                                                <span>Total Repayment</span>
+                                                <strong>₹{Number(loan.totalRepaymentAmount || 0).toLocaleString('en-IN')}</strong>
+                                            </div>
+                                            <div>
+                                                <span>Repayment Date</span>
+                                                <strong>{loan.repaymentDate || '--'}</strong>
+                                            </div>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        ) : (
+                            <div style={{ background: 'white', border: '2px dashed #e2e8f0', borderRadius: '20px', padding: '50px 30px', textAlign: 'center' }}>
+                                <div style={{ fontSize: '4rem', marginBottom: '16px' }}>🏦</div>
+                                <h3 style={{ color: '#1e293b', fontSize: '1.4rem', marginBottom: '10px' }}>No Active Loans</h3>
+                                <p style={{ color: '#64748b', marginBottom: '28px', lineHeight: '1.6' }}>You don't have any active loans right now.<br />Apply instantly with your pre-approved limit.</p>
+                                <button className="primary-btn" onClick={() => setActiveTab('dashboard')} style={{ padding: '14px 40px', fontSize: '1rem' }}>Apply Now →</button>
+                            </div>
+                        )}
 
-                        {/* Stats Row */}
                         <div className="profile-stats-row">
                             <div className="profile-stat">
-                                <div className="profile-stat-value" style={{ color: '#3b82f6' }}>0</div>
+                                <div className="profile-stat-value" style={{ color: '#3b82f6' }}>{repaymentState.loans.length}</div>
                                 <div className="profile-stat-label">Total Loans</div>
                                 <div className="profile-stat-sub">Lifetime</div>
                             </div>
                             <div className="profile-stat-divider" />
                             <div className="profile-stat">
-                                <div className="profile-stat-value" style={{ color: '#10b981' }}>₹0</div>
+                                <div className="profile-stat-value" style={{ color: '#10b981' }}>
+                                    ₹{repaymentState.loans.reduce((sum, loan) => sum + Math.max(0, Number(loan.totalRepaymentAmount || 0) - Number(loan.dueAmount || 0)), 0).toLocaleString('en-IN')}
+                                </div>
                                 <div className="profile-stat-label">Amount Repaid</div>
-                                <div className="profile-stat-sub">All time</div>
+                                <div className="profile-stat-sub">Visible loans</div>
                             </div>
                             <div className="profile-stat-divider" />
                             <div className="profile-stat">
@@ -314,46 +446,106 @@ function Dashboard() {
                         </div>
                     </div>
                 );
-            case 'payments':
+            case 'repayment':
                 return (
                     <div className="profile-section">
-                        {/* Header */}
                         <div className="profile-header-card" style={{ background: 'linear-gradient(135deg, #059669 0%, #10b981 100%)' }}>
                             <div className="profile-avatar" style={{ background: 'rgba(255,255,255,0.2)', fontSize: '2.5rem' }}>💳</div>
                             <div className="profile-header-info">
-                                <h2>Payments</h2>
-                                <span className="kyc-badge" style={{ background: 'rgba(255,255,255,0.15)', color: 'white', border: '1px solid rgba(255,255,255,0.3)' }}>No Dues Pending</span>
-                                <p style={{ color: 'rgba(255,255,255,0.7)', margin: '6px 0 0', fontSize: '0.9rem' }}>All payments up to date</p>
+                                <h2>Repayment Service</h2>
+                                <span className="kyc-badge" style={{ background: 'rgba(255,255,255,0.15)', color: 'white', border: '1px solid rgba(255,255,255,0.3)' }}>
+                                    {activeLoanCount ? `${activeLoanCount} Active Loan${activeLoanCount > 1 ? 's' : ''}` : 'No Dues Pending'}
+                                </span>
+                                <p style={{ color: 'rgba(255,255,255,0.7)', margin: '6px 0 0', fontSize: '0.9rem' }}>
+                                    View repayment amount and continue to PayU hosted checkout.
+                                </p>
                             </div>
                         </div>
 
-                        {/* Stats */}
                         <div className="profile-stats-row">
                             <div className="profile-stat">
-                                <div className="profile-stat-value" style={{ color: '#10b981' }}>₹0</div>
-                                <div className="profile-stat-label">Total Paid</div>
-                                <div className="profile-stat-sub">Lifetime</div>
+                                <div className="profile-stat-value" style={{ color: '#10b981' }}>
+                                    ₹{repaymentState.loans.reduce((sum, loan) => sum + Number(loan.totalRepaymentAmount || 0), 0).toLocaleString('en-IN')}
+                                </div>
+                                <div className="profile-stat-label">Total Repayment Book</div>
+                                <div className="profile-stat-sub">Across visible loans</div>
                             </div>
                             <div className="profile-stat-divider" />
                             <div className="profile-stat">
-                                <div className="profile-stat-value" style={{ color: '#3b82f6' }}>--</div>
-                                <div className="profile-stat-label">Next EMI</div>
-                                <div className="profile-stat-sub">No upcoming dues</div>
+                                <div className="profile-stat-value" style={{ color: '#3b82f6' }}>
+                                    ₹{repaymentState.loans.reduce((sum, loan) => sum + Number(loan.dueAmount || 0), 0).toLocaleString('en-IN')}
+                                </div>
+                                <div className="profile-stat-label">Outstanding Due</div>
+                                <div className="profile-stat-sub">Payable now</div>
                             </div>
                             <div className="profile-stat-divider" />
                             <div className="profile-stat">
-                                <div className="profile-stat-value" style={{ color: '#f59e0b' }}>0</div>
-                                <div className="profile-stat-label">Missed Payments</div>
-                                <div className="profile-stat-sub">Perfect record</div>
+                                <div className="profile-stat-value" style={{ color: '#f59e0b' }}>{activeLoanCount}</div>
+                                <div className="profile-stat-label">Loans Available</div>
+                                <div className="profile-stat-sub">Hosted checkout enabled</div>
                             </div>
                         </div>
 
-                        {/* Empty history */}
-                        <div style={{ background: 'white', border: '2px dashed #e2e8f0', borderRadius: '20px', padding: '50px 30px', textAlign: 'center' }}>
-                            <div style={{ fontSize: '4rem', marginBottom: '16px' }}>📋</div>
-                            <h3 style={{ color: '#1e293b', fontSize: '1.4rem', marginBottom: '10px' }}>No Payment History</h3>
-                            <p style={{ color: '#64748b', lineHeight: '1.6' }}>Your payment transactions will appear here<br />once you take your first loan.</p>
-                        </div>
+                        {repaymentState.error && (
+                            <div className="repayment-alert">{repaymentState.error}</div>
+                        )}
+
+                        {repaymentState.loading ? (
+                            <div className="repayment-empty-card">
+                                <div style={{ fontSize: '2.6rem', marginBottom: '12px' }}>⏳</div>
+                                <h3>Loading repayment details</h3>
+                                <p>Please wait while we fetch your loans and payable amount.</p>
+                            </div>
+                        ) : repaymentState.loans.length ? (
+                            <div className="repayment-loan-grid">
+                                {repaymentState.loans.map((loan) => (
+                                    <div key={loan.loanId} className="repayment-loan-card">
+                                        <div className="repayment-loan-head">
+                                            <div>
+                                                <h3>{loan.loanId}</h3>
+                                                <p>{loan.customerName || user.name}</p>
+                                            </div>
+                                            <span className={`repayment-status-pill ${Number(loan.dueAmount || 0) > 0 ? 'pending' : 'paid'}`}>
+                                                {Number(loan.dueAmount || 0) > 0 ? 'Due now' : 'Paid'}
+                                            </span>
+                                        </div>
+                                        <div className="repayment-loan-metrics">
+                                            <div>
+                                                <span>Total Repayment</span>
+                                                <strong>₹{Number(loan.totalRepaymentAmount || 0).toLocaleString('en-IN')}</strong>
+                                            </div>
+                                            <div>
+                                                <span>Outstanding</span>
+                                                <strong>₹{Number(loan.dueAmount || 0).toLocaleString('en-IN')}</strong>
+                                            </div>
+                                            <div>
+                                                <span>Repayment Date</span>
+                                                <strong>{loan.repaymentDate || '--'}</strong>
+                                            </div>
+                                        </div>
+                                        <div className="repayment-loan-footer">
+                                            <div>
+                                                <span className="repayment-footer-label">Stage</span>
+                                                <strong>{loan.stage || '--'}</strong>
+                                            </div>
+                                            <button
+                                                className="primary-btn repayment-pay-btn"
+                                                disabled={Number(loan.dueAmount || 0) <= 0 || repaymentState.initiating === loan.loanId}
+                                                onClick={() => handleInitiatePayment(loan)}
+                                            >
+                                                {repaymentState.initiating === loan.loanId ? 'Redirecting...' : `Pay ₹${Number(loan.dueAmount || 0).toLocaleString('en-IN')}`}
+                                            </button>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        ) : (
+                            <div className="repayment-empty-card">
+                                <div style={{ fontSize: '4rem', marginBottom: '16px' }}>📋</div>
+                                <h3>No repayment loans available</h3>
+                                <p>Your loan details will appear here once a disbursal-ready journey is available.</p>
+                            </div>
+                        )}
                     </div>
                 );
             case 'profile':
@@ -430,7 +622,7 @@ function Dashboard() {
                             <div className="profile-stat">
                                 <div className="profile-stat-value" style={{ color: '#3b82f6' }}>0</div>
                                 <div className="profile-stat-label">Active Loans</div>
-                                <div className="profile-stat-sub">No liabilities</div>
+                                <div className="profile-stat-sub">{activeLoanCount ? 'Repayment enabled' : 'No liabilities'}</div>
                             </div>
                         </div>
                     </div>
@@ -482,7 +674,7 @@ function Dashboard() {
                                 <p style={{ margin: 0, fontWeight: '700', color: '#1e293b' }}>Sign Out</p>
                                 <p style={{ margin: '4px 0 0', fontSize: '0.85rem', color: '#64748b' }}>You will be logged out of this session</p>
                             </div>
-                            <button onClick={() => navigate('/')} style={{ background: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca', padding: '10px 24px', borderRadius: '12px', fontWeight: '700', cursor: 'pointer', fontSize: '0.95rem' }}>↪ Logout</button>
+                            <button onClick={handleLogout} style={{ background: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca', padding: '10px 24px', borderRadius: '12px', fontWeight: '700', cursor: 'pointer', fontSize: '0.95rem' }}>↪ Logout</button>
                         </div>
                     </div>
                 );
@@ -546,9 +738,9 @@ function Dashboard() {
                     title="My Loans"
                 ><UiIcon name="loans" /></div>
                 <div
-                    className={`sidebar-icon ${activeTab === 'payments' ? 'active' : ''}`}
-                    onClick={() => setActiveTab('payments')}
-                    title="Payments"
+                    className={`sidebar-icon ${activeTab === 'repayment' ? 'active' : ''}`}
+                    onClick={() => setActiveTab('repayment')}
+                    title="Repayment Service"
                 ><UiIcon name="payments" /></div>
                 <div
                     className={`sidebar-icon ${activeTab === 'profile' ? 'active' : ''}`}
@@ -566,6 +758,9 @@ function Dashboard() {
             </nav>
 
             <div className="dashboard-container">
+                <PayURedirectForm
+                    params={repaymentState.paymentParams}
+                />
                 {/* Header */}
                 <header className="dashboard-header">
                     <div className="user-welcome">

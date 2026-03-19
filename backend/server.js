@@ -194,6 +194,52 @@ function extractMoneyoneRedirectUrl(payload = {}) {
     return candidates.map((value) => String(value || '').trim()).find(Boolean) || null;
 }
 
+function formatPayuAmount(amount) {
+    const numeric = Number(amount || 0);
+    return Number.isFinite(numeric) ? numeric.toFixed(2) : '0.00';
+}
+
+function buildPayuHash({
+    key,
+    txnid,
+    amount,
+    productinfo,
+    firstname,
+    email,
+    udf1 = '',
+    udf2 = '',
+    udf3 = '',
+    udf4 = '',
+    udf5 = ''
+}) {
+    const hashString = `${key}|${txnid}|${amount}|${productinfo}|${firstname}|${email}|${udf1}|${udf2}|${udf3}|${udf4}|${udf5}||||||${PAYU_SALT}`;
+    return crypto.createHash('sha512').update(hashString).digest('hex');
+}
+
+function verifyPayuResponseHash(payload = {}) {
+    if (!PAYU_SALT) return false;
+    const status = String(payload.status || '').trim();
+    const udf1 = String(payload.udf1 || '').trim();
+    const udf2 = String(payload.udf2 || '').trim();
+    const udf3 = String(payload.udf3 || '').trim();
+    const udf4 = String(payload.udf4 || '').trim();
+    const udf5 = String(payload.udf5 || '').trim();
+    const email = String(payload.email || '').trim();
+    const firstname = String(payload.firstname || '').trim();
+    const productinfo = String(payload.productinfo || '').trim();
+    const amount = formatPayuAmount(payload.amount || 0);
+    const txnid = String(payload.txnid || '').trim();
+    const key = String(payload.key || '').trim();
+    const providedHash = String(payload.hash || '').trim().toLowerCase();
+
+    const reverseHash = crypto.createHash('sha512')
+        .update(`${PAYU_SALT}|${status}||||||${udf5}|${udf4}|${udf3}|${udf2}|${udf1}|${email}|${firstname}|${productinfo}|${amount}|${txnid}|${key}`)
+        .digest('hex')
+        .toLowerCase();
+
+    return reverseHash === providedHash;
+}
+
 function buildDigilockerSmsMessage(url) {
     return `Finncube Aadhaar verification link: ${url} Open this secure link to continue Digilocker authorization.`;
 }
@@ -276,6 +322,12 @@ const MONEYONE_CONSENT_REQUEST_PATH = String(process.env.MONEYONE_CONSENT_REQUES
 const MONEYONE_FI_REQUEST_PATH = String(process.env.MONEYONE_FI_REQUEST_PATH || '/fi/request').trim();
 const MONEYONE_FI_REQUEST_STATUS_PATH = String(process.env.MONEYONE_FI_REQUEST_STATUS_PATH || '/fi/request/status').trim();
 const MONEYONE_FI_DATA_PATH = String(process.env.MONEYONE_FI_DATA_PATH || '/fidata').trim();
+const PAYU_KEY = String(process.env.PAYU_KEY || '').trim();
+const PAYU_SALT = String(process.env.PAYU_SALT || '').trim();
+const PAYU_PAYMENT_URL = String(process.env.PAYU_PAYMENT_URL || 'https://test.payu.in/_payment').trim();
+const PAYU_CALLBACK_BASE_URL = String(process.env.PAYU_CALLBACK_BASE_URL || 'http://localhost:5001').trim().replace(/\/+$/, '');
+const PAYU_SUCCESS_REDIRECT_URL = String(process.env.PAYU_SUCCESS_REDIRECT_URL || 'http://localhost:3000/payment-success').trim();
+const PAYU_FAILURE_REDIRECT_URL = String(process.env.PAYU_FAILURE_REDIRECT_URL || 'http://localhost:3000/payment-failure').trim();
 const CRIF_API_URL = String(process.env.CRIF_API_URL || '').trim();
 const CRIF_CUSTOMER_ID = String(process.env.CRIF_CUSTOMER_ID || '').trim();
 const CRIF_PRODUCT_TYPE = String(process.env.CRIF_PRODUCT_TYPE || 'CIR PRO V2').trim();
@@ -1769,6 +1821,40 @@ const insertMoneyoneFiDataLog = async (req, details = {}) => {
     }
 };
 
+const upsertPaymentTransaction = async (details = {}) => {
+    try {
+        await db.execute(
+            `INSERT INTO payment_transactions
+             (loan_id, user_id, mobile_number, email, txnid, amount, status, provider_name, provider_reference_id, request_payload, response_payload, error_message)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+                amount = VALUES(amount),
+                status = VALUES(status),
+                provider_reference_id = VALUES(provider_reference_id),
+                request_payload = VALUES(request_payload),
+                response_payload = VALUES(response_payload),
+                error_message = VALUES(error_message),
+                updated_at = CURRENT_TIMESTAMP`,
+            [
+                details.loanId || null,
+                details.userId || null,
+                details.mobileNumber || null,
+                details.email || null,
+                details.txnid || null,
+                formatPayuAmount(details.amount || 0),
+                details.status || 'PENDING',
+                details.providerName || 'PAYU',
+                details.providerReferenceId || null,
+                JSON.stringify(details.requestPayload || {}),
+                JSON.stringify(details.responsePayload || {}),
+                details.errorMessage || null
+            ]
+        );
+    } catch (error) {
+        console.error('Payment Transaction Log Error:', error.message);
+    }
+};
+
 const normalizeNameForMatch = (value) => String(value || '')
     .trim()
     .toUpperCase()
@@ -2611,6 +2697,32 @@ async function ensureMoneyoneFiDataLogsTable() {
             INDEX idx_moneyone_fi_consent_handle (consent_handle),
             INDEX idx_moneyone_fi_consent_id (consent_id),
             INDEX idx_moneyone_fi_session_id (session_id)
+        )
+    `;
+    await db.execute(sql);
+}
+
+async function ensurePaymentTransactionsTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS payment_transactions (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            loan_id VARCHAR(32) NOT NULL,
+            user_id INT NULL,
+            mobile_number VARCHAR(15) NULL,
+            email VARCHAR(255) NULL,
+            txnid VARCHAR(64) NOT NULL UNIQUE,
+            amount DECIMAL(15, 2) NOT NULL DEFAULT 0,
+            status VARCHAR(32) NOT NULL DEFAULT 'PENDING',
+            provider_name VARCHAR(32) NOT NULL DEFAULT 'PAYU',
+            provider_reference_id VARCHAR(100) NULL,
+            request_payload JSON NULL,
+            response_payload JSON NULL,
+            error_message TEXT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_payment_transactions_loan (loan_id),
+            INDEX idx_payment_transactions_user (user_id),
+            INDEX idx_payment_transactions_status (status)
         )
     `;
     await db.execute(sql);
@@ -4161,6 +4273,9 @@ ensureMoneyoneWebhookLogsTable().catch((err) => {
 ensureMoneyoneFiDataLogsTable().catch((err) => {
     console.error('Moneyone FI Data Logs Table Init Error:', err.message);
 });
+ensurePaymentTransactionsTable().catch((err) => {
+    console.error('Payment Transactions Table Init Error:', err.message);
+});
 ensureBreRuleSettingsTable().catch((err) => {
     console.error('BRE Rule Settings Table Init Error:', err.message);
 });
@@ -5508,6 +5623,226 @@ app.get('/api/user-data', async (req, res) => {
     } catch (error) {
         res.status(500).json({ success: false, error: 'Database error', details: error.message });
     }
+});
+
+app.get('/api/repayments', async (req, res) => {
+    const userId = req.query?.userId ? Number(req.query.userId) : null;
+    const mobile = String(req.query?.mobile || '').trim();
+
+    if (!Number.isFinite(userId) && !mobile) {
+        return res.status(400).json({ success: false, message: 'userId or mobile is required' });
+    }
+
+    try {
+        const conditions = [];
+        const params = [];
+        if (Number.isFinite(userId)) {
+            conditions.push('user_id = ?');
+            params.push(userId);
+        }
+        if (mobile) {
+            conditions.push('mobile_number = ?');
+            params.push(mobile);
+        }
+
+        const loans = await db.query(
+            `SELECT loan_id, user_id, mobile_number, email, customer_name, sanctioned_amount, total_repayment_amount,
+                    repayment_date, stage, created_at
+             FROM loan_journeys
+             WHERE ${conditions.join(' OR ')}
+             ORDER BY created_at DESC, id DESC`,
+            params
+        );
+
+        const loanIds = loans.map((loan) => String(loan.loan_id || '').trim()).filter(Boolean);
+        let payments = [];
+        if (loanIds.length) {
+            const placeholders = loanIds.map(() => '?').join(', ');
+            payments = await db.query(
+                `SELECT loan_id,
+                        SUM(CASE WHEN status = 'SUCCESS' THEN amount ELSE 0 END) AS total_paid,
+                        MAX(updated_at) AS latest_update
+                 FROM payment_transactions
+                 WHERE loan_id IN (${placeholders})
+                 GROUP BY loan_id`,
+                loanIds
+            ).catch(() => []);
+        }
+
+        const paymentMap = new Map(
+            (Array.isArray(payments) ? payments : []).map((row) => [
+                String(row.loan_id || ''),
+                {
+                    totalPaid: Number(row.total_paid || 0)
+                }
+            ])
+        );
+
+        const rows = loans.map((loan) => {
+            const paymentSummary = paymentMap.get(String(loan.loan_id || '')) || { totalPaid: 0, status: null };
+            const totalRepaymentAmount = Number(loan.total_repayment_amount || loan.sanctioned_amount || 0);
+            const dueAmount = Math.max(0, totalRepaymentAmount - Number(paymentSummary.totalPaid || 0));
+            return {
+                loanId: loan.loan_id,
+                userId: loan.user_id,
+                mobile: loan.mobile_number,
+                email: loan.email,
+                customerName: loan.customer_name,
+                sanctionedAmount: Number(loan.sanctioned_amount || 0),
+                totalRepaymentAmount,
+                dueAmount,
+                repaymentDate: loan.repayment_date || null,
+                stage: loan.stage || null,
+                createdAt: loan.created_at || null,
+                paymentStatus: dueAmount <= 0 ? 'PAID' : 'PENDING'
+            };
+        });
+
+        return res.json({ success: true, loans: rows });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: 'Failed to fetch repayment data', error: error.message });
+    }
+});
+
+app.post('/api/create-payment', async (req, res) => {
+    const loanId = String(req.body?.loanId || '').trim();
+    const userId = req.body?.userId ? Number(req.body.userId) : null;
+    const mobile = String(req.body?.mobile || '').trim();
+
+    if (!loanId) {
+        return res.status(400).json({ success: false, message: 'loanId is required' });
+    }
+    if (!PAYU_KEY || !PAYU_SALT) {
+        return res.status(500).json({ success: false, message: 'PayU is not configured' });
+    }
+
+    try {
+        const conditions = ['loan_id = ?'];
+        const params = [loanId];
+        if (Number.isFinite(userId)) {
+            conditions.push('user_id = ?');
+            params.push(userId);
+        } else if (mobile) {
+            conditions.push('mobile_number = ?');
+            params.push(mobile);
+        }
+
+        const loans = await db.query(
+            `SELECT loan_id, user_id, mobile_number, email, customer_name, total_repayment_amount, sanctioned_amount
+             FROM loan_journeys
+             WHERE ${conditions.join(' AND ')}
+             LIMIT 1`,
+            params
+        );
+
+        if (!loans.length) {
+            return res.status(404).json({ success: false, message: 'Loan not found for payment' });
+        }
+
+        const loan = loans[0];
+        const amount = formatPayuAmount(loan.total_repayment_amount || loan.sanctioned_amount || 0);
+        const txnid = `PAY${Date.now()}${Math.floor(Math.random() * 1000)}`;
+        const paramsForPayu = {
+            key: PAYU_KEY,
+            txnid,
+            amount,
+            productinfo: `Loan Repayment ${loan.loan_id}`,
+            firstname: String(loan.customer_name || 'Customer').trim(),
+            email: String(loan.email || 'support@example.com').trim(),
+            phone: String(loan.mobile_number || '').trim(),
+            surl: `${PAYU_CALLBACK_BASE_URL}/api/payment/success`,
+            furl: `${PAYU_CALLBACK_BASE_URL}/api/payment/failure`,
+            udf1: loan.loan_id,
+            udf2: String(loan.user_id || ''),
+            udf3: String(loan.mobile_number || ''),
+            udf4: '',
+            udf5: ''
+        };
+
+        const hash = buildPayuHash(paramsForPayu);
+
+        await upsertPaymentTransaction({
+            loanId: loan.loan_id,
+            userId: loan.user_id,
+            mobileNumber: loan.mobile_number,
+            email: loan.email,
+            txnid,
+            amount,
+            status: 'PENDING',
+            requestPayload: paramsForPayu,
+            responsePayload: { action: PAYU_PAYMENT_URL, hash }
+        });
+
+        return res.json({
+            success: true,
+            action: PAYU_PAYMENT_URL,
+            ...paramsForPayu,
+            hash
+        });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: 'Failed to create payment request', error: error.message });
+    }
+});
+
+app.post('/api/payment/success', async (req, res) => {
+    const payload = req.body && typeof req.body === 'object' ? req.body : {};
+    const loanId = String(payload.udf1 || '').trim();
+    const txnid = String(payload.txnid || '').trim();
+    const status = String(payload.status || '').trim().toUpperCase() || 'SUCCESS';
+
+    try {
+        const isValid = verifyPayuResponseHash(payload);
+        await upsertPaymentTransaction({
+            loanId,
+            userId: payload.udf2 ? Number(payload.udf2) : null,
+            mobileNumber: String(payload.udf3 || '').trim() || null,
+            email: String(payload.email || '').trim() || null,
+            txnid,
+            amount: payload.amount || 0,
+            status: isValid ? status : 'HASH_MISMATCH',
+            providerReferenceId: String(payload.mihpayid || '').trim() || null,
+            responsePayload: payload,
+            errorMessage: isValid ? null : 'Hash mismatch'
+        });
+
+        const target = new URL(PAYU_SUCCESS_REDIRECT_URL);
+        target.searchParams.set('txnid', txnid);
+        target.searchParams.set('loanId', loanId);
+        target.searchParams.set('status', isValid ? status : 'HASH_MISMATCH');
+        return res.redirect(target.toString());
+    } catch (error) {
+        const target = new URL(PAYU_FAILURE_REDIRECT_URL);
+        target.searchParams.set('txnid', txnid);
+        target.searchParams.set('loanId', loanId);
+        target.searchParams.set('reason', error.message || 'Payment handling failed');
+        return res.redirect(target.toString());
+    }
+});
+
+app.post('/api/payment/failure', async (req, res) => {
+    const payload = req.body && typeof req.body === 'object' ? req.body : {};
+    const loanId = String(payload.udf1 || '').trim();
+    const txnid = String(payload.txnid || '').trim();
+    const reason = String(payload.error_Message || payload.error || payload.unmappedstatus || 'Payment failed').trim();
+
+    await upsertPaymentTransaction({
+        loanId,
+        userId: payload.udf2 ? Number(payload.udf2) : null,
+        mobileNumber: String(payload.udf3 || '').trim() || null,
+        email: String(payload.email || '').trim() || null,
+        txnid,
+        amount: payload.amount || 0,
+        status: 'FAILED',
+        providerReferenceId: String(payload.mihpayid || '').trim() || null,
+        responsePayload: payload,
+        errorMessage: reason
+    });
+
+    const target = new URL(PAYU_FAILURE_REDIRECT_URL);
+    target.searchParams.set('txnid', txnid);
+    target.searchParams.set('loanId', loanId);
+    target.searchParams.set('reason', reason);
+    return res.redirect(target.toString());
 });
 
 app.get('/api/credit-bureau-report/:id', async (req, res) => {

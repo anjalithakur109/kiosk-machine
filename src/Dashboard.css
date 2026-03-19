@@ -519,6 +519,116 @@
     border-radius: 12px;
 }
 
+.repayment-alert {
+    background: #fff7ed;
+    border: 1px solid #fed7aa;
+    color: #9a3412;
+    border-radius: 16px;
+    padding: 14px 16px;
+    font-weight: 600;
+}
+
+.repayment-loan-grid {
+    display: grid;
+    gap: 18px;
+}
+
+.repayment-loan-card,
+.repayment-empty-card {
+    background: #fff;
+    border: 1px solid #e2e8f0;
+    border-radius: 22px;
+    padding: 24px;
+    box-shadow: 0 10px 24px rgba(15, 23, 42, 0.05);
+}
+
+.repayment-empty-card {
+    text-align: center;
+    border-style: dashed;
+}
+
+.repayment-loan-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    align-items: flex-start;
+    margin-bottom: 18px;
+}
+
+.repayment-loan-head h3 {
+    margin: 0 0 4px;
+    color: #0f172a;
+}
+
+.repayment-loan-head p {
+    margin: 0;
+    color: #64748b;
+}
+
+.repayment-status-pill {
+    border-radius: 999px;
+    padding: 6px 12px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    border: 1px solid #cbd5e1;
+    background: #f8fafc;
+    color: #475569;
+}
+
+.repayment-status-pill.pending {
+    border-color: #fdba74;
+    background: #fff7ed;
+    color: #c2410c;
+}
+
+.repayment-status-pill.paid {
+    border-color: #86efac;
+    background: #ecfdf5;
+    color: #047857;
+}
+
+.repayment-loan-metrics {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    margin-bottom: 18px;
+}
+
+.repayment-loan-metrics div {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 16px;
+    padding: 14px;
+}
+
+.repayment-loan-metrics span,
+.repayment-footer-label {
+    display: block;
+    font-size: 0.78rem;
+    color: #64748b;
+    margin-bottom: 6px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.repayment-loan-metrics strong,
+.repayment-loan-footer strong {
+    color: #0f172a;
+}
+
+.repayment-loan-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+}
+
+.repayment-pay-btn {
+    width: auto;
+    margin-top: 0;
+    padding-inline: 22px;
+}
+
 .journey-item.current {
     background: #fff7ed;
 }
@@ -901,6 +1011,20 @@
 
     .stats-grid {
         grid-template-columns: 1fr;
+    }
+
+    .repayment-loan-metrics {
+        grid-template-columns: 1fr;
+    }
+
+    .repayment-loan-footer,
+    .repayment-loan-head {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+
+    .repayment-pay-btn {
+        width: 100%;
     }
 
     .loan-custom-popup {

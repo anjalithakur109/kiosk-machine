@@ -7,6 +7,8 @@ import Dashboard from './Dashboard';
 import LoanApplication from './LoanApplication';
 import TroubleLoginPage from './TroubleLoginPage';
 import ESignPage from './ESignPage';
+import PaymentSuccess from './PaymentSuccess';
+import PaymentFailure from './PaymentFailure';
 import SessionManager from './SessionManager';
 import ErrorBoundary from './ErrorBoundary';
 
@@ -28,6 +30,8 @@ function App() {
         <Route path="/dashboard" element={<Dashboard />} />
         <Route path="/apply-loan" element={<LoanApplication />} />
         <Route path="/esign" element={<ESignPage />} />
+        <Route path="/payment-success" element={<PaymentSuccess />} />
+        <Route path="/payment-failure" element={<PaymentFailure />} />
         <Route path="/trouble-login" element={<TroubleLoginPage />} />
         </Routes>
       </Router>

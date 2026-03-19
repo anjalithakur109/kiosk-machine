@@ -70,26 +70,6 @@ const UiIcon = ({ name, size = 22, stroke = 'currentColor' }) => {
 
 const PAYU_POPUP_NAME = 'payuHostedCheckout';
 
-const PayURedirectForm = ({ params }) => {
-    const formRef = useRef(null);
-
-    useEffect(() => {
-        if (!params || !formRef.current) return undefined;
-        formRef.current.submit();
-        return undefined;
-    }, [params]);
-
-    if (!params) return null;
-
-    return (
-        <form method="POST" action={params.action} target={PAYU_POPUP_NAME} ref={formRef} style={{ display: 'none' }}>
-            {Object.entries(params).map(([key, value]) => (
-                key === 'action' ? null : <input key={key} type="hidden" name={key} value={String(value ?? '')} />
-            ))}
-        </form>
-    );
-};
-
 function Dashboard() {
     const navigate = useNavigate();
     const payuPopupRef = useRef(null);
@@ -148,7 +128,6 @@ function Dashboard() {
         loading: false,
         initiating: '',
         loans: [],
-        paymentParams: null,
         error: ''
     });
     const creditScoreMeta = getCreditScoreMeta(user.cibilScore);
@@ -219,9 +198,38 @@ function Dashboard() {
         navigate('/login', { replace: true });
     };
 
+    const submitPaymentToPopup = (params) => {
+        if (!params?.action) {
+            throw new Error('Missing PayU redirect URL');
+        }
+
+        const form = document.createElement('form');
+        form.method = 'POST';
+        form.action = params.action;
+        form.target = PAYU_POPUP_NAME;
+        form.style.display = 'none';
+
+        Object.entries(params).forEach(([key, value]) => {
+            if (key === 'action') return;
+            const input = document.createElement('input');
+            input.type = 'hidden';
+            input.name = key;
+            input.value = String(value ?? '');
+            form.appendChild(input);
+        });
+
+        document.body.appendChild(form);
+        form.submit();
+        document.body.removeChild(form);
+    };
+
     const handleInitiatePayment = async (loan) => {
         if (!loan?.loanId) return;
-        const popupFeatures = 'popup=yes,width=520,height=760,left=200,top=80,resizable=yes,scrollbars=yes';
+        const popupWidth = 520;
+        const popupHeight = 760;
+        const left = Math.max(0, Math.round((window.screen.width - popupWidth) / 2));
+        const top = Math.max(0, Math.round((window.screen.height - popupHeight) / 2));
+        const popupFeatures = `popup=yes,width=${popupWidth},height=${popupHeight},left=${left},top=${top},resizable=yes,scrollbars=yes`;
         let popup = payuPopupRef.current;
         if (!popup || popup.closed) {
             popup = window.open('', PAYU_POPUP_NAME, popupFeatures);
@@ -262,10 +270,13 @@ function Dashboard() {
             if (!response.ok || !data.success) {
                 throw new Error(data.message || 'Unable to start payment');
             }
+
+            submitPaymentToPopup(data);
+            popup.focus();
+
             setRepaymentState((prev) => ({
                 ...prev,
-                initiating: '',
-                paymentParams: data
+                initiating: ''
             }));
         } catch (error) {
             console.error('Payment initiation failed:', error);
@@ -790,9 +801,6 @@ function Dashboard() {
             </nav>
 
             <div className="dashboard-container">
-                <PayURedirectForm
-                    params={repaymentState.paymentParams}
-                />
                 {/* Header */}
                 <header className="dashboard-header">
                     <div className="user-welcome">

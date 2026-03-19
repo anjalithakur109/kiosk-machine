@@ -294,111 +294,111 @@ function Dashboard() {
                         { id: 5, title: 'Disbursement', subtitle: 'Amount credited to your bank account' }
                     ];
 
-                return (
-                    <>
-                        <section className="dashboard-overview-grid">
-                            <section className="dashboard-hero dashboard-hero-refined">
-                                <div className="hero-content">
-                                    <p className="hero-kicker">Up To Pre-approved Credit Line</p>
-                                    <h1>Up to ₹{user.loanTarget.toLocaleString()}</h1>
-                                    <p>Your profile is verified. You can continue the loan journey instantly.</p>
-                                    <div className="hero-cta-row">
-                                        <button className="apply-btn" onClick={handleApplyLoan}>
-                                            Continue Journey →
-                                        </button>
-                                        <button className="hero-ghost-btn" onClick={() => setActiveTab('profile')}>
-                                            View Profile
-                                        </button>
+                    return (
+                        <>
+                            <section className="dashboard-overview-grid">
+                                <section className="dashboard-hero dashboard-hero-refined">
+                                    <div className="hero-content">
+                                        <p className="hero-kicker">Up To Pre-approved Credit Line</p>
+                                        <h1>Up to ₹{user.loanTarget.toLocaleString()}</h1>
+                                        <p>Your profile is verified. You can continue the loan journey instantly.</p>
+                                        <div className="hero-cta-row">
+                                            <button className="apply-btn" onClick={handleApplyLoan}>
+                                                Continue Journey →
+                                            </button>
+                                            <button className="hero-ghost-btn" onClick={() => setActiveTab('profile')}>
+                                                View Profile
+                                            </button>
+                                        </div>
                                     </div>
+                                    <div className="hero-visual-wrap">
+                                        <div className="hero-visual">₹</div>
+                                        <div className="hero-pill">KYC Status: Verified</div>
+                                    </div>
+                                </section>
+
+                                <aside className="journey-card">
+                                    <div className="journey-head">
+                                        <h3>Journey Progress</h3>
+                                        <span className="journey-step-count">Step {currentJourneyStep} of 5</span>
+                                    </div>
+                                    <div className="journey-list">
+                                        {journeySteps.map((step) => {
+                                            const isCompleted = step.id < currentJourneyStep;
+                                            const isCurrent = step.id === currentJourneyStep;
+                                            return (
+                                                <div
+                                                    key={step.id}
+                                                    className={`journey-item ${isCompleted ? 'completed' : ''} ${isCurrent ? 'current' : ''}`}
+                                                >
+                                                    <div className="journey-dot">{isCompleted ? '✓' : step.id}</div>
+                                                    <div className="journey-meta">
+                                                        <h4>{step.title}</h4>
+                                                        <p>{step.subtitle}</p>
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                </aside>
+                            </section>
+
+                            <section className="stats-grid">
+                                <div className="stat-card">
+                                    <h3>Credit Score</h3>
+                                    <div className="value positive" style={{ color: creditScoreMeta.color }}>{creditScoreMeta.value}</div>
+                                    <small>{creditScoreMeta.label}</small>
                                 </div>
-                                <div className="hero-visual-wrap">
-                                    <div className="hero-visual">₹</div>
-                                    <div className="hero-pill">KYC Status: Verified</div>
+                                <div className="stat-card">
+                                    <h3>Profile Completion</h3>
+                                    <div className="value">{user.aadhaarLast4 ? '78%' : '52%'}</div>
+                                    <small>{user.aadhaarLast4 ? 'KYC in progress' : 'PAN done, KYC pending'}</small>
+                                </div>
+                                <div className="stat-card">
+                                    <h3>Active Loans</h3>
+                                    <div className="value">{activeLoanCount}</div>
+                                    <small>{activeLoanCount ? 'Repayment available' : 'No active liabilities'}</small>
+                                </div>
+                                <div className="stat-card">
+                                    <h3>Next Milestone</h3>
+                                    <div className="value neutral">--</div>
+                                    <small>Complete KYC to view offers</small>
                                 </div>
                             </section>
 
-                            <aside className="journey-card">
-                                <div className="journey-head">
-                                    <h3>Journey Progress</h3>
-                                    <span className="journey-step-count">Step {currentJourneyStep} of 5</span>
+                            <h3 className="section-title">Quick Actions</h3>
+                            <section className="action-grid">
+                                <div className="action-card" onClick={() => setActiveTab('repayment')}>
+                                    <div className="icon-box" style={{ background: '#ecfdf5', color: '#10b981' }}><UiIcon name="pay" /></div>
+                                    <div className="action-info">
+                                        <h4>Repayment Service</h4>
+                                        <p>{activeLoanCount ? `${activeLoanCount} loan${activeLoanCount > 1 ? 's' : ''} ready for payment` : 'View loans and dues'}</p>
+                                    </div>
                                 </div>
-                                <div className="journey-list">
-                                    {journeySteps.map((step) => {
-                                        const isCompleted = step.id < currentJourneyStep;
-                                        const isCurrent = step.id === currentJourneyStep;
-                                        return (
-                                            <div
-                                                key={step.id}
-                                                className={`journey-item ${isCompleted ? 'completed' : ''} ${isCurrent ? 'current' : ''}`}
-                                            >
-                                                <div className="journey-dot">{isCompleted ? '✓' : step.id}</div>
-                                                <div className="journey-meta">
-                                                    <h4>{step.title}</h4>
-                                                    <p>{step.subtitle}</p>
-                                                </div>
-                                            </div>
-                                        );
-                                    })}
+                                <div className="action-card" onClick={() => alert("Statement download started...")}>
+                                    <div className="icon-box" style={{ background: '#eff6ff', color: '#3b82f6' }}><UiIcon name="statement" /></div>
+                                    <div className="action-info">
+                                        <h4>Statement</h4>
+                                        <p>Download PDF</p>
+                                    </div>
                                 </div>
-                            </aside>
-                        </section>
-
-                        <section className="stats-grid">
-                            <div className="stat-card">
-                                <h3>Credit Score</h3>
-                                <div className="value positive" style={{ color: creditScoreMeta.color }}>{creditScoreMeta.value}</div>
-                                <small>{creditScoreMeta.label}</small>
-                            </div>
-                            <div className="stat-card">
-                                <h3>Profile Completion</h3>
-                                <div className="value">{user.aadhaarLast4 ? '78%' : '52%'}</div>
-                                <small>{user.aadhaarLast4 ? 'KYC in progress' : 'PAN done, KYC pending'}</small>
-                            </div>
-                            <div className="stat-card">
-                                <h3>Active Loans</h3>
-                                <div className="value">{activeLoanCount}</div>
-                                <small>{activeLoanCount ? 'Repayment available' : 'No active liabilities'}</small>
-                            </div>
-                            <div className="stat-card">
-                                <h3>Next Milestone</h3>
-                                <div className="value neutral">--</div>
-                                <small>Complete KYC to view offers</small>
-                            </div>
-                        </section>
-
-                        <h3 className="section-title">Quick Actions</h3>
-                        <section className="action-grid">
-                            <div className="action-card" onClick={() => setActiveTab('repayment')}>
-                                <div className="icon-box" style={{ background: '#ecfdf5', color: '#10b981' }}><UiIcon name="pay" /></div>
-                                <div className="action-info">
-                                    <h4>Repayment Service</h4>
-                                    <p>{activeLoanCount ? `${activeLoanCount} loan${activeLoanCount > 1 ? 's' : ''} ready for payment` : 'View loans and dues'}</p>
+                                <div className="action-card" onClick={() => navigate('/esign')}>
+                                    <div className="icon-box" style={{ background: '#f5f3ff', color: '#7c3aed' }}><UiIcon name="statement" /></div>
+                                    <div className="action-info">
+                                        <h4>eSign PDF</h4>
+                                        <p>Upload and sign</p>
+                                    </div>
                                 </div>
-                            </div>
-                            <div className="action-card" onClick={() => alert("Statement download started...")}>
-                                <div className="icon-box" style={{ background: '#eff6ff', color: '#3b82f6' }}><UiIcon name="statement" /></div>
-                                <div className="action-info">
-                                    <h4>Statement</h4>
-                                    <p>Download PDF</p>
+                                <div className="action-card" onClick={() => alert("Support agent connecting...")}>
+                                    <div className="icon-box" style={{ background: '#fff7ed', color: '#f97316' }}><UiIcon name="support" /></div>
+                                    <div className="action-info">
+                                        <h4>Help & Support</h4>
+                                        <p>24/7 Assistance</p>
+                                    </div>
                                 </div>
-                            </div>
-                            <div className="action-card" onClick={() => navigate('/esign')}>
-                                <div className="icon-box" style={{ background: '#f5f3ff', color: '#7c3aed' }}><UiIcon name="statement" /></div>
-                                <div className="action-info">
-                                    <h4>eSign PDF</h4>
-                                    <p>Upload and sign</p>
-                                </div>
-                            </div>
-                            <div className="action-card" onClick={() => alert("Support agent connecting...")}>
-                                <div className="icon-box" style={{ background: '#fff7ed', color: '#f97316' }}><UiIcon name="support" /></div>
-                                <div className="action-info">
-                                    <h4>Help & Support</h4>
-                                    <p>24/7 Assistance</p>
-                                </div>
-                            </div>
-                        </section>
-                    </>
-                );
+                            </section>
+                        </>
+                    );
                 }
             case 'loans':
                 return (

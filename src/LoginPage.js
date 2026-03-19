@@ -52,6 +52,8 @@ const LoginPage = () => {
     });
 
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [isSendingOtp, setIsSendingOtp] = useState(false);
+    const [otpCooldown, setOtpCooldown] = useState(0);
     const [location, setLocation] = useState(null);
     const navigate = useNavigate();
 
@@ -111,6 +113,14 @@ const LoginPage = () => {
         return () => clearTimeout(timer);
     }, [popup.autoCloseMs, popup.show]);
 
+    useEffect(() => {
+        if (otpCooldown <= 0) return undefined;
+        const timer = setTimeout(() => {
+            setOtpCooldown((prev) => Math.max(0, prev - 1));
+        }, 1000);
+        return () => clearTimeout(timer);
+    }, [otpCooldown]);
+
     const isValidMobileNumber = (mobile) => /^[6-9]\d{9}$/.test(mobile);
 
     const showPopup = (message, type = 'info', options = {}) => {
@@ -158,7 +168,9 @@ const LoginPage = () => {
             return;
         }
 
-        setIsSubmitting(true);
+        if (otpCooldown > 0) return;
+
+        setIsSendingOtp(true);
         const baseUrl = getApiBaseUrl();
         try {
             const response = await fetch(`${baseUrl}/api/send-otp`, {
@@ -183,6 +195,7 @@ const LoginPage = () => {
                     : "OTP sent successfully to your mobile number.";
                 showPopup(message, "success", { autoCloseMs: 2000 });
                 setOtpSent({ ...otpSent, mobile: true });
+                setOtpCooldown(60);
             } else {
                 showPopup(data.message || "Failed to send OTP.", "error");
             }
@@ -194,7 +207,7 @@ const LoginPage = () => {
                 showPopup("Server error. Please try again later.", "error");
             }
         } finally {
-            setIsSubmitting(false);
+            setIsSendingOtp(false);
         }
     };
 
@@ -313,8 +326,15 @@ const LoginPage = () => {
                                 className="secondary-btn"
                                 style={{ marginTop: '10px', width: '100%', borderRadius: '12px' }}
                                 onClick={handleSendOtp}
+                                disabled={isSendingOtp || otpCooldown > 0}
                             >
-                                {otpSent.mobile ? 'Resend OTP' : 'Send OTP'}
+                                {isSendingOtp
+                                    ? 'Sending OTP...'
+                                    : otpCooldown > 0
+                                        ? `Resend OTP in ${otpCooldown}s`
+                                        : otpSent.mobile
+                                            ? 'Resend OTP'
+                                            : 'Send OTP'}
                             </button>
                         </div>
 

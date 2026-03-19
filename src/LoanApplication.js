@@ -89,6 +89,22 @@ function LoanApplication() {
         }
         digilockerPopupRef.current = null;
     };
+    const stopDigilockerPolling = ({ closePopup = false, clearSession = false } = {}) => {
+        if (digilockerPollRef.current) {
+            window.clearInterval(digilockerPollRef.current);
+            digilockerPollRef.current = null;
+        }
+        if (closePopup && digilockerPopupRef.current && !digilockerPopupRef.current.closed) {
+            digilockerPopupRef.current.close();
+        }
+        if (closePopup) {
+            digilockerPopupRef.current = null;
+        }
+        if (clearSession) {
+            clearStoredDigilockerSession();
+        }
+        setDigilockerState((prev) => ({ ...prev, polling: false }));
+    };
     const saveDigilockerSession = (session) => {
         if (!session?.requestId) return;
         sessionStorage.setItem(DIGILOCKER_SESSION_STORAGE_KEY, JSON.stringify(session));
@@ -235,10 +251,17 @@ function LoanApplication() {
             const data = await response.json();
 
             if (!response.ok) {
+                const isCreditsExhausted = response.status === 403 && /no remaining api credits/i.test(String(data.message || ''));
+                stopDigilockerPolling({
+                    closePopup: isCreditsExhausted,
+                    clearSession: isCreditsExhausted
+                });
                 if (!silent) {
-                    showPopup(data.message || "Unable to check Digilocker authorization status.", "error");
+                    showPopup(
+                        data.message || "Unable to check Digilocker authorization status.",
+                        isCreditsExhausted ? "error" : "info"
+                    );
                 }
-                setDigilockerState((prev) => ({ ...prev, polling: false }));
                 return false;
             }
 
@@ -255,10 +278,10 @@ function LoanApplication() {
             return false;
         } catch (error) {
             console.error("Digilocker status polling failed:", error);
+            stopDigilockerPolling();
             if (!silent) {
                 showPopup("Unable to check Digilocker status right now. Please try again.", "error");
             }
-            setDigilockerState((prev) => ({ ...prev, polling: false }));
             return false;
         }
     });
@@ -627,7 +650,7 @@ function LoanApplication() {
             const requestId = data?.digilocker?.requestId || '';
 
             if (!response.ok || !data.success || !url || !requestId) {
-                setDigilockerState({ creating: false, url: '', requestId: '' });
+                setDigilockerState({ creating: false, url: '', requestId: '', polling: false });
                 showPopup(data.message || "Failed to create Digilocker URL.", "error");
                 return;
             }
@@ -643,39 +666,12 @@ function LoanApplication() {
             saveDigilockerSession({ requestId, url });
 
             clearDigilockerPendingState();
-            const popupWidth = 520;
-            const popupHeight = 720;
-            const left = Math.max(0, Math.round((window.screen.width - popupWidth) / 2));
-            const top = Math.max(0, Math.round((window.screen.height - popupHeight) / 2));
-            const popup = window.open(
-                url,
-                'digilockerAuth',
-                `popup=yes,width=${popupWidth},height=${popupHeight},left=${left},top=${top},resizable=yes,scrollbars=yes`
-            );
-            if (!popup) {
-                showPopup("Digilocker opened in manual mode. Use the link shown below and stay on this page while we check approval automatically.", "info");
-            } else {
-                digilockerPopupRef.current = popup;
-                showPopup("Digilocker opened. Customer can complete the Aadhaar details in that window while this page auto-fetches the verified data.", "success");
-            }
+            window.location.assign(url);
         } catch (error) {
             console.error("Digilocker URL creation failed:", error);
             clearStoredDigilockerSession();
             setDigilockerState({ creating: false, url: '', requestId: '', polling: false });
             showPopup("Unable to create Digilocker URL. Please try again.", "error");
-        }
-    };
-
-    const handleCheckDigilockerStatus = async () => {
-        const requestId = String(verificationData.aadhaarRequestId || '').trim();
-        if (!requestId) {
-            showPopup("Start DigiLocker verification first.", "error");
-            return;
-        }
-        setAadhaarFetchState((prev) => ({ ...prev, loading: true }));
-        const resolved = await pollDigilockerStatus(requestId, { silent: false });
-        if (!resolved) {
-            setAadhaarFetchState((prev) => ({ ...prev, loading: false }));
         }
     };
 
@@ -1440,34 +1436,15 @@ function LoanApplication() {
                                 <div className="digilocker-panel">
                                     <div className="digilocker-panel-header">
                                         <div>
-                                            <h4>Customer completes Aadhaar verification in the DigiLocker window</h4>
-                                            <p>Stay on this page. As soon as the customer approves, we fetch and save the verified Aadhaar details automatically.</p>
+                                            <h4>Aadhaar verification</h4>
+                                            <p>Click the button below to continue Aadhaar verification in this same tab.</p>
                                         </div>
-                                        <span className={`digilocker-status-pill ${aadhaarFetchState.fetched ? 'success' : digilockerState.polling ? 'pending' : 'idle'}`}>
-                                            {aadhaarFetchState.fetched ? 'Verified' : digilockerState.polling ? 'Waiting for approval' : 'Not started'}
-                                        </span>
-                                    </div>
-
-                                    <div className="digilocker-hints">
-                                        <div className="digilocker-hint-card">
-                                            <span className="digilocker-hint-label">Registered mobile</span>
-                                            <strong>{fetchedData?.mobile || '--'}</strong>
-                                        </div>
-                                        <div className="digilocker-hint-card">
-                                            <span className="digilocker-hint-label">Email for updates</span>
-                                            <strong>{verificationData.officialEmail || '--'}</strong>
-                                        </div>
-                                        <div className="digilocker-hint-card">
-                                            <span className="digilocker-hint-label">What customer does</span>
-                                            <strong>Enter details in popup and approve consent</strong>
+                                        <div className={`digilocker-status-circle ${aadhaarFetchState.fetched ? 'success' : digilockerState.polling ? 'pending' : 'idle'}`}>
+                                            {aadhaarFetchState.fetched ? '✓' : ''}
                                         </div>
                                     </div>
-
-                                    <div className="digilocker-steps">
-                                        <div>1. Start verification</div>
-                                        <div>2. Customer fills Aadhaar details in DigiLocker popup</div>
-                                        <div>3. Customer approves consent</div>
-                                        <div>4. This page fetches and stores Aadhaar automatically</div>
+                                    <div className="digilocker-status-text">
+                                        {aadhaarFetchState.fetched ? 'Aadhaar check done' : digilockerState.polling ? 'Waiting for Aadhaar approval' : 'Not started'}
                                     </div>
 
                                     <div className="digilocker-actions">
@@ -1479,30 +1456,11 @@ function LoanApplication() {
                                         >
                                             {digilockerState.creating ? 'Starting verification...' : 'Start Aadhaar Verification'}
                                         </button>
-                                        <button
-                                            type="button"
-                                            className="secondary-btn digilocker-secondary-btn"
-                                            onClick={handleCheckDigilockerStatus}
-                                            disabled={aadhaarFetchState.loading || !verificationData.aadhaarRequestId}
-                                        >
-                                            {aadhaarFetchState.loading ? 'Checking...' : 'Check Status'}
-                                        </button>
                                     </div>
-
-                                    {digilockerState.url && (
-                                        <div className="digilocker-link-row">
-                                            <a href={digilockerState.url} target="_blank" rel="noreferrer">
-                                                Re-open DigiLocker window
-                                            </a>
-                                            {digilockerState.requestId && (
-                                                <span>Session ready. Approval will sync here automatically.</span>
-                                            )}
-                                        </div>
-                                    )}
 
                                     {digilockerState.polling && (
                                         <div className="digilocker-auto-note">
-                                            Auto-checking approval in the background...
+                                            Verification will update here automatically once Aadhaar is approved.
                                         </div>
                                     )}
                                 </div>

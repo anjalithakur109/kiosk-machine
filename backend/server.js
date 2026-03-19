@@ -28,6 +28,10 @@ function toProviderBoolean(value) {
     return Boolean(value);
 }
 
+function toProviderBooleanString(value) {
+    return value ? 'true' : 'false';
+}
+
 function extractProviderErrorMessage(payload, fallbackMessage) {
     const queue = [payload];
     const visited = new Set();
@@ -2374,12 +2378,12 @@ async function createDigilockerUrlViaSignzy({ internalId } = {}) {
         throw new Error('Signzy Digilocker createUrl is not configured');
     }
     const requestBody = {
-        signup: toProviderBoolean(SIGNZY_DIGILOCKER_SIGNUP),
-        logoVisible: toProviderBoolean(SIGNZY_DIGILOCKER_LOGO_VISIBLE),
+        signup: toProviderBooleanString(SIGNZY_DIGILOCKER_SIGNUP),
+        logoVisible: toProviderBooleanString(SIGNZY_DIGILOCKER_LOGO_VISIBLE),
         docType: SIGNZY_DIGILOCKER_DOC_TYPES,
         purpose: SIGNZY_DIGILOCKER_PURPOSE,
-        getScope: toProviderBoolean(SIGNZY_DIGILOCKER_GET_SCOPE),
-        getBase64Files: toProviderBoolean(SIGNZY_DIGILOCKER_GET_BASE64_FILES),
+        getScope: toProviderBooleanString(SIGNZY_DIGILOCKER_GET_SCOPE),
+        getBase64Files: toProviderBooleanString(SIGNZY_DIGILOCKER_GET_BASE64_FILES),
         getEAadhaarPdf: toProviderBoolean(SIGNZY_DIGILOCKER_GET_PDF),
         getEAadhaarJpeg: toProviderBoolean(SIGNZY_DIGILOCKER_GET_JPEG)
     };

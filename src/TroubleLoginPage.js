@@ -206,11 +206,6 @@ const TroubleLoginPage = () => {
                         <button type="submit" className="login-btn" disabled={isSubmitting}>
                             {isSubmitting ? 'Submitting...' : 'Submit Complaint'}
                         </button>
-
-                        <div className="form-footer">
-                            <p>Remembered your password? <Link to="/login">Back to Login</Link></p>
-                        </div>
-
                         <div style={{ marginTop: '20px', textAlign: 'center' }}>
                             <Link to="/" style={{ color: '#94a3b8', fontSize: '0.9rem', textDecoration: 'none' }}>← Back to Start</Link>
                         </div>

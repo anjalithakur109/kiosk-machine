@@ -68,6 +68,8 @@ const UiIcon = ({ name, size = 22, stroke = 'currentColor' }) => {
     }
 };
 
+const PAYU_POPUP_NAME = 'payuHostedCheckout';
+
 const PayURedirectForm = ({ params }) => {
     const formRef = useRef(null);
 
@@ -80,7 +82,7 @@ const PayURedirectForm = ({ params }) => {
     if (!params) return null;
 
     return (
-        <form method="POST" action={params.action} ref={formRef} style={{ display: 'none' }}>
+        <form method="POST" action={params.action} target={PAYU_POPUP_NAME} ref={formRef} style={{ display: 'none' }}>
             {Object.entries(params).map(([key, value]) => (
                 key === 'action' ? null : <input key={key} type="hidden" name={key} value={String(value ?? '')} />
             ))}
@@ -90,6 +92,7 @@ const PayURedirectForm = ({ params }) => {
 
 function Dashboard() {
     const navigate = useNavigate();
+    const payuPopupRef = useRef(null);
     const [confetti, setConfetti] = useState([]);
     const [user, setUser] = useState(() => {
         const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
@@ -218,6 +221,31 @@ function Dashboard() {
 
     const handleInitiatePayment = async (loan) => {
         if (!loan?.loanId) return;
+        const popupFeatures = 'popup=yes,width=520,height=760,left=200,top=80,resizable=yes,scrollbars=yes';
+        let popup = payuPopupRef.current;
+        if (!popup || popup.closed) {
+            popup = window.open('', PAYU_POPUP_NAME, popupFeatures);
+            payuPopupRef.current = popup;
+        } else {
+            popup.focus();
+        }
+
+        if (!popup) {
+            setRepaymentState((prev) => ({
+                ...prev,
+                initiating: '',
+                error: 'Popup was blocked. Please allow popups to continue to PayU.'
+            }));
+            return;
+        }
+
+        try {
+            popup.document.title = 'Redirecting to PayU';
+            popup.document.body.innerHTML = '<div style="font-family:Inter,sans-serif;padding:24px;text-align:center;color:#0f172a;">Redirecting to PayU payment page...</div>';
+        } catch (_error) {
+            // Ignore cross-window DOM issues; form submit will still target the popup.
+        }
+
         setRepaymentState((prev) => ({ ...prev, initiating: loan.loanId, error: '' }));
         try {
             const baseUrl = getApiBaseUrl();
@@ -241,6 +269,10 @@ function Dashboard() {
             }));
         } catch (error) {
             console.error('Payment initiation failed:', error);
+            if (payuPopupRef.current && !payuPopupRef.current.closed) {
+                payuPopupRef.current.close();
+                payuPopupRef.current = null;
+            }
             setRepaymentState((prev) => ({
                 ...prev,
                 initiating: '',

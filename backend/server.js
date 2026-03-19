@@ -24,8 +24,8 @@ const PRE_APPROVED_LOAN_AMOUNT = 50000;
 const PROCESSING_FEE_RATE = 0.10;
 const GST_ON_FEE_RATE = 0.18;
 
-function toProviderBooleanString(value) {
-    return value ? 'true' : 'false';
+function toProviderBoolean(value) {
+    return Boolean(value);
 }
 
 function extractProviderErrorMessage(payload, fallbackMessage) {
@@ -2343,10 +2343,10 @@ async function fetchEAadhaarFromSignzy(requestId) {
         },
         body: JSON.stringify({
             requestId,
-            extraDigitalCertificateParams: toProviderBooleanString(SIGNZY_DIGILOCKER_EXTRA_CERT_PARAMS),
-            getBase64Files: toProviderBooleanString(SIGNZY_DIGILOCKER_GET_BASE64_FILES),
-            getEAadhaarPdf: toProviderBooleanString(SIGNZY_DIGILOCKER_GET_PDF),
-            getEAadhaarJpeg: toProviderBooleanString(SIGNZY_DIGILOCKER_GET_JPEG)
+            extraDigitalCertificateParams: toProviderBoolean(SIGNZY_DIGILOCKER_EXTRA_CERT_PARAMS),
+            getBase64Files: toProviderBoolean(SIGNZY_DIGILOCKER_GET_BASE64_FILES),
+            getEAadhaarPdf: toProviderBoolean(SIGNZY_DIGILOCKER_GET_PDF),
+            getEAadhaarJpeg: toProviderBoolean(SIGNZY_DIGILOCKER_GET_JPEG)
         })
     });
 
@@ -2374,14 +2374,14 @@ async function createDigilockerUrlViaSignzy({ internalId } = {}) {
         throw new Error('Signzy Digilocker createUrl is not configured');
     }
     const requestBody = {
-        signup: toProviderBooleanString(SIGNZY_DIGILOCKER_SIGNUP),
-        logoVisible: toProviderBooleanString(SIGNZY_DIGILOCKER_LOGO_VISIBLE),
+        signup: toProviderBoolean(SIGNZY_DIGILOCKER_SIGNUP),
+        logoVisible: toProviderBoolean(SIGNZY_DIGILOCKER_LOGO_VISIBLE),
         docType: SIGNZY_DIGILOCKER_DOC_TYPES,
         purpose: SIGNZY_DIGILOCKER_PURPOSE,
-        getScope: toProviderBooleanString(SIGNZY_DIGILOCKER_GET_SCOPE),
-        getBase64Files: toProviderBooleanString(SIGNZY_DIGILOCKER_GET_BASE64_FILES),
-        getEAadhaarPdf: toProviderBooleanString(SIGNZY_DIGILOCKER_GET_PDF),
-        getEAadhaarJpeg: toProviderBooleanString(SIGNZY_DIGILOCKER_GET_JPEG)
+        getScope: toProviderBoolean(SIGNZY_DIGILOCKER_GET_SCOPE),
+        getBase64Files: toProviderBoolean(SIGNZY_DIGILOCKER_GET_BASE64_FILES),
+        getEAadhaarPdf: toProviderBoolean(SIGNZY_DIGILOCKER_GET_PDF),
+        getEAadhaarJpeg: toProviderBoolean(SIGNZY_DIGILOCKER_GET_JPEG)
     };
 
     if (SIGNZY_DIGILOCKER_CALLBACK_URL) requestBody.callbackUrl = SIGNZY_DIGILOCKER_CALLBACK_URL;

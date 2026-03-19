@@ -47,7 +47,8 @@ const LoginPage = () => {
     const [popup, setPopup] = useState({
         show: false,
         message: '',
-        type: 'info'
+        type: 'info',
+        autoCloseMs: 0
     });
 
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -102,12 +103,27 @@ const LoginPage = () => {
     }, [formData.mobile, formData.panNumber]);
 
 
-    const showPopup = (message, type = 'info') => {
-        setPopup({ show: true, message, type });
+    useEffect(() => {
+        if (!popup.show || !popup.autoCloseMs) return undefined;
+        const timer = setTimeout(() => {
+            setPopup((prev) => ({ ...prev, show: false, autoCloseMs: 0 }));
+        }, popup.autoCloseMs);
+        return () => clearTimeout(timer);
+    }, [popup.autoCloseMs, popup.show]);
+
+    const isValidMobileNumber = (mobile) => /^[6-9]\d{9}$/.test(mobile);
+
+    const showPopup = (message, type = 'info', options = {}) => {
+        setPopup({
+            show: true,
+            message,
+            type,
+            autoCloseMs: Number(options.autoCloseMs) || 0
+        });
     };
 
     const closePopup = () => {
-        setPopup({ ...popup, show: false });
+        setPopup({ ...popup, show: false, autoCloseMs: 0 });
     };
 
     const handleChange = (e) => {
@@ -123,7 +139,11 @@ const LoginPage = () => {
         } else if (name === 'mobile' || name === 'mobileOtp') {
             const val = value.replace(/\D/g, '');
             if (name === 'mobile') {
-                setFormData({ ...formData, [name]: val.slice(0, 10) });
+                const nextMobile = val.slice(0, 10);
+                if (nextMobile.length > 0 && !/^[6-9]/.test(nextMobile)) {
+                    return;
+                }
+                setFormData({ ...formData, [name]: nextMobile });
             } else {
                 setFormData({ ...formData, [name]: val.slice(0, 4) });
             }
@@ -133,8 +153,8 @@ const LoginPage = () => {
     };
 
     const handleSendOtp = async () => {
-        if (formData.mobile.length !== 10) {
-            showPopup("Please enter a valid 10-digit mobile number first.", "error");
+        if (!isValidMobileNumber(formData.mobile)) {
+            showPopup("Please provide a valid mobile number.", "error");
             return;
         }
 
@@ -161,7 +181,7 @@ const LoginPage = () => {
                 const message = data.devOtp
                     ? `OTP generated for testing: ${data.devOtp}`
                     : "OTP sent successfully to your mobile number.";
-                showPopup(message, "success");
+                showPopup(message, "success", { autoCloseMs: 2000 });
                 setOtpSent({ ...otpSent, mobile: true });
             } else {
                 showPopup(data.message || "Failed to send OTP.", "error");
@@ -189,8 +209,8 @@ const LoginPage = () => {
             showPopup("Please enter a valid 10-digit PAN Number.", "error");
             return;
         }
-        if (formData.mobile.length !== 10) {
-            showPopup("Please enter a valid 10-digit Mobile Number.", "error");
+        if (!isValidMobileNumber(formData.mobile)) {
+            showPopup("Please provide a valid mobile number.", "error");
             return;
         }
         if (!formData.consent) {
@@ -249,14 +269,14 @@ const LoginPage = () => {
             {/* Custom Popup Modal */}
             {popup.show && (
                 <div className="popup-overlay">
-                    <div className={`popup-box ${popup.type}`}>
-                        <div className="popup-icon">
-                            {popup.type === 'success' ? '✓' : popup.type === 'error' ? '✕' : '!'}
+                        <div className={`popup-box ${popup.type}`}>
+                            <div className="popup-icon">
+                                {popup.type === 'success' ? '✓' : popup.type === 'error' ? '✕' : '!'}
+                            </div>
+                            <p>{popup.message}</p>
+                            {!popup.autoCloseMs && <button onClick={closePopup}>OK</button>}
                         </div>
-                        <p>{popup.message}</p>
-                        <button onClick={closePopup}>OK</button>
                     </div>
-                </div>
             )}
 
             {/* <div className="login-carousel-container">

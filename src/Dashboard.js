@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import './Dashboard.css';
 import { useNavigate } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
@@ -68,8 +68,11 @@ const UiIcon = ({ name, size = 22, stroke = 'currentColor' }) => {
     }
 };
 
+const PAYU_POPUP_NAME = 'payuHostedCheckout';
+
 function Dashboard() {
     const navigate = useNavigate();
+    const payuPopupRef = useRef(null);
     const [confetti, setConfetti] = useState([]);
     const [user, setUser] = useState(() => {
         const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
@@ -195,7 +198,7 @@ function Dashboard() {
         navigate('/login', { replace: true });
     };
 
-    const submitPaymentInSameTab = (params) => {
+    const submitPaymentToPopup = (params) => {
         if (!params?.action) {
             throw new Error('Missing PayU redirect URL');
         }
@@ -203,6 +206,7 @@ function Dashboard() {
         const form = document.createElement('form');
         form.method = 'POST';
         form.action = params.action;
+        form.target = PAYU_POPUP_NAME;
         form.style.display = 'none';
 
         Object.entries(params).forEach(([key, value]) => {
@@ -221,6 +225,36 @@ function Dashboard() {
 
     const handleInitiatePayment = async (loan) => {
         if (!loan?.loanId) return;
+        const popupWidth = 520;
+        const popupHeight = 760;
+        const left = Math.max(0, Math.round((window.screen.width - popupWidth) / 2));
+        const top = Math.max(0, Math.round((window.screen.height - popupHeight) / 2));
+        const popupFeatures = `popup=yes,width=${popupWidth},height=${popupHeight},left=${left},top=${top},resizable=yes,scrollbars=yes`;
+        let popup = payuPopupRef.current;
+
+        if (!popup || popup.closed) {
+            popup = window.open('', PAYU_POPUP_NAME, popupFeatures);
+            payuPopupRef.current = popup;
+        } else {
+            popup.focus();
+        }
+
+        if (!popup) {
+            setRepaymentState((prev) => ({
+                ...prev,
+                initiating: '',
+                error: 'Popup was blocked. Please allow popups to continue to PayU.'
+            }));
+            return;
+        }
+
+        try {
+            popup.document.title = 'Redirecting to PayU';
+            popup.document.body.innerHTML = '<div style="font-family:Inter,sans-serif;padding:24px;text-align:center;color:#0f172a;">Redirecting to PayU payment page...</div>';
+        } catch (_error) {
+            // The form target still works even after cross-origin navigation starts.
+        }
+
         setRepaymentState((prev) => ({ ...prev, initiating: loan.loanId, error: '' }));
         try {
             const baseUrl = getApiBaseUrl();
@@ -238,7 +272,8 @@ function Dashboard() {
                 throw new Error(data.message || 'Unable to start payment');
             }
 
-            submitPaymentInSameTab(data);
+            submitPaymentToPopup(data);
+            popup.focus();
 
             setRepaymentState((prev) => ({
                 ...prev,
@@ -246,6 +281,10 @@ function Dashboard() {
             }));
         } catch (error) {
             console.error('Payment initiation failed:', error);
+            if (payuPopupRef.current && !payuPopupRef.current.closed) {
+                payuPopupRef.current.close();
+                payuPopupRef.current = null;
+            }
             setRepaymentState((prev) => ({
                 ...prev,
                 initiating: '',

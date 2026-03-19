@@ -125,6 +125,7 @@ function Dashboard() {
 
     const [activeTab, setActiveTab] = useState('dashboard');
     const [showCongrats, setShowCongrats] = useState(true);
+    const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
     const [repaymentState, setRepaymentState] = useState({
         loading: false,
         initiating: '',
@@ -192,11 +193,15 @@ function Dashboard() {
         navigate('/apply-loan', { state: { requestedAmount: user.loanTarget } });
     };
 
-    const handleLogout = () => {
+    const confirmLogout = () => {
         localStorage.removeItem('user');
         localStorage.removeItem('token');
         sessionStorage.clear();
         navigate('/login', { replace: true });
+    };
+
+    const handleLogout = () => {
+        setShowLogoutConfirm(true);
     };
 
     const submitPaymentToPopup = (params) => {
@@ -778,6 +783,32 @@ function Dashboard() {
                         <button className="celebrate-btn" onClick={() => setShowCongrats(false)}>
                             Awesome! Check My Offer →
                         </button>
+                    </div>
+                </div>
+            )}
+
+            {showLogoutConfirm && (
+                <div className="popup-overlay">
+                    <div className="popup-box">
+                        <div className="popup-icon">!</div>
+                        <h3 style={{ margin: '0 0 10px', color: '#1e293b' }}>Confirm Logout</h3>
+                        <p>Do you want to log out from this session?</p>
+                        <div style={{ display: 'flex', gap: '12px', marginTop: '18px' }}>
+                            <button
+                                type="button"
+                                onClick={() => setShowLogoutConfirm(false)}
+                                style={{ flex: 1, background: '#e2e8f0', color: '#1e293b', border: 'none', borderRadius: '12px', padding: '12px 16px', fontWeight: 700, cursor: 'pointer' }}
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                onClick={confirmLogout}
+                                style={{ flex: 1, background: '#dc2626', color: '#fff', border: 'none', borderRadius: '12px', padding: '12px 16px', fontWeight: 700, cursor: 'pointer' }}
+                            >
+                                Logout
+                            </button>
+                        </div>
                     </div>
                 </div>
             )}

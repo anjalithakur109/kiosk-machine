@@ -269,14 +269,14 @@ const LoginPage = () => {
             {/* Custom Popup Modal */}
             {popup.show && (
                 <div className="popup-overlay">
-                        <div className={`popup-box ${popup.type}`}>
-                            <div className="popup-icon">
-                                {popup.type === 'success' ? '✓' : popup.type === 'error' ? '✕' : '!'}
-                            </div>
-                            <p>{popup.message}</p>
-                            {!popup.autoCloseMs && <button onClick={closePopup}>OK</button>}
+                    <div className={`popup-box ${popup.type}`}>
+                        <div className="popup-icon">
+                            {popup.type === 'success' ? '✓' : popup.type === 'error' ? '✕' : '!'}
                         </div>
+                        <p>{popup.message}</p>
+                        {!popup.autoCloseMs && <button onClick={closePopup}>OK</button>}
                     </div>
+                </div>
             )}
 
             {/* <div className="login-carousel-container">
@@ -356,8 +356,8 @@ const LoginPage = () => {
                             />
                         </div>
                         <div className="form-group" style={{ marginTop: '-4px' }}>
-                            <label style={{ marginBottom: '8px', color: '#000' }}>Consent <span className="required">*</span></label>
-                            <label htmlFor="consent" style={{ display: 'flex', alignItems: 'center', gap: '10px', color: '#000', fontSize: '0.92rem', cursor: 'pointer' }}>
+                            <label style={{ marginBottom: '15px', color: '#000', fontSize: '1.08rem', fontWeight: 700 }}>Consent <span className="required">*</span></label>
+                            <label htmlFor="consent" style={{ display: 'flex', alignItems: 'center', gap: '14px', color: '#000', fontSize: '1.08rem', cursor: 'pointer', lineHeight: 1.45 }}>
                                 <input
                                     type="checkbox"
                                     id="consent"
@@ -369,17 +369,17 @@ const LoginPage = () => {
                                 />
                                 <span
                                     style={{
-                                        width: '18px',
-                                        height: '18px',
+                                        width: '24px',
+                                        height: '24px',
                                         border: '2px solid #64748b',
-                                        borderRadius: '3px',
+                                        borderRadius: '4px',
                                         display: 'inline-flex',
                                         alignItems: 'center',
                                         justifyContent: 'center',
                                         background: formData.consent ? '#16a34a' : '#fff',
                                         color: '#fff',
                                         fontWeight: '800',
-                                        fontSize: '12px',
+                                        fontSize: '15px',
                                         lineHeight: 1
                                     }}
                                 >

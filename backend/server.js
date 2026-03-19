@@ -5939,6 +5939,14 @@ app.post('/api/send-otp', async (req, res) => {
     const otp = Math.floor(1000 + Math.random() * 9000).toString();
 
     try {
+        // Invalidate any previous active OTPs for this mobile before issuing a new one.
+        await db.execute(
+            `UPDATE otps
+             SET is_used = TRUE, expires_at = NOW()
+             WHERE mobile_number = ? AND is_used = FALSE AND expires_at > NOW()`,
+            [mobile]
+        );
+
         // Store OTP in database with 10-minute expiry
         const sqlInsert = `INSERT INTO otps (mobile_number, otp_code, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 10 MINUTE))`;
         await db.execute(sqlInsert, [mobile, otp]);

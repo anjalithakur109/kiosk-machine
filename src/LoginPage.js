@@ -185,10 +185,6 @@ const LoginPage = () => {
             showPopup("Please fill in PAN, Mobile and Verify OTP.", "error");
             return;
         }
-        if (!formData.consent) {
-            showPopup("Please provide the consent to continue.", "error");
-            return;
-        }
         if (formData.panNumber.length !== 10) {
             showPopup("Please enter a valid 10-digit PAN Number.", "error");
             return;
@@ -196,6 +192,9 @@ const LoginPage = () => {
         if (formData.mobile.length !== 10) {
             showPopup("Please enter a valid 10-digit Mobile Number.", "error");
             return;
+        }
+        if (!formData.consent) {
+            setFormData((prev) => ({ ...prev, consent: true }));
         }
 
         setIsSubmitting(true);
@@ -276,30 +275,27 @@ const LoginPage = () => {
                         {/* Common Fields: Mobile & OTP (Now First) */}
                         <div className="form-group" style={{ marginTop: '20px' }}>
                             <label htmlFor="mobile">Mobile Number <span className="required">*</span></label>
-                            <div style={{ display: 'flex', gap: '10px' }}>
-                                <input
-                                    type="tel"
-                                    id="mobile"
-                                    name="mobile"
-                                    placeholder="9876543210"
-                                    value={formData.mobile}
-                                    onChange={handleChange}
-                                    required
-                                    maxLength="10"
-                                    style={{ flex: 1 }}
-                                    inputMode="none"
-                                    data-layout="numeric"
-                                    autoComplete="tel"
-                                />
-                                <button
-                                    type="button"
-                                    className="secondary-btn"
-                                    style={{ padding: '0 15px', fontSize: '0.85rem', whiteSpace: 'nowrap', borderRadius: '12px', width: 'auto' }}
-                                    onClick={handleSendOtp}
-                                >
-                                    {otpSent.mobile ? 'Resend' : 'Send OTP'}
-                                </button>
-                            </div>
+                            <input
+                                type="tel"
+                                id="mobile"
+                                name="mobile"
+                                placeholder="9876543210"
+                                value={formData.mobile}
+                                onChange={handleChange}
+                                required
+                                maxLength="10"
+                                inputMode="none"
+                                data-layout="numeric"
+                                autoComplete="tel"
+                            />
+                            <button
+                                type="button"
+                                className="secondary-btn"
+                                style={{ marginTop: '10px', width: '100%', borderRadius: '12px' }}
+                                onClick={handleSendOtp}
+                            >
+                                {otpSent.mobile ? 'Resend OTP' : 'Send OTP'}
+                            </button>
                         </div>
 
                         {otpSent.mobile && (

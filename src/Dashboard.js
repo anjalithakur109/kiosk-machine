@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import './Dashboard.css';
 import { useNavigate } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
+import { launchPayuInKioskWrapper } from './kioskBridge';
 
 const getCreditScoreMeta = (score) => {
     const numericScore = Number(score);
@@ -270,6 +271,18 @@ function Dashboard() {
             const data = await response.json();
             if (!response.ok || !data.success) {
                 throw new Error(data.message || 'Unable to start payment');
+            }
+
+            if (launchPayuInKioskWrapper(data)) {
+                if (payuPopupRef.current && !payuPopupRef.current.closed) {
+                    payuPopupRef.current.close();
+                    payuPopupRef.current = null;
+                }
+                setRepaymentState((prev) => ({
+                    ...prev,
+                    initiating: ''
+                }));
+                return;
             }
 
             submitPaymentToPopup(data);

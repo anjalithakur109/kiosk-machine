@@ -8,6 +8,7 @@ const multer = require('multer');
 const path = require('path');
 const http = require('http');
 const https = require('https');
+const crypto = require('crypto');
 const { execFile } = require('child_process');
 const fs = require('fs');
 const os = require('os');
@@ -52,6 +53,145 @@ function extractProviderErrorMessage(payload, fallbackMessage) {
     }
 
     return fallbackMessage;
+}
+
+function buildMoneyoneUrl(endpointPath) {
+    if (!MONEYONE_BASE_URL) {
+        throw new Error('Moneyone base URL is not configured');
+    }
+    return new URL(endpointPath.startsWith('/') ? endpointPath : `/${endpointPath}`, MONEYONE_BASE_URL).toString();
+}
+
+function getMoneyoneHeaders() {
+    if (!MONEYONE_CLIENT_ID || !MONEYONE_CLIENT_SECRET || !MONEYONE_ORGANISATION_ID || !MONEYONE_APP_IDENTIFIER) {
+        throw new Error('Moneyone credentials are not configured');
+    }
+
+    return {
+        'Content-Type': 'application/json',
+        client_id: MONEYONE_CLIENT_ID,
+        client_secret: MONEYONE_CLIENT_SECRET,
+        organisationId: MONEYONE_ORGANISATION_ID,
+        appIdentifier: MONEYONE_APP_IDENTIFIER
+    };
+}
+
+async function parseJsonOrText(response) {
+    const rawText = await response.text();
+    try {
+        return rawText ? JSON.parse(rawText) : {};
+    } catch (_error) {
+        return { raw: rawText };
+    }
+}
+
+async function callMoneyoneApi({ endpointPath, method = 'POST', body, headers = {} } = {}) {
+    const response = await fetch(buildMoneyoneUrl(endpointPath), {
+        method,
+        headers: {
+            ...getMoneyoneHeaders(),
+            ...headers
+        },
+        body: body == null ? undefined : JSON.stringify(body)
+    });
+
+    const payload = await parseJsonOrText(response);
+    if (!response.ok) {
+        const message = extractProviderErrorMessage(payload, `Moneyone request failed with status ${response.status}`);
+        const error = new Error(message);
+        error.statusCode = response.status;
+        error.payload = payload;
+        throw error;
+    }
+
+    return payload;
+}
+
+function normalizeMoneyoneEventPayload(payload = {}) {
+    return {
+        timestamp: String(payload.timestamp || '').trim() || null,
+        consentHandle: String(payload.consentHandle || '').trim() || null,
+        eventType: String(payload.eventType || '').trim() || null,
+        eventStatus: String(payload.eventStatus || '').trim() || null,
+        consentId: String(payload.consentId || '').trim() || null,
+        vua: String(payload.vua || '').trim() || null,
+        eventMessage: String(payload.eventMessage || '').trim() || null,
+        productId: String(payload.productID || payload.productId || '').trim() || null,
+        accountId: String(payload.accountID || payload.accountId || '').trim() || null,
+        fetchType: String(payload.fetchType || '').trim() || null,
+        consentExpiry: String(payload.consentExpiry || '').trim() || null,
+        dataExpiry: String(payload.dataExpiry || '').trim() || null,
+        sessionId: String(payload.sessionId || '').trim() || null
+    };
+}
+
+function getNestedTransactions(node) {
+    if (!node || typeof node !== 'object') return [];
+    if (Array.isArray(node)) return node.flatMap((item) => getNestedTransactions(item));
+
+    const directTransactions = Array.isArray(node.Transaction) ? node.Transaction : [];
+    const nested = Object.values(node).flatMap((value) => getNestedTransactions(value));
+    return [...directTransactions, ...nested];
+}
+
+function analyzeMoneyoneFiData(payload = {}) {
+    const dataItems = Array.isArray(payload?.data) ? payload.data : Array.isArray(payload?.data?.data) ? payload.data.data : [];
+    const allTransactions = dataItems.flatMap((item) => getNestedTransactions(item?.Transactions || item));
+
+    const normalizedCredits = allTransactions
+        .map((txn) => {
+            const amount = Number.parseFloat(String(txn?.amount || txn?.Amount || '0').replace(/,/g, ''));
+            const narration = String(txn?.narration || txn?.description || txn?.type || '').trim();
+            return {
+                amount: Number.isFinite(amount) ? amount : 0,
+                narration,
+                transactionDateTime: txn?.transactionDateTime || txn?.valueDate || null
+            };
+        })
+        .filter((txn) => txn.amount > 0);
+
+    const salaryCredits = normalizedCredits.filter((txn) => {
+        const text = txn.narration.toLowerCase();
+        return text.includes('salary') || text.includes('sal') || text.includes('payroll') || text.includes('salary credit');
+    });
+
+    const averageSalaryCredit = salaryCredits.length
+        ? Number((salaryCredits.reduce((sum, item) => sum + item.amount, 0) / salaryCredits.length).toFixed(2))
+        : 0;
+
+    return {
+        accountsDetected: dataItems.length,
+        transactionCount: allTransactions.length,
+        salaryCreditCount: salaryCredits.length,
+        averageSalaryCredit,
+        latestSalaryCredit: salaryCredits[0] || null,
+        salaryCredits: salaryCredits.slice(0, 10)
+    };
+}
+
+function computeMoneyoneWebhookSignature(rawBody, secret) {
+    return crypto.createHmac('sha256', secret).update(rawBody).digest('base64');
+}
+
+function verifyMoneyoneWebhookSignature(rawBody, providedSignature) {
+    if (!MONEYONE_WEBHOOK_SECRET || !rawBody || !providedSignature) return false;
+    const expectedSignature = computeMoneyoneWebhookSignature(rawBody, MONEYONE_WEBHOOK_SECRET);
+    const expectedBuffer = Buffer.from(expectedSignature);
+    const providedBuffer = Buffer.from(String(providedSignature).trim());
+    if (expectedBuffer.length !== providedBuffer.length) return false;
+    return crypto.timingSafeEqual(expectedBuffer, providedBuffer);
+}
+
+function extractMoneyoneRedirectUrl(payload = {}) {
+    const candidates = [
+        payload?.data?.webRedirectionUrl,
+        payload?.data?.redirectUrl,
+        payload?.data?.url,
+        payload?.webRedirectionUrl,
+        payload?.redirectUrl,
+        payload?.url
+    ];
+    return candidates.map((value) => String(value || '').trim()).find(Boolean) || null;
 }
 
 function buildDigilockerSmsMessage(url) {
@@ -123,6 +263,19 @@ const SIGNZY_DOC_SIGNER_X = Number.isFinite(Number.parseInt(process.env.SIGNZY_D
 const SIGNZY_DOC_SIGNER_Y = Number.isFinite(Number.parseInt(process.env.SIGNZY_DOC_SIGNER_Y, 10)) ? Number.parseInt(process.env.SIGNZY_DOC_SIGNER_Y, 10) : 10;
 const SIGNZY_DOC_SIGNER_HEIGHT = Math.max(70, Number.isFinite(Number.parseInt(process.env.SIGNZY_DOC_SIGNER_HEIGHT, 10)) ? Number.parseInt(process.env.SIGNZY_DOC_SIGNER_HEIGHT, 10) : 70);
 const SIGNZY_DOC_SIGNER_WIDTH = Math.max(130, Number.isFinite(Number.parseInt(process.env.SIGNZY_DOC_SIGNER_WIDTH, 10)) ? Number.parseInt(process.env.SIGNZY_DOC_SIGNER_WIDTH, 10) : 130);
+const MONEYONE_BASE_URL = String(process.env.MONEYONE_BASE_URL || '').trim();
+const MONEYONE_CLIENT_ID = String(process.env.MONEYONE_CLIENT_ID || '').trim();
+const MONEYONE_CLIENT_SECRET = String(process.env.MONEYONE_CLIENT_SECRET || '').trim();
+const MONEYONE_ORGANISATION_ID = String(process.env.MONEYONE_ORGANISATION_ID || '').trim();
+const MONEYONE_APP_IDENTIFIER = String(process.env.MONEYONE_APP_IDENTIFIER || '').trim();
+const MONEYONE_WEBHOOK_SECRET = String(process.env.MONEYONE_WEBHOOK_SECRET || '').trim();
+const MONEYONE_ACCOUNT_AGGREGATOR_LIST_PATH = String(process.env.MONEYONE_ACCOUNT_AGGREGATOR_LIST_PATH || '/accountaggregatorlist').trim();
+const MONEYONE_FIP_LIST_PATH = String(process.env.MONEYONE_FIP_LIST_PATH || '/list/fips').trim();
+const MONEYONE_CHECK_PROFILE_PATH = String(process.env.MONEYONE_CHECK_PROFILE_PATH || '/profile').trim();
+const MONEYONE_CONSENT_REQUEST_PATH = String(process.env.MONEYONE_CONSENT_REQUEST_PATH || '/consent').trim();
+const MONEYONE_FI_REQUEST_PATH = String(process.env.MONEYONE_FI_REQUEST_PATH || '/fi/request').trim();
+const MONEYONE_FI_REQUEST_STATUS_PATH = String(process.env.MONEYONE_FI_REQUEST_STATUS_PATH || '/fi/request/status').trim();
+const MONEYONE_FI_DATA_PATH = String(process.env.MONEYONE_FI_DATA_PATH || '/fidata').trim();
 const CRIF_API_URL = String(process.env.CRIF_API_URL || '').trim();
 const CRIF_CUSTOMER_ID = String(process.env.CRIF_CUSTOMER_ID || '').trim();
 const CRIF_PRODUCT_TYPE = String(process.env.CRIF_PRODUCT_TYPE || 'CIR PRO V2').trim();
@@ -319,40 +472,96 @@ app.use(cors({
     }
 }));
 
+const RATE_LIMIT_WINDOW_MS = Math.max(60 * 1000, Number(process.env.RATE_LIMIT_WINDOW_MS || 15 * 60 * 1000));
+const API_RATE_LIMIT_MAX = Math.max(300, Number(process.env.API_RATE_LIMIT_MAX || 600));
+const AUTH_RATE_LIMIT_MAX = Math.max(20, Number(process.env.AUTH_RATE_LIMIT_MAX || 60));
+const OTP_RATE_LIMIT_MAX = Math.max(30, Number(process.env.OTP_RATE_LIMIT_MAX || 80));
+const VERIFICATION_RATE_LIMIT_MAX = Math.max(20, Number(process.env.VERIFICATION_RATE_LIMIT_MAX || 80));
+const JOURNEY_RATE_LIMIT_MAX = Math.max(20, Number(process.env.JOURNEY_RATE_LIMIT_MAX || 80));
+const captureRawBody = (req, _res, buf) => {
+    if (buf?.length) req.rawBody = buf.toString('utf8');
+};
+
+app.use(bodyParser.json({ limit: '25mb', verify: captureRawBody }));
+app.use(bodyParser.urlencoded({ extended: true, limit: '25mb', verify: captureRawBody }));
+
+const getRateLimitIdentity = (req) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const query = req.query && typeof req.query === 'object' ? req.query : {};
+
+    const identityCandidates = [
+        body.mobile,
+        body.mobileNumber,
+        body.beneficiaryMobile,
+        body.email,
+        body.userId,
+        body.internalId,
+        body.consentHandle,
+        body.consentId,
+        body.sessionId,
+        query.mobile,
+        query.email,
+        query.userId,
+        query.consentHandle
+    ]
+        .map((value) => String(value || '').trim().toLowerCase())
+        .filter(Boolean);
+
+    if (identityCandidates.length) return identityCandidates[0];
+    return String(getClientIp(req) || 'unknown').trim().toLowerCase();
+};
+
+const getRateLimitKey = (req) => {
+    const routeKey = String(req.baseUrl || req.path || req.originalUrl || 'unknown').split('?')[0];
+    return `${req.method}:${routeKey}:${getRateLimitIdentity(req)}`;
+};
+
 const createRateLimiter = (max, message) => rateLimit({
-    windowMs: 15 * 60 * 1000,
+    windowMs: RATE_LIMIT_WINDOW_MS,
     max,
     standardHeaders: true,
     legacyHeaders: false,
+    keyGenerator: (req) => getRateLimitKey(req),
     message: {
         success: false,
         message
     }
 });
 
-const apiLimiter = createRateLimiter(300, 'Too many requests. Please try again later.');
-const sensitiveApiLimiter = createRateLimiter(20, 'Too many attempts for this operation. Please wait and retry.');
+const apiLimiter = createRateLimiter(API_RATE_LIMIT_MAX, 'Too many requests. Please try again later.');
+
+const applyLimiterToPaths = (paths, max, message) => {
+    paths.forEach((routePath) => {
+        app.use(routePath, createRateLimiter(max, message));
+    });
+};
 
 app.use('/api', apiLimiter);
-app.use([
+applyLimiterToPaths([
     '/api/signup',
-    '/api/login',
+    '/api/login'
+], AUTH_RATE_LIMIT_MAX, 'Too many login attempts. Please wait and retry.');
+
+applyLimiterToPaths([
     '/api/send-otp',
     '/api/verify-otp',
     '/api/send-email-otp',
-    '/api/verify-email-otp',
+    '/api/verify-email-otp'
+], OTP_RATE_LIMIT_MAX, 'Too many OTP attempts. Please wait and retry.');
+
+applyLimiterToPaths([
     '/api/verify-pan',
     '/api/check-eligibility',
     '/api/verify-bank-account',
-    '/api/penny-drop',
+    '/api/penny-drop'
+], VERIFICATION_RATE_LIMIT_MAX, 'Too many verification attempts. Please wait and retry.');
+
+applyLimiterToPaths([
     '/api/digilocker/create-url',
     '/api/digilocker/eaadhaar',
     '/api/esign',
     '/api/esign/certificate'
-], sensitiveApiLimiter);
-
-app.use(bodyParser.json({ limit: '25mb' }));
-app.use(bodyParser.urlencoded({ extended: true, limit: '25mb' }));
+], JOURNEY_RATE_LIMIT_MAX, 'Too many journey attempts. Please wait and retry.');
 
 const runtimeMetrics = {
     totalRequests: 0,
@@ -1477,6 +1686,89 @@ const insertPennyDropLog = async (req, details = {}) => {
     }
 };
 
+const insertMoneyoneConsentLog = async (req, details = {}) => {
+    try {
+        await db.execute(
+            `INSERT INTO moneyone_consent_logs
+             (user_id, mobile_number, email, consent_handle, consent_id, vua, account_id, product_id, fetch_type, status, redirect_url, request_payload, response_payload, ip_address, user_agent)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+                details.userId || null,
+                details.mobileNumber || null,
+                details.email || null,
+                details.consentHandle || null,
+                details.consentId || null,
+                details.vua || null,
+                details.accountId || null,
+                details.productId || null,
+                details.fetchType || null,
+                details.status || null,
+                details.redirectUrl || null,
+                JSON.stringify(details.requestPayload || {}),
+                JSON.stringify(details.responsePayload || {}),
+                details.ipAddress || (req ? getClientIp(req) : null),
+                String(details.userAgent || req?.headers?.['user-agent'] || '').slice(0, 500)
+            ]
+        );
+    } catch (error) {
+        console.error('Moneyone Consent Log Error:', error.message);
+    }
+};
+
+const insertMoneyoneWebhookLog = async (req, details = {}) => {
+    try {
+        await db.execute(
+            `INSERT INTO moneyone_webhook_logs
+             (consent_handle, consent_id, event_type, event_status, vua, account_id, product_id, session_id, signature, verified, payload, ip_address, user_agent)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+                details.consentHandle || null,
+                details.consentId || null,
+                details.eventType || null,
+                details.eventStatus || null,
+                details.vua || null,
+                details.accountId || null,
+                details.productId || null,
+                details.sessionId || null,
+                details.signature || null,
+                details.verified ? 1 : 0,
+                JSON.stringify(details.payload || {}),
+                details.ipAddress || (req ? getClientIp(req) : null),
+                String(details.userAgent || req?.headers?.['user-agent'] || '').slice(0, 500)
+            ]
+        );
+    } catch (error) {
+        console.error('Moneyone Webhook Log Error:', error.message);
+    }
+};
+
+const insertMoneyoneFiDataLog = async (req, details = {}) => {
+    try {
+        await db.execute(
+            `INSERT INTO moneyone_fi_data_logs
+             (user_id, mobile_number, email, consent_handle, consent_id, session_id, fi_request_id, status, request_payload, response_payload, analysis_payload, ip_address, user_agent)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+                details.userId || null,
+                details.mobileNumber || null,
+                details.email || null,
+                details.consentHandle || null,
+                details.consentId || null,
+                details.sessionId || null,
+                details.fiRequestId || null,
+                details.status || null,
+                JSON.stringify(details.requestPayload || {}),
+                JSON.stringify(details.responsePayload || {}),
+                JSON.stringify(details.analysisPayload || {}),
+                details.ipAddress || (req ? getClientIp(req) : null),
+                String(details.userAgent || req?.headers?.['user-agent'] || '').slice(0, 500)
+            ]
+        );
+    } catch (error) {
+        console.error('Moneyone FI Data Log Error:', error.message);
+    }
+};
+
 const normalizeNameForMatch = (value) => String(value || '')
     .trim()
     .toUpperCase()
@@ -2237,6 +2529,88 @@ async function ensureEsignLogsTable() {
             INDEX idx_esign_logs_mobile (mobile_number),
             INDEX idx_esign_logs_status (status),
             INDEX idx_esign_logs_created_at (created_at)
+        )
+    `;
+    await db.execute(sql);
+}
+
+async function ensureMoneyoneConsentLogsTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS moneyone_consent_logs (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            user_id INT NULL,
+            mobile_number VARCHAR(15) NULL,
+            email VARCHAR(255) NULL,
+            consent_handle VARCHAR(120) NULL,
+            consent_id VARCHAR(120) NULL,
+            vua VARCHAR(120) NULL,
+            account_id VARCHAR(120) NULL,
+            product_id VARCHAR(120) NULL,
+            fetch_type VARCHAR(40) NULL,
+            status VARCHAR(80) NULL,
+            redirect_url TEXT NULL,
+            request_payload JSON NULL,
+            response_payload JSON NULL,
+            ip_address VARCHAR(100) NULL,
+            user_agent VARCHAR(500) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_moneyone_consent_handle (consent_handle),
+            INDEX idx_moneyone_consent_id (consent_id),
+            INDEX idx_moneyone_consent_user (user_id),
+            INDEX idx_moneyone_consent_mobile (mobile_number)
+        )
+    `;
+    await db.execute(sql);
+}
+
+async function ensureMoneyoneWebhookLogsTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS moneyone_webhook_logs (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            consent_handle VARCHAR(120) NULL,
+            consent_id VARCHAR(120) NULL,
+            event_type VARCHAR(80) NULL,
+            event_status VARCHAR(120) NULL,
+            vua VARCHAR(120) NULL,
+            account_id VARCHAR(120) NULL,
+            product_id VARCHAR(120) NULL,
+            session_id VARCHAR(120) NULL,
+            signature VARCHAR(255) NULL,
+            verified BOOLEAN DEFAULT FALSE,
+            payload JSON NULL,
+            ip_address VARCHAR(100) NULL,
+            user_agent VARCHAR(500) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_moneyone_webhook_consent_handle (consent_handle),
+            INDEX idx_moneyone_webhook_consent_id (consent_id),
+            INDEX idx_moneyone_webhook_event_status (event_status)
+        )
+    `;
+    await db.execute(sql);
+}
+
+async function ensureMoneyoneFiDataLogsTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS moneyone_fi_data_logs (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            user_id INT NULL,
+            mobile_number VARCHAR(15) NULL,
+            email VARCHAR(255) NULL,
+            consent_handle VARCHAR(120) NULL,
+            consent_id VARCHAR(120) NULL,
+            session_id VARCHAR(120) NULL,
+            fi_request_id VARCHAR(120) NULL,
+            status VARCHAR(80) NULL,
+            request_payload JSON NULL,
+            response_payload LONGTEXT NULL,
+            analysis_payload JSON NULL,
+            ip_address VARCHAR(100) NULL,
+            user_agent VARCHAR(500) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_moneyone_fi_consent_handle (consent_handle),
+            INDEX idx_moneyone_fi_consent_id (consent_id),
+            INDEX idx_moneyone_fi_session_id (session_id)
         )
     `;
     await db.execute(sql);
@@ -3778,6 +4152,15 @@ ensurePennyDropLogsTable().catch((err) => {
 ensureEsignLogsTable().catch((err) => {
     console.error('eSign Logs Table Init Error:', err.message);
 });
+ensureMoneyoneConsentLogsTable().catch((err) => {
+    console.error('Moneyone Consent Logs Table Init Error:', err.message);
+});
+ensureMoneyoneWebhookLogsTable().catch((err) => {
+    console.error('Moneyone Webhook Logs Table Init Error:', err.message);
+});
+ensureMoneyoneFiDataLogsTable().catch((err) => {
+    console.error('Moneyone FI Data Logs Table Init Error:', err.message);
+});
 ensureBreRuleSettingsTable().catch((err) => {
     console.error('BRE Rule Settings Table Init Error:', err.message);
 });
@@ -5039,6 +5422,15 @@ app.get('/api/user-data', async (req, res) => {
                  LIMIT 1`,
                 [mobile]
             );
+            const aadhaarVerificationRows = await db.query(
+                `SELECT request_id, name, masked_uid, aadhaar_last4, dob, gender, address, district, city, state, pincode, country,
+                        photo_url, aadhaar_pdf_url, aadhaar_jpeg_url, x509_subject_name, valid_aadhaar_dsc, updated_at
+                 FROM e_aadhaar_verifications
+                 WHERE user_id = ? OR mobile_number = ? OR email = ?
+                 ORDER BY updated_at DESC, id DESC
+                 LIMIT 1`,
+                [user.id, mobile, user.email || '']
+            );
 
             let aadhaarLast4 = null;
             let panAddress = null;
@@ -5106,6 +5498,7 @@ app.get('/api/user-data', async (req, res) => {
                     pan_address: panAddress,
                     cibil_score: eligibilityRows[0]?.cibil_score ?? null,
                     credit_report: creditBureauRows[0] || null,
+                    aadhaar_verification: aadhaarVerificationRows[0] ? mapEAadhaarRowToResponse(aadhaarVerificationRows[0]) : null,
                     saved_bank_suggestion: savedBankSuggestion
                 }
             });
@@ -5512,6 +5905,267 @@ app.post('/api/digilocker/create-url', async (req, res) => {
             error: error.payload || null
         });
     }
+});
+
+app.get('/api/moneyone/account-aggregators', async (_req, res) => {
+    try {
+        const payload = await callMoneyoneApi({
+            endpointPath: MONEYONE_ACCOUNT_AGGREGATOR_LIST_PATH,
+            method: 'POST'
+        });
+        return res.json({ success: true, message: 'Account aggregators fetched successfully', data: payload });
+    } catch (error) {
+        return res.status(error.statusCode || 500).json({
+            success: false,
+            message: error.message || 'Failed to fetch account aggregators',
+            error: error.payload || null
+        });
+    }
+});
+
+app.get('/api/moneyone/fips', async (_req, res) => {
+    try {
+        const payload = await callMoneyoneApi({
+            endpointPath: MONEYONE_FIP_LIST_PATH,
+            method: 'GET'
+        });
+        return res.json({ success: true, message: 'FIP list fetched successfully', data: payload });
+    } catch (error) {
+        return res.status(error.statusCode || 500).json({
+            success: false,
+            message: error.message || 'Failed to fetch FIP list',
+            error: error.payload || null
+        });
+    }
+});
+
+app.post('/api/moneyone/check-profile', async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    try {
+        const payload = await callMoneyoneApi({
+            endpointPath: MONEYONE_CHECK_PROFILE_PATH,
+            method: 'POST',
+            body
+        });
+        return res.json({ success: true, message: 'Profile status fetched successfully', data: payload });
+    } catch (error) {
+        return res.status(error.statusCode || 500).json({
+            success: false,
+            message: error.message || 'Failed to check profile',
+            error: error.payload || null
+        });
+    }
+});
+
+app.post('/api/moneyone/consent', async (req, res) => {
+    const userId = req.body?.userId ? Number(req.body.userId) : null;
+    const mobile = String(req.body?.mobile || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const requestPayload = req.body && typeof req.body === 'object' ? { ...req.body } : {};
+
+    try {
+        const payload = await callMoneyoneApi({
+            endpointPath: MONEYONE_CONSENT_REQUEST_PATH,
+            method: 'POST',
+            body: requestPayload
+        });
+
+        const normalized = normalizeMoneyoneEventPayload(payload?.data || payload);
+        const redirectUrl = extractMoneyoneRedirectUrl(payload);
+
+        await insertMoneyoneConsentLog(req, {
+            userId,
+            mobileNumber: mobile,
+            email,
+            consentHandle: normalized.consentHandle,
+            consentId: normalized.consentId,
+            vua: normalized.vua,
+            accountId: normalized.accountId,
+            productId: normalized.productId,
+            fetchType: normalized.fetchType,
+            status: normalized.eventStatus || payload?.status || 'CONSENT_CREATED',
+            redirectUrl,
+            requestPayload,
+            responsePayload: payload
+        });
+
+        return res.json({
+            success: true,
+            message: 'Moneyone consent created successfully',
+            consent: {
+                consentHandle: normalized.consentHandle,
+                consentId: normalized.consentId,
+                redirectUrl,
+                status: normalized.eventStatus || payload?.status || null
+            },
+            data: payload
+        });
+    } catch (error) {
+        await insertMoneyoneConsentLog(req, {
+            userId,
+            mobileNumber: mobile,
+            email,
+            status: 'FAILED',
+            requestPayload,
+            responsePayload: error.payload || { error: error.message }
+        });
+        return res.status(error.statusCode || 500).json({
+            success: false,
+            message: error.message || 'Failed to create Moneyone consent',
+            error: error.payload || null
+        });
+    }
+});
+
+app.post('/api/moneyone/fi-request', async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    try {
+        const payload = await callMoneyoneApi({
+            endpointPath: MONEYONE_FI_REQUEST_PATH,
+            method: 'POST',
+            body
+        });
+        return res.json({ success: true, message: 'FI request triggered successfully', data: payload });
+    } catch (error) {
+        return res.status(error.statusCode || 500).json({
+            success: false,
+            message: error.message || 'Failed to trigger FI request',
+            error: error.payload || null
+        });
+    }
+});
+
+app.post('/api/moneyone/fi-request-status', async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    try {
+        const payload = await callMoneyoneApi({
+            endpointPath: MONEYONE_FI_REQUEST_STATUS_PATH,
+            method: 'POST',
+            body
+        });
+        return res.json({ success: true, message: 'FI request status fetched successfully', data: payload });
+    } catch (error) {
+        return res.status(error.statusCode || 500).json({
+            success: false,
+            message: error.message || 'Failed to fetch FI request status',
+            error: error.payload || null
+        });
+    }
+});
+
+app.post('/api/moneyone/fi-data', async (req, res) => {
+    const userId = req.body?.userId ? Number(req.body.userId) : null;
+    const mobile = String(req.body?.mobile || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const requestPayload = req.body && typeof req.body === 'object' ? { ...req.body } : {};
+
+    try {
+        const payload = await callMoneyoneApi({
+            endpointPath: MONEYONE_FI_DATA_PATH,
+            method: 'POST',
+            body: requestPayload
+        });
+        const analysis = analyzeMoneyoneFiData(payload);
+        const normalized = normalizeMoneyoneEventPayload(payload?.data || requestPayload);
+
+        await insertMoneyoneFiDataLog(req, {
+            userId,
+            mobileNumber: mobile,
+            email,
+            consentHandle: normalized.consentHandle || requestPayload.consentHandle || null,
+            consentId: normalized.consentId || requestPayload.consentId || null,
+            sessionId: normalized.sessionId || requestPayload.sessionId || null,
+            fiRequestId: String(payload?.data?.fiRequestId || requestPayload.fiRequestId || '').trim() || null,
+            status: payload?.status || 'SUCCESS',
+            requestPayload,
+            responsePayload: payload,
+            analysisPayload: analysis
+        });
+
+        return res.json({
+            success: true,
+            message: 'Financial data fetched successfully',
+            analysis,
+            data: payload
+        });
+    } catch (error) {
+        await insertMoneyoneFiDataLog(req, {
+            userId,
+            mobileNumber: mobile,
+            email,
+            consentHandle: String(requestPayload.consentHandle || '').trim() || null,
+            consentId: String(requestPayload.consentId || '').trim() || null,
+            sessionId: String(requestPayload.sessionId || '').trim() || null,
+            fiRequestId: String(requestPayload.fiRequestId || '').trim() || null,
+            status: 'FAILED',
+            requestPayload,
+            responsePayload: error.payload || { error: error.message }
+        });
+        return res.status(error.statusCode || 500).json({
+            success: false,
+            message: error.message || 'Failed to fetch financial data',
+            error: error.payload || null
+        });
+    }
+});
+
+app.delete('/api/moneyone/fi-data', async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    try {
+        const payload = await callMoneyoneApi({
+            endpointPath: MONEYONE_FI_DATA_PATH,
+            method: 'DELETE',
+            body
+        });
+        return res.json({ success: true, message: 'Financial data deleted successfully', data: payload });
+    } catch (error) {
+        return res.status(error.statusCode || 500).json({
+            success: false,
+            message: error.message || 'Failed to delete financial data',
+            error: error.payload || null
+        });
+    }
+});
+
+app.post('/api/moneyone/webhook', async (req, res) => {
+    const signature = String(req.headers['x-webhook-signature'] || '').trim();
+    const rawBody = typeof req.rawBody === 'string' && req.rawBody.trim()
+        ? req.rawBody
+        : JSON.stringify(req.body || {});
+    const isVerified = verifyMoneyoneWebhookSignature(rawBody, signature);
+    const normalized = normalizeMoneyoneEventPayload(req.body || {});
+
+    await insertMoneyoneWebhookLog(req, {
+        ...normalized,
+        signature,
+        verified: isVerified,
+        payload: req.body || {}
+    });
+
+    if (!isVerified) {
+        return res.status(401).json({ success: false, message: 'Invalid webhook signature' });
+    }
+
+    if (normalized.consentHandle || normalized.consentId) {
+        await insertMoneyoneConsentLog(req, {
+            consentHandle: normalized.consentHandle,
+            consentId: normalized.consentId,
+            vua: normalized.vua,
+            accountId: normalized.accountId,
+            productId: normalized.productId,
+            fetchType: normalized.fetchType,
+            status: normalized.eventStatus || normalized.eventType || 'WEBHOOK_RECEIVED',
+            requestPayload: req.body || {},
+            responsePayload: { acknowledged: true }
+        });
+    }
+
+    return res.json({
+        success: true,
+        message: 'Webhook received successfully',
+        verified: true,
+        eventStatus: normalized.eventStatus || null
+    });
 });
 
 app.post('/api/loan-journey/initiate', async (req, res) => {

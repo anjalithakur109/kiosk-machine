@@ -496,6 +496,149 @@
     cursor: pointer;
 }
 
+.digilocker-panel {
+    border: 1px solid #dbeafe;
+    background: linear-gradient(180deg, #f8fbff 0%, #eef6ff 100%);
+    border-radius: 18px;
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.digilocker-panel-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 14px;
+}
+
+.digilocker-panel-header h4 {
+    margin: 0 0 6px;
+    color: #0f172a;
+    font-size: 1rem;
+}
+
+.digilocker-panel-header p {
+    margin: 0;
+    color: #475569;
+    font-size: 0.92rem;
+    line-height: 1.5;
+}
+
+.digilocker-status-pill {
+    border-radius: 999px;
+    padding: 6px 12px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    white-space: nowrap;
+    border: 1px solid #cbd5e1;
+    color: #475569;
+    background: #fff;
+}
+
+.digilocker-status-pill.pending {
+    border-color: #bfdbfe;
+    color: #1d4ed8;
+    background: #eff6ff;
+}
+
+.digilocker-status-pill.success {
+    border-color: #86efac;
+    color: #047857;
+    background: #ecfdf5;
+}
+
+.digilocker-hints {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.digilocker-hint-card {
+    background: #fff;
+    border: 1px solid #dbeafe;
+    border-radius: 14px;
+    padding: 12px 14px;
+}
+
+.digilocker-hint-label {
+    display: block;
+    font-size: 0.76rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #64748b;
+    margin-bottom: 6px;
+}
+
+.digilocker-hint-card strong {
+    color: #0f172a;
+    font-size: 0.92rem;
+    line-height: 1.45;
+}
+
+.digilocker-steps {
+    display: grid;
+    gap: 10px;
+}
+
+.digilocker-steps div {
+    background: rgba(255, 255, 255, 0.85);
+    border: 1px solid #dbeafe;
+    border-radius: 12px;
+    padding: 11px 13px;
+    color: #334155;
+    font-size: 0.9rem;
+    font-weight: 500;
+}
+
+.digilocker-actions {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.digilocker-primary-btn,
+.digilocker-secondary-btn {
+    width: auto;
+    margin-top: 0;
+}
+
+.digilocker-link-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    font-size: 0.88rem;
+}
+
+.digilocker-link-row a {
+    color: #1d4ed8;
+    text-decoration: none;
+    font-weight: 600;
+}
+
+.digilocker-link-row span,
+.digilocker-auto-note {
+    color: #475569;
+    font-size: 0.85rem;
+}
+
+.digilocker-auto-note {
+    color: #1d4ed8;
+    font-weight: 600;
+}
+
+.digilocker-result-card {
+    border: 1px solid #dbeafe;
+    background: #eff6ff;
+    border-radius: 14px;
+    padding: 14px 16px;
+    color: #1e3a8a;
+    display: grid;
+    gap: 8px;
+}
+
 /* Bank Details Step */
 .bank-details-section {
     display: flex;
@@ -573,5 +716,20 @@
 
     .journey-tracker-steps {
         grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    .digilocker-panel-header,
+    .digilocker-actions,
+    .digilocker-link-row {
+        flex-direction: column;
+    }
+
+    .digilocker-hints {
+        grid-template-columns: 1fr;
+    }
+
+    .digilocker-primary-btn,
+    .digilocker-secondary-btn {
+        width: 100%;
     }
 }

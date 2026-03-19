@@ -70,6 +70,8 @@ function LoanApplication() {
     const videoRef = useRef(null);
     const digilockerPopupRef = useRef(null);
     const digilockerPollRef = useRef(null);
+    const digilockerStatusRequestRef = useRef({ inFlight: false, requestId: '' });
+    const digilockerTerminalRequestRef = useRef('');
     const hasUsableCreditReport = Boolean(
         fetchedData?.creditReport && (
             typeof fetchedData.creditReport.credit_score === 'number' ||
@@ -94,6 +96,7 @@ function LoanApplication() {
             window.clearInterval(digilockerPollRef.current);
             digilockerPollRef.current = null;
         }
+        digilockerStatusRequestRef.current = { inFlight: false, requestId: '' };
         if (closePopup && digilockerPopupRef.current && !digilockerPopupRef.current.closed) {
             digilockerPopupRef.current.close();
         }
@@ -234,6 +237,15 @@ function LoanApplication() {
 
     const pollDigilockerStatus = useEffectEvent(async (requestId, { silent = false } = {}) => {
         if (!requestId) return false;
+        if (digilockerTerminalRequestRef.current === requestId) return false;
+        if (
+            digilockerStatusRequestRef.current.inFlight &&
+            digilockerStatusRequestRef.current.requestId === requestId
+        ) {
+            return false;
+        }
+
+        digilockerStatusRequestRef.current = { inFlight: true, requestId };
 
         try {
             const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
@@ -252,6 +264,9 @@ function LoanApplication() {
 
             if (!response.ok) {
                 const isCreditsExhausted = response.status === 403 && /no remaining api credits/i.test(String(data.message || ''));
+                if (isCreditsExhausted) {
+                    digilockerTerminalRequestRef.current = requestId;
+                }
                 stopDigilockerPolling({
                     closePopup: isCreditsExhausted,
                     clearSession: isCreditsExhausted
@@ -266,6 +281,7 @@ function LoanApplication() {
             }
 
             if (data.success && data.authorized && data.aadhaar?.aadhaarLast4) {
+                digilockerTerminalRequestRef.current = requestId;
                 clearDigilockerPendingState();
                 clearStoredDigilockerSession();
                 applyFetchedAadhaarDetails(data.aadhaar);
@@ -283,11 +299,16 @@ function LoanApplication() {
                 showPopup("Unable to check Digilocker status right now. Please try again.", "error");
             }
             return false;
+        } finally {
+            if (digilockerStatusRequestRef.current.requestId === requestId) {
+                digilockerStatusRequestRef.current = { inFlight: false, requestId: '' };
+            }
         }
     });
 
     useEffect(() => {
         if (!verificationData.aadhaarRequestId || aadhaarFetchState.fetched) return;
+        if (digilockerTerminalRequestRef.current === verificationData.aadhaarRequestId) return;
         setDigilockerState((prev) => ({ ...prev, polling: true, requestId: verificationData.aadhaarRequestId }));
         pollDigilockerStatus(verificationData.aadhaarRequestId, { silent: true });
         if (digilockerPollRef.current) {
@@ -662,6 +683,8 @@ function LoanApplication() {
                 requestId,
                 polling: true
             });
+            digilockerTerminalRequestRef.current = '';
+            digilockerStatusRequestRef.current = { inFlight: false, requestId: '' };
             setAadhaarFetchState({ loading: false, fetched: false, details: null });
             saveDigilockerSession({ requestId, url });
 

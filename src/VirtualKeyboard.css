@@ -88,6 +88,11 @@
 .key.space {
     flex: 1;
     max-width: 520px;
+    min-width: 260px;
+}
+
+.key.compact {
+    min-width: 92px;
 }
 
 /* Numeric Layout Layout */

@@ -222,7 +222,7 @@ const VirtualKeyboard = () => {
             ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
             ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'],
             ['SHIFT', 'z', 'x', 'c', 'v', 'b', 'n', 'm', 'BACKSPACE'],
-            ['CLEAR', 'SPACE', 'DONE']
+            ['SPACE', 'CLEAR', 'DONE']
         ],
         email: [
             ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'],
@@ -230,7 +230,7 @@ const VirtualKeyboard = () => {
             ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'],
             ['SHIFT', 'z', 'x', 'c', 'v', 'b', 'n', 'm', 'BACKSPACE'],
             ['@', '.', '_', '-', 'SPACE'],
-            ['CLEAR', 'DONE']
+            ['SPACE', 'CLEAR', 'DONE']
         ],
         numeric: [
             ['1', '2', '3'],
@@ -276,7 +276,7 @@ const VirtualKeyboard = () => {
                                 return (
                                     <button
                                         key={key}
-                                        className={`key ${key.length > 1 ? 'special' : ''} ${key === 'DONE' ? 'action' : ''} ${key === 'SPACE' ? 'space' : ''} ${key === 'SHIFT' && isUppercase ? 'active' : ''}`}
+                                        className={`key ${key.length > 1 ? 'special' : ''} ${key === 'DONE' ? 'action' : ''} ${key === 'SPACE' ? 'space' : ''} ${key === 'CLEAR' ? 'compact' : ''} ${key === 'SHIFT' && isUppercase ? 'active' : ''}`}
                                         onClick={() => handleKeyClick(key)}
                                     >
                                         {label}

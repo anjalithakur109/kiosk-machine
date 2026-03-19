@@ -202,6 +202,19 @@ CREATE TABLE IF NOT EXISTS email_otps (
     INDEX idx_email_otp (email, otp_code)
 );
 
+CREATE TABLE IF NOT EXISTS trouble_login_requests (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    contact_number VARCHAR(15) NOT NULL,
+    email VARCHAR(255) NOT NULL,
+    pan_number VARCHAR(10) NOT NULL,
+    issue_description TEXT NOT NULL,
+    kiosk_id VARCHAR(64) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_trouble_login_contact (contact_number),
+    INDEX idx_trouble_login_pan (pan_number),
+    INDEX idx_trouble_login_created (created_at)
+);
+
 -- 7. Loan Journeys Table (client loan progress + sanction letter)
 CREATE TABLE IF NOT EXISTS loan_journeys (
     id INT AUTO_INCREMENT PRIMARY KEY,

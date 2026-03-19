@@ -2417,6 +2417,24 @@ async function ensureEmailOtpTable() {
     await db.execute(sql);
 }
 
+async function ensureTroubleLoginRequestsTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS trouble_login_requests (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            contact_number VARCHAR(15) NOT NULL,
+            email VARCHAR(255) NOT NULL,
+            pan_number VARCHAR(10) NOT NULL,
+            issue_description TEXT NOT NULL,
+            kiosk_id VARCHAR(64) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_trouble_login_contact (contact_number),
+            INDEX idx_trouble_login_pan (pan_number),
+            INDEX idx_trouble_login_created (created_at)
+        )
+    `;
+    await db.execute(sql);
+}
+
 async function ensureLoanJourneysTable() {
     const sql = `
         CREATE TABLE IF NOT EXISTS loan_journeys (
@@ -4246,6 +4264,9 @@ ensurePanDetailsTable().catch((err) => {
 ensureEmailOtpTable().catch((err) => {
     console.error('Email OTP Table Init Error:', err.message);
 });
+ensureTroubleLoginRequestsTable().catch((err) => {
+    console.error('Trouble Login Requests Table Init Error:', err.message);
+});
 ensureLoanJourneysTable().catch((err) => {
     console.error('Loan Journeys Table Init Error:', err.message);
 });
@@ -5968,6 +5989,44 @@ app.post('/api/send-otp', async (req, res) => {
             return res.status(503).json({ success: false, message: 'SMS service unavailable. Please retry shortly.' });
         }
         res.status(500).json({ success: false, message: 'Failed to send OTP', error: error.message });
+    }
+});
+
+app.post('/api/trouble-login', async (req, res) => {
+    const email = String(req.body?.email || '').trim();
+    const contactNo = String(req.body?.contactNo || '').trim();
+    const panNumber = normalizePan(req.body?.panNumber || '');
+    const issueDescription = String(req.body?.issueDescription || '').trim();
+    const kioskId = String(req.body?.kioskId || process.env.REACT_APP_KIOSK_ID || '').trim() || null;
+
+    if (!EMAIL_REGEX.test(email)) {
+        return res.status(400).json({ success: false, message: 'Please provide a valid email address.' });
+    }
+    if (!/^[6-9]\d{9}$/.test(contactNo)) {
+        return res.status(400).json({ success: false, message: 'Please provide a valid mobile number.' });
+    }
+    if (!PAN_REGEX.test(panNumber)) {
+        return res.status(400).json({ success: false, message: 'Please enter a valid PAN number.' });
+    }
+    if (!issueDescription) {
+        return res.status(400).json({ success: false, message: 'Please describe the issue.' });
+    }
+
+    try {
+        await db.execute(
+            `INSERT INTO trouble_login_requests
+             (contact_number, email, pan_number, issue_description, kiosk_id)
+             VALUES (?, ?, ?, ?, ?)`,
+            [contactNo, email, panNumber, issueDescription, kioskId]
+        );
+
+        return res.json({
+            success: true,
+            message: 'Your complaint has been registered. Our team will contact you soon.'
+        });
+    } catch (error) {
+        console.error('Trouble login request save failed:', error.message);
+        return res.status(500).json({ success: false, message: 'Unable to register complaint right now.' });
     }
 });
 

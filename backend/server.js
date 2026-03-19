@@ -32,7 +32,24 @@ const SIGNZY_BANK_VERIFICATION_AUTH_TOKEN = String(process.env.SIGNZY_BANK_VERIF
 const SIGNZY_DOC_SIGNER_URL = String(process.env.SIGNZY_DOC_SIGNER_URL || '').trim();
 const SIGNZY_DOC_SIGNER_AUTH_TOKEN = String(process.env.SIGNZY_DOC_SIGNER_AUTH_TOKEN || '').trim();
 const SIGNZY_DIGILOCKER_GET_EAADHAAR_URL = String(process.env.SIGNZY_DIGILOCKER_GET_EAADHAAR_URL || '').trim();
+const SIGNZY_DIGILOCKER_CREATE_URL = String(process.env.SIGNZY_DIGILOCKER_CREATE_URL || '').trim();
 const SIGNZY_DIGILOCKER_AUTH_TOKEN = String(process.env.SIGNZY_DIGILOCKER_AUTH_TOKEN || '').trim();
+const SIGNZY_DIGILOCKER_SIGNUP = String(process.env.SIGNZY_DIGILOCKER_SIGNUP || 'true').trim().toLowerCase() !== 'false';
+const SIGNZY_DIGILOCKER_CALLBACK_URL = String(process.env.SIGNZY_DIGILOCKER_CALLBACK_URL || '').trim();
+const SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_URL = String(process.env.SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_URL || '').trim();
+const SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_TIME = Number(process.env.SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_TIME || 5);
+const SIGNZY_DIGILOCKER_FAILURE_REDIRECT_URL = String(process.env.SIGNZY_DIGILOCKER_FAILURE_REDIRECT_URL || '').trim();
+const SIGNZY_DIGILOCKER_FAILURE_REDIRECT_TIME = Number(process.env.SIGNZY_DIGILOCKER_FAILURE_REDIRECT_TIME || 5);
+const SIGNZY_DIGILOCKER_LOGO_VISIBLE = String(process.env.SIGNZY_DIGILOCKER_LOGO_VISIBLE || 'true').trim().toLowerCase() !== 'false';
+const SIGNZY_DIGILOCKER_LOGO = String(process.env.SIGNZY_DIGILOCKER_LOGO || '').trim();
+const SIGNZY_DIGILOCKER_DOC_TYPES = String(process.env.SIGNZY_DIGILOCKER_DOC_TYPES || 'ADHAR')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+const SIGNZY_DIGILOCKER_PURPOSE = String(process.env.SIGNZY_DIGILOCKER_PURPOSE || 'kyc').trim();
+const SIGNZY_DIGILOCKER_GET_SCOPE = String(process.env.SIGNZY_DIGILOCKER_GET_SCOPE || 'true').trim().toLowerCase() !== 'false';
+const SIGNZY_DIGILOCKER_PERSIST_PASSWORD = String(process.env.SIGNZY_DIGILOCKER_PERSIST_PASSWORD || '').trim();
+const SIGNZY_DIGILOCKER_PINLESS_AUTHENTICATION = String(process.env.SIGNZY_DIGILOCKER_PINLESS_AUTHENTICATION || 'false').trim().toLowerCase() === 'true';
 const SIGNZY_DIGILOCKER_EXTRA_CERT_PARAMS = String(process.env.SIGNZY_DIGILOCKER_EXTRA_CERT_PARAMS || 'true').trim().toLowerCase() !== 'false';
 const SIGNZY_DIGILOCKER_GET_PDF = String(process.env.SIGNZY_DIGILOCKER_GET_PDF || 'true').trim().toLowerCase() !== 'false';
 const SIGNZY_DIGILOCKER_GET_JPEG = String(process.env.SIGNZY_DIGILOCKER_GET_JPEG || 'true').trim().toLowerCase() !== 'false';
@@ -177,6 +194,7 @@ warnMissingEnvVars([
     'SIGNZY_BANK_VERIFICATION_URL',
     'SIGNZY_BANK_VERIFICATION_AUTH_TOKEN',
     'SIGNZY_PENNY_DROP_URL',
+    'SIGNZY_DIGILOCKER_CREATE_URL',
     'SIGNZY_DIGILOCKER_GET_EAADHAAR_URL',
     'SIGNZY_DIGILOCKER_AUTH_TOKEN',
     'SIGNZY_UPLOAD_DOC_SIGN_CONFIG_URL',
@@ -272,6 +290,7 @@ app.use([
     '/api/check-eligibility',
     '/api/verify-bank-account',
     '/api/penny-drop',
+    '/api/digilocker/create-url',
     '/api/digilocker/eaadhaar',
     '/api/esign',
     '/api/esign/certificate'
@@ -2290,6 +2309,59 @@ async function fetchEAadhaarFromSignzy(requestId) {
 
     if (!response.ok) {
         const message = payload?.message || payload?.error || payload?.reason || `Signzy geteAadhaar failed with status ${response.status}`;
+        const err = new Error(message);
+        err.statusCode = response.status;
+        err.payload = payload;
+        throw err;
+    }
+
+    return payload;
+}
+
+async function createDigilockerUrlViaSignzy({ internalId } = {}) {
+    if (!SIGNZY_DIGILOCKER_CREATE_URL || !SIGNZY_DIGILOCKER_AUTH_TOKEN) {
+        throw new Error('Signzy Digilocker createUrl is not configured');
+    }
+    const requestBody = {
+        signup: SIGNZY_DIGILOCKER_SIGNUP,
+        logoVisible: SIGNZY_DIGILOCKER_LOGO_VISIBLE,
+        docType: SIGNZY_DIGILOCKER_DOC_TYPES,
+        purpose: SIGNZY_DIGILOCKER_PURPOSE,
+        getScope: SIGNZY_DIGILOCKER_GET_SCOPE,
+        getBase64Files: SIGNZY_DIGILOCKER_GET_BASE64_FILES,
+        getEAadhaarPdf: SIGNZY_DIGILOCKER_GET_PDF,
+        getEAadhaarJpeg: SIGNZY_DIGILOCKER_GET_JPEG
+    };
+
+    if (SIGNZY_DIGILOCKER_CALLBACK_URL) requestBody.callbackUrl = SIGNZY_DIGILOCKER_CALLBACK_URL;
+    if (SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_URL) requestBody.successRedirectUrl = SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_URL;
+    if (SIGNZY_DIGILOCKER_FAILURE_REDIRECT_URL) requestBody.failureRedirectUrl = SIGNZY_DIGILOCKER_FAILURE_REDIRECT_URL;
+    if (SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_TIME > 0) requestBody.successRedirectTime = SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_TIME;
+    if (SIGNZY_DIGILOCKER_FAILURE_REDIRECT_TIME > 0) requestBody.failureRedirectTime = SIGNZY_DIGILOCKER_FAILURE_REDIRECT_TIME;
+    if (SIGNZY_DIGILOCKER_LOGO) requestBody.logo = SIGNZY_DIGILOCKER_LOGO;
+    if (internalId) requestBody.internalId = internalId;
+    if (SIGNZY_DIGILOCKER_PERSIST_PASSWORD) requestBody.persistPassword = SIGNZY_DIGILOCKER_PERSIST_PASSWORD;
+    if (SIGNZY_DIGILOCKER_PINLESS_AUTHENTICATION) requestBody.pinlessAuthentication = true;
+
+    const response = await fetch(SIGNZY_DIGILOCKER_CREATE_URL, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            Authorization: SIGNZY_DIGILOCKER_AUTH_TOKEN
+        },
+        body: JSON.stringify(requestBody)
+    });
+
+    const rawText = await response.text();
+    let payload = {};
+    try {
+        payload = rawText ? JSON.parse(rawText) : {};
+    } catch (_error) {
+        payload = { raw: rawText };
+    }
+
+    if (!response.ok) {
+        const message = payload?.message || payload?.error || payload?.reason || `Signzy createUrl failed with status ${response.status}`;
         const err = new Error(message);
         err.statusCode = response.status;
         err.payload = payload;
@@ -5163,6 +5235,36 @@ app.post('/api/digilocker/eaadhaar', async (req, res) => {
         return res.status(error.statusCode || 500).json({
             success: false,
             message: error.message || 'Failed to fetch e-Aadhaar',
+            error: error.payload || null
+        });
+    }
+});
+
+app.post('/api/digilocker/create-url', async (req, res) => {
+    const userId = req.body?.userId ? Number(req.body.userId) : null;
+    const mobile = String(req.body?.mobile || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const internalId = String(
+        req.body?.internalId ||
+        [userId || null, mobile || null, email || null].filter(Boolean).join(':')
+    ).trim() || undefined;
+
+    try {
+        const payload = await createDigilockerUrlViaSignzy({ internalId });
+        const result = payload?.result || {};
+        return res.json({
+            success: true,
+            message: 'Digilocker URL created successfully',
+            digilocker: {
+                url: String(result.url || '').trim() || null,
+                requestId: String(result.requestId || '').trim() || null
+            }
+        });
+    } catch (error) {
+        console.error('Signzy Digilocker Create URL Error:', error.message);
+        return res.status(error.statusCode || 500).json({
+            success: false,
+            message: error.message || 'Failed to create Digilocker URL',
             error: error.payload || null
         });
     }

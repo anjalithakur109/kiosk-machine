@@ -257,10 +257,15 @@ function LandingPage() {
                 disabled={isSpinning || hasSpun}
               >
                 <span className="lp-spin-mascot" aria-hidden="true">
-                  <img
+                  <video
                     className="lp-spin-mascot-media"
-                    src={`${process.env.PUBLIC_URL}/dancing-fox.png`}
-                    alt="Dancing Fox Mascot"
+                    src={`${process.env.PUBLIC_URL}/fox.webm`}
+                    poster={`${process.env.PUBLIC_URL}/dancing-fox.png`}
+                    autoPlay
+                    loop
+                    muted
+                    playsInline
+                    preload="metadata"
                     style={{
                       opacity: hasSpun ? 0.3 : 1, // Fade out after spin to avoid covering text
                       transition: 'opacity 0.5s ease'
@@ -278,10 +283,15 @@ function LandingPage() {
                     You won: <strong>{spinResult.emoji} {spinResult.label.replace('\n', ' ')}</strong>
                   </p>
                   <div className="lp-fox-celebration">
-                    <img
-                      src={`${process.env.PUBLIC_URL}/dancing-fox.png`}
-                      alt="Celebrating Fox"
+                    <video
                       className="lp-fox-celebration-img"
+                      src={`${process.env.PUBLIC_URL}/fox.webm`}
+                      poster={`${process.env.PUBLIC_URL}/dancing-fox.png`}
+                      autoPlay
+                      loop
+                      muted
+                      playsInline
+                      preload="metadata"
                     />
                   </div>
                 </div>

@@ -41,6 +41,11 @@ function LoanApplication() {
         fetched: false,
         details: null
     });
+    const [digilockerState, setDigilockerState] = useState({
+        creating: false,
+        url: '',
+        requestId: ''
+    });
     const [selectedOffer, setSelectedOffer] = useState(null);
     const [selectedAmount, setSelectedAmount] = useState(requestedAmount);
     const [selectedTenure, setSelectedTenure] = useState(30);
@@ -60,6 +65,8 @@ function LoanApplication() {
     const [popup, setPopup] = useState({ show: false, message: '', type: 'info' });
     const [cameraReady, setCameraReady] = useState(false);
     const videoRef = useRef(null);
+    const digilockerPopupRef = useRef(null);
+    const digilockerTimeoutRef = useRef(null);
     const hasUsableCreditReport = Boolean(
         fetchedData?.creditReport && (
             typeof fetchedData.creditReport.credit_score === 'number' ||
@@ -69,6 +76,24 @@ function LoanApplication() {
 
     const showPopup = (message, type = 'info') => setPopup({ show: true, message, type });
     const closePopup = () => setPopup(p => ({ ...p, show: false }));
+    const clearDigilockerPendingState = () => {
+        if (digilockerTimeoutRef.current) {
+            window.clearTimeout(digilockerTimeoutRef.current);
+            digilockerTimeoutRef.current = null;
+        }
+        if (digilockerPopupRef.current && !digilockerPopupRef.current.closed) {
+            digilockerPopupRef.current.close();
+        }
+        digilockerPopupRef.current = null;
+    };
+    const logoutForDigilockerTimeout = () => {
+        clearDigilockerPendingState();
+        localStorage.removeItem('user');
+        localStorage.removeItem('token');
+        sessionStorage.clear();
+        window.alert('Digilocker authorization timed out after 1 minute of inactivity. Please log in again.');
+        navigate('/login', { replace: true });
+    };
     // Step-1 data fetch from backend (user + PAN details + latest eligibility)
     useEffect(() => {
         if (step !== 1) return;
@@ -130,6 +155,10 @@ function LoanApplication() {
         };
         loadDetails();
     }, [step]);
+
+    useEffect(() => () => {
+        clearDigilockerPendingState();
+    }, []);
 
     useEffect(() => {
         if (step === 4) {
@@ -484,6 +513,7 @@ function LoanApplication() {
                 showPopup(data.message || "Failed to fetch e-Aadhaar details.", "error");
                 return;
             }
+            clearDigilockerPendingState();
             setAadhaarFetchState({
                 loading: false,
                 fetched: true,
@@ -494,6 +524,61 @@ function LoanApplication() {
             console.error("e-Aadhaar fetch failed:", error);
             setAadhaarFetchState({ loading: false, fetched: false, details: null });
             showPopup("Unable to fetch e-Aadhaar. Please try again.", "error");
+        }
+    };
+
+    const handleCreateDigilockerUrl = async () => {
+        setDigilockerState((prev) => ({ ...prev, creating: true }));
+        try {
+            const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+            const baseUrl = getApiBaseUrl();
+            const response = await fetch(`${baseUrl}/api/digilocker/create-url`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    userId: storedUser.id || null,
+                    mobile: storedUser.mobile_number || fetchedData?.mobile || '',
+                    email: verificationData.officialEmail || '',
+                    internalId: storedUser.id ? `loan-user-${storedUser.id}` : undefined
+                })
+            });
+            const data = await response.json();
+            const url = data?.digilocker?.url || '';
+            const requestId = data?.digilocker?.requestId || '';
+
+            if (!response.ok || !data.success || !url || !requestId) {
+                setDigilockerState({ creating: false, url: '', requestId: '' });
+                showPopup(data.message || "Failed to create Digilocker URL.", "error");
+                return;
+            }
+
+            setVerificationData((prev) => ({ ...prev, aadhaarRequestId: requestId }));
+            setDigilockerState({ creating: false, url, requestId });
+            setAadhaarFetchState({ loading: false, fetched: false, details: null });
+
+            clearDigilockerPendingState();
+            const popupWidth = 520;
+            const popupHeight = 720;
+            const left = Math.max(0, Math.round((window.screen.width - popupWidth) / 2));
+            const top = Math.max(0, Math.round((window.screen.height - popupHeight) / 2));
+            const popup = window.open(
+                url,
+                'digilockerAuth',
+                `popup=yes,width=${popupWidth},height=${popupHeight},left=${left},top=${top},resizable=yes,scrollbars=yes`
+            );
+            if (!popup) {
+                showPopup("Digilocker URL created. Pop-up was blocked, so open the link manually below.", "info");
+            } else {
+                digilockerPopupRef.current = popup;
+                digilockerTimeoutRef.current = window.setTimeout(() => {
+                    logoutForDigilockerTimeout();
+                }, 60 * 1000);
+                showPopup("Digilocker opened in a popup window. Complete authorization within 1 minute, then click Fetch e-Aadhaar.", "success");
+            }
+        } catch (error) {
+            console.error("Digilocker URL creation failed:", error);
+            setDigilockerState({ creating: false, url: '', requestId: '' });
+            showPopup("Unable to create Digilocker URL. Please try again.", "error");
         }
     };
 
@@ -1255,14 +1340,36 @@ function LoanApplication() {
 
                             {/* Digilocker e-Aadhaar Verification */}
                             <div className="form-group">
-                                <label>Digilocker Request ID</label>
+                                <label>Digilocker Authorization</label>
+                                <div style={{ display: 'flex', gap: '10px', marginBottom: '10px' }}>
+                                    <button
+                                        type="button"
+                                        className="secondary-btn"
+                                        onClick={handleCreateDigilockerUrl}
+                                        disabled={digilockerState.creating}
+                                        style={{ width: 'auto', padding: '0 15px', fontSize: '0.85rem' }}
+                                    >
+                                        {digilockerState.creating ? 'Creating...' : 'Generate Digilocker URL'}
+                                    </button>
+                                </div>
+                                <p style={{ margin: '0 0 10px', color: '#64748b', fontSize: '0.9rem' }}>
+                                    Generate the Digilocker URL, complete authorization in the opened tab, then fetch the verified e-Aadhaar details here.
+                                </p>
+                                {digilockerState.url && (
+                                    <div style={{ marginBottom: '12px', fontSize: '0.86rem', color: '#1d4ed8', wordBreak: 'break-all' }}>
+                                        <a href={digilockerState.url} target="_blank" rel="noreferrer">
+                                            Open Digilocker authorization again
+                                        </a>
+                                    </div>
+                                )}
                                 <div style={{ display: 'flex', gap: '10px' }}>
                                     <input
                                         type="text"
-                                        placeholder="Enter Digilocker requestId"
+                                        placeholder="Digilocker requestId"
                                         value={verificationData.aadhaarRequestId}
                                         onChange={(e) => {
                                             setVerificationData({ ...verificationData, aadhaarRequestId: e.target.value });
+                                            setDigilockerState((prev) => ({ ...prev, requestId: e.target.value }));
                                             setAadhaarFetchState({ loading: false, fetched: false, details: null });
                                         }}
                                         required

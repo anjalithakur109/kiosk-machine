@@ -23,6 +23,32 @@ const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 const PRE_APPROVED_LOAN_AMOUNT = 50000;
 const PROCESSING_FEE_RATE = 0.10;
 const GST_ON_FEE_RATE = 0.18;
+
+function toProviderBooleanString(value) {
+    return value ? 'true' : 'false';
+}
+
+function extractProviderErrorMessage(payload, fallbackMessage) {
+    const queue = [payload];
+    const visited = new Set();
+
+    while (queue.length) {
+        const current = queue.shift();
+        if (!current || typeof current !== 'object' || visited.has(current)) continue;
+        visited.add(current);
+
+        if (typeof current.message === 'string' && current.message.trim()) return current.message.trim();
+        if (typeof current.error === 'string' && current.error.trim()) return current.error.trim();
+        if (typeof current.reason === 'string' && current.reason.trim()) return current.reason.trim();
+
+        if (current.message && typeof current.message === 'object') queue.push(current.message);
+        if (current.error && typeof current.error === 'object') queue.push(current.error);
+        if (current.reason && typeof current.reason === 'object') queue.push(current.reason);
+        if (current.result && typeof current.result === 'object') queue.push(current.result);
+    }
+
+    return fallbackMessage;
+}
 const DIGITAP_PAN_URL = String(process.env.DIGITAP_PAN_URL || '').trim();
 const DIGITAP_PAN_AUTHORIZATION = String(process.env.DIGITAP_PAN_AUTHORIZATION || '').trim();
 const SIGNZY_BANK_VERIFICATION_URL = String(process.env.SIGNZY_BANK_VERIFICATION_URL || '').trim();
@@ -2292,10 +2318,10 @@ async function fetchEAadhaarFromSignzy(requestId) {
         },
         body: JSON.stringify({
             requestId,
-            extraDigitalCertificateParams: SIGNZY_DIGILOCKER_EXTRA_CERT_PARAMS,
-            getBase64Files: SIGNZY_DIGILOCKER_GET_BASE64_FILES,
-            getEAadhaarPdf: SIGNZY_DIGILOCKER_GET_PDF,
-            getEAadhaarJpeg: SIGNZY_DIGILOCKER_GET_JPEG
+            extraDigitalCertificateParams: toProviderBooleanString(SIGNZY_DIGILOCKER_EXTRA_CERT_PARAMS),
+            getBase64Files: toProviderBooleanString(SIGNZY_DIGILOCKER_GET_BASE64_FILES),
+            getEAadhaarPdf: toProviderBooleanString(SIGNZY_DIGILOCKER_GET_PDF),
+            getEAadhaarJpeg: toProviderBooleanString(SIGNZY_DIGILOCKER_GET_JPEG)
         })
     });
 
@@ -2308,7 +2334,7 @@ async function fetchEAadhaarFromSignzy(requestId) {
     }
 
     if (!response.ok) {
-        const message = payload?.message || payload?.error || payload?.reason || `Signzy geteAadhaar failed with status ${response.status}`;
+        const message = extractProviderErrorMessage(payload, `Signzy geteAadhaar failed with status ${response.status}`);
         const err = new Error(message);
         err.statusCode = response.status;
         err.payload = payload;
@@ -2323,14 +2349,14 @@ async function createDigilockerUrlViaSignzy({ internalId } = {}) {
         throw new Error('Signzy Digilocker createUrl is not configured');
     }
     const requestBody = {
-        signup: SIGNZY_DIGILOCKER_SIGNUP,
-        logoVisible: SIGNZY_DIGILOCKER_LOGO_VISIBLE,
+        signup: toProviderBooleanString(SIGNZY_DIGILOCKER_SIGNUP),
+        logoVisible: toProviderBooleanString(SIGNZY_DIGILOCKER_LOGO_VISIBLE),
         docType: SIGNZY_DIGILOCKER_DOC_TYPES,
         purpose: SIGNZY_DIGILOCKER_PURPOSE,
-        getScope: SIGNZY_DIGILOCKER_GET_SCOPE,
-        getBase64Files: SIGNZY_DIGILOCKER_GET_BASE64_FILES,
-        getEAadhaarPdf: SIGNZY_DIGILOCKER_GET_PDF,
-        getEAadhaarJpeg: SIGNZY_DIGILOCKER_GET_JPEG
+        getScope: toProviderBooleanString(SIGNZY_DIGILOCKER_GET_SCOPE),
+        getBase64Files: toProviderBooleanString(SIGNZY_DIGILOCKER_GET_BASE64_FILES),
+        getEAadhaarPdf: toProviderBooleanString(SIGNZY_DIGILOCKER_GET_PDF),
+        getEAadhaarJpeg: toProviderBooleanString(SIGNZY_DIGILOCKER_GET_JPEG)
     };
 
     if (SIGNZY_DIGILOCKER_CALLBACK_URL) requestBody.callbackUrl = SIGNZY_DIGILOCKER_CALLBACK_URL;
@@ -2361,7 +2387,7 @@ async function createDigilockerUrlViaSignzy({ internalId } = {}) {
     }
 
     if (!response.ok) {
-        const message = payload?.message || payload?.error || payload?.reason || `Signzy createUrl failed with status ${response.status}`;
+        const message = extractProviderErrorMessage(payload, `Signzy createUrl failed with status ${response.status}`);
         const err = new Error(message);
         err.statusCode = response.status;
         err.payload = payload;

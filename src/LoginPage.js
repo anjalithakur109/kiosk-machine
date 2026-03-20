@@ -32,7 +32,6 @@ import { getApiBaseUrl } from './apiBaseUrl';
 // ];
 
 const LoginPage = () => {
-    const [isExistingUser, setIsExistingUser] = useState(false);
     const [formData, setFormData] = useState({
         panNumber: '',
         mobile: '',
@@ -299,10 +298,8 @@ const LoginPage = () => {
             <div className="login-form-container">
                 <div className="form-wrapper">
                     <p className="brand-tag">FinnCube Technologies</p>
-                    <h2>{isExistingUser ? 'Welcome Back' : 'Get Started'}</h2>
-                    <p className="subtitle">
-                        {isExistingUser ? 'Login with your credentials' : 'Quick verify to check your limit.'}
-                    </p>
+                    <h2>Get Started</h2>
+                    <p className="subtitle">Quick verify to check your limit.</p>
 
                     <form onSubmit={handleSubmit}>
                         {/* Common Fields: Mobile & OTP (Now First) */}
@@ -409,19 +406,11 @@ const LoginPage = () => {
                             </label>
                         </div>
 
-
                         <button type="submit" className="login-btn" style={{ marginTop: '10px' }} disabled={isSubmitting}>
-                            {isSubmitting ? 'Verifying...' : (isExistingUser ? 'Login' : 'Continue')}
+                            {isSubmitting ? 'Verifying...' : 'Continue'}
                         </button>
 
                         <div className="form-footer">
-                            <button
-                                type="button"
-                                className="toggle-user-btn"
-                                onClick={() => setIsExistingUser(!isExistingUser)}
-                            >
-                                {isExistingUser ? "New user? Get started" : "Already a user? Login"}
-                            </button>
                             <div className="forgot-password">
                                 <Link to="/trouble-login" className="trouble-link">Trouble Logging in?</Link>
                             </div>

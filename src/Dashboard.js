@@ -331,7 +331,7 @@ function Dashboard() {
                                     <div className="hero-content">
                                         <p className="hero-kicker">Up To Pre-approved Credit Line</p>
                                         <h1>Up to ₹{user.loanTarget.toLocaleString()}</h1>
-                                        <p>Your profile is verified. You can continue the loan journey instantly.</p>
+                                        <p>Your profile is verified and ready. Continue from the next milestone or review your repayment status.</p>
                                         <div className="hero-cta-row">
                                             <button className="apply-btn" onClick={handleApplyLoan}>
                                                 Continue Journey →
@@ -373,57 +373,100 @@ function Dashboard() {
                                 </aside>
                             </section>
 
-                            <section className="stats-grid">
-                                <div className="stat-card">
-                                    <h3>Credit Score</h3>
-                                    <div className="value positive" style={{ color: creditScoreMeta.color }}>{creditScoreMeta.value}</div>
+                            <section className="dashboard-summary-bar">
+                                <div className="summary-pill-card">
+                                    <span className="summary-pill-label">Credit Score</span>
+                                    <strong style={{ color: creditScoreMeta.color }}>{creditScoreMeta.value}</strong>
                                     <small>{creditScoreMeta.label}</small>
                                 </div>
-                                <div className="stat-card">
-                                    <h3>Profile Completion</h3>
-                                    <div className="value">{user.aadhaarLast4 ? '78%' : '52%'}</div>
+                                <div className="summary-pill-card">
+                                    <span className="summary-pill-label">Profile Completion</span>
+                                    <strong>{user.aadhaarLast4 ? '78%' : '52%'}</strong>
                                     <small>{user.aadhaarLast4 ? 'KYC in progress' : 'PAN done, KYC pending'}</small>
                                 </div>
-                                <div className="stat-card">
-                                    <h3>Active Loans</h3>
-                                    <div className="value">{activeLoanCount}</div>
+                                <div className="summary-pill-card">
+                                    <span className="summary-pill-label">Active Loans</span>
+                                    <strong>{activeLoanCount}</strong>
                                     <small>{activeLoanCount ? 'Repayment available' : 'No active liabilities'}</small>
                                 </div>
-                                <div className="stat-card">
-                                    <h3>Next Milestone</h3>
-                                    <div className="value neutral">--</div>
-                                    <small>Complete KYC to view offers</small>
+                                <div className="summary-pill-card">
+                                    <span className="summary-pill-label">Next Milestone</span>
+                                    <strong>{user.aadhaarLast4 ? 'Offer Select' : 'Complete KYC'}</strong>
+                                    <small>{user.aadhaarLast4 ? 'Choose amount and tenure' : 'Verify Aadhaar to continue'}</small>
                                 </div>
                             </section>
 
-                            <h3 className="section-title">Quick Actions</h3>
-                            <section className="action-grid">
-                                <div className="action-card" onClick={() => setActiveTab('repayment')}>
-                                    <div className="icon-box" style={{ background: '#ecfdf5', color: '#10b981' }}><UiIcon name="pay" /></div>
-                                    <div className="action-info">
-                                        <h4>Repayment Service</h4>
-                                        <p>{activeLoanCount ? `${activeLoanCount} loan${activeLoanCount > 1 ? 's' : ''} ready for payment` : 'View loans and dues'}</p>
+                            <section className="dashboard-panel-grid">
+                                <div className="dashboard-panel dashboard-panel-actions">
+                                    <div className="panel-header">
+                                        <div>
+                                            <p className="panel-kicker">Quick Access</p>
+                                            <h3 className="section-title">Quick Actions</h3>
+                                        </div>
+                                        <span className="panel-chip">4 shortcuts</span>
                                     </div>
+                                    <section className="action-grid">
+                                        <div className="action-card" onClick={() => setActiveTab('repayment')}>
+                                            <div className="icon-box" style={{ background: '#ecfdf5', color: '#10b981' }}><UiIcon name="pay" /></div>
+                                            <div className="action-info">
+                                                <h4>Repayment Service</h4>
+                                                <p>{activeLoanCount ? `${activeLoanCount} loan${activeLoanCount > 1 ? 's' : ''} ready for payment` : 'View loans and dues'}</p>
+                                            </div>
+                                        </div>
+                                        <div className="action-card" onClick={() => alert("Statement download started...")}>
+                                            <div className="icon-box" style={{ background: '#eff6ff', color: '#3b82f6' }}><UiIcon name="statement" /></div>
+                                            <div className="action-info">
+                                                <h4>Statement</h4>
+                                                <p>Download repayment statement PDF</p>
+                                            </div>
+                                        </div>
+                                        <div className="action-card" onClick={() => navigate('/esign')}>
+                                            <div className="icon-box" style={{ background: '#f5f3ff', color: '#7c3aed' }}><UiIcon name="statement" /></div>
+                                            <div className="action-info">
+                                                <h4>eSign PDF</h4>
+                                                <p>Upload and digitally sign documents</p>
+                                            </div>
+                                        </div>
+                                        <div className="action-card" onClick={() => alert("Support agent connecting...")}>
+                                            <div className="icon-box" style={{ background: '#fff7ed', color: '#f97316' }}><UiIcon name="support" /></div>
+                                            <div className="action-info">
+                                                <h4>Help & Support</h4>
+                                                <p>Connect with assistance anytime</p>
+                                            </div>
+                                        </div>
+                                    </section>
                                 </div>
-                                <div className="action-card" onClick={() => alert("Statement download started...")}>
-                                    <div className="icon-box" style={{ background: '#eff6ff', color: '#3b82f6' }}><UiIcon name="statement" /></div>
-                                    <div className="action-info">
-                                        <h4>Statement</h4>
-                                        <p>Download PDF</p>
+
+                                <div className="dashboard-panel dashboard-panel-insights">
+                                    <div className="panel-header">
+                                        <div>
+                                            <p className="panel-kicker">Account Snapshot</p>
+                                            <h3 className="section-title">Today&apos;s Overview</h3>
+                                        </div>
+                                        <span className="panel-chip panel-chip-success">Ready</span>
                                     </div>
-                                </div>
-                                <div className="action-card" onClick={() => navigate('/esign')}>
-                                    <div className="icon-box" style={{ background: '#f5f3ff', color: '#7c3aed' }}><UiIcon name="statement" /></div>
-                                    <div className="action-info">
-                                        <h4>eSign PDF</h4>
-                                        <p>Upload and sign</p>
-                                    </div>
-                                </div>
-                                <div className="action-card" onClick={() => alert("Support agent connecting...")}>
-                                    <div className="icon-box" style={{ background: '#fff7ed', color: '#f97316' }}><UiIcon name="support" /></div>
-                                    <div className="action-info">
-                                        <h4>Help & Support</h4>
-                                        <p>24/7 Assistance</p>
+                                    <div className="insight-list">
+                                        <div className="insight-item">
+                                            <span className="insight-icon insight-icon-success">✓</span>
+                                            <div>
+                                                <h4>Login verified</h4>
+                                                <p>Your mobile OTP and PAN details are available in this session.</p>
+                                            </div>
+                                        </div>
+                                        <div className="insight-item">
+                                            <span className="insight-icon">₹</span>
+                                            <div>
+                                                <h4>Pre-approved amount</h4>
+                                                <p>Up to ₹{user.loanTarget.toLocaleString('en-IN')} is ready for the next stage.</p>
+                                            </div>
+                                        </div>
+                                        <div className="insight-item">
+                                            <span className="insight-icon insight-icon-info">{activeLoanCount}</span>
+                                            <div>
+                                                <h4>Repayment status</h4>
+                                                <p>{activeLoanCount ? `${activeLoanCount} active loan${activeLoanCount > 1 ? 's are' : ' is'} available for repayment.` : 'No active liabilities are currently visible.'}</p>
+                                            </div>
+                                        </div>
                                     </div>
                                 </div>
                             </section>

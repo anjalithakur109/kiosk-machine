@@ -3287,6 +3287,27 @@ async function getSavedPanVerification(pan, userId = null, mobile = null) {
     };
 }
 
+function normalizeMobileForComparison(value) {
+    const digits = String(value || '').replace(/\D/g, '');
+    if (!digits) return '';
+    return digits.length > 10 ? digits.slice(-10) : digits;
+}
+
+function extractPanLinkedMobile(panVerification) {
+    const candidates = [
+        panVerification?.responseJson?.result?.mobile,
+        panVerification?.responseJson?.result?.phone,
+        panVerification?.responseJson?.mobile,
+        panVerification?.mobile
+    ];
+
+    for (const candidate of candidates) {
+        const normalized = normalizeMobileForComparison(candidate);
+        if (normalized.length === 10) return normalized;
+    }
+    return '';
+}
+
 function formatCrifDate(date = new Date()) {
     const dd = String(date.getDate()).padStart(2, '0');
     const mm = String(date.getMonth() + 1).padStart(2, '0');
@@ -3860,6 +3881,49 @@ function findFirstValueByKey(input, keyMatcher) {
     return null;
 }
 
+function collectPhoneNumbersFromCrifNode(node, path = [], collector = new Set()) {
+    if (!node || typeof node === 'undefined') return collector;
+    if (Array.isArray(node)) {
+        node.forEach((item, index) => collectPhoneNumbersFromCrifNode(item, [...path, String(index)], collector));
+        return collector;
+    }
+    if (typeof node !== 'object') return collector;
+
+    for (const [key, value] of Object.entries(node)) {
+        const nextPath = [...path, key];
+        const pathKey = nextPath.join('.').toUpperCase();
+
+        if (pathKey.includes('REQUEST-DATA')) {
+            continue;
+        }
+
+        const keyText = String(key || '').toUpperCase();
+        const looksLikePhoneField = (
+            keyText.includes('PHONE') ||
+            keyText.includes('MOBILE') ||
+            keyText.includes('CONTACT') ||
+            keyText.includes('TEL')
+        );
+
+        if (looksLikePhoneField && value !== null && typeof value !== 'object') {
+            const normalized = normalizeMobileForComparison(value);
+            if (normalized.length === 10) collector.add(normalized);
+        } else if (looksLikePhoneField && value && typeof value === 'object') {
+            const nestedValues = Array.isArray(value) ? value : Object.values(value);
+            nestedValues.forEach((nestedValue) => {
+                const normalized = normalizeMobileForComparison(nestedValue);
+                if (normalized.length === 10) collector.add(normalized);
+            });
+        }
+
+        if (value && typeof value === 'object') {
+            collectPhoneNumbersFromCrifNode(value, nextPath, collector);
+        }
+    }
+
+    return collector;
+}
+
 function parseCrifResponseSummary(responseJson, rawText, fallbackInquiryRefNo) {
     const cirReport = responseJson?.['CIR-REPORT-FILE'] || {};
     const standardData = cirReport?.['REPORT-DATA']?.['STANDARD-DATA'] || {};
@@ -3900,6 +3964,7 @@ function parseCrifResponseSummary(responseJson, rawText, fallbackInquiryRefNo) {
     const inquiryHistory = Array.isArray(standardData?.['INQUIRY-HISTORY']) ? standardData['INQUIRY-HISTORY'] : [];
     const accountSummary = cirReport?.['REPORT-DATA']?.['ACCOUNTS-SUMMARY'] || null;
     const signals = computeCrifSignals(tradelines, accountSummary);
+    const bureauMobiles = Array.from(collectPhoneNumbersFromCrifNode(cirReport?.['REPORT-DATA'] || {}));
 
     return {
         creditScore: Number.isFinite(creditScore) ? creditScore : null,
@@ -3917,6 +3982,7 @@ function parseCrifResponseSummary(responseJson, rawText, fallbackInquiryRefNo) {
         hasLargeAutoOrPersonalLoan: signals.hasLargeAutoOrPersonalLoan,
         noCurrentOverdue: signals.noCurrentOverdue,
         goodRepaymentHistoryRecently: signals.goodRepaymentHistoryRecently,
+        bureauMobiles,
         requestErrors: cirReport?.ERRORS || []
     };
 }
@@ -3949,6 +4015,7 @@ function buildCrifSummaryForStorage(summary) {
         hasLargeAutoOrPersonalLoan: Boolean(summary?.hasLargeAutoOrPersonalLoan),
         noCurrentOverdue: typeof summary?.noCurrentOverdue === 'boolean' ? summary.noCurrentOverdue : null,
         goodRepaymentHistoryRecently: typeof summary?.goodRepaymentHistoryRecently === 'boolean' ? summary.goodRepaymentHistoryRecently : null,
+        bureauMobiles: Array.isArray(summary?.bureauMobiles) ? summary.bureauMobiles : [],
         requestErrors: Array.isArray(summary?.requestErrors) ? summary.requestErrors : [],
         decodedReportType: summary?.decodedReportType || null,
         hasReportHtml: Boolean(summary?.reportHtml),
@@ -3972,6 +4039,7 @@ function buildCrifClientResult(summary, extra = {}) {
         hasLargeAutoOrPersonalLoan: Boolean(summary?.hasLargeAutoOrPersonalLoan),
         noCurrentOverdue: typeof summary?.noCurrentOverdue === 'boolean' ? summary.noCurrentOverdue : null,
         goodRepaymentHistoryRecently: typeof summary?.goodRepaymentHistoryRecently === 'boolean' ? summary.goodRepaymentHistoryRecently : null,
+        bureauMobiles: Array.isArray(summary?.bureauMobiles) ? summary.bureauMobiles : [],
         requestErrors: Array.isArray(summary?.requestErrors) ? summary.requestErrors : [],
         reportHtml: summary?.reportHtml || null,
         decodedReportType: summary?.decodedReportType || null,
@@ -4072,6 +4140,7 @@ async function fetchAndStoreCrifCreditReport({ userId, mobile, panNumber, panDat
                 goodRepaymentHistoryRecently: typeof cachedSummary?.goodRepaymentHistoryRecently === 'boolean'
                     ? cachedSummary.goodRepaymentHistoryRecently
                     : null,
+                bureauMobiles: Array.isArray(cachedSummary?.bureauMobiles) ? cachedSummary.bureauMobiles : [],
                 requestErrors: cachedSummary?.requestErrors || [],
                 reportHtml: cached.report_html || null,
                 decodedReportType: cached.decoded_report_type || cachedSummary?.decodedReportType || null
@@ -7410,6 +7479,7 @@ app.post('/api/loan-journey/send-sanction-email', async (req, res) => {
 app.post('/api/login', async (req, res) => {
     const { mobile, otp } = req.body;
     if (!mobile || !otp) return res.status(400).json({ message: 'Mobile and OTP are required' });
+    const normalizedLoginMobile = normalizeMobileForComparison(mobile);
     const ip = getClientIp(req) || 'unknown';
     const loginRateKey = `login-rate:${ip}:${mobile}`;
     const loginRate = hitRateLimit(loginRateKey, 12, 10 * 60 * 1000);
@@ -7439,20 +7509,58 @@ app.post('/api/login', async (req, res) => {
         await db.execute('UPDATE otps SET is_used = TRUE WHERE id = ?', [results[0].id]);
         clearAuthFailures(loginLockKey);
 
-        const userResults = await db.query(`SELECT * FROM users WHERE mobile_number = ?`, [mobile]);
         const panNumber = req.body.pan ? normalizePan(req.body.pan) : null;
         const location = req.body.location || null;
         let panVerification = null;
+        let panUser = null;
+        let mobileUser = null;
+
+        if (panNumber) {
+            const panUserRows = await db.query(`SELECT * FROM users WHERE pan_number = ? ORDER BY id ASC LIMIT 1`, [panNumber]);
+            panUser = panUserRows[0] || null;
+        }
+
+        const mobileUserRows = await db.query(`SELECT * FROM users WHERE mobile_number = ? ORDER BY id ASC LIMIT 1`, [mobile]);
+        mobileUser = mobileUserRows[0] || null;
 
         if (panNumber) {
             if (!PAN_REGEX.test(panNumber)) {
                 return res.status(400).json({ success: false, message: 'Invalid PAN format' });
             }
+
+            if (panUser && normalizeMobileForComparison(panUser.mobile_number) !== normalizedLoginMobile) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Please provide the same contact number from which this PAN number is linked.'
+                });
+            }
+
+            if (mobileUser && mobileUser.pan_number && normalizePan(mobileUser.pan_number) !== panNumber) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'This mobile number is already linked with another PAN. Please provide the same contact number from which this PAN number is linked.'
+                });
+            }
+
+            if (panUser && mobileUser && panUser.id !== mobileUser.id) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Please provide the same contact number from which this PAN number is linked.'
+                });
+            }
+
             panVerification = await getSavedPanVerification(
                 panNumber,
-                userResults[0]?.id || null,
+                panUser?.id || mobileUser?.id || null,
                 mobile
             );
+            if (!panVerification) {
+                const cachedPanVerification = await getSavedPanVerification(panNumber);
+                const cachedPanMobile = extractPanLinkedMobile(cachedPanVerification);
+                if (!cachedPanMobile || cachedPanMobile === normalizedLoginMobile) {
+                    panVerification = cachedPanVerification;
+                }
+            }
             if (!panVerification) {
                 panVerification = await verifyPanWithDigitap(panNumber, mobile);
             }
@@ -7463,11 +7571,20 @@ app.post('/api/login', async (req, res) => {
                     panCheck: panVerification.responseJson || null
                 });
             }
+
+            const panLinkedMobile = extractPanLinkedMobile(panVerification);
+            if (panLinkedMobile && panLinkedMobile !== normalizedLoginMobile) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Please provide the same contact number from which this PAN number is linked.'
+                });
+            }
         }
 
         const verifiedName = buildVerifiedFullName(panVerification?.responseJson?.result);
+        const targetUser = panUser || mobileUser || null;
 
-        if (userResults.length > 0) {
+        if (targetUser) {
             // Existing User: Update PAN and Location if provided
             const updateFields = [];
             const updateValues = [];
@@ -7476,7 +7593,7 @@ app.post('/api/login', async (req, res) => {
             if (verifiedName) { updateFields.push('full_name = ?'); updateValues.push(verifiedName); }
 
             if (updateFields.length > 0) {
-                updateValues.push(userResults[0].id);
+                updateValues.push(targetUser.id);
                 await db.execute(`UPDATE users SET ${updateFields.join(', ')} WHERE id = ?`, updateValues);
             }
 
@@ -7487,7 +7604,7 @@ app.post('/api/login', async (req, res) => {
                     (user_id, mobile_number, pan, pan_type, fullname, first_name, middle_name, last_name, gender, aadhaar_number, aadhaar_linked, dob, mobile, email, address_json, api_result_code, request_id, client_ref_num, response_payload)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                     [
-                        userResults[0].id,
+                        targetUser.id,
                         mobile,
                         panNumber,
                         panResult.pan_type || null,
@@ -7514,7 +7631,7 @@ app.post('/api/login', async (req, res) => {
             if (panVerification && panNumber) {
                 try {
                     creditReport = await fetchAndStoreCrifCreditReport({
-                        userId: userResults[0].id,
+                        userId: targetUser.id,
                         mobile,
                         panNumber,
                         panData: panVerification.responseJson.result || {}
@@ -7522,6 +7639,12 @@ app.post('/api/login', async (req, res) => {
                 } catch (creditError) {
                     console.error('CRIF bureau fetch failed for existing user:', creditError.message);
                 }
+            }
+            if (creditReport?.bureauMobiles?.length && !creditReport.bureauMobiles.includes(normalizedLoginMobile)) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Please provide the same contact number from which this PAN number is linked.'
+                });
             }
             const breConfig = await getBreRuleConfigFromDb();
             const breInput = {
@@ -7539,9 +7662,9 @@ app.post('/api/login', async (req, res) => {
             const offeredAmount = Number(offerDecision.amount || PRE_APPROVED_LOAN_AMOUNT);
 
             const updatedUser = {
-                ...userResults[0],
-                full_name: verifiedName || userResults[0].full_name,
-                pan_number: panNumber || userResults[0].pan_number,
+                ...targetUser,
+                full_name: verifiedName || targetUser.full_name,
+                pan_number: panNumber || targetUser.pan_number,
                 loan_target: offeredAmount,
                 cibil_score: creditReport?.creditScore ?? null,
                 credit_report: creditReport || null

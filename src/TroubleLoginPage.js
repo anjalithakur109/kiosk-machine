@@ -1,19 +1,7 @@
 import React, { useState } from 'react';
 import './LoginPage.css';
-import Carousel from './Carousel';
-import slide1 from './assets/slide1.png';
-import slide3 from './assets/slide3.png';
-import slide4 from './assets/slide4.png';
-import slide5 from './assets/slide5.png';
 import { Link, useNavigate } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
-
-const slides = [
-    { image: slide3, text: "We're Here to Help" },
-    { image: slide4, text: "Fast Resolution" },
-    { image: slide5, text: "24/7 Support" },
-    { image: slide1, text: "Secure Communication" }
-];
 
 const TroubleLoginPage = () => {
     const [formData, setFormData] = useState({
@@ -121,9 +109,6 @@ const TroubleLoginPage = () => {
                     </div>
                 </div>
             )}
-            <div className="login-carousel-container">
-                <Carousel slides={slides} interval={4000} />
-            </div>
 
             <div className="login-form-container">
                 <div className="form-wrapper">
@@ -179,7 +164,6 @@ const TroubleLoginPage = () => {
                                 onChange={handleChange}
                                 required
                                 maxLength="10"
-                                style={{ textTransform: 'uppercase' }}
                                 autoComplete="off"
                                 spellCheck="false"
                                 inputMode="none"

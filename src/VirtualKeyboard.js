@@ -229,15 +229,15 @@ const VirtualKeyboard = () => {
             ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
             ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'],
             ['SHIFT', 'z', 'x', 'c', 'v', 'b', 'n', 'm', 'BACKSPACE'],
-            ['@', '.', '_', '-', 'SPACE'],
-            ['SPACE', 'CLEAR', 'DONE']
+            ['@', '.', '_', '-', 'CLEAR'],
+            ['DONE', 'SPACE']
         ],
         numeric: [
             ['1', '2', '3'],
             ['4', '5', '6'],
             ['7', '8', '9'],
             ['CLEAR', '0', 'BACKSPACE'],
-            ['DONE']
+            ['', 'DONE', '']
         ]
     };
 

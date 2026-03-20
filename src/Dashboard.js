@@ -789,15 +789,14 @@ function Dashboard() {
 
             {showLogoutConfirm && (
                 <div className="popup-overlay">
-                    <div className="popup-box">
-                        <div className="popup-icon">!</div>
+                    <div className="popup-box" style={{ paddingTop: '28px' }}>
                         <h3 style={{ margin: '0 0 10px', color: '#1e293b' }}>Confirm Logout</h3>
-                        <p>Do you want to log out from this session?</p>
+                        <p style={{ marginTop: 0 }}>Do you want to log out from this session?</p>
                         <div style={{ display: 'flex', gap: '12px', marginTop: '18px' }}>
                             <button
                                 type="button"
                                 onClick={() => setShowLogoutConfirm(false)}
-                                style={{ flex: 1, background: '#e2e8f0', color: '#1e293b', border: 'none', borderRadius: '12px', padding: '12px 16px', fontWeight: 700, cursor: 'pointer' }}
+                                style={{ flex: 1, background: '#cb7b18ff', color: '#1e293b', border: 'none', borderRadius: '12px', padding: '12px 16px', fontWeight: 700, cursor: 'pointer' }}
                             >
                                 Cancel
                             </button>

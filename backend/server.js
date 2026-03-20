@@ -2720,6 +2720,159 @@ async function ensureMoneyoneFiDataLogsTable() {
     await db.execute(sql);
 }
 
+async function ensureMoneyoneSessionsTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS moneyone_sessions (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            loan_id VARCHAR(32) NULL,
+            user_id INT NULL,
+            mobile_number VARCHAR(15) NULL,
+            email VARCHAR(255) NULL,
+            consent_handle VARCHAR(120) NULL,
+            consent_id VARCHAR(120) NULL,
+            session_id VARCHAR(120) NULL,
+            fi_request_id VARCHAR(120) NULL,
+            vua VARCHAR(120) NULL,
+            account_id VARCHAR(120) NULL,
+            product_id VARCHAR(120) NULL,
+            fetch_type VARCHAR(40) NULL,
+            status VARCHAR(80) NULL,
+            last_event_type VARCHAR(80) NULL,
+            last_event_status VARCHAR(120) NULL,
+            redirect_url TEXT NULL,
+            source VARCHAR(32) NULL,
+            request_payload JSON NULL,
+            response_payload JSON NULL,
+            analysis_payload JSON NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_moneyone_sessions_loan (loan_id),
+            INDEX idx_moneyone_sessions_user (user_id),
+            INDEX idx_moneyone_sessions_mobile (mobile_number),
+            INDEX idx_moneyone_sessions_consent_handle (consent_handle),
+            INDEX idx_moneyone_sessions_consent_id (consent_id),
+            INDEX idx_moneyone_sessions_session_id (session_id),
+            INDEX idx_moneyone_sessions_fi_request_id (fi_request_id)
+        )
+    `;
+    await db.execute(sql);
+}
+
+async function upsertMoneyoneSession(details = {}) {
+    const loanId = String(details.loanId || '').trim() || null;
+    const userId = details.userId ? Number(details.userId) : null;
+    const mobileNumber = String(details.mobileNumber || '').trim() || null;
+    const email = String(details.email || '').trim().toLowerCase() || null;
+    const consentHandle = String(details.consentHandle || '').trim() || null;
+    const consentId = String(details.consentId || '').trim() || null;
+    const sessionId = String(details.sessionId || '').trim() || null;
+    const fiRequestId = String(details.fiRequestId || '').trim() || null;
+
+    const lookupClauses = [];
+    const lookupParams = [];
+    if (consentHandle) {
+        lookupClauses.push('consent_handle = ?');
+        lookupParams.push(consentHandle);
+    }
+    if (consentId) {
+        lookupClauses.push('consent_id = ?');
+        lookupParams.push(consentId);
+    }
+    if (sessionId) {
+        lookupClauses.push('session_id = ?');
+        lookupParams.push(sessionId);
+    }
+    if (fiRequestId) {
+        lookupClauses.push('fi_request_id = ?');
+        lookupParams.push(fiRequestId);
+    }
+    if (loanId) {
+        lookupClauses.push('loan_id = ?');
+        lookupParams.push(loanId);
+    }
+    if (!lookupClauses.length && userId) {
+        lookupClauses.push('user_id = ?');
+        lookupParams.push(userId);
+    }
+    if (!lookupClauses.length && mobileNumber) {
+        lookupClauses.push('mobile_number = ?');
+        lookupParams.push(mobileNumber);
+    }
+
+    let existing = null;
+    if (lookupClauses.length) {
+        const rows = await db.query(
+            `SELECT id
+             FROM moneyone_sessions
+             WHERE ${lookupClauses.join(' OR ')}
+             ORDER BY updated_at DESC, id DESC
+             LIMIT 1`,
+            lookupParams
+        );
+        existing = rows[0] || null;
+    }
+
+    const payload = {
+        loan_id: loanId,
+        user_id: userId,
+        mobile_number: mobileNumber,
+        email,
+        consent_handle: consentHandle,
+        consent_id: consentId,
+        session_id: sessionId,
+        fi_request_id: fiRequestId,
+        vua: String(details.vua || '').trim() || null,
+        account_id: String(details.accountId || '').trim() || null,
+        product_id: String(details.productId || '').trim() || null,
+        fetch_type: String(details.fetchType || '').trim() || null,
+        status: String(details.status || '').trim() || null,
+        last_event_type: String(details.lastEventType || '').trim() || null,
+        last_event_status: String(details.lastEventStatus || '').trim() || null,
+        redirect_url: String(details.redirectUrl || '').trim() || null,
+        source: String(details.source || '').trim() || null,
+        request_payload: details.requestPayload == null ? null : JSON.stringify(details.requestPayload),
+        response_payload: details.responsePayload == null ? null : JSON.stringify(details.responsePayload),
+        analysis_payload: details.analysisPayload == null ? null : JSON.stringify(details.analysisPayload)
+    };
+
+    if (existing?.id) {
+        const setClauses = [];
+        const values = [];
+        Object.entries(payload).forEach(([key, value]) => {
+            if (value === null || typeof value === 'undefined') return;
+            setClauses.push(`${key} = ?`);
+            values.push(value);
+        });
+        if (setClauses.length) {
+            values.push(existing.id);
+            await db.execute(
+                `UPDATE moneyone_sessions
+                 SET ${setClauses.join(', ')}
+                 WHERE id = ?`,
+                values
+            );
+        }
+        return existing.id;
+    }
+
+    const keys = [];
+    const placeholders = [];
+    const values = [];
+    Object.entries(payload).forEach(([key, value]) => {
+        if (value === null || typeof value === 'undefined') return;
+        keys.push(key);
+        placeholders.push('?');
+        values.push(value);
+    });
+    if (!keys.length) return null;
+    const result = await db.execute(
+        `INSERT INTO moneyone_sessions (${keys.join(', ')})
+         VALUES (${placeholders.join(', ')})`,
+        values
+    );
+    return result.insertId || null;
+}
+
 async function ensurePaymentTransactionsTable() {
     const sql = `
         CREATE TABLE IF NOT EXISTS payment_transactions (
@@ -4362,6 +4515,9 @@ ensureMoneyoneWebhookLogsTable().catch((err) => {
 });
 ensureMoneyoneFiDataLogsTable().catch((err) => {
     console.error('Moneyone FI Data Logs Table Init Error:', err.message);
+});
+ensureMoneyoneSessionsTable().catch((err) => {
+    console.error('Moneyone Sessions Table Init Error:', err.message);
 });
 ensurePaymentTransactionsTable().catch((err) => {
     console.error('Payment Transactions Table Init Error:', err.message);
@@ -6430,6 +6586,7 @@ app.post('/api/moneyone/check-profile', async (req, res) => {
 
 app.post('/api/moneyone/consent', async (req, res) => {
     const userId = req.body?.userId ? Number(req.body.userId) : null;
+    const loanId = String(req.body?.loanId || '').trim() || null;
     const mobile = String(req.body?.mobile || '').trim();
     const email = String(req.body?.email || '').trim().toLowerCase();
     const requestPayload = req.body && typeof req.body === 'object' ? { ...req.body } : {};
@@ -6459,6 +6616,25 @@ app.post('/api/moneyone/consent', async (req, res) => {
             requestPayload,
             responsePayload: payload
         });
+        await upsertMoneyoneSession({
+            loanId,
+            userId,
+            mobileNumber: mobile,
+            email,
+            consentHandle: normalized.consentHandle,
+            consentId: normalized.consentId,
+            vua: normalized.vua,
+            accountId: normalized.accountId,
+            productId: normalized.productId,
+            fetchType: normalized.fetchType,
+            status: normalized.eventStatus || payload?.status || 'CONSENT_CREATED',
+            lastEventType: normalized.eventType || 'CONSENT_CREATED',
+            lastEventStatus: normalized.eventStatus || payload?.status || 'CONSENT_CREATED',
+            redirectUrl,
+            source: 'CONSENT',
+            requestPayload,
+            responsePayload: payload
+        });
 
         return res.json({
             success: true,
@@ -6480,6 +6656,18 @@ app.post('/api/moneyone/consent', async (req, res) => {
             requestPayload,
             responsePayload: error.payload || { error: error.message }
         });
+        await upsertMoneyoneSession({
+            loanId,
+            userId,
+            mobileNumber: mobile,
+            email,
+            status: 'FAILED',
+            lastEventType: 'CONSENT_FAILED',
+            lastEventStatus: 'FAILED',
+            source: 'CONSENT',
+            requestPayload,
+            responsePayload: error.payload || { error: error.message }
+        });
         return res.status(error.statusCode || 500).json({
             success: false,
             message: error.message || 'Failed to create Moneyone consent',
@@ -6496,8 +6684,45 @@ app.post('/api/moneyone/fi-request', async (req, res) => {
             method: 'POST',
             body
         });
+        const normalized = normalizeMoneyoneEventPayload(payload?.data || body);
+        await upsertMoneyoneSession({
+            loanId: body.loanId,
+            userId: body.userId,
+            mobileNumber: body.mobile,
+            email: body.email,
+            consentHandle: normalized.consentHandle || body.consentHandle,
+            consentId: normalized.consentId || body.consentId,
+            sessionId: normalized.sessionId || body.sessionId,
+            fiRequestId: String(payload?.data?.fiRequestId || body.fiRequestId || '').trim() || null,
+            vua: normalized.vua,
+            accountId: normalized.accountId,
+            productId: normalized.productId,
+            fetchType: normalized.fetchType,
+            status: payload?.status || 'FI_REQUESTED',
+            lastEventType: normalized.eventType || 'FI_REQUESTED',
+            lastEventStatus: normalized.eventStatus || payload?.status || 'FI_REQUESTED',
+            source: 'FI_REQUEST',
+            requestPayload: body,
+            responsePayload: payload
+        });
         return res.json({ success: true, message: 'FI request triggered successfully', data: payload });
     } catch (error) {
+        await upsertMoneyoneSession({
+            loanId: body.loanId,
+            userId: body.userId,
+            mobileNumber: body.mobile,
+            email: body.email,
+            consentHandle: body.consentHandle,
+            consentId: body.consentId,
+            sessionId: body.sessionId,
+            fiRequestId: body.fiRequestId,
+            status: 'FAILED',
+            lastEventType: 'FI_REQUEST_FAILED',
+            lastEventStatus: 'FAILED',
+            source: 'FI_REQUEST',
+            requestPayload: body,
+            responsePayload: error.payload || { error: error.message }
+        });
         return res.status(error.statusCode || 500).json({
             success: false,
             message: error.message || 'Failed to trigger FI request',
@@ -6514,6 +6739,27 @@ app.post('/api/moneyone/fi-request-status', async (req, res) => {
             method: 'POST',
             body
         });
+        const normalized = normalizeMoneyoneEventPayload(payload?.data || body);
+        await upsertMoneyoneSession({
+            loanId: body.loanId,
+            userId: body.userId,
+            mobileNumber: body.mobile,
+            email: body.email,
+            consentHandle: normalized.consentHandle || body.consentHandle,
+            consentId: normalized.consentId || body.consentId,
+            sessionId: normalized.sessionId || body.sessionId,
+            fiRequestId: String(payload?.data?.fiRequestId || body.fiRequestId || '').trim() || null,
+            vua: normalized.vua,
+            accountId: normalized.accountId,
+            productId: normalized.productId,
+            fetchType: normalized.fetchType,
+            status: payload?.status || normalized.eventStatus || 'FI_STATUS_POLLED',
+            lastEventType: normalized.eventType || 'FI_STATUS_POLLED',
+            lastEventStatus: normalized.eventStatus || payload?.status || 'FI_STATUS_POLLED',
+            source: 'FI_STATUS',
+            requestPayload: body,
+            responsePayload: payload
+        });
         return res.json({ success: true, message: 'FI request status fetched successfully', data: payload });
     } catch (error) {
         return res.status(error.statusCode || 500).json({
@@ -6526,6 +6772,7 @@ app.post('/api/moneyone/fi-request-status', async (req, res) => {
 
 app.post('/api/moneyone/fi-data', async (req, res) => {
     const userId = req.body?.userId ? Number(req.body.userId) : null;
+    const loanId = String(req.body?.loanId || '').trim() || null;
     const mobile = String(req.body?.mobile || '').trim();
     const email = String(req.body?.email || '').trim().toLowerCase();
     const requestPayload = req.body && typeof req.body === 'object' ? { ...req.body } : {};
@@ -6552,6 +6799,23 @@ app.post('/api/moneyone/fi-data', async (req, res) => {
             responsePayload: payload,
             analysisPayload: analysis
         });
+        await upsertMoneyoneSession({
+            loanId,
+            userId,
+            mobileNumber: mobile,
+            email,
+            consentHandle: normalized.consentHandle || requestPayload.consentHandle || null,
+            consentId: normalized.consentId || requestPayload.consentId || null,
+            sessionId: normalized.sessionId || requestPayload.sessionId || null,
+            fiRequestId: String(payload?.data?.fiRequestId || requestPayload.fiRequestId || '').trim() || null,
+            status: payload?.status || 'FI_DATA_READY',
+            lastEventType: normalized.eventType || 'FI_DATA_READY',
+            lastEventStatus: normalized.eventStatus || payload?.status || 'FI_DATA_READY',
+            source: 'FI_DATA',
+            requestPayload,
+            responsePayload: payload,
+            analysisPayload: analysis
+        });
 
         return res.json({
             success: true,
@@ -6569,6 +6833,22 @@ app.post('/api/moneyone/fi-data', async (req, res) => {
             sessionId: String(requestPayload.sessionId || '').trim() || null,
             fiRequestId: String(requestPayload.fiRequestId || '').trim() || null,
             status: 'FAILED',
+            requestPayload,
+            responsePayload: error.payload || { error: error.message }
+        });
+        await upsertMoneyoneSession({
+            loanId,
+            userId,
+            mobileNumber: mobile,
+            email,
+            consentHandle: String(requestPayload.consentHandle || '').trim() || null,
+            consentId: String(requestPayload.consentId || '').trim() || null,
+            sessionId: String(requestPayload.sessionId || '').trim() || null,
+            fiRequestId: String(requestPayload.fiRequestId || '').trim() || null,
+            status: 'FAILED',
+            lastEventType: 'FI_DATA_FAILED',
+            lastEventStatus: 'FAILED',
+            source: 'FI_DATA',
             requestPayload,
             responsePayload: error.payload || { error: error.message }
         });
@@ -6631,12 +6911,90 @@ app.post('/api/moneyone/webhook', async (req, res) => {
         });
     }
 
+    await upsertMoneyoneSession({
+        consentHandle: normalized.consentHandle,
+        consentId: normalized.consentId,
+        sessionId: normalized.sessionId,
+        vua: normalized.vua,
+        accountId: normalized.accountId,
+        productId: normalized.productId,
+        fetchType: normalized.fetchType,
+        status: normalized.eventStatus || normalized.eventType || 'WEBHOOK_RECEIVED',
+        lastEventType: normalized.eventType || 'WEBHOOK_RECEIVED',
+        lastEventStatus: normalized.eventStatus || normalized.eventType || 'WEBHOOK_RECEIVED',
+        source: 'WEBHOOK',
+        requestPayload: req.body || {},
+        responsePayload: { acknowledged: true, verified: isVerified }
+    });
+
     return res.json({
         success: true,
         message: 'Webhook received successfully',
         verified: true,
         eventStatus: normalized.eventStatus || null
     });
+});
+
+app.get('/api/moneyone/session-status', async (req, res) => {
+    const loanId = String(req.query?.loanId || '').trim();
+    const consentHandle = String(req.query?.consentHandle || '').trim();
+    const consentId = String(req.query?.consentId || '').trim();
+    const sessionId = String(req.query?.sessionId || '').trim();
+    const fiRequestId = String(req.query?.fiRequestId || '').trim();
+    const mobile = String(req.query?.mobile || '').trim();
+    const userId = req.query?.userId ? Number(req.query.userId) : null;
+
+    const conditions = [];
+    const params = [];
+    if (loanId) {
+        conditions.push('loan_id = ?');
+        params.push(loanId);
+    }
+    if (consentHandle) {
+        conditions.push('consent_handle = ?');
+        params.push(consentHandle);
+    }
+    if (consentId) {
+        conditions.push('consent_id = ?');
+        params.push(consentId);
+    }
+    if (sessionId) {
+        conditions.push('session_id = ?');
+        params.push(sessionId);
+    }
+    if (fiRequestId) {
+        conditions.push('fi_request_id = ?');
+        params.push(fiRequestId);
+    }
+    if (Number.isFinite(userId)) {
+        conditions.push('user_id = ?');
+        params.push(userId);
+    }
+    if (mobile) {
+        conditions.push('mobile_number = ?');
+        params.push(mobile);
+    }
+
+    if (!conditions.length) {
+        return res.status(400).json({ success: false, message: 'At least one lookup parameter is required' });
+    }
+
+    try {
+        const rows = await db.query(
+            `SELECT *
+             FROM moneyone_sessions
+             WHERE ${conditions.join(' OR ')}
+             ORDER BY updated_at DESC, id DESC
+             LIMIT 1`,
+            params
+        );
+        if (!rows.length) {
+            return res.status(404).json({ success: false, message: 'Moneyone session not found' });
+        }
+        return res.json({ success: true, session: rows[0] });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: 'Failed to fetch Moneyone session status', error: error.message });
+    }
 });
 
 app.post('/api/loan-journey/initiate', async (req, res) => {

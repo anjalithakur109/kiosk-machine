@@ -405,7 +405,7 @@ function Dashboard() {
                                             <p className="panel-kicker">Quick Access</p>
                                             <h3 className="section-title">Quick Actions</h3>
                                         </div>
-                                        <span className="panel-chip">4 shortcuts</span>
+                                        <span className="panel-chip">2 shortcuts</span>
                                     </div>
                                     <section className="action-grid">
                                         <div className="action-card" onClick={() => setActiveTab('repayment')}>
@@ -413,20 +413,6 @@ function Dashboard() {
                                             <div className="action-info">
                                                 <h4>Repayment Service</h4>
                                                 <p>{activeLoanCount ? `${activeLoanCount} loan${activeLoanCount > 1 ? 's' : ''} ready for payment` : 'View loans and dues'}</p>
-                                            </div>
-                                        </div>
-                                        <div className="action-card" onClick={() => alert("Statement download started...")}>
-                                            <div className="icon-box" style={{ background: '#eff6ff', color: '#3b82f6' }}><UiIcon name="statement" /></div>
-                                            <div className="action-info">
-                                                <h4>Statement</h4>
-                                                <p>Download repayment statement PDF</p>
-                                            </div>
-                                        </div>
-                                        <div className="action-card" onClick={() => navigate('/esign')}>
-                                            <div className="icon-box" style={{ background: '#f5f3ff', color: '#7c3aed' }}><UiIcon name="statement" /></div>
-                                            <div className="action-info">
-                                                <h4>eSign PDF</h4>
-                                                <p>Upload and digitally sign documents</p>
                                             </div>
                                         </div>
                                         <div className="action-card" onClick={() => alert("Support agent connecting...")}>
@@ -736,53 +722,122 @@ function Dashboard() {
                 );
             case 'settings':
                 return (
-                    <div className="profile-section">
-                        {/* Header */}
-                        <div className="profile-header-card" style={{ background: 'linear-gradient(135deg, #6d28d9 0%, #8b5cf6 100%)' }}>
-                            <div className="profile-avatar" style={{ background: 'rgba(255,255,255,0.2)', fontSize: '2.5rem' }}>⚙️</div>
-                            <div className="profile-header-info">
-                                <h2>Settings</h2>
-                                <span className="kyc-badge" style={{ background: 'rgba(255,255,255,0.15)', color: 'white', border: '1px solid rgba(255,255,255,0.3)' }}>v1.0.0</span>
-                                <p style={{ color: 'rgba(255,255,255,0.7)', margin: '6px 0 0', fontSize: '0.9rem' }}>Manage your preferences</p>
+                    <div className="settings-page">
+                        <section className="settings-hero">
+                            <div className="settings-hero-copy">
+                                <p className="settings-kicker">System Preferences</p>
+                                <h2>Settings & Security</h2>
+                                <p>Review session controls, service status, and support details for this kiosk-assisted account.</p>
                             </div>
-                        </div>
+                            <div className="settings-version-card">
+                                <span>Application Version</span>
+                                <strong>v1.0.0</strong>
+                                <small>Latest deployed build</small>
+                            </div>
+                        </section>
 
-                        {/* Settings Grid */}
-                        <div className="profile-info-grid">
-                            <div className="profile-info-card">
-                                <span className="info-label">🔔 Notifications</span>
-                                <span className="info-value">Enabled</span>
+                        <section className="settings-grid">
+                            <div className="settings-card settings-card-primary">
+                                <div className="settings-card-head">
+                                    <div>
+                                        <p className="settings-card-kicker">Account Control</p>
+                                        <h3>Security Overview</h3>
+                                    </div>
+                                    <span className="settings-status-pill">Protected</span>
+                                </div>
+                                <div className="settings-list">
+                                    <div className="settings-row">
+                                        <div>
+                                            <strong>OTP Authentication</strong>
+                                            <span>Login access is validated using mobile OTP.</span>
+                                        </div>
+                                        <b>Enabled</b>
+                                    </div>
+                                    <div className="settings-row">
+                                        <div>
+                                            <strong>Session Binding</strong>
+                                            <span>PAN, mobile, and bureau matching are checked before profile access.</span>
+                                        </div>
+                                        <b>Active</b>
+                                    </div>
+                                    <div className="settings-row">
+                                        <div>
+                                            <strong>KYC Continuation</strong>
+                                            <span>Your dashboard resumes from the latest verified stage.</span>
+                                        </div>
+                                        <b>Ready</b>
+                                    </div>
+                                </div>
                             </div>
-                            <div className="profile-info-card">
-                                <span className="info-label">🌐 Language</span>
-                                <span className="info-value">English</span>
-                            </div>
-                            <div className="profile-info-card">
-                                <span className="info-label">🔒 Security</span>
-                                <span className="info-value">OTP Enabled</span>
-                            </div>
-                            <div className="profile-info-card">
-                                <span className="info-label">📱 App Version</span>
-                                <span className="info-value">1.0.0 (Latest)</span>
-                            </div>
-                            <div className="profile-info-card">
-                                <span className="info-label">🏛️ Registered NBFC</span>
-                                <span className="info-value">IDFC First Bank</span>
-                            </div>
-                            <div className="profile-info-card">
-                                <span className="info-label">📞 Support</span>
-                                <span className="info-value">1800-XXX-XXXX</span>
-                            </div>
-                        </div>
 
-                        {/* Logout */}
-                        <div style={{ background: 'white', border: '1px solid #fee2e2', borderRadius: '20px', padding: '24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <div>
-                                <p style={{ margin: 0, fontWeight: '700', color: '#1e293b' }}>Sign Out</p>
-                                <p style={{ margin: '4px 0 0', fontSize: '0.85rem', color: '#64748b' }}>You will be logged out of this session</p>
+                            <div className="settings-card">
+                                <div className="settings-card-head">
+                                    <div>
+                                        <p className="settings-card-kicker">Preferences</p>
+                                        <h3>General Settings</h3>
+                                    </div>
+                                </div>
+                                <div className="settings-list">
+                                    <div className="settings-row">
+                                        <div>
+                                            <strong>Language</strong>
+                                            <span>Current display language for the kiosk workflow.</span>
+                                        </div>
+                                        <b>English</b>
+                                    </div>
+                                    <div className="settings-row">
+                                        <div>
+                                            <strong>Notifications</strong>
+                                            <span>Journey prompts and repayment reminders remain visible.</span>
+                                        </div>
+                                        <b>Enabled</b>
+                                    </div>
+                                    <div className="settings-row">
+                                        <div>
+                                            <strong>Support Channel</strong>
+                                            <span>Assistance is available through kiosk support escalation.</span>
+                                        </div>
+                                        <b>Live</b>
+                                    </div>
+                                </div>
                             </div>
-                            <button onClick={handleLogout} style={{ background: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca', padding: '10px 24px', borderRadius: '12px', fontWeight: '700', cursor: 'pointer', fontSize: '0.95rem' }}>↪ Logout</button>
-                        </div>
+
+                            <div className="settings-card">
+                                <div className="settings-card-head">
+                                    <div>
+                                        <p className="settings-card-kicker">Service Details</p>
+                                        <h3>Institution & Help</h3>
+                                    </div>
+                                </div>
+                                <div className="settings-service-grid">
+                                    <div className="settings-service-item">
+                                        <span>Registered NBFC</span>
+                                        <strong>IDFC First Bank</strong>
+                                    </div>
+                                    <div className="settings-service-item">
+                                        <span>Support Number</span>
+                                        <strong>1800-XXX-XXXX</strong>
+                                    </div>
+                                    <div className="settings-service-item">
+                                        <span>Repayment Mode</span>
+                                        <strong>PayU Hosted Checkout</strong>
+                                    </div>
+                                    <div className="settings-service-item">
+                                        <span>Verification Mode</span>
+                                        <strong>OTP + PAN + KYC</strong>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="settings-card settings-signout-card">
+                                <div>
+                                    <p className="settings-card-kicker">Session Exit</p>
+                                    <h3>Sign Out</h3>
+                                    <p className="settings-signout-copy">End this kiosk session securely when you are done reviewing your account.</p>
+                                </div>
+                                <button className="settings-logout-btn" onClick={handleLogout}>Logout</button>
+                            </div>
+                        </section>
                     </div>
                 );
             default:
@@ -885,7 +940,6 @@ function Dashboard() {
                     onClick={() => setActiveTab('settings')}
                     title="Settings"
                 ><UiIcon name="settings" /></div>
-                <div className="sidebar-spacer"></div>
                 <div className="sidebar-icon logout" onClick={handleLogout} title="Log Out"><UiIcon name="logout" /></div>
             </nav>
 

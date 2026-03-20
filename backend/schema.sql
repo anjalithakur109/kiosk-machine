@@ -338,6 +338,40 @@ CREATE TABLE IF NOT EXISTS penny_drop_logs (
     INDEX idx_penny_drop_created_at (created_at)
 );
 
+-- 10. MoneyOne session state (current AA consent/FI status for kiosk resume flows)
+CREATE TABLE IF NOT EXISTS moneyone_sessions (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    loan_id VARCHAR(32) NULL,
+    user_id INT NULL,
+    mobile_number VARCHAR(15) NULL,
+    email VARCHAR(255) NULL,
+    consent_handle VARCHAR(120) NULL,
+    consent_id VARCHAR(120) NULL,
+    session_id VARCHAR(120) NULL,
+    fi_request_id VARCHAR(120) NULL,
+    vua VARCHAR(120) NULL,
+    account_id VARCHAR(120) NULL,
+    product_id VARCHAR(120) NULL,
+    fetch_type VARCHAR(40) NULL,
+    status VARCHAR(80) NULL,
+    last_event_type VARCHAR(80) NULL,
+    last_event_status VARCHAR(120) NULL,
+    redirect_url TEXT NULL,
+    source VARCHAR(32) NULL,
+    request_payload JSON NULL,
+    response_payload JSON NULL,
+    analysis_payload JSON NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_moneyone_sessions_loan (loan_id),
+    INDEX idx_moneyone_sessions_user (user_id),
+    INDEX idx_moneyone_sessions_mobile (mobile_number),
+    INDEX idx_moneyone_sessions_consent_handle (consent_handle),
+    INDEX idx_moneyone_sessions_consent_id (consent_id),
+    INDEX idx_moneyone_sessions_session_id (session_id),
+    INDEX idx_moneyone_sessions_fi_request_id (fi_request_id)
+);
+
 -- Indexes for performance
 CREATE INDEX idx_mobile ON users(mobile_number);
 CREATE INDEX idx_user_applications ON loan_applications(user_id);

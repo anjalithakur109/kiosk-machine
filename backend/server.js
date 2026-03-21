@@ -524,12 +524,61 @@ app.use(cors({
     }
 }));
 
-const RATE_LIMIT_WINDOW_MS = Math.max(60 * 1000, Number(process.env.RATE_LIMIT_WINDOW_MS || 15 * 60 * 1000));
-const API_RATE_LIMIT_MAX = Math.max(300, Number(process.env.API_RATE_LIMIT_MAX || 600));
-const AUTH_RATE_LIMIT_MAX = Math.max(20, Number(process.env.AUTH_RATE_LIMIT_MAX || 60));
-const OTP_RATE_LIMIT_MAX = Math.max(30, Number(process.env.OTP_RATE_LIMIT_MAX || 80));
-const VERIFICATION_RATE_LIMIT_MAX = Math.max(20, Number(process.env.VERIFICATION_RATE_LIMIT_MAX || 80));
-const JOURNEY_RATE_LIMIT_MAX = Math.max(20, Number(process.env.JOURNEY_RATE_LIMIT_MAX || 80));
+const ADMIN_DB_NAME = String(process.env.ADMIN_DB_NAME || 'admin').trim() || 'admin';
+const RATE_LIMIT_SETTINGS_CACHE_TTL_MS = Math.max(5 * 1000, Number(process.env.RATE_LIMIT_SETTINGS_CACHE_TTL_MS || 15 * 1000));
+const DEFAULT_RATE_LIMIT_CONFIG = {
+    globalApiRateLimitWindowMs: Math.max(30 * 1000, Number(process.env.RATE_LIMIT_WINDOW_MS || 30 * 1000)),
+    globalApiRateLimitMax: Math.max(300, Number(process.env.API_RATE_LIMIT_MAX || 600)),
+    authApiRateLimitWindowMs: Math.max(30 * 1000, Number(process.env.RATE_LIMIT_WINDOW_MS || 30 * 1000)),
+    authApiRateLimitMax: Math.max(20, Number(process.env.AUTH_RATE_LIMIT_MAX || 60)),
+    otpApiRateLimitWindowMs: Math.max(30 * 1000, Number(process.env.RATE_LIMIT_WINDOW_MS || 30 * 1000)),
+    otpApiRateLimitMax: Math.max(30, Number(process.env.OTP_RATE_LIMIT_MAX || 80)),
+    verificationApiRateLimitWindowMs: Math.max(30 * 1000, Number(process.env.RATE_LIMIT_WINDOW_MS || 30 * 1000)),
+    verificationApiRateLimitMax: Math.max(20, Number(process.env.VERIFICATION_RATE_LIMIT_MAX || 80)),
+    journeyApiRateLimitWindowMs: Math.max(30 * 1000, Number(process.env.RATE_LIMIT_WINDOW_MS || 30 * 1000)),
+    journeyApiRateLimitMax: Math.max(20, Number(process.env.JOURNEY_RATE_LIMIT_MAX || 80)),
+    smsOtpRequestWindowMs: Math.max(30 * 1000, Number(process.env.OTP_RATE_WINDOW_MS || 30 * 1000)),
+    smsOtpRequestMax: 5,
+    emailOtpRequestWindowMs: Math.max(30 * 1000, Number(process.env.OTP_RATE_WINDOW_MS || 30 * 1000)),
+    emailOtpRequestMax: 5,
+    emailOtpVerifyWindowMs: Math.max(30 * 1000, Number(process.env.VERIFICATION_RATE_WINDOW_MS || 30 * 1000)),
+    emailOtpVerifyMax: 12,
+    loginAttemptWindowMs: Math.max(30 * 1000, Number(process.env.VERIFICATION_RATE_WINDOW_MS || 30 * 1000)),
+    loginAttemptMax: 12,
+    authLockWindowMs: Math.max(30 * 1000, Number(process.env.AUTH_LOCK_WINDOW_MS || 30 * 1000)),
+    authLockMaxFailures: 5,
+    otpExpiryMinutes: Math.max(1, Number(process.env.OTP_EXPIRY_MINUTES || 3))
+};
+const RATE_LIMIT_SETTING_DEFINITIONS = {
+    globalApiRateLimitWindowMs: { category: 'global', valueType: 'number', min: 1000, description: 'Window for general /api rate limiting in milliseconds' },
+    globalApiRateLimitMax: { category: 'global', valueType: 'number', min: 1, description: 'Maximum general /api requests allowed per window' },
+    authApiRateLimitWindowMs: { category: 'auth', valueType: 'number', min: 1000, description: 'Window for /api/signup and /api/login route-group limiting in milliseconds' },
+    authApiRateLimitMax: { category: 'auth', valueType: 'number', min: 1, description: 'Maximum auth route-group requests allowed per window' },
+    otpApiRateLimitWindowMs: { category: 'otp', valueType: 'number', min: 1000, description: 'Window for OTP route-group limiting in milliseconds' },
+    otpApiRateLimitMax: { category: 'otp', valueType: 'number', min: 1, description: 'Maximum OTP route-group requests allowed per window' },
+    verificationApiRateLimitWindowMs: { category: 'verification', valueType: 'number', min: 1000, description: 'Window for verification route-group limiting in milliseconds' },
+    verificationApiRateLimitMax: { category: 'verification', valueType: 'number', min: 1, description: 'Maximum verification route-group requests allowed per window' },
+    journeyApiRateLimitWindowMs: { category: 'journey', valueType: 'number', min: 1000, description: 'Window for Digilocker/eSign journey route-group limiting in milliseconds' },
+    journeyApiRateLimitMax: { category: 'journey', valueType: 'number', min: 1, description: 'Maximum journey route-group requests allowed per window' },
+    smsOtpRequestWindowMs: { category: 'otp', valueType: 'number', min: 1000, description: 'Window for send OTP retries in milliseconds' },
+    smsOtpRequestMax: { category: 'otp', valueType: 'number', min: 1, description: 'Maximum SMS OTP sends allowed in the send OTP window' },
+    emailOtpRequestWindowMs: { category: 'otp', valueType: 'number', min: 1000, description: 'Window for email OTP retries in milliseconds' },
+    emailOtpRequestMax: { category: 'otp', valueType: 'number', min: 1, description: 'Maximum email OTP sends allowed in the send window' },
+    emailOtpVerifyWindowMs: { category: 'otp', valueType: 'number', min: 1000, description: 'Window for email OTP verification attempts in milliseconds' },
+    emailOtpVerifyMax: { category: 'otp', valueType: 'number', min: 1, description: 'Maximum email OTP verification attempts allowed per window' },
+    loginAttemptWindowMs: { category: 'auth', valueType: 'number', min: 1000, description: 'Window for login OTP verification attempts in milliseconds' },
+    loginAttemptMax: { category: 'auth', valueType: 'number', min: 1, description: 'Maximum OTP login verification attempts allowed per window' },
+    authLockWindowMs: { category: 'auth', valueType: 'number', min: 1000, description: 'Temporary lock duration after repeated failed auth or OTP verification attempts in milliseconds' },
+    authLockMaxFailures: { category: 'auth', valueType: 'number', min: 1, description: 'Number of failed attempts before temporary auth lock is applied' },
+    otpExpiryMinutes: { category: 'otp', valueType: 'number', min: 1, description: 'OTP validity duration in minutes for SMS and email OTPs' }
+};
+const requestCounters = new Map();
+const authFailures = new Map();
+const rateLimitSettingsCache = {
+    config: { ...DEFAULT_RATE_LIMIT_CONFIG },
+    loadedAt: 0,
+    loading: null
+};
 const captureRawBody = (req, _res, buf) => {
     if (buf?.length) req.rawBody = buf.toString('utf8');
 };
@@ -568,23 +617,176 @@ const getRateLimitKey = (req) => {
     return `${req.method}:${routeKey}:${getRateLimitIdentity(req)}`;
 };
 
-const createRateLimiter = (max, message) => rateLimit({
-    windowMs: RATE_LIMIT_WINDOW_MS,
-    max,
-    standardHeaders: true,
-    legacyHeaders: false,
-    keyGenerator: (req) => getRateLimitKey(req),
-    message: {
-        success: false,
-        message
+function hitRateLimit(key, maxRequests, windowMs) {
+    const now = Date.now();
+    const state = requestCounters.get(key);
+    if (!state || state.windowStart + windowMs <= now) {
+        requestCounters.set(key, { count: 1, windowStart: now });
+        return { blocked: false, retryAfterSec: 0 };
     }
-});
+    state.count += 1;
+    if (state.count > maxRequests) {
+        const retryAfterSec = Math.max(1, Math.ceil((state.windowStart + windowMs - now) / 1000));
+        return { blocked: true, retryAfterSec };
+    }
+    return { blocked: false, retryAfterSec: 0 };
+}
 
-const apiLimiter = createRateLimiter(API_RATE_LIMIT_MAX, 'Too many requests. Please try again later.');
+function getLockState(key) {
+    const now = Date.now();
+    const state = authFailures.get(key);
+    if (!state) return { locked: false, retryAfterSec: 0 };
+    if (!state.lockedUntil || state.lockedUntil <= now) return { locked: false, retryAfterSec: 0 };
+    return { locked: true, retryAfterSec: Math.max(1, Math.ceil((state.lockedUntil - now) / 1000)) };
+}
 
-const applyLimiterToPaths = (paths, max, message) => {
+function noteAuthFailure(key, maxFailures, lockMs) {
+    const now = Date.now();
+    const state = authFailures.get(key) || { count: 0, firstFailureAt: now, lockedUntil: 0 };
+    if (state.firstFailureAt + lockMs <= now) {
+        state.count = 0;
+        state.firstFailureAt = now;
+        state.lockedUntil = 0;
+    }
+    state.count += 1;
+    if (state.count >= maxFailures) {
+        state.lockedUntil = now + lockMs;
+        state.count = 0;
+        state.firstFailureAt = now;
+    }
+    authFailures.set(key, state);
+}
+
+function clearAuthFailures(key) {
+    authFailures.delete(key);
+}
+
+function normalizeRateLimitSettingValue(settingKey, rawValue) {
+    const definition = RATE_LIMIT_SETTING_DEFINITIONS[settingKey];
+    if (!definition) {
+        throw new Error(`Unsupported rate limit setting: ${settingKey}`);
+    }
+    const parsed = Number(rawValue);
+    if (!Number.isFinite(parsed)) {
+        throw new Error(`Invalid numeric value for ${settingKey}`);
+    }
+    if (typeof definition.min === 'number' && parsed < definition.min) {
+        throw new Error(`${settingKey} must be at least ${definition.min}`);
+    }
+    return String(Math.round(parsed));
+}
+
+async function ensureRateLimitSettingsTable() {
+    await db.executeOnDatabase(ADMIN_DB_NAME, `
+        CREATE TABLE IF NOT EXISTS rate_limit_settings (
+            setting_key VARCHAR(100) PRIMARY KEY,
+            setting_value VARCHAR(255) NOT NULL,
+            value_type ENUM('number') NOT NULL DEFAULT 'number',
+            category VARCHAR(100) NULL,
+            description VARCHAR(500) NULL,
+            updated_by VARCHAR(100) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        )
+    `);
+
+    for (const [settingKey, definition] of Object.entries(RATE_LIMIT_SETTING_DEFINITIONS)) {
+        await db.executeOnDatabase(
+            ADMIN_DB_NAME,
+            `INSERT INTO rate_limit_settings (setting_key, setting_value, value_type, category, description, updated_by)
+             VALUES (?, ?, 'number', ?, ?, 'system_seed')
+             ON DUPLICATE KEY UPDATE
+                value_type = VALUES(value_type),
+                category = VALUES(category),
+                description = VALUES(description)`,
+            [settingKey, String(DEFAULT_RATE_LIMIT_CONFIG[settingKey]), definition.category, definition.description]
+        );
+    }
+}
+
+async function loadRateLimitConfigFromDb() {
+    const rows = await db.queryOnDatabase(
+        ADMIN_DB_NAME,
+        `SELECT setting_key, setting_value
+         FROM rate_limit_settings
+         WHERE setting_key IN (?)`,
+        [Object.keys(RATE_LIMIT_SETTING_DEFINITIONS)]
+    );
+
+    const config = { ...DEFAULT_RATE_LIMIT_CONFIG };
+    for (const row of rows) {
+        const key = String(row.setting_key || '').trim();
+        if (!Object.prototype.hasOwnProperty.call(DEFAULT_RATE_LIMIT_CONFIG, key)) continue;
+        const parsed = Number(row.setting_value);
+        if (Number.isFinite(parsed)) {
+            config[key] = parsed;
+        }
+    }
+    return config;
+}
+
+async function refreshRateLimitSettingsCache(force = false) {
+    const now = Date.now();
+    if (!force && rateLimitSettingsCache.loadedAt && (now - rateLimitSettingsCache.loadedAt) < RATE_LIMIT_SETTINGS_CACHE_TTL_MS) {
+        return rateLimitSettingsCache.config;
+    }
+    if (rateLimitSettingsCache.loading) {
+        return rateLimitSettingsCache.loading;
+    }
+    rateLimitSettingsCache.loading = (async () => {
+        try {
+            const config = await loadRateLimitConfigFromDb();
+            rateLimitSettingsCache.config = config;
+            rateLimitSettingsCache.loadedAt = Date.now();
+            return config;
+        } catch (error) {
+            console.error('Rate limit settings load failed:', error.message);
+            return rateLimitSettingsCache.config;
+        } finally {
+            rateLimitSettingsCache.loading = null;
+        }
+    })();
+    return rateLimitSettingsCache.loading;
+}
+
+function getRateLimitConfigSnapshot() {
+    const now = Date.now();
+    if (!rateLimitSettingsCache.loadedAt || (now - rateLimitSettingsCache.loadedAt) >= RATE_LIMIT_SETTINGS_CACHE_TTL_MS) {
+        refreshRateLimitSettingsCache().catch(() => {});
+    }
+    return rateLimitSettingsCache.config || DEFAULT_RATE_LIMIT_CONFIG;
+}
+
+function getConfiguredRateLimitNumber(settingKey) {
+    const config = getRateLimitConfigSnapshot();
+    const definition = RATE_LIMIT_SETTING_DEFINITIONS[settingKey];
+    const fallback = DEFAULT_RATE_LIMIT_CONFIG[settingKey];
+    const parsed = Number(config[settingKey]);
+    if (!Number.isFinite(parsed)) return fallback;
+    if (typeof definition?.min === 'number' && parsed < definition.min) return definition.min;
+    return Math.round(parsed);
+}
+
+const createRateLimiter = (maxKey, windowKey, message) => (req, res, next) => {
+    const max = getConfiguredRateLimitNumber(maxKey);
+    const windowMs = getConfiguredRateLimitNumber(windowKey);
+    const rateKey = `middleware:${maxKey}:${getRateLimitKey(req)}`;
+    const rateState = hitRateLimit(rateKey, max, windowMs);
+    if (!rateState.blocked) {
+        return next();
+    }
+    res.setHeader('Retry-After', String(rateState.retryAfterSec));
+    return res.status(429).json({
+        success: false,
+        message: `${message} Retry in ${rateState.retryAfterSec}s.`
+    });
+};
+
+const apiLimiter = createRateLimiter('globalApiRateLimitMax', 'globalApiRateLimitWindowMs', 'Too many requests.');
+
+const applyLimiterToPaths = (paths, maxKey, windowKey, message) => {
     paths.forEach((routePath) => {
-        app.use(routePath, createRateLimiter(max, message));
+        app.use(routePath, createRateLimiter(maxKey, windowKey, message));
     });
 };
 
@@ -592,28 +794,28 @@ app.use('/api', apiLimiter);
 applyLimiterToPaths([
     '/api/signup',
     '/api/login'
-], AUTH_RATE_LIMIT_MAX, 'Too many login attempts. Please wait and retry.');
+], 'authApiRateLimitMax', 'authApiRateLimitWindowMs', 'Too many login attempts. Please wait and retry.');
 
 applyLimiterToPaths([
     '/api/send-otp',
     '/api/verify-otp',
     '/api/send-email-otp',
     '/api/verify-email-otp'
-], OTP_RATE_LIMIT_MAX, 'Too many OTP attempts. Please wait and retry.');
+], 'otpApiRateLimitMax', 'otpApiRateLimitWindowMs', 'Too many OTP attempts. Please wait and retry.');
 
 applyLimiterToPaths([
     '/api/verify-pan',
     '/api/check-eligibility',
     '/api/verify-bank-account',
     '/api/penny-drop'
-], VERIFICATION_RATE_LIMIT_MAX, 'Too many verification attempts. Please wait and retry.');
+], 'verificationApiRateLimitMax', 'verificationApiRateLimitWindowMs', 'Too many verification attempts. Please wait and retry.');
 
 applyLimiterToPaths([
     '/api/digilocker/create-url',
     '/api/digilocker/eaadhaar',
     '/api/esign',
     '/api/esign/certificate'
-], JOURNEY_RATE_LIMIT_MAX, 'Too many journey attempts. Please wait and retry.');
+], 'journeyApiRateLimitMax', 'journeyApiRateLimitWindowMs', 'Too many journey attempts. Please wait and retry.');
 
 const runtimeMetrics = {
     totalRequests: 0,
@@ -721,32 +923,6 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const isProduction = process.env.NODE_ENV === 'production';
 const ALLOW_MOCK_OTP = String(process.env.ALLOW_MOCK_OTP || '').toLowerCase() === 'true' && !isProduction;
 
-const requestCounters = new Map();
-const authFailures = new Map();
-
-function hitRateLimit(key, maxRequests, windowMs) {
-    const now = Date.now();
-    const state = requestCounters.get(key);
-    if (!state || state.windowStart + windowMs <= now) {
-        requestCounters.set(key, { count: 1, windowStart: now });
-        return { blocked: false, retryAfterSec: 0 };
-    }
-    state.count += 1;
-    if (state.count > maxRequests) {
-        const retryAfterSec = Math.max(1, Math.ceil((state.windowStart + windowMs - now) / 1000));
-        return { blocked: true, retryAfterSec };
-    }
-    return { blocked: false, retryAfterSec: 0 };
-}
-
-function getLockState(key) {
-    const now = Date.now();
-    const state = authFailures.get(key);
-    if (!state) return { locked: false, retryAfterSec: 0 };
-    if (!state.lockedUntil || state.lockedUntil <= now) return { locked: false, retryAfterSec: 0 };
-    return { locked: true, retryAfterSec: Math.max(1, Math.ceil((state.lockedUntil - now) / 1000)) };
-}
-
 process.on('unhandledRejection', (reason) => {
     console.error('[SYSTEM_UNHANDLED_REJECTION]', reason);
 });
@@ -755,29 +931,9 @@ process.on('uncaughtException', (error) => {
     console.error('[SYSTEM_UNCAUGHT_EXCEPTION]', error);
 });
 
-function noteAuthFailure(key, maxFailures, lockMs) {
-    const now = Date.now();
-    const state = authFailures.get(key) || { count: 0, firstFailureAt: now, lockedUntil: 0 };
-    if (state.firstFailureAt + lockMs <= now) {
-        state.count = 0;
-        state.firstFailureAt = now;
-        state.lockedUntil = 0;
-    }
-    state.count += 1;
-    if (state.count >= maxFailures) {
-        state.lockedUntil = now + lockMs;
-        state.count = 0;
-        state.firstFailureAt = now;
-    }
-    authFailures.set(key, state);
-}
-
-function clearAuthFailures(key) {
-    authFailures.delete(key);
-}
-
 async function sendEmailOtp(email, otp) {
     const normalizedEmail = String(email || '').trim().toLowerCase();
+    const otpExpiryMinutes = getConfiguredRateLimitNumber('otpExpiryMinutes');
     if (!EMAIL_REGEX.test(normalizedEmail)) {
         throw new Error('Invalid email address');
     }
@@ -792,7 +948,7 @@ async function sendEmailOtp(email, otp) {
         'Your Finncube verification code is below.',
         '',
         `Code: ${otp}`,
-        'Valid for 10 minutes.',
+        `Valid for ${otpExpiryMinutes} minute${otpExpiryMinutes === 1 ? '' : 's'}.`,
         '',
         'If you did not request this code, you can ignore this email.',
         '',
@@ -823,7 +979,7 @@ async function sendEmailOtp(email, otp) {
                             </tr>
                             <tr>
                                 <td align="left" style="padding-top:0;">
-                                    <p style="margin:0 0 12px;font-size:14px;line-height:1.6;color:#475569;">Use this code to continue your verification. It is valid for 10 minutes.</p>
+                                    <p style="margin:0 0 12px;font-size:14px;line-height:1.6;color:#475569;">Use this code to continue your verification. It is valid for ${otpExpiryMinutes} minute${otpExpiryMinutes === 1 ? '' : 's'}.</p>
                                     <p style="margin:0 0 12px;font-size:14px;line-height:1.6;color:#475569;">If you did not request this code, you can safely ignore this email.</p>
                                     <p style="margin:0;font-size:14px;line-height:1.6;color:#334155;">Finncube</p>
                                 </td>
@@ -4525,6 +4681,14 @@ ensurePaymentTransactionsTable().catch((err) => {
 ensureBreRuleSettingsTable().catch((err) => {
     console.error('BRE Rule Settings Table Init Error:', err.message);
 });
+ensureAdminOpsTables().catch((err) => {
+    console.error('Admin Ops Tables Init Error:', err.message);
+});
+ensureRateLimitSettingsTable()
+    .then(() => refreshRateLimitSettingsCache(true))
+    .catch((err) => {
+        console.error('Rate Limit Settings Table Init Error:', err.message);
+    });
 ensureCreditBureauChecksTable()
     .then(() => ensureCreditBureauReportsTable())
     .then(() => cleanupLegacyCrifByteArraysInParsedSummary())
@@ -4565,10 +4729,7 @@ app.use((req, res, next) => {
     return next();
 });
 
-// This app is client-only. Admin and kiosk-setup APIs are intentionally disabled.
-app.use('/api/admin', (_req, res) => {
-    res.status(410).json({ success: false, message: 'Admin APIs are disabled in this client app' });
-});
+// Kiosk setup remains disabled in this client app build.
 app.use('/api/kiosk/setup', (_req, res) => {
     res.status(410).json({ success: false, message: 'Kiosk setup API is disabled in this client app' });
 });
@@ -5190,6 +5351,58 @@ app.post('/api/admin/bre-config', async (req, res) => {
         const afterConfig = await getBreRuleConfigFromDb();
         await logAudit(req, performedBy || 'System', 'BRE_RULE_ENGINE', 'UPDATE_BRE_CONFIG', { updatedKeys: Object.keys(updates) }, beforeConfig, afterConfig);
         res.json({ success: true, message: 'BRE configuration updated', config: afterConfig });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.get('/api/admin/rate-limit-config', async (_req, res) => {
+    try {
+        const config = await refreshRateLimitSettingsCache(true);
+        const settings = Object.entries(RATE_LIMIT_SETTING_DEFINITIONS).map(([key, definition]) => ({
+            key,
+            value: config[key],
+            valueType: definition.valueType,
+            category: definition.category,
+            description: definition.description,
+            min: definition.min ?? null
+        }));
+        res.json({ success: true, config, settings, database: ADMIN_DB_NAME });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.post('/api/admin/rate-limit-config', async (req, res) => {
+    const updates = req.body?.config && typeof req.body.config === 'object' ? req.body.config : null;
+    const performedBy = String(req.body?.performedBy || 'System').trim();
+    if (!updates || !Object.keys(updates).length) {
+        return res.status(400).json({ success: false, message: 'config object is required' });
+    }
+
+    try {
+        const beforeConfig = await refreshRateLimitSettingsCache(true);
+        for (const [key, rawValue] of Object.entries(updates)) {
+            const normalizedValue = normalizeRateLimitSettingValue(key, rawValue);
+            await db.executeOnDatabase(
+                ADMIN_DB_NAME,
+                `UPDATE rate_limit_settings
+                 SET setting_value = ?, updated_by = ?
+                 WHERE setting_key = ?`,
+                [normalizedValue, performedBy || 'System', key]
+            );
+        }
+        const afterConfig = await refreshRateLimitSettingsCache(true);
+        await logAudit(
+            req,
+            performedBy || 'System',
+            'RATE_LIMITER',
+            'UPDATE_RATE_LIMIT_CONFIG',
+            { updatedKeys: Object.keys(updates), database: ADMIN_DB_NAME },
+            beforeConfig,
+            afterConfig
+        );
+        res.json({ success: true, message: 'Rate limit configuration updated', config: afterConfig, database: ADMIN_DB_NAME });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
     }
@@ -6176,7 +6389,11 @@ app.post('/api/send-otp', async (req, res) => {
     }
 
     const sendOtpRateKey = `send-otp:${ip}:${mobile}`;
-    const sendOtpRate = hitRateLimit(sendOtpRateKey, 5, 10 * 60 * 1000);
+    const sendOtpRate = hitRateLimit(
+        sendOtpRateKey,
+        getConfiguredRateLimitNumber('smsOtpRequestMax'),
+        getConfiguredRateLimitNumber('smsOtpRequestWindowMs')
+    );
     if (sendOtpRate.blocked) {
         logOtpEvent('sms', 'rate_limited', { mobile, ip, purpose, reason: `retry_${sendOtpRate.retryAfterSec}s` });
         return res.status(429).json({ success: false, message: `Too many OTP requests. Retry in ${sendOtpRate.retryAfterSec}s.` });
@@ -6193,8 +6410,9 @@ app.post('/api/send-otp', async (req, res) => {
             [mobile]
         );
 
-        // Store OTP in database with 10-minute expiry
-        const sqlInsert = `INSERT INTO otps (mobile_number, otp_code, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 10 MINUTE))`;
+        // Store OTP with short kiosk expiry to keep the journey within a few minutes.
+        const otpExpiryMinutes = getConfiguredRateLimitNumber('otpExpiryMinutes');
+        const sqlInsert = `INSERT INTO otps (mobile_number, otp_code, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL ${otpExpiryMinutes} MINUTE))`;
         await db.execute(sqlInsert, [mobile, otp]);
 
         const smsConfig = buildSmsProviderConfig();
@@ -6265,7 +6483,11 @@ app.post('/api/send-email-otp', async (req, res) => {
     }
 
     const sendEmailOtpRateKey = `send-email-otp:${ip}:${email}`;
-    const sendEmailOtpRate = hitRateLimit(sendEmailOtpRateKey, 5, 10 * 60 * 1000);
+    const sendEmailOtpRate = hitRateLimit(
+        sendEmailOtpRateKey,
+        getConfiguredRateLimitNumber('emailOtpRequestMax'),
+        getConfiguredRateLimitNumber('emailOtpRequestWindowMs')
+    );
     if (sendEmailOtpRate.blocked) {
         logOtpEvent('email', 'rate_limited', { email, ip, reason: `retry_${sendEmailOtpRate.retryAfterSec}s` });
         return res.status(429).json({ success: false, message: `Too many email OTP requests. Retry in ${sendEmailOtpRate.retryAfterSec}s.` });
@@ -6275,7 +6497,7 @@ app.post('/api/send-email-otp', async (req, res) => {
     try {
         await db.execute(
             `INSERT INTO email_otps (email, otp_code, expires_at)
-             VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 10 MINUTE))`,
+             VALUES (?, ?, DATE_ADD(NOW(), INTERVAL ${getConfiguredRateLimitNumber('otpExpiryMinutes')} MINUTE))`,
             [email, otp]
         );
         await sendEmailOtp(email, otp);
@@ -6299,7 +6521,11 @@ app.post('/api/verify-email-otp', async (req, res) => {
     }
     const ip = getClientIp(req) || 'unknown';
     const verifyEmailRateKey = `verify-email-rate:${ip}:${email}`;
-    const verifyEmailRate = hitRateLimit(verifyEmailRateKey, 12, 10 * 60 * 1000);
+    const verifyEmailRate = hitRateLimit(
+        verifyEmailRateKey,
+        getConfiguredRateLimitNumber('emailOtpVerifyMax'),
+        getConfiguredRateLimitNumber('emailOtpVerifyWindowMs')
+    );
     if (verifyEmailRate.blocked) {
         return res.status(429).json({ success: false, message: `Too many verification attempts. Retry in ${verifyEmailRate.retryAfterSec}s.` });
     }
@@ -6316,7 +6542,11 @@ app.post('/api/verify-email-otp', async (req, res) => {
             [email, otp]
         );
         if (!rows.length) {
-            noteAuthFailure(verifyEmailLockKey, 5, 15 * 60 * 1000);
+            noteAuthFailure(
+                verifyEmailLockKey,
+                getConfiguredRateLimitNumber('authLockMaxFailures'),
+                getConfiguredRateLimitNumber('authLockWindowMs')
+            );
             const lock = getLockState(verifyEmailLockKey);
             if (lock.locked) {
                 return res.status(429).json({ success: false, message: `Email OTP temporarily locked. Retry in ${lock.retryAfterSec}s.` });
@@ -7840,7 +8070,11 @@ app.post('/api/login', async (req, res) => {
     const normalizedLoginMobile = normalizeMobileForComparison(mobile);
     const ip = getClientIp(req) || 'unknown';
     const loginRateKey = `login-rate:${ip}:${mobile}`;
-    const loginRate = hitRateLimit(loginRateKey, 12, 10 * 60 * 1000);
+    const loginRate = hitRateLimit(
+        loginRateKey,
+        getConfiguredRateLimitNumber('loginAttemptMax'),
+        getConfiguredRateLimitNumber('loginAttemptWindowMs')
+    );
     if (loginRate.blocked) {
         return res.status(429).json({ success: false, message: `Too many login attempts. Retry in ${loginRate.retryAfterSec}s.` });
     }
@@ -7855,7 +8089,11 @@ app.post('/api/login', async (req, res) => {
         const results = await db.query(sqlSearch, [mobile, otp]);
 
         if (results.length === 0) {
-            noteAuthFailure(loginLockKey, 5, 15 * 60 * 1000);
+            noteAuthFailure(
+                loginLockKey,
+                getConfiguredRateLimitNumber('authLockMaxFailures'),
+                getConfiguredRateLimitNumber('authLockWindowMs')
+            );
             const lock = getLockState(loginLockKey);
             if (lock.locked) {
                 return res.status(429).json({ success: false, message: `OTP login temporarily locked. Retry in ${lock.retryAfterSec}s.` });

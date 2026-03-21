@@ -194,7 +194,7 @@ const LoginPage = () => {
                     : "OTP sent successfully to your mobile number.";
                 showPopup(message, "success", { autoCloseMs: 2000 });
                 setOtpSent({ ...otpSent, mobile: true });
-                setOtpCooldown(60);
+                setOtpCooldown(30);
             } else {
                 showPopup(data.message || "Failed to send OTP.", "error");
             }

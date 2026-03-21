@@ -5,6 +5,7 @@ const { loadEnv } = require('./loadEnv');
 loadEnv();
 
 let pool;
+const poolsByDatabase = new Map();
 let lastLoggedDbErrorKey = '';
 let lastLoggedDbErrorAt = 0;
 
@@ -40,47 +41,61 @@ function logDbError(op, error) {
     lastLoggedDbErrorAt = now;
 }
 
-function getPool() {
-    if (!pool) {
-        const dbHost = String(process.env.DB_HOST || '').trim();
-        const dbUser = String(process.env.DB_USER || '').trim();
-        let dbPass = String(process.env.DB_PASSWORD || '').trim();
-        const dbName = String(process.env.DB_NAME || '').trim();
-        const dbPort = Number.parseInt(process.env.DB_PORT || '3306', 10) || 3306;
+function createPoolForDatabase(databaseName) {
+    const dbHost = String(process.env.DB_HOST || '').trim();
+    const dbUser = String(process.env.DB_USER || '').trim();
+    let dbPass = String(process.env.DB_PASSWORD || '').trim();
+    const dbPort = Number.parseInt(process.env.DB_PORT || '3306', 10) || 3306;
+    const dbName = String(databaseName || '').trim();
 
-        // SANITIZE: Remove accidental single or double quotes from the password
-        if (dbPass.startsWith("'") && dbPass.endsWith("'")) dbPass = dbPass.slice(1, -1);
-        if (dbPass.startsWith('"') && dbPass.endsWith('"')) dbPass = dbPass.slice(1, -1);
+    if (dbPass.startsWith("'") && dbPass.endsWith("'")) dbPass = dbPass.slice(1, -1);
+    if (dbPass.startsWith('"') && dbPass.endsWith('"')) dbPass = dbPass.slice(1, -1);
 
-        if (!dbHost || !dbUser || !dbName) {
-            throw new Error('Database configuration is incomplete. Set DB_HOST, DB_USER, DB_PASSWORD, and DB_NAME.');
-        }
-
-        if (process.env.NODE_ENV !== 'production') {
-            console.log(`[DB Debug] Attempting connection:`);
-            console.log(`[DB Debug] Host: ${dbHost}`);
-            console.log(`[DB Debug] Port: ${dbPort}`);
-            console.log(`[DB Debug] User: ${dbUser}`);
-            console.log(`[DB Debug] Database: ${dbName}`);
-        }
-
-        if (!dbPass && process.env.NODE_ENV !== 'production') {
-            console.warn('[DB Debug] WARNING: No DB_PASSWORD found!');
-        }
-
-        pool = mysql.createPool({
-            host: dbHost,
-            port: dbPort,
-            user: dbUser,
-            password: dbPass,
-            database: dbName,
-            waitForConnections: true,
-            connectionLimit: 10,
-            queueLimit: 0,
-            connectTimeout: 8000
-        });
+    if (!dbHost || !dbUser || !dbName) {
+        throw new Error('Database configuration is incomplete. Set DB_HOST, DB_USER, DB_PASSWORD, and DB_NAME.');
     }
-    return pool;
+
+    if (process.env.NODE_ENV !== 'production') {
+        console.log(`[DB Debug] Attempting connection:`);
+        console.log(`[DB Debug] Host: ${dbHost}`);
+        console.log(`[DB Debug] Port: ${dbPort}`);
+        console.log(`[DB Debug] User: ${dbUser}`);
+        console.log(`[DB Debug] Database: ${dbName}`);
+    }
+
+    if (!dbPass && process.env.NODE_ENV !== 'production') {
+        console.warn('[DB Debug] WARNING: No DB_PASSWORD found!');
+    }
+
+    return mysql.createPool({
+        host: dbHost,
+        port: dbPort,
+        user: dbUser,
+        password: dbPass,
+        database: dbName,
+        waitForConnections: true,
+        connectionLimit: 10,
+        queueLimit: 0,
+        connectTimeout: 8000
+    });
+}
+
+function getPoolForDatabase(databaseName) {
+    const dbName = String(databaseName || process.env.DB_NAME || '').trim();
+    if (!dbName) {
+        throw new Error('Database configuration is incomplete. Set DB_NAME or pass a database name.');
+    }
+    if (!poolsByDatabase.has(dbName)) {
+        poolsByDatabase.set(dbName, createPoolForDatabase(dbName));
+    }
+    if (dbName === String(process.env.DB_NAME || '').trim()) {
+        pool = poolsByDatabase.get(dbName);
+    }
+    return poolsByDatabase.get(dbName);
+}
+
+function getPool() {
+    return getPoolForDatabase(process.env.DB_NAME);
 }
 
 module.exports = {
@@ -102,5 +117,24 @@ module.exports = {
             throw error;
         }
     },
-    getPool
+    executeOnDatabase: async (databaseName, sql, params) => {
+        try {
+            const [results] = await getPoolForDatabase(databaseName).execute(sql, params);
+            return results;
+        } catch (error) {
+            logDbError(`Execute:${databaseName}`, error);
+            throw error;
+        }
+    },
+    queryOnDatabase: async (databaseName, sql, params) => {
+        try {
+            const [results] = await getPoolForDatabase(databaseName).query(sql, params);
+            return results;
+        } catch (error) {
+            logDbError(`Query:${databaseName}`, error);
+            throw error;
+        }
+    },
+    getPool,
+    getPoolForDatabase
 };

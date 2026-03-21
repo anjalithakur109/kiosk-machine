@@ -97,13 +97,6 @@ function LoanApplication() {
     const digilockerPollRef = useRef(null);
     const digilockerStatusRequestRef = useRef({ inFlight: false, requestId: '' });
     const digilockerTerminalRequestRef = useRef('');
-    const hasUsableCreditReport = Boolean(
-        fetchedData?.creditReport && (
-            typeof fetchedData.creditReport.credit_score === 'number' ||
-            fetchedData.creditReport.bureau_status === 'SUCCESS'
-        )
-    );
-
     const showPopup = (message, type = 'info') => setPopup({ show: true, message: getDisplayMessage(message), type });
     const closePopup = () => setPopup(p => ({ ...p, show: false }));
     const clearDigilockerPendingState = () => {
@@ -558,9 +551,37 @@ function LoanApplication() {
             return;
         }
         const canvas = document.createElement('canvas');
-        canvas.width = videoRef.current.videoWidth;
-        canvas.height = videoRef.current.videoHeight;
-        canvas.getContext('2d').drawImage(videoRef.current, 0, 0);
+        const sourceWidth = videoRef.current.videoWidth;
+        const sourceHeight = videoRef.current.videoHeight;
+        const targetAspectRatio = 3 / 4;
+        const sourceAspectRatio = sourceWidth / sourceHeight;
+
+        let cropWidth = sourceWidth;
+        let cropHeight = sourceHeight;
+        let cropX = 0;
+        let cropY = 0;
+
+        if (sourceAspectRatio > targetAspectRatio) {
+            cropWidth = Math.round(sourceHeight * targetAspectRatio);
+            cropX = Math.round((sourceWidth - cropWidth) / 2);
+        } else if (sourceAspectRatio < targetAspectRatio) {
+            cropHeight = Math.round(sourceWidth / targetAspectRatio);
+            cropY = Math.round((sourceHeight - cropHeight) / 2);
+        }
+
+        canvas.width = cropWidth;
+        canvas.height = cropHeight;
+        canvas.getContext('2d').drawImage(
+            videoRef.current,
+            cropX,
+            cropY,
+            cropWidth,
+            cropHeight,
+            0,
+            0,
+            cropWidth,
+            cropHeight
+        );
         setLivePhoto(canvas.toDataURL('image/png'));
         stopCameraStream();
     };
@@ -1106,17 +1127,6 @@ function LoanApplication() {
                                 <label style={{ color: '#047857' }}>CIBIL Score</label>
                                 <strong style={{ color: '#065f46', fontSize: '1.5rem' }}>{fetchedData?.cibil}</strong>
                             </div>
-                            {hasUsableCreditReport && (
-                                <div className="detail-card" style={{ gridColumn: '1 / -1', background: '#eff6ff', borderColor: '#93c5fd' }}>
-                                    <label style={{ color: '#1d4ed8' }}>Latest Bureau Check</label>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: '16px', flexWrap: 'wrap', marginTop: '8px' }}>
-                                        <strong style={{ color: '#1e3a8a' }}>{fetchedData.creditReport.provider_name || 'CRIF_HIGH_MARK'}</strong>
-                                        <span style={{ color: '#1e40af' }}>Ref: {fetchedData.creditReport.inquiry_ref_no || '--'}</span>
-                                        <span style={{ color: '#1e40af' }}>Status: {fetchedData.creditReport.bureau_status || '--'}</span>
-                                    </div>
-                                </div>
-                            )}
-
                             {/* Indicative Loan Breakdown Summary */}
                             {(() => {
                                 const tenure = selectedTenure;
@@ -1312,6 +1322,9 @@ function LoanApplication() {
                                 value={selectedTenure}
                                 onChange={(e) => setSelectedTenure(Number(e.target.value))}
                                 className="loan-range tenure-range"
+                                style={{
+                                    background: `linear-gradient(to right, #ea580c 0%, #ea580c ${((selectedTenure - 7) / 38) * 100}%, #e2e8f0 ${((selectedTenure - 7) / 38) * 100}%, #e2e8f0 100%)`
+                                }}
                             />
                             <div style={{ display: 'flex', justifyContent: 'space-between', color: '#64748b', fontSize: '0.9rem' }}>
                                 <span>7 Days</span>
@@ -1365,28 +1378,9 @@ function LoanApplication() {
                 <div className="kyc-section">
                     <div className="live-photo-container">
                         {livePhoto ? (
-                            <div style={{ position: 'relative', width: '100%', height: '100%' }}>
+                            <div className="captured-photo-shell">
                                 <img src={livePhoto} alt="Captured" className="camera-feed" />
-                                <button
-                                    onClick={handleRetake}
-                                    style={{
-                                        position: 'absolute',
-                                        top: '20px',
-                                        right: '20px',
-                                        background: 'rgba(0,0,0,0.6)',
-                                        color: 'white',
-                                        border: 'none',
-                                        padding: '10px 20px',
-                                        borderRadius: '12px',
-                                        cursor: 'pointer',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: '8px',
-                                        backdropFilter: 'blur(5px)',
-                                        fontSize: '0.9rem',
-                                        fontWeight: '600'
-                                    }}
-                                >
+                                <button onClick={handleRetake} className="retake-btn">
                                     <span>🔄</span> Retake
                                 </button>
                             </div>

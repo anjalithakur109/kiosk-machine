@@ -30,6 +30,12 @@ const VirtualKeyboard = () => {
         const handleFocus = (e) => {
             const target = e.target;
             if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') {
+                if (target.tagName === 'INPUT' && String(target.getAttribute('type') || '').toLowerCase() === 'range') {
+                    setActiveInput(null);
+                    setIsOpen(false);
+                    return;
+                }
+
                 // Nuclear option for Windows: Toggle readonly to kill native keyboard trigger
                 target.readOnly = true;
 

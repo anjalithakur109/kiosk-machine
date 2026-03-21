@@ -71,6 +71,14 @@ const UiIcon = ({ name, size = 22, stroke = 'currentColor' }) => {
 
 const PAYU_POPUP_NAME = 'payuHostedCheckout';
 
+const getAadhaarDisplayValue = (maskedUid, aadhaarLast4) => {
+    const safeMaskedUid = String(maskedUid || '').trim();
+    if (safeMaskedUid) return safeMaskedUid;
+
+    const safeAadhaarLast4 = String(aadhaarLast4 || '').replace(/\D/g, '').slice(-4);
+    return safeAadhaarLast4 ? `XXXX XXXX ${safeAadhaarLast4}` : '--';
+};
+
 function Dashboard() {
     const navigate = useNavigate();
     const payuPopupRef = useRef(null);
@@ -86,7 +94,7 @@ function Dashboard() {
             panNumber: storedUser.pan_number || '--',
             joinedAt: storedUser.created_at || null,
             aadhaarLast4: storedUser.aadhaar_last4 || null,
-            aadhaarMaskedUid: storedUser.aadhaar_verification?.maskedUid || null,
+            aadhaarMaskedUid: storedUser.aadhaar_verification?.maskedUid || storedUser.aadhaarMaskedUid || null,
             panAddress: storedUser.pan_address || null,
             cibilScore: storedUser.cibil_score ?? null
         };
@@ -110,7 +118,7 @@ function Dashboard() {
                             joinedAt: data.user.created_at || null,
                             loanTarget: Number(data.user.loan_target) || prev.loanTarget,
                             aadhaarLast4: data.user.aadhaar_last4 || null,
-                            aadhaarMaskedUid: data.user.aadhaar_verification?.maskedUid || prev.aadhaarMaskedUid || null,
+                            aadhaarMaskedUid: data.user.aadhaar_verification?.maskedUid || data.user.aadhaarMaskedUid || prev.aadhaarMaskedUid || null,
                             panAddress: data.user.pan_address || null,
                             cibilScore: data.user.cibil_score ?? null
                         }));
@@ -690,7 +698,7 @@ function Dashboard() {
                             </div>
                             <div className="profile-info-card">
                                 <span className="info-label">🆔 Aadhaar (Last 4)</span>
-                                <span className="info-value">{user.aadhaarMaskedUid || (user.aadhaarLast4 ? `XXXX XXXX ${user.aadhaarLast4}` : '--')}</span>
+                                <span className="info-value">{getAadhaarDisplayValue(user.aadhaarMaskedUid, user.aadhaarLast4)}</span>
                             </div>
                             <div className="profile-info-card">
                                 <span className="info-label">📍 PAN Address</span>

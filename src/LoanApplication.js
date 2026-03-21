@@ -19,6 +19,31 @@ const JOURNEY_STAGES = [
     { id: 8, title: 'Disbursement' }
 ];
 
+const getDisplayMessage = (message, fallback = 'Something went wrong.') => {
+    if (typeof message === 'string') {
+        const trimmed = message.trim();
+        return trimmed || fallback;
+    }
+
+    if (typeof message === 'number' || typeof message === 'boolean') {
+        return String(message);
+    }
+
+    if (message && typeof message === 'object') {
+        const nestedMessage = message.message || message.error || message.reason || message.details;
+        if (nestedMessage && nestedMessage !== message) {
+            return getDisplayMessage(nestedMessage, fallback);
+        }
+        try {
+            return JSON.stringify(message);
+        } catch (_error) {
+            return fallback;
+        }
+    }
+
+    return fallback;
+};
+
 function LoanApplication() {
     const navigate = useNavigate();
     const location = useLocation();
@@ -79,7 +104,7 @@ function LoanApplication() {
         )
     );
 
-    const showPopup = (message, type = 'info') => setPopup({ show: true, message, type });
+    const showPopup = (message, type = 'info') => setPopup({ show: true, message: getDisplayMessage(message), type });
     const closePopup = () => setPopup(p => ({ ...p, show: false }));
     const clearDigilockerPendingState = () => {
         if (digilockerPollRef.current) {

@@ -116,7 +116,7 @@ const TroubleLoginPage = () => {
                     <h2>Trouble Logging In?</h2>
                     <p className="subtitle">Submit your details and we'll help you get back in.</p>
 
-                    <form onSubmit={handleSubmit}>
+                    <form onSubmit={handleSubmit} autoComplete="off">
                         {/* Contact Number (Now First) */}
                         <div className="form-group">
                             <label htmlFor="contactNo">Contact Number</label>
@@ -132,7 +132,10 @@ const TroubleLoginPage = () => {
                                 title="Please enter a valid 10-digit mobile number"
                                 inputMode="none"
                                 data-layout="numeric"
-                                autoComplete="tel"
+                                autoComplete="off"
+                                autoCorrect="off"
+                                autoCapitalize="off"
+                                spellCheck="false"
                             />
                         </div>
 
@@ -164,7 +167,9 @@ const TroubleLoginPage = () => {
                                 onChange={handleChange}
                                 required
                                 maxLength="10"
-                                autoComplete="off"
+                                autoComplete="new-password"
+                                autoCorrect="off"
+                                autoCapitalize="characters"
                                 spellCheck="false"
                                 inputMode="none"
                                 data-layout="alphanumeric"

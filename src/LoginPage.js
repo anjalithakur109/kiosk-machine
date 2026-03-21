@@ -301,7 +301,7 @@ const LoginPage = () => {
                     <h2>Get Started</h2>
                     <p className="subtitle">Quick verify to check your limit.</p>
 
-                    <form onSubmit={handleSubmit}>
+                    <form onSubmit={handleSubmit} autoComplete="off">
                         {/* Common Fields: Mobile & OTP (Now First) */}
                         <div className="form-group" style={{ marginTop: '20px' }}>
                             <label htmlFor="mobile">Mobile Number <span className="required">*</span></label>
@@ -316,7 +316,10 @@ const LoginPage = () => {
                                 maxLength="10"
                                 inputMode="none"
                                 data-layout="numeric"
-                                autoComplete="tel"
+                                autoComplete="off"
+                                autoCorrect="off"
+                                autoCapitalize="off"
+                                spellCheck="false"
                             />
                             <button
                                 type="button"
@@ -366,7 +369,9 @@ const LoginPage = () => {
                                 onChange={handleChange}
                                 required
                                 maxLength="10"
-                                autoComplete="off"
+                                autoComplete="new-password"
+                                autoCorrect="off"
+                                autoCapitalize="characters"
                                 spellCheck="false"
                                 inputMode="none"
                                 data-layout="alphanumeric"

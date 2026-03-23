@@ -2,6 +2,7 @@
   "name": "fintech_cloud",
   "version": "0.1.0",
   "private": true,
+  "main": "electron/main.js",
   "dependencies": {
     "@aws-sdk/client-s3": "^3.996.0",
     "@testing-library/dom": "^10.4.1",
@@ -27,9 +28,12 @@
     "test": "react-scripts test",
     "eject": "react-scripts eject",
     "prepare": "husky",
+    "start:kiosk": "node scripts/start-kiosk.js",
+    "start:electron": "electron .",
     "start:frontend": "react-scripts start",
     "start:backend": "npm --prefix backend start",
-    "test:email-otp": "node scripts/test-email-otp.js"
+    "test:email-otp": "node scripts/test-email-otp.js",
+    "build:kiosk": "npm run build && electron-builder build"
   },
   "eslintConfig": {
     "extends": [
@@ -50,6 +54,29 @@
     ]
   },
   "devDependencies": {
+    "electron": "^35.2.0",
+    "electron-builder": "^24.13.3",
     "husky": "^9.1.7"
+  },
+  "build": {
+    "appId": "com.finncube.kiosk",
+    "productName": "FinnCube Kiosk",
+    "directories": {
+      "buildResources": "public"
+    },
+    "files": [
+      "build/**/*",
+      "electron/**/*"
+    ],
+    "mac": {
+      "category": "public.app-category.finance"
+    },
+    "win": {
+      "target": "nsis"
+    },
+    "linux": {
+      "target": "AppImage",
+      "category": "Finance"
+    }
   }
 }

@@ -44,16 +44,39 @@ const getDisplayMessage = (message, fallback = 'Something went wrong.') => {
     return fallback;
 };
 
+const VisibilityIcon = ({ visible }) => (
+    <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false">
+        <path d="M2 12C4.4 7.8 8 5.7 12 5.7S19.6 7.8 22 12c-2.4 4.2-6 6.3-10 6.3S4.4 16.2 2 12Z" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        <circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" strokeWidth="1.8" />
+        {visible ? null : <path d="M4 4l16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />}
+    </svg>
+);
+
 function LoanApplication() {
     const navigate = useNavigate();
     const location = useLocation();
     const requestedAmount = location.state?.requestedAmount || 50000;
 
-    const [step, setStep] = useState(1);
+    const loadSavedState = () => {
+        try {
+            const raw = localStorage.getItem('loan_application_saved_state');
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+                if (parsed.userMobile === storedUser.mobile_number) {
+                    return parsed;
+                }
+            }
+        } catch(e) {}
+        return null;
+    };
+    const savedState = loadSavedState() || {};
+
+    const [step, setStep] = useState(savedState.step || 1);
     const [loading, setLoading] = useState(false);
     const [livePhoto, setLivePhoto] = useState(null);
-    const [fetchedData, setFetchedData] = useState(null);
-    const [verificationData, setVerificationData] = useState({
+    const [fetchedData, setFetchedData] = useState(savedState.fetchedData || null);
+    const [verificationData, setVerificationData] = useState(savedState.verificationData || {
         aadhaarRequestId: '',
         officialEmail: '',
         emailOtp: ''
@@ -63,7 +86,7 @@ function LoanApplication() {
     });
     const [bankConsent, setBankConsent] = useState(false);
     const [aadhaarConsent, setAadhaarConsent] = useState(false);
-    const [aadhaarFetchState, setAadhaarFetchState] = useState({
+    const [aadhaarFetchState, setAadhaarFetchState] = useState(savedState.aadhaarFetchState || {
         loading: false,
         fetched: false,
         details: null
@@ -74,21 +97,57 @@ function LoanApplication() {
         requestId: '',
         polling: false
     });
-    const [selectedOffer, setSelectedOffer] = useState(null);
-    const [selectedAmount, setSelectedAmount] = useState(requestedAmount);
-    const [selectedTenure, setSelectedTenure] = useState(30);
-    const [loanJourney, setLoanJourney] = useState(null);
-    const [bankDetails, setBankDetails] = useState({
+    const [selectedOffer, setSelectedOffer] = useState(savedState.selectedOffer || null);
+    const [selectedAmount, setSelectedAmount] = useState(savedState.selectedAmount || requestedAmount);
+    const [selectedTenure, setSelectedTenure] = useState(savedState.selectedTenure || 30);
+    const [loanJourney, setLoanJourney] = useState(savedState.loanJourney || null);
+    const [bankDetails, setBankDetails] = useState(savedState.bankDetails || {
         accountNumber: '',
         ifscCode: ''
     });
-    const [savedBankSuggestion, setSavedBankSuggestion] = useState(null);
+    const [savedBankSuggestion, setSavedBankSuggestion] = useState(savedState.savedBankSuggestion || null);
+
+    useEffect(() => {
+        // Only start auto-saving once step 1 data fetch resolves OR if we restored from a future step
+        const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+        if (storedUser.mobile_number) {
+            const stateToSave = {
+                userMobile: storedUser.mobile_number,
+                step,
+                fetchedData,
+                verificationData,
+                aadhaarFetchState,
+                selectedOffer,
+                selectedAmount,
+                selectedTenure,
+                loanJourney,
+                bankDetails,
+                savedBankSuggestion
+            };
+            localStorage.setItem('loan_application_saved_state', JSON.stringify(stateToSave));
+        }
+    }, [step, fetchedData, verificationData, aadhaarFetchState, selectedOffer, selectedAmount, selectedTenure, loanJourney, bankDetails, savedBankSuggestion]);
     const [pennyDropStatus, setPennyDropStatus] = useState({
         started: false,
         completed: false,
         message: ''
     });
     const [showSanctionPreview, setShowSanctionPreview] = useState(false);
+    
+    // UI states for sensitive fields
+    const [showSensitiveFields, setShowSensitiveFields] = useState({
+        accountNumber: false,
+        ifscCode: false
+    });
+    const [isAccountFocused, setIsAccountFocused] = useState(false);
+    const [isIfscFocused, setIsIfscFocused] = useState(false);
+    
+    const toggleFieldVisibility = (fieldName) => {
+        setShowSensitiveFields((prev) => ({
+            ...prev,
+            [fieldName]: !prev[fieldName]
+        }));
+    };
     const [confetti, setConfetti] = useState([]);
     const [popup, setPopup] = useState({ show: false, message: '', type: 'info' });
     const [cameraReady, setCameraReady] = useState(false);
@@ -874,9 +933,14 @@ function LoanApplication() {
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
     const computeCharges = (amount) => {
-        const processingFee = amount * PROCESSING_FEE_RATE;
+        let processingFee = amount * PROCESSING_FEE_RATE;
+        // Apply 20% off processing fee if earned from spin wheel
+        const hasProcessorFeeDiscount = localStorage.getItem('spin_reward_20_percent_fee') === 'true';
+        if (hasProcessorFeeDiscount) {
+            processingFee = processingFee * 0.8;
+        }
         const gst = processingFee * GST_ON_FEE_RATE;
-        return { processingFee, gst };
+        return { processingFee, gst, hasProcessorFeeDiscount };
     };
 
 
@@ -899,6 +963,7 @@ function LoanApplication() {
     };
 
     const breakdown = calculateBreakdown();
+    const hasProcessorFeeDiscount = localStorage.getItem('spin_reward_20_percent_fee') === 'true';
     let storedUserName = '';
     try {
         storedUserName = JSON.parse(localStorage.getItem('user') || '{}')?.full_name || '';
@@ -934,7 +999,7 @@ function LoanApplication() {
                         <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Borrower Name</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${escapePreviewHtml(resolvedCustomerName)}</td></tr>
                         <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Loan ID</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${escapePreviewHtml(loanJourney?.loanId || '--')}</td></tr>
                         <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Loan Amount</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${formatINR(sanctionedAmount)}</td></tr>
-                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Processing Fee</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${formatINR(processingFee)}</td></tr>
+                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Processing Fee ${hasProcessorFeeDiscount ? '(20% OFF)' : ''}</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${formatINR(processingFee)}</td></tr>
                         <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">GST</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${formatINR(gstAmount)}</td></tr>
                         <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Net Disbursed Amount</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${formatINR(finalDisbursement)}</td></tr>
                         <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Total Interest Charge</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${formatINR(totalInterestCharge)}</td></tr>
@@ -1035,6 +1100,40 @@ function LoanApplication() {
 
     return (
         <div className="loan-app-container">
+            {/* Top Return to Dashboard Action */}
+            <div style={{ position: 'fixed', top: '24px', left: '26px', zIndex: 100 }}>
+                <button
+                    className="secondary-btn"
+                    onClick={() => {
+                        // Force save before exiting
+                        const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+                        if (storedUser.mobile_number) {
+                            localStorage.setItem('loan_application_saved_state', JSON.stringify({
+                                userMobile: storedUser.mobile_number, step, fetchedData, verificationData, aadhaarFetchState,
+                                selectedOffer, selectedAmount, selectedTenure, loanJourney, bankDetails, savedBankSuggestion
+                            }));
+                        }
+                        navigate('/dashboard');
+                    }}
+                    style={{
+                        margin: 0,
+                        padding: '10px 18px',
+                        fontSize: '0.9rem',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px',
+                        background: 'rgba(255, 255, 255, 0.9)',
+                        backdropFilter: 'blur(8px)',
+                        boxShadow: '0 4px 12px rgba(0,0,0,0.06)',
+                        border: '1px solid #e2e8f0',
+                        color: '#475569'
+                    }}
+                >
+                    <span style={{ fontSize: '1.2rem', lineHeight: 1 }}>←</span>
+                    Back to Dashboard (Save Progress)
+                </button>
+            </div>
+
             {/* Custom Popup Modal */}
             {popup.show && (
                 <div className="popup-overlay">
@@ -1143,7 +1242,7 @@ function LoanApplication() {
                                             <strong style={{ color: '#1e293b' }}>{formatINR(requestedAmount)}</strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
-                                            <span>Processing Fee (10%)</span>
+                                            <span>Processing Fee (10%){hasProcessorFeeDiscount && <span style={{ color: '#10b981', marginLeft: '6px', fontSize: '0.85rem' }}>🎁 20% OFF</span>}</span>
                                             <strong style={{ color: '#ef4444' }}>− {fmt(processingFee)}</strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
@@ -1208,32 +1307,64 @@ function LoanApplication() {
                         )}
                         <div className="form-group">
                             <label htmlFor="accountNumber">Account Number</label>
-                            <input
-                                type="text"
-                                id="accountNumber"
-                                placeholder="Enter your bank account number"
-                                value={bankDetails.accountNumber}
-                                onChange={(e) => setBankDetails({ ...bankDetails, accountNumber: e.target.value.replace(/\D/g, '') })}
-                                required
-                                inputMode="none"
-                                data-layout="numeric"
-                                autoComplete="off"
-                            />
+                            <div className="input-with-toggle">
+                                <input
+                                    type="text"
+                                    id="accountNumber"
+                                    placeholder="Enter your bank account number"
+                                    value={
+                                        showSensitiveFields.accountNumber || isAccountFocused
+                                            ? bankDetails.accountNumber
+                                            : (bankDetails.accountNumber ? '•'.repeat(Math.max(0, bankDetails.accountNumber.length - 4)) + bankDetails.accountNumber.slice(-4) : '')
+                                    }
+                                    onChange={(e) => {
+                                        // Ignore onChange if we are showing the custom masked string
+                                        if (!showSensitiveFields.accountNumber && !isAccountFocused) return;
+                                        setBankDetails({ ...bankDetails, accountNumber: e.target.value.replace(/\D/g, '') });
+                                    }}
+                                    onFocus={() => setIsAccountFocused(true)}
+                                    onBlur={() => setTimeout(() => setIsAccountFocused(false), 100)}
+                                    required
+                                    inputMode="none"
+                                    data-layout="numeric"
+                                    autoComplete="off"
+                                />
+                                <button
+                                    type="button"
+                                    className="visibility-toggle-btn"
+                                    onClick={() => toggleFieldVisibility('accountNumber')}
+                                    aria-label={showSensitiveFields.accountNumber ? 'Hide account number' : 'Show account number'}
+                                >
+                                    <VisibilityIcon visible={showSensitiveFields.accountNumber} />
+                                </button>
+                            </div>
                         </div>
                         <div className="form-group">
                             <label htmlFor="ifscCode">IFSC Code</label>
-                            <input
-                                type="text"
-                                id="ifscCode"
-                                placeholder="e.g. HDFC0001234"
-                                value={bankDetails.ifscCode}
-                                onChange={(e) => setBankDetails({ ...bankDetails, ifscCode: e.target.value.toUpperCase().slice(0, 11) })}
-                                required
-                                autoComplete="off"
-                                spellCheck="false"
-                                inputMode="none"
-                                data-layout="alphanumeric"
-                            />
+                            <div className="input-with-toggle">
+                                <input
+                                    type={showSensitiveFields.ifscCode || isIfscFocused ? 'text' : 'password'}
+                                    id="ifscCode"
+                                    placeholder="e.g. HDFC0001234"
+                                    value={bankDetails.ifscCode}
+                                    onChange={(e) => setBankDetails({ ...bankDetails, ifscCode: e.target.value.toUpperCase().slice(0, 11) })}
+                                    onFocus={() => setIsIfscFocused(true)}
+                                    onBlur={() => setTimeout(() => setIsIfscFocused(false), 100)}
+                                    required
+                                    autoComplete="off"
+                                    spellCheck="false"
+                                    inputMode="none"
+                                    data-layout="alphanumeric"
+                                />
+                                <button
+                                    type="button"
+                                    className="visibility-toggle-btn"
+                                    onClick={() => toggleFieldVisibility('ifscCode')}
+                                    aria-label={showSensitiveFields.ifscCode ? 'Hide IFSC code' : 'Show IFSC code'}
+                                >
+                                    <VisibilityIcon visible={showSensitiveFields.ifscCode} />
+                                </button>
+                            </div>
                         </div>
                         <div className="form-group" style={{ marginTop: '-4px' }}>
                             <label style={{ marginBottom: '8px', color: '#000' }}>Consent <span style={{ color: '#ef4444' }}>*</span></label>
@@ -1344,7 +1475,7 @@ function LoanApplication() {
                                         <strong style={{ color: '#1e293b' }}>{fmt(selectedAmount)}</strong>
                                     </div>
                                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
-                                        <span>Processing Fee (10%)</span>
+                                        <span>Processing Fee (10%){hasProcessorFeeDiscount && <span style={{ color: '#10b981', marginLeft: '6px', fontSize: '0.85rem' }}>🎁 20% OFF</span>}</span>
                                         <strong style={{ color: '#ef4444' }}>− {fmt(processingFee)}</strong>
                                     </div>
                                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
@@ -1608,7 +1739,7 @@ function LoanApplication() {
                                 <strong style={{ color: '#1e293b' }}>{formatINR(sanctionedAmount)}</strong>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
-                                <span>Processing Fee (10%)</span>
+                                <span>Processing Fee (10%) {hasProcessorFeeDiscount && <span style={{ color: '#10b981', fontSize: '1rem' }}>🎁 20% OFF</span>}</span>
                                 <strong>- {formatINR(processingFee)}</strong>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '20px', paddingBottom: '15px', borderBottom: '1px solid #e2e8f0' }}>

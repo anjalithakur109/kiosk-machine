@@ -2,7 +2,12 @@ import React, { useState, useEffect, useRef } from 'react';
 import './Dashboard.css';
 import { useNavigate } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
-import { launchPayuInKioskWrapper } from './kioskBridge';
+import {
+    getKioskRuntimeConfig,
+    launchPayuInKioskWrapper,
+    requestKioskAdminExit,
+    subscribeToKioskSystemEvents
+} from './kioskBridge';
 
 const getCreditScoreMeta = (score) => {
     const numericScore = Number(score);
@@ -136,6 +141,10 @@ function Dashboard() {
     const [activeTab, setActiveTab] = useState('dashboard');
     const [showCongrats, setShowCongrats] = useState(true);
     const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+    const [kioskRuntime, setKioskRuntime] = useState({
+        isElectron: false,
+        adminExitConfigured: false
+    });
     const [repaymentState, setRepaymentState] = useState({
         loading: false,
         initiating: '',
@@ -178,6 +187,31 @@ function Dashboard() {
         fetchRepayments();
     }, [user.id, user.mobile]);
 
+    useEffect(() => {
+        let active = true;
+
+        const loadKioskRuntime = async () => {
+            const config = await getKioskRuntimeConfig();
+            if (!active) return;
+            setKioskRuntime({
+                isElectron: Boolean(config?.isElectron),
+                adminExitConfigured: Boolean(config?.adminExitConfigured)
+            });
+        };
+
+        loadKioskRuntime();
+        const unsubscribe = subscribeToKioskSystemEvents((event) => {
+            if (event?.type === 'admin-exit-enabled') {
+                setKioskRuntime((prev) => ({ ...prev, adminExitConfigured: true }));
+            }
+        });
+
+        return () => {
+            active = false;
+            unsubscribe();
+        };
+    }, []);
+
     // Generate confetti particles
     useEffect(() => {
 
@@ -212,6 +246,17 @@ function Dashboard() {
 
     const handleLogout = () => {
         setShowLogoutConfirm(true);
+    };
+
+    const handleKioskExit = async () => {
+        const result = await requestKioskAdminExit();
+        if (!result?.ok && result?.reason === 'bridge-unavailable') {
+            window.alert('Kiosk exit is available only in the Electron wrapper.');
+            return;
+        }
+        if (!result?.ok && result?.reason === 'admin-password-not-configured') {
+            window.alert('Set KIOSK_ADMIN_PASSWORD or KIOSK_ADMIN_PASSWORD_SHA256 before using kiosk exit.');
+        }
     };
 
     const submitPaymentToPopup = (params) => {
@@ -843,7 +888,21 @@ function Dashboard() {
                                     <h3>Sign Out</h3>
                                     <p className="settings-signout-copy">End this kiosk session securely when you are done reviewing your account.</p>
                                 </div>
-                                <button className="settings-logout-btn" onClick={handleLogout}>Logout</button>
+                                <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                                    {kioskRuntime.isElectron && (
+                                        <button
+                                            className="settings-logout-btn"
+                                            onClick={handleKioskExit}
+                                            style={{
+                                                background: kioskRuntime.adminExitConfigured ? '#1e293b' : '#64748b',
+                                                color: '#fff'
+                                            }}
+                                        >
+                                            {kioskRuntime.adminExitConfigured ? 'Exit Kiosk' : 'Exit Kiosk Setup'}
+                                        </button>
+                                    )}
+                                    <button className="settings-logout-btn" onClick={handleLogout}>Logout</button>
+                                </div>
                             </div>
                         </section>
                     </div>

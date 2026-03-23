@@ -9,6 +9,56 @@ function resolveKioskBridge() {
     return window.KioskBridge || window.kioskBridge || null;
 }
 
+export function isKioskBridgeAvailable() {
+    return Boolean(resolveKioskBridge());
+}
+
+export async function getKioskRuntimeConfig() {
+    const bridge = resolveKioskBridge();
+    if (!bridge || typeof bridge.getConfig !== 'function') {
+        return {
+            isElectron: false,
+            adminExitConfigured: false,
+            kioskId: process.env.REACT_APP_KIOSK_ID || null
+        };
+    }
+
+    try {
+        return await bridge.getConfig();
+    } catch (_error) {
+        return {
+            isElectron: false,
+            adminExitConfigured: false,
+            kioskId: process.env.REACT_APP_KIOSK_ID || null
+        };
+    }
+}
+
+export async function requestKioskAdminExit() {
+    const bridge = resolveKioskBridge();
+    if (!bridge || typeof bridge.requestAdminExit !== 'function') {
+        return { ok: false, reason: 'bridge-unavailable' };
+    }
+
+    try {
+        return await bridge.requestAdminExit();
+    } catch (error) {
+        return {
+            ok: false,
+            reason: error?.message || 'request-failed'
+        };
+    }
+}
+
+export function subscribeToKioskSystemEvents(callback) {
+    const bridge = resolveKioskBridge();
+    if (!bridge || typeof bridge.onSystemEvent !== 'function') {
+        return () => {};
+    }
+
+    return bridge.onSystemEvent(callback);
+}
+
 export function launchPayuInKioskWrapper(params) {
     if (!isKioskPayuEnabled()) {
         return false;

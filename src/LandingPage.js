@@ -202,7 +202,16 @@ function LandingPage() {
       } else {
         setIsSpinning(false);
         setHasSpun(true);
-        setSpinResult(SEGMENTS[winIdx]);
+        const wonSegment = SEGMENTS[winIdx];
+        setSpinResult(wonSegment);
+        
+        // Save the 20% processing fee discount reward to localStorage
+        if (wonSegment.label.includes('20%') && wonSegment.label.includes('Processing\nFee')) {
+          localStorage.setItem('spin_reward_20_percent_fee', 'true');
+        } else {
+          localStorage.removeItem('spin_reward_20_percent_fee');
+        }
+
         setShowResult(true);
       }
     };

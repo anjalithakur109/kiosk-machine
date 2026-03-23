@@ -195,8 +195,8 @@ const TroubleLoginPage = () => {
                         <button type="submit" className="login-btn" disabled={isSubmitting}>
                             {isSubmitting ? 'Submitting...' : 'Submit Complaint'}
                         </button>
-                        <div style={{ marginTop: '40px', textAlign: 'center', textSizeAdjust: 15 }}>
-                            <Link to="/" className="back-link trouble-back-link">← Back to Start</Link>
+                        <div style={{ marginTop: '40px', textAlign: 'center' }}>
+                            <Link to="/" className="back-link">← Back to Start</Link>
                         </div>
                     </form>
                 </div>

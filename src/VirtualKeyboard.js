@@ -10,6 +10,14 @@ const VirtualKeyboard = () => {
 
     const isDisabledRoute = false;
 
+    const closeKeyboard = () => {
+        if (activeInput) {
+            activeInput.blur();
+        }
+        setActiveInput(null);
+        setIsOpen(false);
+    };
+
     useEffect(() => {
         if (isDisabledRoute) {
             setIsOpen(false);
@@ -159,8 +167,7 @@ const VirtualKeyboard = () => {
             newValue = '';
             updateInputValue(activeInput, newValue, 0);
         } else if (key === 'DONE') {
-            setIsOpen(false);
-            activeInput.blur();
+            closeKeyboard();
         } else if (key === 'SPACE') {
             newValue = currentValue.substring(0, start) + ' ' + currentValue.substring(end);
             updateInputValue(activeInput, newValue, start + 1);
@@ -253,7 +260,7 @@ const VirtualKeyboard = () => {
             ref={keyboardRef}
             onMouseDown={(e) => e.preventDefault()} // Prevent losing focus from input
         >
-            <button className="keyboard-hide-btn" onClick={() => setIsOpen(false)}>×</button>
+            <button className="keyboard-hide-btn" onClick={closeKeyboard}>×</button>
 
             <div className="keyboard-inner">
                 {layout === 'numeric' ? (

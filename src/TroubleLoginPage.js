@@ -196,7 +196,7 @@ const TroubleLoginPage = () => {
                             {isSubmitting ? 'Submitting...' : 'Submit Complaint'}
                         </button>
                         <div style={{ marginTop: '20px', textAlign: 'center' }}>
-                            <Link to="/" style={{ color: '#94a3b8', fontSize: '0.9rem', textDecoration: 'none' }}>← Back to Start</Link>
+                            <Link to="/" style={{ color: '#94a3b8', fontSize: '1.4rem', textDecoration: 'none' }}>← Back to Start</Link>
                         </div>
                     </form>
                 </div>

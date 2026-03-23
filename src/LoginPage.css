@@ -184,6 +184,47 @@ select {
     font-family: inherit;
 }
 
+.input-with-toggle {
+    position: relative;
+}
+
+.input-with-toggle input {
+    padding-right: 88px;
+}
+
+.visibility-toggle-btn {
+    position: absolute;
+    top: 50%;
+    right: 18px;
+    transform: translateY(-50%);
+    width: 52px;
+    height: 52px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    border-radius: 14px;
+    padding: 0;
+    background: transparent;
+    color: #64748b;
+    cursor: pointer;
+    transition: background 0.2s ease, color 0.2s ease, transform 0.2s ease;
+}
+
+.visibility-toggle-btn:hover {
+    background: rgba(245, 158, 11, 0.12);
+    color: #b45309;
+}
+
+.visibility-toggle-btn:focus-visible {
+    outline: 3px solid rgba(245, 158, 11, 0.35);
+    outline-offset: 2px;
+}
+
+.visibility-toggle-btn:active {
+    transform: translateY(-50%) scale(0.96);
+}
+
 input:focus,
 textarea:focus,
 select:focus {

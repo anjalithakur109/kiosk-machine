@@ -32,6 +32,42 @@ import { getApiBaseUrl } from './apiBaseUrl';
 // ];
 
 const LoginPage = () => {
+    const VisibilityIcon = ({ visible }) => (
+        <svg
+            viewBox="0 0 24 24"
+            width="24"
+            height="24"
+            aria-hidden="true"
+            focusable="false"
+        >
+            <path
+                d="M2 12C4.4 7.8 8 5.7 12 5.7S19.6 7.8 22 12c-2.4 4.2-6 6.3-10 6.3S4.4 16.2 2 12Z"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+            />
+            <circle
+                cx="12"
+                cy="12"
+                r="3"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+            />
+            {visible ? null : (
+                <path
+                    d="M4 4l16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                />
+            )}
+        </svg>
+    );
+
     const [formData, setFormData] = useState({
         panNumber: '',
         mobile: '',
@@ -54,6 +90,10 @@ const LoginPage = () => {
     const [isSendingOtp, setIsSendingOtp] = useState(false);
     const [otpCooldown, setOtpCooldown] = useState(0);
     const [location, setLocation] = useState(null);
+    const [showSensitiveFields, setShowSensitiveFields] = useState({
+        mobile: false,
+        panNumber: false
+    });
     const navigate = useNavigate();
 
     useEffect(() => {
@@ -133,6 +173,13 @@ const LoginPage = () => {
 
     const closePopup = () => {
         setPopup({ ...popup, show: false, autoCloseMs: 0 });
+    };
+
+    const toggleFieldVisibility = (fieldName) => {
+        setShowSensitiveFields((prev) => ({
+            ...prev,
+            [fieldName]: !prev[fieldName]
+        }));
     };
 
     const handleChange = (e) => {
@@ -305,22 +352,33 @@ const LoginPage = () => {
                         {/* Common Fields: Mobile & OTP (Now First) */}
                         <div className="form-group" style={{ marginTop: '20px' }}>
                             <label htmlFor="mobile">Mobile Number <span className="required">*</span></label>
-                            <input
-                                type="tel"
-                                id="mobile"
-                                name="mobile"
-                                placeholder="9876543210"
-                                value={formData.mobile}
-                                onChange={handleChange}
-                                required
-                                maxLength="10"
-                                inputMode="none"
-                                data-layout="numeric"
-                                autoComplete="off"
-                                autoCorrect="off"
-                                autoCapitalize="off"
-                                spellCheck="false"
-                            />
+                            <div className="input-with-toggle">
+                                <input
+                                    type={showSensitiveFields.mobile ? 'text' : 'password'}
+                                    id="mobile"
+                                    name="mobile"
+                                    placeholder="9876543210"
+                                    value={formData.mobile}
+                                    onChange={handleChange}
+                                    required
+                                    maxLength="10"
+                                    inputMode="none"
+                                    data-layout="numeric"
+                                    autoComplete="off"
+                                    autoCorrect="off"
+                                    autoCapitalize="off"
+                                    spellCheck="false"
+                                />
+                                <button
+                                    type="button"
+                                    className="visibility-toggle-btn"
+                                    onClick={() => toggleFieldVisibility('mobile')}
+                                    aria-label={showSensitiveFields.mobile ? 'Hide mobile number' : 'Show mobile number'}
+                                    aria-pressed={showSensitiveFields.mobile}
+                                >
+                                    <VisibilityIcon visible={showSensitiveFields.mobile} />
+                                </button>
+                            </div>
                             <button
                                 type="button"
                                 className="secondary-btn"
@@ -360,22 +418,33 @@ const LoginPage = () => {
                         {/* Common Fields: PAN Number (Now Second) */}
                         <div className="form-group">
                             <label htmlFor="panNumber">PAN Number <span className="required">*</span></label>
-                            <input
-                                type="text"
-                                id="panNumber"
-                                name="panNumber"
-                                placeholder="ABCDE1234F"
-                                value={formData.panNumber}
-                                onChange={handleChange}
-                                required
-                                maxLength="10"
-                                autoComplete="new-password"
-                                autoCorrect="off"
-                                autoCapitalize="characters"
-                                spellCheck="false"
-                                inputMode="none"
-                                data-layout="alphanumeric"
-                            />
+                            <div className="input-with-toggle">
+                                <input
+                                    type={showSensitiveFields.panNumber ? 'text' : 'password'}
+                                    id="panNumber"
+                                    name="panNumber"
+                                    placeholder="ABCDE1234F"
+                                    value={formData.panNumber}
+                                    onChange={handleChange}
+                                    required
+                                    maxLength="10"
+                                    autoComplete="new-password"
+                                    autoCorrect="off"
+                                    autoCapitalize="characters"
+                                    spellCheck="false"
+                                    inputMode="none"
+                                    data-layout="alphanumeric"
+                                />
+                                <button
+                                    type="button"
+                                    className="visibility-toggle-btn"
+                                    onClick={() => toggleFieldVisibility('panNumber')}
+                                    aria-label={showSensitiveFields.panNumber ? 'Hide PAN number' : 'Show PAN number'}
+                                    aria-pressed={showSensitiveFields.panNumber}
+                                >
+                                    <VisibilityIcon visible={showSensitiveFields.panNumber} />
+                                </button>
+                            </div>
                         </div>
                         <div className="form-group" style={{ marginTop: '-4px' }}>
                             <label style={{ marginBottom: '15px', color: '#000', fontSize: '1.08rem', fontWeight: 700 }}>Consent <span className="required">*</span></label>

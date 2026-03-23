@@ -890,7 +890,7 @@ function Dashboard() {
                                 <div className="settings-service-grid">
                                     <div className="settings-service-item">
                                         <span>Registered NBFC</span>
-                                        <strong>IDFC First Bank</strong>
+                                        <strong>Pawansut Holding Limited</strong>
                                     </div>
                                     <div className="settings-service-item">
                                         <span>Support Number</span>

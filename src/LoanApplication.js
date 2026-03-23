@@ -629,7 +629,7 @@ function LoanApplication() {
 
     const handleLoanSelectionSubmit = () => {
         const nextOffer = {
-            bank: 'IDFC First Bank',
+            bank: 'Pawansut Holding Limited',
             amount: formatINR(selectedAmount),
             tenure: `${selectedTenure} Days`,
             interest: '1% per day'
@@ -893,7 +893,7 @@ function LoanApplication() {
                         aadhaarRequestId,
                         requestedAmount: requestAmount,
                         tenureDays,
-                        bankName: selectedOffer?.bank || 'IDFC First Bank',
+                        bankName: selectedOffer?.bank || 'Pawansut Holding Limited',
                         accountNumber: bankDetails.accountNumber,
                         ifscCode: bankDetails.ifscCode,
                         customerName: customerNameForLoan,

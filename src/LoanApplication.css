@@ -1,9 +1,17 @@
+.loan-app-page {
+    box-sizing: border-box;
+    min-height: 100vh;
+    background: #f8fafc;
+    padding: 16px;
+    overflow: hidden;
+}
+
 .loan-app-container {
     max-width: 800px;
     width: min(800px, calc(100vw - 32px));
     min-height: calc(100vh - 32px);
     max-height: calc(100vh - 32px);
-    margin: 16px auto;
+    margin: 0 auto;
     padding: 30px;
     background: white;
     border-radius: 20px;
@@ -523,6 +531,15 @@
     border-radius: 12px;
     font-weight: 600;
     cursor: pointer;
+}
+
+.dashboard-save-btn:hover,
+.dashboard-save-btn:focus-visible {
+    background: white;
+    color: #000;
+    border-color: #cbd5e1;
+    transform: none;
+    box-shadow: none;
 }
 
 .digilocker-panel {

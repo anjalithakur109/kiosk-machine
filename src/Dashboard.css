@@ -873,6 +873,10 @@
     transition: all 0.2s;
 }
 
+.action-card-repayment {
+    align-items: stretch;
+}
+
 .action-card:hover {
     border-color: #f97316;
     background: #fff7ed;
@@ -901,10 +905,54 @@
     color: #1e293b;
 }
 
+.action-info {
+    min-width: 0;
+    flex: 1;
+}
+
+.action-info-repayment {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 8px;
+}
+
+.action-info-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.action-status-chip {
+    flex-shrink: 0;
+    border-radius: 999px;
+    background: #ecfdf5;
+    color: #047857;
+    border: 1px solid #a7f3d0;
+    padding: 6px 10px;
+    font-size: 0.78rem;
+    font-weight: 800;
+    line-height: 1;
+}
+
 .action-info p {
     margin: 5px 0 0;
     font-size: 0.9rem;
     color: #64748b;
+    line-height: 1.45;
+}
+
+.action-arrow {
+    align-self: center;
+    color: #94a3b8;
+    font-size: 1.4rem;
+    font-weight: 800;
+    line-height: 1;
+}
+
+.action-card:hover .action-arrow {
+    color: #ea580c;
 }
 
 .insight-list {
@@ -1549,6 +1597,32 @@
     font-weight: 800;
 }
 
+.repayment-header-card {
+    align-items: flex-start;
+}
+
+.repayment-header-info {
+    flex: 1;
+    min-width: 0;
+}
+
+.repayment-header-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+.repayment-badge {
+    margin-top: 0;
+    flex-shrink: 0;
+}
+
+.repayment-header-copy {
+    max-width: 680px;
+    line-height: 1.5;
+}
+
 .kyc-badge {
     display: inline-block;
     margin-top: 8px;
@@ -1560,6 +1634,13 @@
     font-size: 0.8rem;
     font-weight: 700;
     letter-spacing: 0.5px;
+}
+
+@media (max-width: 720px) {
+    .repayment-header-top {
+        flex-direction: column;
+        align-items: flex-start;
+    }
 }
 
 .profile-info-grid {

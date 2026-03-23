@@ -84,6 +84,18 @@ const getAadhaarDisplayValue = (maskedUid, aadhaarLast4) => {
     return safeAadhaarLast4 ? `XXXX XXXX ${safeAadhaarLast4}` : '--';
 };
 
+const preserveFirstProfilePic = (nextUser) => {
+    const existingUser = JSON.parse(localStorage.getItem('user') || '{}');
+    const existingProfilePic = String(existingUser.profile_pic_url || '').trim();
+    const nextProfilePic = String(nextUser?.profile_pic_url || '').trim();
+
+    if (existingProfilePic && existingProfilePic !== nextProfilePic) {
+        return { ...nextUser, profile_pic_url: existingProfilePic };
+    }
+
+    return nextUser;
+};
+
 function Dashboard() {
     const navigate = useNavigate();
     const payuPopupRef = useRef(null);
@@ -115,20 +127,21 @@ function Dashboard() {
                 if (response.ok) {
                     const data = await response.json();
                     if (data.user) {
+                        const mergedUser = preserveFirstProfilePic(data.user);
                         setUser(prev => ({
                             ...prev,
-                            name: data.user.full_name,
-                            profilePic: data.user.profile_pic_url,
-                            panNumber: data.user.pan_number || '--',
-                            joinedAt: data.user.created_at || null,
-                            loanTarget: Number(data.user.loan_target) || prev.loanTarget,
-                            aadhaarLast4: data.user.aadhaar_last4 || null,
-                            aadhaarMaskedUid: data.user.aadhaar_verification?.maskedUid || data.user.aadhaarMaskedUid || prev.aadhaarMaskedUid || null,
-                            panAddress: data.user.pan_address || null,
-                            cibilScore: data.user.cibil_score ?? null
+                            name: mergedUser.full_name,
+                            profilePic: mergedUser.profile_pic_url,
+                            panNumber: mergedUser.pan_number || '--',
+                            joinedAt: mergedUser.created_at || null,
+                            loanTarget: Number(mergedUser.loan_target) || prev.loanTarget,
+                            aadhaarLast4: mergedUser.aadhaar_last4 || null,
+                            aadhaarMaskedUid: mergedUser.aadhaar_verification?.maskedUid || mergedUser.aadhaarMaskedUid || prev.aadhaarMaskedUid || null,
+                            panAddress: mergedUser.pan_address || null,
+                            cibilScore: mergedUser.cibil_score ?? null
                         }));
                         // Update local storage too
-                        localStorage.setItem('user', JSON.stringify(data.user));
+                        localStorage.setItem('user', JSON.stringify(mergedUser));
                     }
                 }
             } catch (err) {
@@ -461,11 +474,19 @@ function Dashboard() {
                                         <span className="panel-chip">2 shortcuts</span>
                                     </div>
                                     <section className="action-grid">
-                                        <div className="action-card" onClick={() => setActiveTab('repayment')}>
+                                        <div className="action-card action-card-repayment" onClick={() => setActiveTab('repayment')}>
                                             <div className="icon-box" style={{ background: '#ecfdf5', color: '#10b981' }}><UiIcon name="pay" /></div>
-                                            <div className="action-info">
-                                                <h4>Repayment Service</h4>
-                                                <p>{activeLoanCount ? `${activeLoanCount} loan${activeLoanCount > 1 ? 's' : ''} ready for payment` : 'View loans and dues'}</p>
+                                            <div className="action-info action-info-repayment">
+                                                <div className="action-info-head">
+                                                    <h4>Repayment Service</h4>
+                                                    <span className="action-status-chip">
+                                                        {activeLoanCount ? `${activeLoanCount} Active Loan${activeLoanCount > 1 ? 's' : ''}` : 'No Active Loan'}
+                                                    </span>
+                                                </div>
+                                                <p>View repayment amount and continue to PayU hosted checkout.</p>
+                                            </div>
+                                            <div className="action-arrow" aria-hidden="true">
+                                                →
                                             </div>
                                         </div>
                                         <div className="action-card" onClick={() => alert("Support agent connecting...")}>
@@ -517,14 +538,16 @@ function Dashboard() {
             case 'loans':
                 return (
                     <div className="profile-section">
-                        <div className="profile-header-card" style={{ background: 'linear-gradient(135deg, #1d4ed8 0%, #3b82f6 100%)' }}>
+                        <div className="profile-header-card repayment-header-card" style={{ background: 'linear-gradient(135deg, #1d4ed8 0%, #3b82f6 100%)' }}>
                             <div className="profile-avatar" style={{ background: 'rgba(255,255,255,0.2)', fontSize: '2.5rem' }}>💰</div>
-                            <div className="profile-header-info">
-                                <h2>My Loans</h2>
-                                <span className="kyc-badge" style={{ background: 'rgba(255,255,255,0.15)', color: 'white', border: '1px solid rgba(255,255,255,0.3)' }}>
-                                    {activeLoanCount} Active Loan{activeLoanCount > 1 ? 's' : ''}
-                                </span>
-                                <p style={{ color: 'rgba(255,255,255,0.7)', margin: '6px 0 0', fontSize: '0.9rem' }}>
+                            <div className="profile-header-info repayment-header-info">
+                                <div className="repayment-header-top">
+                                    <h2>My Loans</h2>
+                                    <span className="kyc-badge repayment-badge" style={{ background: 'rgba(255,255,255,0.15)', color: 'white', border: '1px solid rgba(255,255,255,0.3)' }}>
+                                        {activeLoanCount} Active Loan{activeLoanCount > 1 ? 's' : ''}
+                                    </span>
+                                </div>
+                                <p className="repayment-header-copy" style={{ color: 'rgba(255,255,255,0.7)', margin: '6px 0 0', fontSize: '0.9rem' }}>
                                     {activeLoanCount ? 'Repayment-ready loans are listed below' : 'No outstanding liabilities'}
                                 </p>
                             </div>
@@ -595,14 +618,16 @@ function Dashboard() {
             case 'repayment':
                 return (
                     <div className="profile-section">
-                        <div className="profile-header-card" style={{ background: 'linear-gradient(135deg, #059669 0%, #10b981 100%)' }}>
-                            <div className="profile-avatar" style={{ background: 'rgba(255,255,255,0.2)', fontSize: '2.5rem' }}>💳</div>
-                            <div className="profile-header-info">
-                                <h2>Repayment Service</h2>
-                                <span className="kyc-badge" style={{ background: 'rgba(255,255,255,0.15)', color: 'white', border: '1px solid rgba(255,255,255,0.3)' }}>
-                                    {activeLoanCount ? `${activeLoanCount} Active Loan${activeLoanCount > 1 ? 's' : ''}` : 'No Dues Pending'}
-                                </span>
-                                <p style={{ color: 'rgba(255,255,255,0.7)', margin: '6px 0 0', fontSize: '0.9rem' }}>
+                        <div className="profile-header-card repayment-header-card" style={{ background: 'linear-gradient(135deg, #059669 0%, #10b981 100%)' }}>
+                            <div className="profile-avatar repayment-avatar" style={{ background: 'rgba(255,255,255,0.2)', fontSize: '2.5rem' }}>💳</div>
+                            <div className="profile-header-info repayment-header-info">
+                                <div className="repayment-header-top">
+                                    <h2>Repayment Service</h2>
+                                    <span className="kyc-badge repayment-badge" style={{ background: 'rgba(255,255,255,0.15)', color: 'white', border: '1px solid rgba(255,255,255,0.3)' }}>
+                                        {activeLoanCount ? `${activeLoanCount} Active Loan${activeLoanCount > 1 ? 's' : ''}` : 'No Dues Pending'}
+                                    </span>
+                                </div>
+                                <p className="repayment-header-copy" style={{ color: 'rgba(255,255,255,0.7)', margin: '6px 0 0', fontSize: '0.9rem' }}>
                                     View repayment amount and continue to PayU hosted checkout.
                                 </p>
                             </div>
@@ -760,7 +785,7 @@ function Dashboard() {
                             </div>
                             <div className="profile-stat-divider" />
                             <div className="profile-stat">
-                                <div className="profile-stat-value" style={{ color: '#ea580c' }}>Up to ₹{user.loanTarget.toLocaleString('en-IN')}</div>
+                                <div className="profile-stat-value" style={{ color: '#ea580c' }}>₹{user.loanTarget.toLocaleString('en-IN')}</div>
                                 <div className="profile-stat-label">Up To Pre-approved Limit</div>
                                 <div className="profile-stat-sub">Available now</div>
                             </div>

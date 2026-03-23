@@ -276,7 +276,7 @@ function LandingPage() {
                     playsInline
                     preload="metadata"
                     style={{
-                      opacity: hasSpun ? 0.3 : 1, // Fade out after spin to avoid covering text
+                      opacity: 1,
                       transition: 'opacity 0.5s ease'
                     }}
                   />
@@ -291,18 +291,6 @@ function LandingPage() {
                   <p className="lp-spin-teaser">
                     You won: <strong>{spinResult.emoji} {spinResult.label.replace('\n', ' ')}</strong>
                   </p>
-                  <div className="lp-fox-celebration">
-                    <video
-                      className="lp-fox-celebration-img"
-                      src={`${process.env.PUBLIC_URL}/fox.webm`}
-                      poster={`${process.env.PUBLIC_URL}/dancing-fox.png`}
-                      autoPlay
-                      loop
-                      muted
-                      playsInline
-                      preload="metadata"
-                    />
-                  </div>
                 </div>
               )}
             </div>

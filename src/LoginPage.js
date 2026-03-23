@@ -3,6 +3,18 @@ import './LoginPage.css';
 import { Link, useNavigate } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
 
+const preserveFirstProfilePic = (nextUser) => {
+    const existingUser = JSON.parse(localStorage.getItem('user') || '{}');
+    const existingProfilePic = String(existingUser.profile_pic_url || '').trim();
+    const nextProfilePic = String(nextUser?.profile_pic_url || '').trim();
+
+    if (existingProfilePic && existingProfilePic !== nextProfilePic) {
+        return { ...nextUser, profile_pic_url: existingProfilePic };
+    }
+
+    return nextUser;
+};
+
 // Carousel and slides are intentionally commented out for LoginPage.
 // import Carousel from './Carousel';
 // import slide1 from './assets/slide1.png';
@@ -302,9 +314,10 @@ const LoginPage = () => {
 
             if (response.ok) {
                 if (data.user) {
-                    localStorage.setItem('user', JSON.stringify(data.user));
-                    const displayName = data.user.full_name || 'Customer';
-                    const offeredAmount = Number(data.offeredAmount || data.user.loan_target || 50000);
+                    const mergedUser = preserveFirstProfilePic(data.user);
+                    localStorage.setItem('user', JSON.stringify(mergedUser));
+                    const displayName = mergedUser.full_name || 'Customer';
+                    const offeredAmount = Number(data.offeredAmount || mergedUser.loan_target || 50000);
                     const congratsMsg = `Congratulations ${displayName}, you are eligible for up to ₹${offeredAmount.toLocaleString('en-IN')} pre-approved loan`;
                     showPopup(congratsMsg, "success");
                     setTimeout(() => navigate('/dashboard'), 1400);

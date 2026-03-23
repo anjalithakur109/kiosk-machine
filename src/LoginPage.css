@@ -317,8 +317,12 @@ select:focus {
 .back-link {
     color: #94a3b8;
     text-decoration: none;
-    font-size: 1.4rem;
+    font-size: 1.6rem;
     font-weight: 600;
+}
+
+.trouble-back-link {
+    font-size: 2rem;
 }
 
 /* Animations */

@@ -12,6 +12,7 @@ import PaymentFailure from './PaymentFailure';
 import SessionManager from './SessionManager';
 import ErrorBoundary from './ErrorBoundary';
 import ProtectedRoute from './ProtectedRoute';
+import KioskHeartbeat from './KioskHeartbeat';
 
 import VirtualKeyboard from './VirtualKeyboard';
 import './App.css';
@@ -21,6 +22,7 @@ function App() {
     <ErrorBoundary>
       <Router>
         <SessionManager />
+        <KioskHeartbeat />
         <VirtualKeyboard />
         <Routes>
 

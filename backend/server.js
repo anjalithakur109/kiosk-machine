@@ -3541,6 +3541,10 @@ async function ensureAdminOpsTables() {
     await safeMigrationExecute('ALTER TABLE users ADD COLUMN admin_note TEXT NULL');
 }
 
+async function ensureKioskHeartbeatColumns() {
+    await ensureTableColumn('kiosks', 'last_heartbeat_at', 'DATETIME NULL');
+}
+
 async function verifyPanWithDigitap(pan, mobile) {
     const clientRefNum = `${mobile || 'client'}-${Date.now()}`;
     const response = await fetch(DIGITAP_PAN_URL, {
@@ -4717,6 +4721,9 @@ ensureBreRuleSettingsTable().catch((err) => {
 ensureAdminOpsTables().catch((err) => {
     console.error('Admin Ops Tables Init Error:', err.message);
 });
+ensureKioskHeartbeatColumns().catch((err) => {
+    console.error('Kiosk Heartbeat Columns Init Error:', err.message);
+});
 ensureRateLimitSettingsTable()
     .then(() => refreshRateLimitSettingsCache(true))
     .catch((err) => {
@@ -5124,6 +5131,39 @@ app.post('/api/kiosk/setup', async (req, res) => {
     }
 });
 
+app.post('/api/kiosk/heartbeat', async (req, res) => {
+    const kioskIdRaw = normalizeKioskIdInput(req.body?.kioskId);
+    const reason = String(req.body?.reason || 'heartbeat').trim().slice(0, 32);
+    const path = String(req.body?.path || '').trim().slice(0, 255);
+
+    if (!kioskIdRaw) {
+        return res.status(400).json({ success: false, message: 'kioskId is required' });
+    }
+
+    try {
+        const kioskId = await resolveKioskId(kioskIdRaw);
+        if (!kioskId) {
+            return res.status(404).json({ success: false, message: 'Kiosk not found' });
+        }
+
+        await db.execute(
+            'UPDATE kiosks SET last_heartbeat_at = NOW() WHERE id = ?',
+            [kioskId]
+        );
+
+        res.json({
+            success: true,
+            kioskId: kioskIdRaw,
+            receivedAt: new Date().toISOString(),
+            reason,
+            path
+        });
+    } catch (err) {
+        console.error('Kiosk Heartbeat Error:', err.message);
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
 // --- Admin Dashboard API Routes ---
 
 // 1. Overview Statistics
@@ -5458,7 +5498,14 @@ app.get('/api/admin/kiosks', async (req, res) => {
         const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
         const totalRows = await db.query(`SELECT COUNT(*) AS total FROM kiosks ${whereSql}`, params);
         const results = await db.query(
-            `SELECT * FROM kiosks ${whereSql} ORDER BY ${sortBy} ${sortDir} LIMIT ? OFFSET ?`,
+            `SELECT *,
+                    CASE
+                        WHEN last_heartbeat_at IS NOT NULL
+                         AND last_heartbeat_at >= DATE_SUB(NOW(), INTERVAL 5 MINUTE)
+                        THEN TRUE
+                        ELSE FALSE
+                    END AS is_online
+             FROM kiosks ${whereSql} ORDER BY ${sortBy} ${sortDir} LIMIT ? OFFSET ?`,
             [...params, pageSize, offset]
         );
         const paged = buildPagedResponse(results, totalRows[0]?.total || 0, page, pageSize);

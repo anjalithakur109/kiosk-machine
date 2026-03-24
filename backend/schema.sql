@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS kiosks (
     city VARCHAR(100),
     state VARCHAR(100),
     landmark VARCHAR(255),
-    coordinates VARCHAR(100)
+    coordinates VARCHAR(100),
+    last_heartbeat_at DATETIME NULL
 );
 
 -- 1b. Admins Table

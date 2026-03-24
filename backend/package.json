@@ -5,6 +5,7 @@
   "main": "index.js",
   "scripts": {
     "start": "node server.js",
+    "test:moneyone:webhook": "node scripts/test-moneyone-webhook.js",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],

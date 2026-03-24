@@ -294,7 +294,7 @@ function ESignPage() {
                         {signResult ? (
                             <div className="esign-result">
                                 <p>Signed PDF URL</p>
-                                <a href={signResult.signedPdf} target="_blank" rel="noreferrer">{signResult.signedPdf}</a>
+                                <a href={signResult.signedPdf}>{signResult.signedPdf}</a>
                             </div>
                         ) : null}
                     </section>

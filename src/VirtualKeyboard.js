@@ -10,6 +10,14 @@ const VirtualKeyboard = () => {
 
     const isDisabledRoute = false;
 
+    const closeKeyboard = () => {
+        if (activeInput) {
+            activeInput.blur();
+        }
+        setActiveInput(null);
+        setIsOpen(false);
+    };
+
     useEffect(() => {
         if (isDisabledRoute) {
             setIsOpen(false);
@@ -30,6 +38,12 @@ const VirtualKeyboard = () => {
         const handleFocus = (e) => {
             const target = e.target;
             if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') {
+                if (target.tagName === 'INPUT' && String(target.getAttribute('type') || '').toLowerCase() === 'range') {
+                    setActiveInput(null);
+                    setIsOpen(false);
+                    return;
+                }
+
                 // Nuclear option for Windows: Toggle readonly to kill native keyboard trigger
                 target.readOnly = true;
 
@@ -153,8 +167,7 @@ const VirtualKeyboard = () => {
             newValue = '';
             updateInputValue(activeInput, newValue, 0);
         } else if (key === 'DONE') {
-            setIsOpen(false);
-            activeInput.blur();
+            closeKeyboard();
         } else if (key === 'SPACE') {
             newValue = currentValue.substring(0, start) + ' ' + currentValue.substring(end);
             updateInputValue(activeInput, newValue, start + 1);
@@ -222,22 +235,22 @@ const VirtualKeyboard = () => {
             ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
             ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'],
             ['SHIFT', 'z', 'x', 'c', 'v', 'b', 'n', 'm', 'BACKSPACE'],
-            ['CLEAR', 'SPACE', 'DONE']
+            ['SPACE', 'CLEAR', 'DONE']
         ],
         email: [
             ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'],
             ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
             ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'],
             ['SHIFT', 'z', 'x', 'c', 'v', 'b', 'n', 'm', 'BACKSPACE'],
-            ['@', '.', '_', '-', 'SPACE'],
-            ['CLEAR', 'DONE']
+            ['@', '.', '_', '-', 'CLEAR'],
+            ['DONE', 'SPACE']
         ],
         numeric: [
             ['1', '2', '3'],
             ['4', '5', '6'],
             ['7', '8', '9'],
             ['CLEAR', '0', 'BACKSPACE'],
-            ['DONE']
+            ['', 'DONE', '']
         ]
     };
 
@@ -247,7 +260,7 @@ const VirtualKeyboard = () => {
             ref={keyboardRef}
             onMouseDown={(e) => e.preventDefault()} // Prevent losing focus from input
         >
-            <button className="keyboard-hide-btn" onClick={() => setIsOpen(false)}>×</button>
+            <button className="keyboard-hide-btn" onClick={closeKeyboard}>×</button>
 
             <div className="keyboard-inner">
                 {layout === 'numeric' ? (
@@ -276,7 +289,7 @@ const VirtualKeyboard = () => {
                                 return (
                                     <button
                                         key={key}
-                                        className={`key ${key.length > 1 ? 'special' : ''} ${key === 'DONE' ? 'action' : ''} ${key === 'SPACE' ? 'space' : ''} ${key === 'SHIFT' && isUppercase ? 'active' : ''}`}
+                                        className={`key ${key.length > 1 ? 'special' : ''} ${key === 'DONE' ? 'action' : ''} ${key === 'SPACE' ? 'space' : ''} ${key === 'CLEAR' ? 'compact' : ''} ${key === 'SHIFT' && isUppercase ? 'active' : ''}`}
                                         onClick={() => handleKeyClick(key)}
                                     >
                                         {label}

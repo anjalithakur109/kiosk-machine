@@ -372,13 +372,13 @@
 
 .user-welcome h2 {
     margin: 0;
-    color: #1e293b;
+    color: #eceef1;
     font-size: 1.8rem;
 }
 
 .user-welcome p {
     margin: 5px 0 0;
-    color: #64748b;
+    color: #d8dadd;
 }
 
 .logout-btn {
@@ -519,6 +519,116 @@
     border-radius: 12px;
 }
 
+.repayment-alert {
+    background: #fff7ed;
+    border: 1px solid #fed7aa;
+    color: #9a3412;
+    border-radius: 16px;
+    padding: 14px 16px;
+    font-weight: 600;
+}
+
+.repayment-loan-grid {
+    display: grid;
+    gap: 18px;
+}
+
+.repayment-loan-card,
+.repayment-empty-card {
+    background: #fff;
+    border: 1px solid #e2e8f0;
+    border-radius: 22px;
+    padding: 24px;
+    box-shadow: 0 10px 24px rgba(15, 23, 42, 0.05);
+}
+
+.repayment-empty-card {
+    text-align: center;
+    border-style: dashed;
+}
+
+.repayment-loan-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    align-items: flex-start;
+    margin-bottom: 18px;
+}
+
+.repayment-loan-head h3 {
+    margin: 0 0 4px;
+    color: #0f172a;
+}
+
+.repayment-loan-head p {
+    margin: 0;
+    color: #64748b;
+}
+
+.repayment-status-pill {
+    border-radius: 999px;
+    padding: 6px 12px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    border: 1px solid #cbd5e1;
+    background: #f8fafc;
+    color: #475569;
+}
+
+.repayment-status-pill.pending {
+    border-color: #fdba74;
+    background: #fff7ed;
+    color: #c2410c;
+}
+
+.repayment-status-pill.paid {
+    border-color: #86efac;
+    background: #ecfdf5;
+    color: #047857;
+}
+
+.repayment-loan-metrics {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    margin-bottom: 18px;
+}
+
+.repayment-loan-metrics div {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 16px;
+    padding: 14px;
+}
+
+.repayment-loan-metrics span,
+.repayment-footer-label {
+    display: block;
+    font-size: 0.78rem;
+    color: #64748b;
+    margin-bottom: 6px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.repayment-loan-metrics strong,
+.repayment-loan-footer strong {
+    color: #0f172a;
+}
+
+.repayment-loan-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+}
+
+.repayment-pay-btn {
+    width: auto;
+    margin-top: 0;
+    padding-inline: 22px;
+}
+
 .journey-item.current {
     background: #fff7ed;
 }
@@ -583,13 +693,14 @@
     background: white;
     color: #ea580c;
     border: none;
-    padding: 15px 40px;
-    font-size: 1.2rem;
+    padding: 15px 28px;
+    font-size: 1rem;
     font-weight: 800;
     border-radius: 12px;
     cursor: pointer;
     box-shadow: 0 10px 20px rgba(0, 0, 0, 0.1);
     transition: transform 0.2s;
+    white-space: nowrap;
 }
 
 .apply-btn:hover {
@@ -611,6 +722,95 @@
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     gap: 20px;
+}
+
+.dashboard-summary-bar {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+}
+
+.summary-pill-card {
+    background: linear-gradient(180deg, #ffffff 0%, #f8fbff 100%);
+    border: 1px solid #e2e8f0;
+    border-radius: 20px;
+    padding: 18px 20px;
+    box-shadow: 0 10px 24px rgba(15, 23, 42, 0.04);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.summary-pill-label {
+    color: #64748b;
+    font-size: 0.76rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+}
+
+.summary-pill-card strong {
+    color: #0f172a;
+    font-size: 1.35rem;
+    line-height: 1.1;
+}
+
+.summary-pill-card small {
+    color: #64748b;
+    font-size: 0.82rem;
+    line-height: 1.45;
+}
+
+.dashboard-panel-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr);
+    gap: 22px;
+    align-items: start;
+}
+
+.dashboard-panel {
+    background: #fff;
+    border: 1px solid #e2e8f0;
+    border-radius: 24px;
+    padding: 24px;
+    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.05);
+}
+
+.panel-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+    margin-bottom: 18px;
+}
+
+.panel-kicker {
+    margin: 0 0 6px;
+    color: #94a3b8;
+    font-size: 0.76rem;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.panel-chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 6px 10px;
+    border-radius: 999px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    color: #475569;
+    font-size: 0.78rem;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.panel-chip-success {
+    background: #ecfdf5;
+    border-color: #86efac;
+    color: #047857;
 }
 
 .stat-card {
@@ -652,7 +852,7 @@
 .section-title {
     font-size: 1.5rem;
     color: #1e293b;
-    margin-bottom: 20px;
+    margin: 0;
 }
 
 .action-grid {
@@ -662,7 +862,7 @@
 }
 
 .action-card {
-    background: white;
+    background: linear-gradient(180deg, #ffffff 0%, #fbfdff 100%);
     padding: 20px;
     border-radius: 16px;
     display: flex;
@@ -673,9 +873,15 @@
     transition: all 0.2s;
 }
 
+.action-card-repayment {
+    align-items: stretch;
+}
+
 .action-card:hover {
     border-color: #f97316;
     background: #fff7ed;
+    transform: translateY(-3px);
+    box-shadow: 0 12px 24px rgba(249, 115, 22, 0.12);
 }
 
 .icon-box {
@@ -699,10 +905,323 @@
     color: #1e293b;
 }
 
+.action-info {
+    min-width: 0;
+    flex: 1;
+}
+
+.action-info-repayment {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 8px;
+}
+
+.action-info-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.action-status-chip {
+    flex-shrink: 0;
+    border-radius: 999px;
+    background: #ecfdf5;
+    color: #047857;
+    border: 1px solid #a7f3d0;
+    padding: 6px 10px;
+    font-size: 0.78rem;
+    font-weight: 800;
+    line-height: 1;
+}
+
 .action-info p {
     margin: 5px 0 0;
     font-size: 0.9rem;
     color: #64748b;
+    line-height: 1.45;
+}
+
+.action-arrow {
+    align-self: center;
+    color: #94a3b8;
+    font-size: 1.4rem;
+    font-weight: 800;
+    line-height: 1;
+}
+
+.action-card:hover .action-arrow {
+    color: #ea580c;
+}
+
+.insight-list {
+    display: grid;
+    gap: 14px;
+}
+
+.insight-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 14px;
+    padding: 16px 14px;
+    border-radius: 18px;
+    border: 1px solid #e2e8f0;
+    background: linear-gradient(180deg, #ffffff 0%, #f8fbff 100%);
+}
+
+.insight-icon {
+    width: 38px;
+    height: 38px;
+    border-radius: 12px;
+    background: #eff6ff;
+    color: #1d4ed8;
+    display: grid;
+    place-items: center;
+    font-weight: 800;
+    flex-shrink: 0;
+}
+
+.insight-icon-success {
+    background: #ecfdf5;
+    color: #047857;
+}
+
+.insight-icon-info {
+    background: #fff7ed;
+    color: #c2410c;
+}
+
+.insight-item h4 {
+    margin: 0 0 5px;
+    color: #0f172a;
+    font-size: 0.98rem;
+}
+
+.insight-item p {
+    margin: 0;
+    color: #64748b;
+    font-size: 0.87rem;
+    line-height: 1.5;
+}
+
+.settings-page {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+}
+
+.settings-hero {
+    display: flex;
+    justify-content: space-between;
+    align-items: stretch;
+    gap: 18px;
+    padding: 28px;
+    border-radius: 28px;
+    border: 1px solid #ddd6fe;
+    background:
+        radial-gradient(circle at top left, rgba(255, 255, 255, 0.5), transparent 34%),
+        linear-gradient(135deg, #312e81 0%, #6d28d9 52%, #a855f7 100%);
+    color: #fff;
+    box-shadow: 0 24px 48px rgba(91, 33, 182, 0.18);
+}
+
+.settings-kicker {
+    margin: 0 0 10px;
+    font-size: 0.84rem;
+    font-weight: 800;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.72);
+}
+
+.settings-hero-copy h2 {
+    margin: 0 0 10px;
+    font-size: 2rem;
+    font-weight: 800;
+}
+
+.settings-hero-copy p:last-child {
+    margin: 0;
+    max-width: 620px;
+    line-height: 1.7;
+    color: rgba(255, 255, 255, 0.82);
+}
+
+.settings-version-card {
+    min-width: 200px;
+    border-radius: 22px;
+    padding: 22px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: rgba(255, 255, 255, 0.12);
+    backdrop-filter: blur(10px);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 6px;
+}
+
+.settings-version-card span,
+.settings-version-card small {
+    color: rgba(255, 255, 255, 0.76);
+}
+
+.settings-version-card strong {
+    font-size: 1.7rem;
+    font-weight: 800;
+    color: #fff;
+}
+
+.settings-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    gap: 18px;
+}
+
+.settings-card {
+    background: linear-gradient(180deg, #ffffff 0%, #fbfdff 100%);
+    border: 1px solid #e2e8f0;
+    border-radius: 24px;
+    padding: 24px;
+    box-shadow: 0 14px 34px rgba(15, 23, 42, 0.06);
+}
+
+.settings-card-primary {
+    background:
+        radial-gradient(circle at top right, rgba(251, 191, 36, 0.12), transparent 28%),
+        linear-gradient(180deg, #fffdf8 0%, #fff 100%);
+}
+
+.settings-card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+    margin-bottom: 18px;
+}
+
+.settings-card-kicker {
+    margin: 0 0 6px;
+    font-size: 0.75rem;
+    font-weight: 800;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #94a3b8;
+}
+
+.settings-card-head h3 {
+    margin: 0;
+    font-size: 1.28rem;
+    color: #0f172a;
+}
+
+.settings-status-pill {
+    border-radius: 999px;
+    padding: 7px 12px;
+    font-size: 0.82rem;
+    font-weight: 800;
+    color: #166534;
+    background: #ecfdf5;
+    border: 1px solid #bbf7d0;
+}
+
+.settings-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.settings-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 18px;
+    padding: 14px 16px;
+    border-radius: 18px;
+    border: 1px solid #edf2f7;
+    background: #f8fbff;
+}
+
+.settings-row strong {
+    display: block;
+    margin-bottom: 4px;
+    color: #0f172a;
+    font-size: 0.96rem;
+}
+
+.settings-row span {
+    display: block;
+    color: #64748b;
+    font-size: 0.86rem;
+    line-height: 1.5;
+}
+
+.settings-row b {
+    min-width: 92px;
+    text-align: right;
+    color: #1d4ed8;
+    font-size: 0.92rem;
+}
+
+.settings-service-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+}
+
+.settings-service-item {
+    border-radius: 18px;
+    padding: 16px;
+    background: linear-gradient(180deg, #f8fafc 0%, #fff 100%);
+    border: 1px solid #e2e8f0;
+}
+
+.settings-service-item span {
+    display: block;
+    margin-bottom: 7px;
+    color: #64748b;
+    font-size: 0.82rem;
+}
+
+.settings-service-item strong {
+    color: #0f172a;
+    font-size: 1rem;
+}
+
+.settings-signout-card {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 20px;
+    border-color: #fecaca;
+    background:
+        radial-gradient(circle at top left, rgba(254, 226, 226, 0.7), transparent 24%),
+        linear-gradient(180deg, #fff 0%, #fff7f7 100%);
+}
+
+.settings-signout-copy {
+    margin: 8px 0 0;
+    max-width: 520px;
+    color: #64748b;
+    line-height: 1.6;
+}
+
+.settings-logout-btn {
+    border: 1px solid #fca5a5;
+    background: #ef4444;
+    color: #fff;
+    border-radius: 14px;
+    padding: 14px 24px;
+    font-size: 0.95rem;
+    font-weight: 800;
+    cursor: pointer;
+    transition: transform 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
+}
+
+.settings-logout-btn:hover {
+    background: #dc2626;
+    transform: translateY(-1px);
+    box-shadow: 0 12px 24px rgba(220, 38, 38, 0.22);
 }
 
 /* Sidebar Styling */
@@ -721,6 +1240,7 @@
     gap: 25px;
     z-index: 100;
     box-shadow: 2px 0 10px rgba(0, 0, 0, 0.02);
+    justify-content: flex-start;
 }
 
 .sidebar-icon {
@@ -750,8 +1270,6 @@
 }
 
 .sidebar-icon.logout {
-    margin-top: auto;
-    /* Push to bottom if spacer doesn't work, but we assume flex col */
     color: #ef4444;
 }
 
@@ -759,10 +1277,6 @@
     background: #fef2f2;
     color: #dc2626;
     box-shadow: 0 4px 12px rgba(220, 38, 38, 0.15);
-}
-
-.sidebar-spacer {
-    flex: 1;
 }
 
 /* Adjust Main Container */
@@ -842,10 +1356,6 @@
         box-shadow: none;
     }
 
-    .sidebar-spacer {
-        display: none;
-    }
-
     /* Adjust Main Container for Bottom Bar */
     .dashboard-container {
         margin-left: 0;
@@ -901,6 +1411,43 @@
 
     .stats-grid {
         grid-template-columns: 1fr;
+    }
+
+    .dashboard-summary-bar,
+    .dashboard-panel-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .settings-hero,
+    .settings-signout-card,
+    .settings-row {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+
+    .settings-grid,
+    .settings-service-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .settings-version-card,
+    .settings-row b {
+        min-width: 0;
+        text-align: left;
+    }
+
+    .repayment-loan-metrics {
+        grid-template-columns: 1fr;
+    }
+
+    .repayment-loan-footer,
+    .repayment-loan-head {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+
+    .repayment-pay-btn {
+        width: 100%;
     }
 
     .loan-custom-popup {
@@ -1050,6 +1597,32 @@
     font-weight: 800;
 }
 
+.repayment-header-card {
+    align-items: flex-start;
+}
+
+.repayment-header-info {
+    flex: 1;
+    min-width: 0;
+}
+
+.repayment-header-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+.repayment-badge {
+    margin-top: 0;
+    flex-shrink: 0;
+}
+
+.repayment-header-copy {
+    max-width: 680px;
+    line-height: 1.5;
+}
+
 .kyc-badge {
     display: inline-block;
     margin-top: 8px;
@@ -1061,6 +1634,13 @@
     font-size: 0.8rem;
     font-weight: 700;
     letter-spacing: 0.5px;
+}
+
+@media (max-width: 720px) {
+    .repayment-header-top {
+        flex-direction: column;
+        align-items: flex-start;
+    }
 }
 
 .profile-info-grid {

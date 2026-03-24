@@ -202,6 +202,19 @@ CREATE TABLE IF NOT EXISTS email_otps (
     INDEX idx_email_otp (email, otp_code)
 );
 
+CREATE TABLE IF NOT EXISTS trouble_login_requests (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    contact_number VARCHAR(15) NOT NULL,
+    email VARCHAR(255) NOT NULL,
+    pan_number VARCHAR(10) NOT NULL,
+    issue_description TEXT NOT NULL,
+    kiosk_id VARCHAR(64) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_trouble_login_contact (contact_number),
+    INDEX idx_trouble_login_pan (pan_number),
+    INDEX idx_trouble_login_created (created_at)
+);
+
 -- 7. Loan Journeys Table (client loan progress + sanction letter)
 CREATE TABLE IF NOT EXISTS loan_journeys (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -323,6 +336,40 @@ CREATE TABLE IF NOT EXISTS penny_drop_logs (
     INDEX idx_penny_drop_pan (pan_number),
     INDEX idx_penny_drop_status (penny_drop_status),
     INDEX idx_penny_drop_created_at (created_at)
+);
+
+-- 10. MoneyOne session state (current AA consent/FI status for kiosk resume flows)
+CREATE TABLE IF NOT EXISTS moneyone_sessions (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    loan_id VARCHAR(32) NULL,
+    user_id INT NULL,
+    mobile_number VARCHAR(15) NULL,
+    email VARCHAR(255) NULL,
+    consent_handle VARCHAR(120) NULL,
+    consent_id VARCHAR(120) NULL,
+    session_id VARCHAR(120) NULL,
+    fi_request_id VARCHAR(120) NULL,
+    vua VARCHAR(120) NULL,
+    account_id VARCHAR(120) NULL,
+    product_id VARCHAR(120) NULL,
+    fetch_type VARCHAR(40) NULL,
+    status VARCHAR(80) NULL,
+    last_event_type VARCHAR(80) NULL,
+    last_event_status VARCHAR(120) NULL,
+    redirect_url TEXT NULL,
+    source VARCHAR(32) NULL,
+    request_payload JSON NULL,
+    response_payload JSON NULL,
+    analysis_payload JSON NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_moneyone_sessions_loan (loan_id),
+    INDEX idx_moneyone_sessions_user (user_id),
+    INDEX idx_moneyone_sessions_mobile (mobile_number),
+    INDEX idx_moneyone_sessions_consent_handle (consent_handle),
+    INDEX idx_moneyone_sessions_consent_id (consent_id),
+    INDEX idx_moneyone_sessions_session_id (session_id),
+    INDEX idx_moneyone_sessions_fi_request_id (fi_request_id)
 );
 
 -- Indexes for performance

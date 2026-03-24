@@ -11,6 +11,21 @@ In the project directory, you can run:
 Runs the app in the development mode.\
 Open [http://localhost:3000](http://localhost:3000) to view it in your browser.
 
+### `npm run start:kiosk`
+
+Starts the existing backend/frontend stack and then launches the Electron kiosk shell once the React app is reachable locally.
+
+To enable password-protected exit in the Electron shell, set one of these before launch:
+
+- `KIOSK_ADMIN_PASSWORD`
+- `KIOSK_ADMIN_PASSWORD_SHA256`
+
+Example:
+
+```bash
+KIOSK_ADMIN_PASSWORD=1234 npm run start:kiosk
+```
+
 The page will reload when you make changes.\
 You may also see any lint errors in the console.
 

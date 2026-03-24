@@ -19,16 +19,77 @@ const JOURNEY_STAGES = [
     { id: 8, title: 'Disbursement' }
 ];
 
+const getDisplayMessage = (message, fallback = 'Something went wrong.') => {
+    if (typeof message === 'string') {
+        const trimmed = message.trim();
+        return trimmed || fallback;
+    }
+
+    if (typeof message === 'number' || typeof message === 'boolean') {
+        return String(message);
+    }
+
+    if (message && typeof message === 'object') {
+        const nestedMessage = message.message || message.error || message.reason || message.details;
+        if (nestedMessage && nestedMessage !== message) {
+            return getDisplayMessage(nestedMessage, fallback);
+        }
+        try {
+            return JSON.stringify(message);
+        } catch (_error) {
+            return fallback;
+        }
+    }
+
+    return fallback;
+};
+
+const maskTrailingVisible = (value, visibleCount = 4, maskChar = '*') => {
+    const normalized = String(value || '').trim();
+    if (!normalized) {
+        return '';
+    }
+
+    if (normalized.length <= visibleCount) {
+        return normalized;
+    }
+
+    return `${maskChar.repeat(normalized.length - visibleCount)}${normalized.slice(-visibleCount)}`;
+};
+
+const VisibilityIcon = ({ visible }) => (
+    <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false">
+        <path d="M2 12C4.4 7.8 8 5.7 12 5.7S19.6 7.8 22 12c-2.4 4.2-6 6.3-10 6.3S4.4 16.2 2 12Z" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        <circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" strokeWidth="1.8" />
+        {visible ? null : <path d="M4 4l16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />}
+    </svg>
+);
+
 function LoanApplication() {
     const navigate = useNavigate();
     const location = useLocation();
     const requestedAmount = location.state?.requestedAmount || 50000;
 
-    const [step, setStep] = useState(1);
+    const loadSavedState = () => {
+        try {
+            const raw = localStorage.getItem('loan_application_saved_state');
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+                if (parsed.userMobile === storedUser.mobile_number) {
+                    return parsed;
+                }
+            }
+        } catch (e) { }
+        return null;
+    };
+    const savedState = loadSavedState() || {};
+
+    const [step, setStep] = useState(savedState.step || 1);
     const [loading, setLoading] = useState(false);
     const [livePhoto, setLivePhoto] = useState(null);
-    const [fetchedData, setFetchedData] = useState(null);
-    const [verificationData, setVerificationData] = useState({
+    const [fetchedData, setFetchedData] = useState(savedState.fetchedData || null);
+    const [verificationData, setVerificationData] = useState(savedState.verificationData || {
         aadhaarRequestId: '',
         officialEmail: '',
         emailOtp: ''
@@ -38,7 +99,7 @@ function LoanApplication() {
     });
     const [bankConsent, setBankConsent] = useState(false);
     const [aadhaarConsent, setAadhaarConsent] = useState(false);
-    const [aadhaarFetchState, setAadhaarFetchState] = useState({
+    const [aadhaarFetchState, setAadhaarFetchState] = useState(savedState.aadhaarFetchState || {
         loading: false,
         fetched: false,
         details: null
@@ -49,35 +110,91 @@ function LoanApplication() {
         requestId: '',
         polling: false
     });
-    const [selectedOffer, setSelectedOffer] = useState(null);
-    const [selectedAmount, setSelectedAmount] = useState(requestedAmount);
-    const [selectedTenure, setSelectedTenure] = useState(30);
-    const [loanJourney, setLoanJourney] = useState(null);
-    const [bankDetails, setBankDetails] = useState({
+    const [selectedOffer, setSelectedOffer] = useState(savedState.selectedOffer || null);
+    const [selectedAmount, setSelectedAmount] = useState(savedState.selectedAmount || requestedAmount);
+    const [selectedTenure, setSelectedTenure] = useState(savedState.selectedTenure || 30);
+    const [loanJourney, setLoanJourney] = useState(savedState.loanJourney || null);
+    const [bankDetails, setBankDetails] = useState(savedState.bankDetails || {
         accountNumber: '',
         ifscCode: ''
     });
-    const [savedBankSuggestion, setSavedBankSuggestion] = useState(null);
+    const [savedBankSuggestion, setSavedBankSuggestion] = useState(savedState.savedBankSuggestion || null);
+
+    useEffect(() => {
+        // Only start auto-saving once step 1 data fetch resolves OR if we restored from a future step
+        const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+        if (storedUser.mobile_number) {
+            const stateToSave = {
+                userMobile: storedUser.mobile_number,
+                step,
+                fetchedData,
+                verificationData,
+                aadhaarFetchState,
+                selectedOffer,
+                selectedAmount,
+                selectedTenure,
+                loanJourney,
+                bankDetails,
+                savedBankSuggestion
+            };
+            localStorage.setItem('loan_application_saved_state', JSON.stringify(stateToSave));
+        }
+    }, [step, fetchedData, verificationData, aadhaarFetchState, selectedOffer, selectedAmount, selectedTenure, loanJourney, bankDetails, savedBankSuggestion]);
     const [pennyDropStatus, setPennyDropStatus] = useState({
         started: false,
         completed: false,
         message: ''
     });
     const [showSanctionPreview, setShowSanctionPreview] = useState(false);
+    const [isSavingProgress, setIsSavingProgress] = useState(false);
+
+    // UI states for sensitive fields
+    const [showSensitiveFields, setShowSensitiveFields] = useState({
+        accountNumber: false,
+        ifscCode: false
+    });
+
+    const handleBackToDashboard = () => {
+        if (isSavingProgress) return;
+        const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+        if (storedUser.mobile_number) {
+            localStorage.setItem('loan_application_saved_state', JSON.stringify({
+                userMobile: storedUser.mobile_number,
+                step,
+                fetchedData,
+                verificationData,
+                aadhaarFetchState,
+                selectedOffer,
+                selectedAmount,
+                selectedTenure,
+                loanJourney,
+                bankDetails,
+                savedBankSuggestion
+            }));
+        }
+        setIsSavingProgress(true);
+        window.setTimeout(() => {
+            navigate('/dashboard');
+        }, 1000);
+    };
+    const [isAccountFocused, setIsAccountFocused] = useState(false);
+    const [isIfscFocused, setIsIfscFocused] = useState(false);
+
+    const toggleFieldVisibility = (fieldName) => {
+        setShowSensitiveFields((prev) => ({
+            ...prev,
+            [fieldName]: !prev[fieldName]
+        }));
+    };
     const [confetti, setConfetti] = useState([]);
     const [popup, setPopup] = useState({ show: false, message: '', type: 'info' });
     const [cameraReady, setCameraReady] = useState(false);
     const videoRef = useRef(null);
     const digilockerPopupRef = useRef(null);
     const digilockerPollRef = useRef(null);
-    const hasUsableCreditReport = Boolean(
-        fetchedData?.creditReport && (
-            typeof fetchedData.creditReport.credit_score === 'number' ||
-            fetchedData.creditReport.bureau_status === 'SUCCESS'
-        )
-    );
-
-    const showPopup = (message, type = 'info') => setPopup({ show: true, message, type });
+    const digilockerStatusRequestRef = useRef({ inFlight: false, requestId: '' });
+    const digilockerTerminalRequestRef = useRef('');
+    const showPopup = (message, type = 'info') => setPopup({ show: true, message: getDisplayMessage(message), type });
     const closePopup = () => setPopup(p => ({ ...p, show: false }));
     const clearDigilockerPendingState = () => {
         if (digilockerPollRef.current) {
@@ -88,6 +205,23 @@ function LoanApplication() {
             digilockerPopupRef.current.close();
         }
         digilockerPopupRef.current = null;
+    };
+    const stopDigilockerPolling = ({ closePopup = false, clearSession = false } = {}) => {
+        if (digilockerPollRef.current) {
+            window.clearInterval(digilockerPollRef.current);
+            digilockerPollRef.current = null;
+        }
+        digilockerStatusRequestRef.current = { inFlight: false, requestId: '' };
+        if (closePopup && digilockerPopupRef.current && !digilockerPopupRef.current.closed) {
+            digilockerPopupRef.current.close();
+        }
+        if (closePopup) {
+            digilockerPopupRef.current = null;
+        }
+        if (clearSession) {
+            clearStoredDigilockerSession();
+        }
+        setDigilockerState((prev) => ({ ...prev, polling: false }));
     };
     const saveDigilockerSession = (session) => {
         if (!session?.requestId) return;
@@ -218,6 +352,15 @@ function LoanApplication() {
 
     const pollDigilockerStatus = useEffectEvent(async (requestId, { silent = false } = {}) => {
         if (!requestId) return false;
+        if (digilockerTerminalRequestRef.current === requestId) return false;
+        if (
+            digilockerStatusRequestRef.current.inFlight &&
+            digilockerStatusRequestRef.current.requestId === requestId
+        ) {
+            return false;
+        }
+
+        digilockerStatusRequestRef.current = { inFlight: true, requestId };
 
         try {
             const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
@@ -235,14 +378,25 @@ function LoanApplication() {
             const data = await response.json();
 
             if (!response.ok) {
-                if (!silent) {
-                    showPopup(data.message || "Unable to check Digilocker authorization status.", "error");
+                const isCreditsExhausted = response.status === 403 && /no remaining api credits/i.test(String(data.message || ''));
+                if (isCreditsExhausted) {
+                    digilockerTerminalRequestRef.current = requestId;
                 }
-                setDigilockerState((prev) => ({ ...prev, polling: false }));
+                stopDigilockerPolling({
+                    closePopup: isCreditsExhausted,
+                    clearSession: isCreditsExhausted
+                });
+                if (!silent) {
+                    showPopup(
+                        data.message || "Unable to check Digilocker authorization status.",
+                        isCreditsExhausted ? "error" : "info"
+                    );
+                }
                 return false;
             }
 
             if (data.success && data.authorized && data.aadhaar?.aadhaarLast4) {
+                digilockerTerminalRequestRef.current = requestId;
                 clearDigilockerPendingState();
                 clearStoredDigilockerSession();
                 applyFetchedAadhaarDetails(data.aadhaar);
@@ -255,16 +409,21 @@ function LoanApplication() {
             return false;
         } catch (error) {
             console.error("Digilocker status polling failed:", error);
+            stopDigilockerPolling();
             if (!silent) {
                 showPopup("Unable to check Digilocker status right now. Please try again.", "error");
             }
-            setDigilockerState((prev) => ({ ...prev, polling: false }));
             return false;
+        } finally {
+            if (digilockerStatusRequestRef.current.requestId === requestId) {
+                digilockerStatusRequestRef.current = { inFlight: false, requestId: '' };
+            }
         }
     });
 
     useEffect(() => {
         if (!verificationData.aadhaarRequestId || aadhaarFetchState.fetched) return;
+        if (digilockerTerminalRequestRef.current === verificationData.aadhaarRequestId) return;
         setDigilockerState((prev) => ({ ...prev, polling: true, requestId: verificationData.aadhaarRequestId }));
         pollDigilockerStatus(verificationData.aadhaarRequestId, { silent: true });
         if (digilockerPollRef.current) {
@@ -470,7 +629,7 @@ function LoanApplication() {
 
     const handleLoanSelectionSubmit = () => {
         const nextOffer = {
-            bank: 'IDFC First Bank',
+            bank: 'Pawansut Holding Limited',
             amount: formatINR(selectedAmount),
             tenure: `${selectedTenure} Days`,
             interest: '1% per day'
@@ -489,9 +648,37 @@ function LoanApplication() {
             return;
         }
         const canvas = document.createElement('canvas');
-        canvas.width = videoRef.current.videoWidth;
-        canvas.height = videoRef.current.videoHeight;
-        canvas.getContext('2d').drawImage(videoRef.current, 0, 0);
+        const sourceWidth = videoRef.current.videoWidth;
+        const sourceHeight = videoRef.current.videoHeight;
+        const targetAspectRatio = 3 / 4;
+        const sourceAspectRatio = sourceWidth / sourceHeight;
+
+        let cropWidth = sourceWidth;
+        let cropHeight = sourceHeight;
+        let cropX = 0;
+        let cropY = 0;
+
+        if (sourceAspectRatio > targetAspectRatio) {
+            cropWidth = Math.round(sourceHeight * targetAspectRatio);
+            cropX = Math.round((sourceWidth - cropWidth) / 2);
+        } else if (sourceAspectRatio < targetAspectRatio) {
+            cropHeight = Math.round(sourceWidth / targetAspectRatio);
+            cropY = Math.round((sourceHeight - cropHeight) / 2);
+        }
+
+        canvas.width = cropWidth;
+        canvas.height = cropHeight;
+        canvas.getContext('2d').drawImage(
+            videoRef.current,
+            cropX,
+            cropY,
+            cropWidth,
+            cropHeight,
+            0,
+            0,
+            cropWidth,
+            cropHeight
+        );
         setLivePhoto(canvas.toDataURL('image/png'));
         stopCameraStream();
     };
@@ -627,7 +814,7 @@ function LoanApplication() {
             const requestId = data?.digilocker?.requestId || '';
 
             if (!response.ok || !data.success || !url || !requestId) {
-                setDigilockerState({ creating: false, url: '', requestId: '' });
+                setDigilockerState({ creating: false, url: '', requestId: '', polling: false });
                 showPopup(data.message || "Failed to create Digilocker URL.", "error");
                 return;
             }
@@ -639,43 +826,18 @@ function LoanApplication() {
                 requestId,
                 polling: true
             });
+            digilockerTerminalRequestRef.current = '';
+            digilockerStatusRequestRef.current = { inFlight: false, requestId: '' };
             setAadhaarFetchState({ loading: false, fetched: false, details: null });
             saveDigilockerSession({ requestId, url });
 
             clearDigilockerPendingState();
-            const popupWidth = 520;
-            const popupHeight = 720;
-            const left = Math.max(0, Math.round((window.screen.width - popupWidth) / 2));
-            const top = Math.max(0, Math.round((window.screen.height - popupHeight) / 2));
-            const popup = window.open(
-                url,
-                'digilockerAuth',
-                `popup=yes,width=${popupWidth},height=${popupHeight},left=${left},top=${top},resizable=yes,scrollbars=yes`
-            );
-            if (!popup) {
-                showPopup("Digilocker opened in manual mode. Use the link shown below and stay on this page while we check approval automatically.", "info");
-            } else {
-                digilockerPopupRef.current = popup;
-                showPopup("Digilocker opened. Customer can complete the Aadhaar details in that window while this page auto-fetches the verified data.", "success");
-            }
+            window.location.assign(url);
         } catch (error) {
             console.error("Digilocker URL creation failed:", error);
             clearStoredDigilockerSession();
             setDigilockerState({ creating: false, url: '', requestId: '', polling: false });
             showPopup("Unable to create Digilocker URL. Please try again.", "error");
-        }
-    };
-
-    const handleCheckDigilockerStatus = async () => {
-        const requestId = String(verificationData.aadhaarRequestId || '').trim();
-        if (!requestId) {
-            showPopup("Start DigiLocker verification first.", "error");
-            return;
-        }
-        setAadhaarFetchState((prev) => ({ ...prev, loading: true }));
-        const resolved = await pollDigilockerStatus(requestId, { silent: false });
-        if (!resolved) {
-            setAadhaarFetchState((prev) => ({ ...prev, loading: false }));
         }
     };
 
@@ -731,7 +893,7 @@ function LoanApplication() {
                         aadhaarRequestId,
                         requestedAmount: requestAmount,
                         tenureDays,
-                        bankName: selectedOffer?.bank || 'IDFC First Bank',
+                        bankName: selectedOffer?.bank || 'Pawansut Holding Limited',
                         accountNumber: bankDetails.accountNumber,
                         ifscCode: bankDetails.ifscCode,
                         customerName: customerNameForLoan,
@@ -809,9 +971,14 @@ function LoanApplication() {
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
     const computeCharges = (amount) => {
-        const processingFee = amount * PROCESSING_FEE_RATE;
+        let processingFee = amount * PROCESSING_FEE_RATE;
+        // Apply 20% off processing fee if earned from spin wheel
+        const hasProcessorFeeDiscount = localStorage.getItem('spin_reward_20_percent_fee') === 'true';
+        if (hasProcessorFeeDiscount) {
+            processingFee = processingFee * 0.8;
+        }
         const gst = processingFee * GST_ON_FEE_RATE;
-        return { processingFee, gst };
+        return { processingFee, gst, hasProcessorFeeDiscount };
     };
 
 
@@ -834,6 +1001,7 @@ function LoanApplication() {
     };
 
     const breakdown = calculateBreakdown();
+    const hasProcessorFeeDiscount = localStorage.getItem('spin_reward_20_percent_fee') === 'true';
     let storedUserName = '';
     try {
         storedUserName = JSON.parse(localStorage.getItem('user') || '{}')?.full_name || '';
@@ -869,7 +1037,7 @@ function LoanApplication() {
                         <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Borrower Name</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${escapePreviewHtml(resolvedCustomerName)}</td></tr>
                         <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Loan ID</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${escapePreviewHtml(loanJourney?.loanId || '--')}</td></tr>
                         <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Loan Amount</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${formatINR(sanctionedAmount)}</td></tr>
-                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Processing Fee</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${formatINR(processingFee)}</td></tr>
+                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Processing Fee ${hasProcessorFeeDiscount ? '(20% OFF)' : ''}</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${formatINR(processingFee)}</td></tr>
                         <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">GST</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${formatINR(gstAmount)}</td></tr>
                         <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Net Disbursed Amount</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${formatINR(finalDisbursement)}</td></tr>
                         <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Total Interest Charge</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${formatINR(totalInterestCharge)}</td></tr>
@@ -969,127 +1137,363 @@ function LoanApplication() {
     }
 
     return (
-        <div className="loan-app-container">
-            {/* Custom Popup Modal */}
-            {popup.show && (
-                <div className="popup-overlay">
-                    <div className={`popup-box ${popup.type}`}>
-                        <div className="popup-icon">
-                            {popup.type === 'success' ? '✓' : popup.type === 'error' ? '✕' : '!'}
+        <div className="loan-app-page">
+            <div className="loan-app-container">
+                {isSavingProgress && (
+                    <div className="popup-overlay">
+                        <div className="popup-box">
+                            <div className="spinner" style={{ width: '44px', height: '44px', margin: '0 auto 18px', borderTopColor: '#f59e0b' }}></div>
+                            <p>Saving progress till now...</p>
                         </div>
-                        <p>{popup.message}</p>
-                        <button onClick={closePopup}>OK</button>
                     </div>
-                </div>
-            )}
-            {showSanctionPreview && step === 6 && (
-                <div className="sanction-preview-overlay">
-                    <div className="sanction-preview-window">
-                        <div className="sanction-preview-header">
-                            <div>
-                                <h3>Sanction Letter Preview</h3>
-                                <p>{resolvedCustomerName} | {loanJourney?.loanId || 'Pending Loan ID'}</p>
+                )}
+                {/* Custom Popup Modal */}
+                {popup.show && (
+                    <div className="popup-overlay">
+                        <div className={`popup-box ${popup.type}`}>
+                            <div className="popup-icon">
+                                {popup.type === 'success' ? '✓' : popup.type === 'error' ? '✕' : '!'}
                             </div>
-                            <button
-                                type="button"
-                                className="sanction-preview-close"
-                                onClick={() => setShowSanctionPreview(false)}
-                                aria-label="Close sanction letter preview"
-                            >
-                                ×
-                            </button>
-                        </div>
-                        <div
-                            className="sanction-preview-body"
-                            dangerouslySetInnerHTML={{ __html: sanctionPreviewHtml }}
-                        />
-                        <div className="sanction-preview-actions">
-                            <button
-                                type="button"
-                                className="secondary-btn"
-                                onClick={() => setShowSanctionPreview(false)}
-                            >
-                                Close Preview
-                            </button>
-                            <button
-                                type="button"
-                                className="action-btn"
-                                onClick={handleConfirmAndVerifyAccount}
-                                disabled={loading}
-                            >
-                                {loading ? 'Sending Sanction Letter...' : 'Send Letter & Verify Account →'}
-                            </button>
+                            <p>{popup.message}</p>
+                            <button onClick={closePopup}>OK</button>
                         </div>
                     </div>
+                )}
+                {showSanctionPreview && step === 6 && (
+                    <div className="sanction-preview-overlay">
+                        <div className="sanction-preview-window">
+                            <div className="sanction-preview-header">
+                                <div>
+                                    <h3>Sanction Letter Preview</h3>
+                                    <p>{resolvedCustomerName} | {loanJourney?.loanId || 'Pending Loan ID'}</p>
+                                </div>
+                                <button
+                                    type="button"
+                                    className="sanction-preview-close"
+                                    onClick={() => setShowSanctionPreview(false)}
+                                    aria-label="Close sanction letter preview"
+                                >
+                                    ×
+                                </button>
+                            </div>
+                            <div
+                                className="sanction-preview-body"
+                                dangerouslySetInnerHTML={{ __html: sanctionPreviewHtml }}
+                            />
+                            <div className="sanction-preview-actions">
+                                <button
+                                    type="button"
+                                    className="secondary-btn"
+                                    onClick={() => setShowSanctionPreview(false)}
+                                >
+                                    Close Preview
+                                </button>
+                                <button
+                                    type="button"
+                                    className="action-btn"
+                                    onClick={handleConfirmAndVerifyAccount}
+                                    disabled={loading}
+                                >
+                                    {loading ? 'Sending Sanction Letter...' : 'Send Letter & Verify Account →'}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )}
+                <div className="loan-app-header">
+                    <h2>
+                        {step === 1 ? 'Fetching Details...' :
+                            step === 2 ? 'Disbursement Bank' :
+                                step === 3 ? 'Choose Loan Amount & Tenure' :
+                                    step === 4 ? 'Complete Verification' :
+                                        step === 5 ? 'Final Security Check' :
+                                            step === 6 ? 'Loan Summary' :
+                                                step === 7 ? 'Penny Drop Verification' : 'Disburse Funds'}
+                    </h2>
+                    {renderJourneyTracker()}
                 </div>
-            )}
-            <div className="loan-app-header">
-                <h2>
-                    {step === 1 ? 'Fetching Details...' :
-                        step === 2 ? 'Disbursement Bank' :
-                            step === 3 ? 'Choose Loan Amount & Tenure' :
-                                step === 4 ? 'Complete Verification' :
-                                    step === 5 ? 'Final Security Check' :
-                                        step === 6 ? 'Loan Summary' :
-                                            step === 7 ? 'Penny Drop Verification' : 'Disburse Funds'}
-                </h2>
-                {renderJourneyTracker()}
-            </div>
 
-            {step === 1 && (
-                <div className="fetching-state">
-                    {loading ? (
-                        <div className="spinner"></div>
-                    ) : (
-                        <div className="user-details-grid">
-                            <div className="detail-card">
-                                <label>Full Name</label>
-                                <strong>{fetchedData?.name}</strong>
+                {step === 1 && (
+                    <div className="fetching-state">
+                        {loading ? (
+                            <div className="spinner"></div>
+                        ) : (
+                            <div className="user-details-grid">
+                                <div className="detail-card">
+                                    <label>Full Name</label>
+                                    <strong>{fetchedData?.name}</strong>
+                                </div>
+                                <div className="detail-card">
+                                    <label>Mobile Number</label>
+                                    <strong>{fetchedData?.mobile}</strong>
+                                </div>
+                                <div className="detail-card">
+                                    <label>PAN Number</label>
+                                    <strong>{fetchedData?.pan}</strong>
+                                </div>
+                                <div className="detail-card" style={{ background: '#fff7ed', borderColor: '#fed7aa' }}>
+                                    <label style={{ color: '#ea580c' }}>Requested Amount</label>
+                                    <strong style={{ color: '#c2410c' }}>{formatINR(requestedAmount)}</strong>
+                                </div>
+                                <div className="detail-card" style={{ gridColumn: '1 / -1', background: '#ecfdf5', borderColor: '#10b981' }}>
+                                    <label style={{ color: '#047857' }}>CIBIL Score</label>
+                                    <strong style={{ color: '#065f46', fontSize: '1.5rem' }}>{fetchedData?.cibil}</strong>
+                                </div>
+                                {/* Indicative Loan Breakdown Summary */}
+                                {(() => {
+                                    const tenure = selectedTenure;
+                                    const { processingFee, gst } = computeCharges(requestedAmount);
+                                    const interest = requestedAmount * 0.01 * tenure;
+                                    const youReceive = requestedAmount - processingFee - gst;
+                                    const totalRepayable = youReceive + interest;
+                                    const fmt = (n) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+                                    return (
+                                        <div style={{ gridColumn: '1 / -1', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '20px', fontSize: '0.9rem' }}>
+                                            <p style={{ fontWeight: '700', color: '#1e293b', margin: '0 0 14px', fontSize: '1rem' }}>📋 Indicative Loan Breakdown</p>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', color: '#475569' }}>
+                                                <span>Loan Amount</span>
+                                                <strong style={{ color: '#1e293b' }}>{formatINR(requestedAmount)}</strong>
+                                            </div>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
+                                                <span>Processing Fee (10%){hasProcessorFeeDiscount && <span style={{ color: '#10b981', marginLeft: '6px', fontSize: '0.85rem' }}>🎁 20% OFF</span>}</span>
+                                                <strong style={{ color: '#ef4444' }}>− {fmt(processingFee)}</strong>
+                                            </div>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
+                                                <span>GST on Processing Fee (18%)</span>
+                                                <strong style={{ color: '#ef4444' }}>− {fmt(gst)}</strong>
+                                            </div>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '14px', paddingBottom: '14px', borderBottom: '1px dashed #e2e8f0', color: '#475569' }}>
+                                                <span>Interest (1%/day × {tenure} days)</span>
+                                                <strong style={{ color: '#f59e0b' }}>+ {fmt(interest)}</strong>
+                                            </div>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
+                                                <span style={{ fontWeight: '700', color: '#1e293b' }}>You Will Receive</span>
+                                                <strong style={{ color: '#10b981', fontSize: '1.05rem' }}>{fmt(youReceive)}</strong>
+                                            </div>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', background: '#fff7ed', padding: '10px 14px', borderRadius: '10px' }}>
+                                                <span style={{ fontWeight: '700', color: '#ea580c' }}>Total Repayable</span>
+                                                <strong style={{ color: '#ea580c', fontSize: '1.1rem' }}>{fmt(totalRepayable)}</strong>
+                                            </div>
+                                        </div>
+                                    );
+                                })()}
+
+                                <button className="action-btn" onClick={handleProceedFromDetails}>Proceed →</button>
                             </div>
-                            <div className="detail-card">
-                                <label>Mobile Number</label>
-                                <strong>{fetchedData?.mobile}</strong>
-                            </div>
-                            <div className="detail-card">
-                                <label>PAN Number</label>
-                                <strong>{fetchedData?.pan}</strong>
-                            </div>
-                            <div className="detail-card" style={{ background: '#fff7ed', borderColor: '#fed7aa' }}>
-                                <label style={{ color: '#ea580c' }}>Requested Amount</label>
-                                <strong style={{ color: '#c2410c' }}>{formatINR(requestedAmount)}</strong>
-                            </div>
-                            <div className="detail-card" style={{ gridColumn: '1 / -1', background: '#ecfdf5', borderColor: '#10b981' }}>
-                                <label style={{ color: '#047857' }}>CIBIL Score</label>
-                                <strong style={{ color: '#065f46', fontSize: '1.5rem' }}>{fetchedData?.cibil}</strong>
-                            </div>
-                            {hasUsableCreditReport && (
-                                <div className="detail-card" style={{ gridColumn: '1 / -1', background: '#eff6ff', borderColor: '#93c5fd' }}>
-                                    <label style={{ color: '#1d4ed8' }}>Latest Bureau Check</label>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: '16px', flexWrap: 'wrap', marginTop: '8px' }}>
-                                        <strong style={{ color: '#1e3a8a' }}>{fetchedData.creditReport.provider_name || 'CRIF_HIGH_MARK'}</strong>
-                                        <span style={{ color: '#1e40af' }}>Ref: {fetchedData.creditReport.inquiry_ref_no || '--'}</span>
-                                        <span style={{ color: '#1e40af' }}>Status: {fetchedData.creditReport.bureau_status || '--'}</span>
+                        )}
+                    </div>
+                )}
+
+
+
+                {step === 2 && (
+                    <div className="bank-details-section">
+                        <form className="bank-form" onSubmit={handleBankDetailsSubmit}>
+                            {savedBankSuggestion?.accountNumber && savedBankSuggestion?.ifscCode && (
+                                <div
+                                    style={{
+                                        marginBottom: '16px',
+                                        padding: '12px 14px',
+                                        border: '1px solid #cbd5e1',
+                                        borderRadius: '12px',
+                                        background: '#f8fafc'
+                                    }}
+                                >
+                                    <div style={{ fontSize: '0.9rem', fontWeight: '700', color: '#0f172a', marginBottom: '6px' }}>
+                                        Suggested verified bank details
                                     </div>
+                                    <div style={{ fontSize: '0.9rem', color: '#334155', marginBottom: '10px' }}>
+                                        Account: {maskTrailingVisible(savedBankSuggestion.accountNumber)} | IFSC: {maskTrailingVisible(savedBankSuggestion.ifscCode)}
+                                    </div>
+                                    <button
+                                        type="button"
+                                        className="action-btn"
+                                        style={{ minWidth: 'auto', padding: '10px 14px' }}
+                                        onClick={() => setBankDetails({
+                                            accountNumber: savedBankSuggestion.accountNumber,
+                                            ifscCode: savedBankSuggestion.ifscCode
+                                        })}
+                                    >
+                                        Use Saved Details
+                                    </button>
                                 </div>
                             )}
+                            <div className="form-group">
+                                <label htmlFor="accountNumber">Account Number</label>
+                                <div className="input-with-toggle">
+                                    <input
+                                        type="text"
+                                        id="accountNumber"
+                                        placeholder="Enter your bank account number"
+                                        value={
+                                            showSensitiveFields.accountNumber || isAccountFocused
+                                                ? bankDetails.accountNumber
+                                                : (bankDetails.accountNumber ? '•'.repeat(Math.max(0, bankDetails.accountNumber.length - 4)) + bankDetails.accountNumber.slice(-4) : '')
+                                        }
+                                        onChange={(e) => {
+                                            // Ignore onChange if we are showing the custom masked string
+                                            if (!showSensitiveFields.accountNumber && !isAccountFocused) return;
+                                            setBankDetails({ ...bankDetails, accountNumber: e.target.value.replace(/\D/g, '') });
+                                        }}
+                                        onFocus={() => setIsAccountFocused(true)}
+                                        onBlur={() => setTimeout(() => setIsAccountFocused(false), 100)}
+                                        required
+                                        inputMode="none"
+                                        data-layout="numeric"
+                                        autoComplete="off"
+                                    />
+                                    <button
+                                        type="button"
+                                        className="visibility-toggle-btn"
+                                        onClick={() => toggleFieldVisibility('accountNumber')}
+                                        aria-label={showSensitiveFields.accountNumber ? 'Hide account number' : 'Show account number'}
+                                    >
+                                        <VisibilityIcon visible={showSensitiveFields.accountNumber} />
+                                    </button>
+                                </div>
+                            </div>
+                            <div className="form-group">
+                                <label htmlFor="ifscCode">IFSC Code</label>
+                                <div className="input-with-toggle">
+                                    <input
+                                        type={showSensitiveFields.ifscCode || isIfscFocused ? 'text' : 'password'}
+                                        id="ifscCode"
+                                        placeholder="e.g. HDFC0001234"
+                                        value={bankDetails.ifscCode}
+                                        onChange={(e) => setBankDetails({ ...bankDetails, ifscCode: e.target.value.toUpperCase().slice(0, 11) })}
+                                        onFocus={() => setIsIfscFocused(true)}
+                                        onBlur={() => setTimeout(() => setIsIfscFocused(false), 100)}
+                                        required
+                                        autoComplete="off"
+                                        spellCheck="false"
+                                        inputMode="none"
+                                        data-layout="alphanumeric"
+                                    />
+                                    <button
+                                        type="button"
+                                        className="visibility-toggle-btn"
+                                        onClick={() => toggleFieldVisibility('ifscCode')}
+                                        aria-label={showSensitiveFields.ifscCode ? 'Hide IFSC code' : 'Show IFSC code'}
+                                    >
+                                        <VisibilityIcon visible={showSensitiveFields.ifscCode} />
+                                    </button>
+                                </div>
+                            </div>
+                            <div className="form-group" style={{ marginTop: '-4px' }}>
+                                <label style={{ marginBottom: '8px', color: '#000' }}>Consent <span style={{ color: '#ef4444' }}>*</span></label>
+                                <label htmlFor="bankConsent" style={{ display: 'flex', alignItems: 'center', gap: '12px', color: '#000', fontSize: '1.08rem', cursor: 'pointer' }}>
+                                    <input
+                                        type="checkbox"
+                                        id="bankConsent"
+                                        name="bankConsent"
+                                        checked={bankConsent}
+                                        onChange={(e) => setBankConsent(e.target.checked)}
+                                        required
+                                        style={{ display: 'none' }}
+                                    />
+                                    <span
+                                        style={{
+                                            width: '24px',
+                                            height: '24px',
+                                            border: '2px solid #64748b',
+                                            borderRadius: '3px',
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            background: bankConsent ? '#16a34a' : '#fff',
+                                            color: '#fff',
+                                            fontWeight: '800',
+                                            fontSize: '16px',
+                                            lineHeight: 1
+                                        }}
+                                    >
+                                        {bankConsent ? '✓' : ''}
+                                    </span>
+                                    I consent to bank account verification and data processing.
+                                </label>
+                            </div>
+                            <div style={{ display: 'flex', gap: '15px' }}>
+                                <button type="button" className="secondary-btn" onClick={() => setStep(1)} style={{ flex: 0.35 }}>Back</button>
+                                <button type="submit" className="action-btn" style={{ flex: 1, marginTop: 0 }}>Verify Account & Continue →</button>
+                            </div>
+                            <div style={{ marginTop: '12px', display: 'flex', justifyContent: 'flex-start' }}>
+                                <button type="button" className="secondary-btn dashboard-save-btn" onClick={handleBackToDashboard} style={{ color: '#000' }} disabled={isSavingProgress}>
+                                    {isSavingProgress ? 'Saving Progress...' : 'Back to Dashboard'}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                )}
 
-                            {/* Indicative Loan Breakdown Summary */}
+                {step === 3 && (
+                    <div className="loan-breakdown-section">
+                        <div className="summary-card" style={{ background: '#f8fafc', padding: '30px', borderRadius: '24px', border: '2px solid #e2e8f0' }}>
+                            <div style={{ fontSize: '3rem', marginBottom: '15px', textAlign: 'center' }}>🎚️</div>
+                            <h3 style={{ fontSize: '1.5rem', color: '#1e293b', textAlign: 'center', marginBottom: '8px' }}>Customize Your Loan</h3>
+                            <p style={{ color: '#64748b', textAlign: 'center', marginBottom: '24px' }}>
+                                Choose the amount and tenure after bank verification.
+                            </p>
+                            <div style={{ background: '#fff7ed', color: '#9a3412', padding: '10px 14px', borderRadius: '999px', display: 'inline-flex', margin: '0 auto 24px', fontWeight: '700' }}>
+                                Approved limit: {formatINR(requestedAmount)}
+                            </div>
+                            <div className="form-group">
+                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#1e293b', fontWeight: '700' }}>
+                                    <label style={{ marginBottom: 0 }}>Loan Amount</label>
+                                    <span>{formatINR(selectedAmount)}</span>
+                                </div>
+                                <input
+                                    type="range"
+                                    min={minimumSelectableAmount}
+                                    max={requestedAmount}
+                                    step="500"
+                                    value={selectedAmount}
+                                    onChange={(e) => setSelectedAmount(Number(e.target.value))}
+                                    className="loan-range amount-range"
+                                    style={{
+                                        background: `linear-gradient(to right, #ea580c 0%, #ea580c ${(selectedAmount / Math.max(requestedAmount, 1)) * 100}%, #e2e8f0 ${(selectedAmount / Math.max(requestedAmount, 1)) * 100}%, #e2e8f0 100%)`
+                                    }}
+                                />
+                                <div style={{ display: 'flex', justifyContent: 'space-between', color: '#64748b', fontSize: '0.9rem' }}>
+                                    <span>{formatINR(minimumSelectableAmount)}</span>
+                                    <span>{formatINR(requestedAmount)}</span>
+                                </div>
+                            </div>
+                            <div className="form-group">
+                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#1e293b', fontWeight: '700' }}>
+                                    <label style={{ marginBottom: 0 }}>Loan Tenure</label>
+                                    <span>{selectedTenure} Days</span>
+                                </div>
+                                <input
+                                    type="range"
+                                    min="7"
+                                    max="45"
+                                    step="1"
+                                    value={selectedTenure}
+                                    onChange={(e) => setSelectedTenure(Number(e.target.value))}
+                                    className="loan-range tenure-range"
+                                    style={{
+                                        background: `linear-gradient(to right, #ea580c 0%, #ea580c ${((selectedTenure - 7) / 38) * 100}%, #e2e8f0 ${((selectedTenure - 7) / 38) * 100}%, #e2e8f0 100%)`
+                                    }}
+                                />
+                                <div style={{ display: 'flex', justifyContent: 'space-between', color: '#64748b', fontSize: '0.9rem' }}>
+                                    <span>7 Days</span>
+                                    <span>45 Days</span>
+                                </div>
+                            </div>
                             {(() => {
-                                const tenure = selectedTenure;
-                                const { processingFee, gst } = computeCharges(requestedAmount);
-                                const interest = requestedAmount * 0.01 * tenure;
-                                const youReceive = requestedAmount - processingFee - gst;
+                                const { processingFee, gst } = computeCharges(selectedAmount);
+                                const interest = selectedAmount * 0.01 * selectedTenure;
+                                const youReceive = selectedAmount - processingFee - gst;
                                 const totalRepayable = youReceive + interest;
                                 const fmt = (n) => `₹${Math.round(n).toLocaleString('en-IN')}`;
                                 return (
-                                    <div style={{ gridColumn: '1 / -1', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '20px', fontSize: '0.9rem' }}>
-                                        <p style={{ fontWeight: '700', color: '#1e293b', margin: '0 0 14px', fontSize: '1rem' }}>📋 Indicative Loan Breakdown</p>
+                                    <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '20px', marginTop: '18px' }}>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', color: '#475569' }}>
                                             <span>Loan Amount</span>
-                                            <strong style={{ color: '#1e293b' }}>{formatINR(requestedAmount)}</strong>
+                                            <strong style={{ color: '#1e293b' }}>{fmt(selectedAmount)}</strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
-                                            <span>Processing Fee (10%)</span>
+                                            <span>Processing Fee (10%){hasProcessorFeeDiscount && <span style={{ color: '#10b981', marginLeft: '6px', fontSize: '0.85rem' }}>🎁 20% OFF</span>}</span>
                                             <strong style={{ color: '#ef4444' }}>− {fmt(processingFee)}</strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
@@ -1097,7 +1501,7 @@ function LoanApplication() {
                                             <strong style={{ color: '#ef4444' }}>− {fmt(gst)}</strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '14px', paddingBottom: '14px', borderBottom: '1px dashed #e2e8f0', color: '#475569' }}>
-                                            <span>Interest (1%/day × {tenure} days)</span>
+                                            <span>Interest (1%/day × {selectedTenure} days)</span>
                                             <strong style={{ color: '#f59e0b' }}>+ {fmt(interest)}</strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
@@ -1111,611 +1515,367 @@ function LoanApplication() {
                                     </div>
                                 );
                             })()}
-
-                            <button className="action-btn" onClick={handleProceedFromDetails}>Proceed →</button>
+                            <div style={{ display: 'flex', gap: '15px', marginTop: '24px' }}>
+                                <button type="button" className="secondary-btn" onClick={() => setStep(2)} style={{ flex: 0.35 }}>Back</button>
+                                <button type="button" className="action-btn" onClick={handleLoanSelectionSubmit} style={{ flex: 1, marginTop: 0 }}>Proceed to Selfie Verification →</button>
+                            </div>
+                            <div style={{ marginTop: '12px', display: 'flex', justifyContent: 'flex-start' }}>
+                                <button type="button" className="secondary-btn dashboard-save-btn" onClick={handleBackToDashboard} style={{ color: '#000' }} disabled={isSavingProgress}>
+                                    {isSavingProgress ? 'Saving Progress...' : 'Back to Dashboard (Save Progress)'}
+                                </button>
+                            </div>
                         </div>
-                    )}
-                </div>
-            )}
+                    </div>
+                )}
 
-
-
-            {step === 2 && (
-                <div className="bank-details-section">
-                    <form className="bank-form" onSubmit={handleBankDetailsSubmit}>
-                        {savedBankSuggestion?.accountNumber && savedBankSuggestion?.ifscCode && (
-                            <div
-                                style={{
-                                    marginBottom: '16px',
-                                    padding: '12px 14px',
-                                    border: '1px solid #cbd5e1',
-                                    borderRadius: '12px',
-                                    background: '#f8fafc'
-                                }}
-                            >
-                                <div style={{ fontSize: '0.9rem', fontWeight: '700', color: '#0f172a', marginBottom: '6px' }}>
-                                    Suggested verified bank details
+                {step === 4 && (
+                    <div className="kyc-section">
+                        <div className="live-photo-container">
+                            {livePhoto ? (
+                                <div className="captured-photo-shell">
+                                    <img src={livePhoto} alt="Captured" className="camera-feed" />
+                                    <button onClick={handleRetake} className="retake-btn">
+                                        <span>🔄</span> Retake
+                                    </button>
                                 </div>
-                                <div style={{ fontSize: '0.9rem', color: '#334155', marginBottom: '10px' }}>
-                                    Account: {savedBankSuggestion.accountNumber} | IFSC: {savedBankSuggestion.ifscCode}
+                            ) : (
+                                <>
+                                    <video ref={videoRef} autoPlay playsInline muted className="camera-feed"></video>
+                                    <button className="capture-btn" onClick={handleCapture}></button>
+                                </>
+                            )}
+                        </div>
+
+                        <div style={{
+                            background: '#fef2f2',
+                            border: '1px solid #fee2e2',
+                            padding: '12px 20px',
+                            borderRadius: '16px',
+                            marginBottom: '20px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '12px',
+                            animation: 'fadeIn 0.5s ease-out'
+                        }}>
+                            <span style={{ fontSize: '1.5rem' }}>ℹ️</span>
+                            <p style={{ color: '#991b1b', fontSize: '0.95rem', margin: 0, fontWeight: '500' }}>
+                                Please make sure that the selfie is clean and no other person is present in the frame.
+                            </p>
+                        </div>
+
+                        <div style={{ display: 'flex', gap: '15px' }}>
+                            <button className="secondary-btn" onClick={() => setStep(3)} style={{ flex: 0.3 }}>Back</button>
+                            <button className="action-btn" onClick={handleSelfieSubmit} disabled={!livePhoto} style={{ flex: 1, marginTop: 0 }}>
+                                {livePhoto ? 'Verify Selfie →' : 'Please Capture Selfie'}
+                            </button>
+                        </div>
+                        <div style={{ marginTop: '12px', display: 'flex', justifyContent: 'flex-start' }}>
+                            <button type="button" className="secondary-btn dashboard-save-btn" onClick={handleBackToDashboard} style={{ color: '#000' }} disabled={isSavingProgress}>
+                                {isSavingProgress ? 'Saving Progress...' : 'Back to Dashboard (Save Progress)'}
+                            </button>
+                        </div>
+                    </div>
+                )}
+
+
+                {step === 5 && (
+                    <div className="aadhaar-section">
+                        <div className="aadhaar-hero" style={{ background: '#f8fafc', padding: '30px', borderRadius: '24px', marginBottom: '30px', border: '2px solid #e2e8f0' }}>
+                            <div style={{ fontSize: '3rem', marginBottom: '15px', textAlign: 'center' }}>🛡️</div>
+                            <h3 style={{ fontSize: '1.5rem', color: '#1e293b', textAlign: 'center' }}>Final Verification</h3>
+                            <p style={{ color: '#64748b', marginBottom: '25px', textAlign: 'center' }}>
+                                Verify email OTP and fetch e-Aadhaar from Digilocker to initiate disbursement.
+                            </p>
+
+                            <form onSubmit={handleFinalVerificationSubmit}>
+                                {/* Email Verification (Personal or Corporate) */}
+                                <div className="form-group">
+                                    <label>Email Address</label>
+                                    <div style={{ display: 'flex', gap: '10px' }}>
+                                        <input
+                                            type="email"
+                                            placeholder="name@gmail.com or name@company.com"
+                                            value={verificationData.officialEmail}
+                                            onChange={(e) => setVerificationData({ ...verificationData, officialEmail: e.target.value })}
+                                            required
+                                            style={{ flex: 1 }}
+                                        />
+                                        <button
+                                            type="button"
+                                            className="secondary-btn"
+                                            onClick={() => handleSendOtp('email')}
+                                            style={{ width: 'auto', padding: '0 15px', fontSize: '0.85rem' }}
+                                        >
+                                            Send OTP
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {otpStatus.emailSent && (
+                                    <div className="form-group slide-down">
+                                        <label>Email OTP</label>
+                                        <input
+                                            type="text"
+                                            placeholder="Enter 4-digit OTP"
+                                            value={verificationData.emailOtp}
+                                            onChange={(e) => setVerificationData({ ...verificationData, emailOtp: e.target.value.replace(/\D/g, '').slice(0, 4) })}
+                                            required
+                                            maxLength="4"
+                                            inputMode="none"
+                                            data-layout="numeric"
+                                            autoComplete="one-time-code"
+                                        />
+
+
+                                    </div>
+                                )}
+
+                                <hr style={{ margin: '25px 0', border: 'none', borderTop: '1px solid #e2e8f0' }} />
+
+                                <div className="form-group">
+                                    <label>DigiLocker Aadhaar Verification</label>
+                                    <div className="digilocker-panel">
+                                        <div className="digilocker-panel-header">
+                                            <div>
+                                                <h4>Aadhaar verification</h4>
+                                                <p>Click the button below to continue Aadhaar verification in this same tab.</p>
+                                            </div>
+                                            <div className={`digilocker-status-circle ${aadhaarFetchState.fetched ? 'success' : digilockerState.polling ? 'pending' : 'idle'}`}>
+                                                {aadhaarFetchState.fetched ? '✓' : ''}
+                                            </div>
+                                        </div>
+                                        <div className="digilocker-status-text">
+                                            {aadhaarFetchState.fetched ? 'Aadhaar check done' : digilockerState.polling ? 'Waiting for Aadhaar approval' : 'Not started'}
+                                        </div>
+
+                                        <div className="digilocker-actions">
+                                            <button
+                                                type="button"
+                                                className="action-btn digilocker-primary-btn"
+                                                onClick={handleCreateDigilockerUrl}
+                                                disabled={digilockerState.creating}
+                                            >
+                                                {digilockerState.creating ? 'Starting verification...' : 'Start Aadhaar Verification'}
+                                            </button>
+                                        </div>
+
+                                        {digilockerState.polling && (
+                                            <div className="digilocker-auto-note">
+                                                Verification will update here automatically once Aadhaar is approved.
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+
+                                {aadhaarFetchState.fetched && aadhaarFetchState.details && (
+                                    <div className="form-group slide-down">
+                                        <label>Verified e-Aadhaar Details</label>
+                                        <div className="digilocker-result-card">
+                                            <div><strong>Name:</strong> {aadhaarFetchState.details.name || '--'}</div>
+                                            <div><strong>Masked Aadhaar:</strong> {aadhaarFetchState.details.maskedUid || `XXXX XXXX ${aadhaarFetchState.details.aadhaarLast4 || '--'}`}</div>
+                                            <div><strong>DOB:</strong> {aadhaarFetchState.details.dob || '--'}</div>
+                                            <div><strong>Gender:</strong> {aadhaarFetchState.details.gender || '--'}</div>
+                                            <div><strong>Address:</strong> {aadhaarFetchState.details.address || '--'}</div>
+                                            <div><strong>District / State:</strong> {[aadhaarFetchState.details.district, aadhaarFetchState.details.state].filter(Boolean).join(', ') || '--'}</div>
+                                            <div><strong>PIN Code:</strong> {aadhaarFetchState.details.pincode || '--'}</div>
+                                            <div><strong>DSC Valid:</strong> {aadhaarFetchState.details.validAadhaarDsc || '--'}</div>
+                                        </div>
+                                    </div>
+                                )}
+
+                                <div className="form-group" style={{ marginTop: '4px' }}>
+                                    <label style={{ marginBottom: '8px', color: '#000' }}>Consent <span style={{ color: '#ef4444' }}>*</span></label>
+                                    <label htmlFor="aadhaarConsent" style={{ display: 'flex', alignItems: 'center', gap: '10px', color: '#000', fontSize: '0.92rem', cursor: 'pointer' }}>
+                                        <input
+                                            type="checkbox"
+                                            id="aadhaarConsent"
+                                            name="aadhaarConsent"
+                                            checked={aadhaarConsent}
+                                            onChange={(e) => setAadhaarConsent(e.target.checked)}
+                                            required
+                                            style={{ display: 'none' }}
+                                        />
+                                        <span
+                                            style={{
+                                                width: '18px',
+                                                height: '18px',
+                                                border: '2px solid #64748b',
+                                                borderRadius: '3px',
+                                                display: 'inline-flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'center',
+                                                background: aadhaarConsent ? '#16a34a' : '#fff',
+                                                color: '#fff',
+                                                fontWeight: '800',
+                                                fontSize: '12px',
+                                                lineHeight: 1
+                                            }}
+                                        >
+                                            {aadhaarConsent ? '✓' : ''}
+                                        </span>
+                                        I consent to Digilocker e-Aadhaar verification and data processing.
+                                    </label>
+                                </div>
+
+                                <button
+                                    type="submit"
+                                    className="action-btn"
+                                    style={{ width: '100%', padding: '18px', fontSize: '1.1rem', marginTop: '20px' }}
+                                    disabled={loading}
+                                >
+                                    {loading ? 'Verifying Details...' : 'Confirm \u0026 Review Disbursal →'}
+                                </button>
+                            </form>
+                        </div>
+                    </div>
+                )}
+
+                {step === 6 && (
+                    <div className="loan-breakdown-section">
+                        <div className="summary-card" style={{ background: '#f8fafc', padding: '30px', borderRadius: '24px', border: '2px solid #e2e8f0' }}>
+                            <div style={{ fontSize: '3rem', marginBottom: '15px', textAlign: 'center' }}>📄</div>
+                            <h3 style={{ fontSize: '1.5rem', color: '#1e293b', textAlign: 'center', marginBottom: '25px' }}>Loan Summary</h3>
+
+                            {loanJourney?.loanId && (
+                                <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '16px', marginBottom: '18px' }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
+                                        <span style={{ color: '#64748b' }}>Loan ID</span>
+                                        <strong style={{ color: '#0f172a' }}>{loanJourney.loanId}</strong>
+                                    </div>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
+                                        <span style={{ color: '#64748b' }}>Sanction Date</span>
+                                        <strong style={{ color: '#0f172a' }}>{loanJourney.sanctionDate || '--'}</strong>
+                                    </div>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
+                                        <span style={{ color: '#64748b' }}>Date of Birth</span>
+                                        <strong style={{ color: '#0f172a' }}>{loanJourney.dateOfBirth || fetchedData?.dob || '--'}</strong>
+                                    </div>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
+                                        <span style={{ color: '#64748b' }}>Bank / IFSC</span>
+                                        <strong style={{ color: '#0f172a' }}>{loanJourney.bankName || '--'} / {loanJourney.ifscCode || '--'}</strong>
+                                    </div>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                                        <span style={{ color: '#64748b' }}>Account</span>
+                                        <strong style={{ color: '#0f172a' }}>XXXXXX{loanJourney.accountLast4 || '----'}</strong>
+                                    </div>
+                                </div>
+                            )}
+
+                            <div className="breakdown-list" style={{ color: '#475569' }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '15px', fontSize: '1.1rem' }}>
+                                    <span>Sanctioned Loan Amount</span>
+                                    <strong style={{ color: '#1e293b' }}>{formatINR(sanctionedAmount)}</strong>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
+                                    <span>Processing Fee (10%) {hasProcessorFeeDiscount && <span style={{ color: '#10b981', fontSize: '1rem' }}>🎁 20% OFF</span>}</span>
+                                    <strong>- {formatINR(processingFee)}</strong>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '20px', paddingBottom: '15px', borderBottom: '1px solid #e2e8f0' }}>
+                                    <span>GST on Processing Fee (18%)</span>
+                                    <strong>- {formatINR(gstAmount)}</strong>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '1.4rem' }}>
+                                    <span style={{ fontWeight: '600', color: '#1e293b' }}>Final Disbursement Amount</span>
+                                    <strong style={{ color: '#10b981' }}>{formatINR(finalDisbursement)}</strong>
+                                </div>
+                            </div>
+
+                            <div className="sanction-preview-inline">
+                                <div>
+                                    <strong>Client-specific sanction letter</strong>
+                                    <p>Name, date of birth, loan amount, repayment date, fees, and verified account details are filled automatically.</p>
                                 </div>
                                 <button
                                     type="button"
-                                    className="action-btn"
-                                    style={{ minWidth: 'auto', padding: '10px 14px' }}
-                                    onClick={() => setBankDetails({
-                                        accountNumber: savedBankSuggestion.accountNumber,
-                                        ifscCode: savedBankSuggestion.ifscCode
-                                    })}
+                                    className="secondary-btn"
+                                    onClick={() => setShowSanctionPreview(true)}
                                 >
-                                    Use Saved Details
+                                    Open Larger Preview
                                 </button>
                             </div>
-                        )}
-                        <div className="form-group">
-                            <label htmlFor="accountNumber">Account Number</label>
-                            <input
-                                type="text"
-                                id="accountNumber"
-                                placeholder="Enter your bank account number"
-                                value={bankDetails.accountNumber}
-                                onChange={(e) => setBankDetails({ ...bankDetails, accountNumber: e.target.value.replace(/\D/g, '') })}
-                                required
-                                inputMode="none"
-                                data-layout="numeric"
-                                autoComplete="off"
-                            />
-                        </div>
-                        <div className="form-group">
-                            <label htmlFor="ifscCode">IFSC Code</label>
-                            <input
-                                type="text"
-                                id="ifscCode"
-                                placeholder="e.g. HDFC0001234"
-                                value={bankDetails.ifscCode}
-                                onChange={(e) => setBankDetails({ ...bankDetails, ifscCode: e.target.value.toUpperCase().slice(0, 11) })}
-                                required
-                                autoComplete="off"
-                                spellCheck="false"
-                                inputMode="none"
-                                data-layout="alphanumeric"
-                            />
-                        </div>
-                        <div className="form-group" style={{ marginTop: '-4px' }}>
-                            <label style={{ marginBottom: '8px', color: '#000' }}>Consent <span style={{ color: '#ef4444' }}>*</span></label>
-                            <label htmlFor="bankConsent" style={{ display: 'flex', alignItems: 'center', gap: '10px', color: '#000', fontSize: '0.92rem', cursor: 'pointer' }}>
-                                <input
-                                    type="checkbox"
-                                    id="bankConsent"
-                                    name="bankConsent"
-                                    checked={bankConsent}
-                                    onChange={(e) => setBankConsent(e.target.checked)}
-                                    required
-                                    style={{ display: 'none' }}
+
+                            <div className="sanction-preview-embed">
+                                <div className="sanction-preview-embed-header">
+                                    <span>Visible sanction letter window</span>
+                                    <strong>{loanJourney?.loanId || 'Pending Loan ID'}</strong>
+                                </div>
+                                <div
+                                    className="sanction-preview-embed-body"
+                                    dangerouslySetInnerHTML={{ __html: sanctionPreviewHtml }}
                                 />
-                                <span
-                                    style={{
-                                        width: '18px',
-                                        height: '18px',
-                                        border: '2px solid #64748b',
-                                        borderRadius: '3px',
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                        background: bankConsent ? '#16a34a' : '#fff',
-                                        color: '#fff',
-                                        fontWeight: '800',
-                                        fontSize: '12px',
-                                        lineHeight: 1
-                                    }}
-                                >
-                                    {bankConsent ? '✓' : ''}
-                                </span>
-                                I consent to bank account verification and data processing.
-                            </label>
-                        </div>
-                        <div style={{ display: 'flex', gap: '15px' }}>
-                            <button type="button" className="secondary-btn" onClick={() => setStep(1)} style={{ flex: 0.35 }}>Back</button>
-                            <button type="submit" className="action-btn" style={{ flex: 1, marginTop: 0 }}>Verify Account & Continue →</button>
-                        </div>
-                    </form>
-                </div>
-            )}
-
-            {step === 3 && (
-                <div className="loan-breakdown-section">
-                    <div className="summary-card" style={{ background: '#f8fafc', padding: '30px', borderRadius: '24px', border: '2px solid #e2e8f0' }}>
-                        <div style={{ fontSize: '3rem', marginBottom: '15px', textAlign: 'center' }}>🎚️</div>
-                        <h3 style={{ fontSize: '1.5rem', color: '#1e293b', textAlign: 'center', marginBottom: '8px' }}>Customize Your Loan</h3>
-                        <p style={{ color: '#64748b', textAlign: 'center', marginBottom: '24px' }}>
-                            Choose the amount and tenure after bank verification.
-                        </p>
-                        <div style={{ background: '#fff7ed', color: '#9a3412', padding: '10px 14px', borderRadius: '999px', display: 'inline-flex', margin: '0 auto 24px', fontWeight: '700' }}>
-                            Approved limit: {formatINR(requestedAmount)}
-                        </div>
-                        <div className="form-group">
-                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#1e293b', fontWeight: '700' }}>
-                                <label style={{ marginBottom: 0 }}>Loan Amount</label>
-                                <span>{formatINR(selectedAmount)}</span>
-                            </div>
-                            <input
-                                type="range"
-                                min={minimumSelectableAmount}
-                                max={requestedAmount}
-                                step="500"
-                                value={selectedAmount}
-                                onChange={(e) => setSelectedAmount(Number(e.target.value))}
-                                className="loan-range amount-range"
-                                style={{
-                                    background: `linear-gradient(to right, #ea580c 0%, #ea580c ${(selectedAmount / Math.max(requestedAmount, 1)) * 100}%, #e2e8f0 ${(selectedAmount / Math.max(requestedAmount, 1)) * 100}%, #e2e8f0 100%)`
-                                }}
-                            />
-                            <div style={{ display: 'flex', justifyContent: 'space-between', color: '#64748b', fontSize: '0.9rem' }}>
-                                <span>{formatINR(minimumSelectableAmount)}</span>
-                                <span>{formatINR(requestedAmount)}</span>
-                            </div>
-                        </div>
-                        <div className="form-group">
-                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#1e293b', fontWeight: '700' }}>
-                                <label style={{ marginBottom: 0 }}>Loan Tenure</label>
-                                <span>{selectedTenure} Days</span>
-                            </div>
-                            <input
-                                type="range"
-                                min="7"
-                                max="45"
-                                step="1"
-                                value={selectedTenure}
-                                onChange={(e) => setSelectedTenure(Number(e.target.value))}
-                                className="loan-range tenure-range"
-                            />
-                            <div style={{ display: 'flex', justifyContent: 'space-between', color: '#64748b', fontSize: '0.9rem' }}>
-                                <span>7 Days</span>
-                                <span>45 Days</span>
-                            </div>
-                        </div>
-                        {(() => {
-                            const { processingFee, gst } = computeCharges(selectedAmount);
-                            const interest = selectedAmount * 0.01 * selectedTenure;
-                            const youReceive = selectedAmount - processingFee - gst;
-                            const totalRepayable = youReceive + interest;
-                            const fmt = (n) => `₹${Math.round(n).toLocaleString('en-IN')}`;
-                            return (
-                                <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '20px', marginTop: '18px' }}>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', color: '#475569' }}>
-                                        <span>Loan Amount</span>
-                                        <strong style={{ color: '#1e293b' }}>{fmt(selectedAmount)}</strong>
-                                    </div>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
-                                        <span>Processing Fee (10%)</span>
-                                        <strong style={{ color: '#ef4444' }}>− {fmt(processingFee)}</strong>
-                                    </div>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
-                                        <span>GST on Processing Fee (18%)</span>
-                                        <strong style={{ color: '#ef4444' }}>− {fmt(gst)}</strong>
-                                    </div>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '14px', paddingBottom: '14px', borderBottom: '1px dashed #e2e8f0', color: '#475569' }}>
-                                        <span>Interest (1%/day × {selectedTenure} days)</span>
-                                        <strong style={{ color: '#f59e0b' }}>+ {fmt(interest)}</strong>
-                                    </div>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
-                                        <span style={{ fontWeight: '700', color: '#1e293b' }}>You Will Receive</span>
-                                        <strong style={{ color: '#10b981', fontSize: '1.05rem' }}>{fmt(youReceive)}</strong>
-                                    </div>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', background: '#fff7ed', padding: '10px 14px', borderRadius: '10px' }}>
-                                        <span style={{ fontWeight: '700', color: '#ea580c' }}>Total Repayable</span>
-                                        <strong style={{ color: '#ea580c', fontSize: '1.1rem' }}>{fmt(totalRepayable)}</strong>
-                                    </div>
-                                </div>
-                            );
-                        })()}
-                        <div style={{ display: 'flex', gap: '15px', marginTop: '24px' }}>
-                            <button type="button" className="secondary-btn" onClick={() => setStep(2)} style={{ flex: 0.35 }}>Back</button>
-                            <button type="button" className="action-btn" onClick={handleLoanSelectionSubmit} style={{ flex: 1, marginTop: 0 }}>Proceed to Selfie Verification →</button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {step === 4 && (
-                <div className="kyc-section">
-                    <div className="live-photo-container">
-                        {livePhoto ? (
-                            <div style={{ position: 'relative', width: '100%', height: '100%' }}>
-                                <img src={livePhoto} alt="Captured" className="camera-feed" />
-                                <button
-                                    onClick={handleRetake}
-                                    style={{
-                                        position: 'absolute',
-                                        top: '20px',
-                                        right: '20px',
-                                        background: 'rgba(0,0,0,0.6)',
-                                        color: 'white',
-                                        border: 'none',
-                                        padding: '10px 20px',
-                                        borderRadius: '12px',
-                                        cursor: 'pointer',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: '8px',
-                                        backdropFilter: 'blur(5px)',
-                                        fontSize: '0.9rem',
-                                        fontWeight: '600'
-                                    }}
-                                >
-                                    <span>🔄</span> Retake
-                                </button>
-                            </div>
-                        ) : (
-                            <>
-                                <video ref={videoRef} autoPlay playsInline muted className="camera-feed"></video>
-                                <button className="capture-btn" onClick={handleCapture}></button>
-                            </>
-                        )}
-                    </div>
-
-                    <div style={{
-                        background: '#fef2f2',
-                        border: '1px solid #fee2e2',
-                        padding: '12px 20px',
-                        borderRadius: '16px',
-                        marginBottom: '20px',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '12px',
-                        animation: 'fadeIn 0.5s ease-out'
-                    }}>
-                        <span style={{ fontSize: '1.5rem' }}>ℹ️</span>
-                        <p style={{ color: '#991b1b', fontSize: '0.95rem', margin: 0, fontWeight: '500' }}>
-                            Please make sure that the selfie is clean and no other person is present in the frame.
-                        </p>
-                    </div>
-
-                    <div style={{ display: 'flex', gap: '15px' }}>
-                        <button className="secondary-btn" onClick={() => setStep(3)} style={{ flex: 0.3 }}>Back</button>
-                        <button className="action-btn" onClick={handleSelfieSubmit} disabled={!livePhoto} style={{ flex: 1, marginTop: 0 }}>
-                            {livePhoto ? 'Verify Selfie →' : 'Please Capture Selfie'}
-                        </button>
-                    </div>
-                </div>
-            )}
-
-
-            {step === 5 && (
-                <div className="aadhaar-section">
-                    <div className="aadhaar-hero" style={{ background: '#f8fafc', padding: '30px', borderRadius: '24px', marginBottom: '30px', border: '2px solid #e2e8f0' }}>
-                        <div style={{ fontSize: '3rem', marginBottom: '15px', textAlign: 'center' }}>🛡️</div>
-                        <h3 style={{ fontSize: '1.5rem', color: '#1e293b', textAlign: 'center' }}>Final Verification</h3>
-                        <p style={{ color: '#64748b', marginBottom: '25px', textAlign: 'center' }}>
-                            Verify email OTP and fetch e-Aadhaar from Digilocker to initiate disbursement.
-                        </p>
-
-                        <form onSubmit={handleFinalVerificationSubmit}>
-                            {/* Email Verification (Personal or Corporate) */}
-                            <div className="form-group">
-                                <label>Email Address</label>
-                                <div style={{ display: 'flex', gap: '10px' }}>
-                                    <input
-                                        type="email"
-                                        placeholder="name@gmail.com or name@company.com"
-                                        value={verificationData.officialEmail}
-                                        onChange={(e) => setVerificationData({ ...verificationData, officialEmail: e.target.value })}
-                                        required
-                                        style={{ flex: 1 }}
-                                    />
-                                    <button
-                                        type="button"
-                                        className="secondary-btn"
-                                        onClick={() => handleSendOtp('email')}
-                                        style={{ width: 'auto', padding: '0 15px', fontSize: '0.85rem' }}
-                                    >
-                                        Send OTP
-                                    </button>
-                                </div>
                             </div>
 
-                            {otpStatus.emailSent && (
-                                <div className="form-group slide-down">
-                                    <label>Email OTP</label>
-                                    <input
-                                        type="text"
-                                        placeholder="Enter 4-digit OTP"
-                                        value={verificationData.emailOtp}
-                                        onChange={(e) => setVerificationData({ ...verificationData, emailOtp: e.target.value.replace(/\D/g, '').slice(0, 4) })}
-                                        required
-                                        maxLength="4"
-                                        inputMode="none"
-                                        data-layout="numeric"
-                                        autoComplete="one-time-code"
-                                    />
-
-
-                                </div>
-                            )}
-
-                            <hr style={{ margin: '25px 0', border: 'none', borderTop: '1px solid #e2e8f0' }} />
-
-                            <div className="form-group">
-                                <label>DigiLocker Aadhaar Verification</label>
-                                <div className="digilocker-panel">
-                                    <div className="digilocker-panel-header">
-                                        <div>
-                                            <h4>Customer completes Aadhaar verification in the DigiLocker window</h4>
-                                            <p>Stay on this page. As soon as the customer approves, we fetch and save the verified Aadhaar details automatically.</p>
-                                        </div>
-                                        <span className={`digilocker-status-pill ${aadhaarFetchState.fetched ? 'success' : digilockerState.polling ? 'pending' : 'idle'}`}>
-                                            {aadhaarFetchState.fetched ? 'Verified' : digilockerState.polling ? 'Waiting for approval' : 'Not started'}
-                                        </span>
-                                    </div>
-
-                                    <div className="digilocker-hints">
-                                        <div className="digilocker-hint-card">
-                                            <span className="digilocker-hint-label">Registered mobile</span>
-                                            <strong>{fetchedData?.mobile || '--'}</strong>
-                                        </div>
-                                        <div className="digilocker-hint-card">
-                                            <span className="digilocker-hint-label">Email for updates</span>
-                                            <strong>{verificationData.officialEmail || '--'}</strong>
-                                        </div>
-                                        <div className="digilocker-hint-card">
-                                            <span className="digilocker-hint-label">What customer does</span>
-                                            <strong>Enter details in popup and approve consent</strong>
-                                        </div>
-                                    </div>
-
-                                    <div className="digilocker-steps">
-                                        <div>1. Start verification</div>
-                                        <div>2. Customer fills Aadhaar details in DigiLocker popup</div>
-                                        <div>3. Customer approves consent</div>
-                                        <div>4. This page fetches and stores Aadhaar automatically</div>
-                                    </div>
-
-                                    <div className="digilocker-actions">
-                                        <button
-                                            type="button"
-                                            className="action-btn digilocker-primary-btn"
-                                            onClick={handleCreateDigilockerUrl}
-                                            disabled={digilockerState.creating}
-                                        >
-                                            {digilockerState.creating ? 'Starting verification...' : 'Start Aadhaar Verification'}
-                                        </button>
-                                        <button
-                                            type="button"
-                                            className="secondary-btn digilocker-secondary-btn"
-                                            onClick={handleCheckDigilockerStatus}
-                                            disabled={aadhaarFetchState.loading || !verificationData.aadhaarRequestId}
-                                        >
-                                            {aadhaarFetchState.loading ? 'Checking...' : 'Check Status'}
-                                        </button>
-                                    </div>
-
-                                    {digilockerState.url && (
-                                        <div className="digilocker-link-row">
-                                            <a href={digilockerState.url} target="_blank" rel="noreferrer">
-                                                Re-open DigiLocker window
-                                            </a>
-                                            {digilockerState.requestId && (
-                                                <span>Session ready. Approval will sync here automatically.</span>
-                                            )}
-                                        </div>
-                                    )}
-
-                                    {digilockerState.polling && (
-                                        <div className="digilocker-auto-note">
-                                            Auto-checking approval in the background...
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-
-                            {aadhaarFetchState.fetched && aadhaarFetchState.details && (
-                                <div className="form-group slide-down">
-                                    <label>Verified e-Aadhaar Details</label>
-                                    <div className="digilocker-result-card">
-                                        <div><strong>Name:</strong> {aadhaarFetchState.details.name || '--'}</div>
-                                        <div><strong>Masked Aadhaar:</strong> {aadhaarFetchState.details.maskedUid || `XXXX XXXX ${aadhaarFetchState.details.aadhaarLast4 || '--'}`}</div>
-                                        <div><strong>DOB:</strong> {aadhaarFetchState.details.dob || '--'}</div>
-                                        <div><strong>Gender:</strong> {aadhaarFetchState.details.gender || '--'}</div>
-                                        <div><strong>Address:</strong> {aadhaarFetchState.details.address || '--'}</div>
-                                        <div><strong>District / State:</strong> {[aadhaarFetchState.details.district, aadhaarFetchState.details.state].filter(Boolean).join(', ') || '--'}</div>
-                                        <div><strong>PIN Code:</strong> {aadhaarFetchState.details.pincode || '--'}</div>
-                                        <div><strong>DSC Valid:</strong> {aadhaarFetchState.details.validAadhaarDsc || '--'}</div>
-                                    </div>
-                                </div>
-                            )}
-
-                            <div className="form-group" style={{ marginTop: '4px' }}>
-                                <label style={{ marginBottom: '8px', color: '#000' }}>Consent <span style={{ color: '#ef4444' }}>*</span></label>
-                                <label htmlFor="aadhaarConsent" style={{ display: 'flex', alignItems: 'center', gap: '10px', color: '#000', fontSize: '0.92rem', cursor: 'pointer' }}>
-                                    <input
-                                        type="checkbox"
-                                        id="aadhaarConsent"
-                                        name="aadhaarConsent"
-                                        checked={aadhaarConsent}
-                                        onChange={(e) => setAadhaarConsent(e.target.checked)}
-                                        required
-                                        style={{ display: 'none' }}
-                                    />
-                                    <span
-                                        style={{
-                                            width: '18px',
-                                            height: '18px',
-                                            border: '2px solid #64748b',
-                                            borderRadius: '3px',
-                                            display: 'inline-flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'center',
-                                            background: aadhaarConsent ? '#16a34a' : '#fff',
-                                            color: '#fff',
-                                            fontWeight: '800',
-                                            fontSize: '12px',
-                                            lineHeight: 1
-                                        }}
-                                    >
-                                        {aadhaarConsent ? '✓' : ''}
-                                    </span>
-                                    I consent to Digilocker e-Aadhaar verification and data processing.
-                                </label>
-                            </div>
+                            <p style={{ marginTop: '25px', fontSize: '0.85rem', color: '#64748b', textAlign: 'center', fontStyle: 'italic' }}>
+                                *By clicking next, the sanction letter preview will be eSigned, sent to your verified email, and account verification transfer will start.
+                            </p>
 
                             <button
-                                type="submit"
                                 className="action-btn"
-                                style={{ width: '100%', padding: '18px', fontSize: '1.1rem', marginTop: '20px' }}
+                                style={{ width: '100%', marginTop: '30px' }}
+                                onClick={handleConfirmAndVerifyAccount}
                                 disabled={loading}
                             >
-                                {loading ? 'Verifying Details...' : 'Confirm \u0026 Review Disbursal →'}
+                                {loading ? 'eSigning & Sending Letter...' : 'eSign Sanction Letter & Verify Account →'}
                             </button>
-                        </form>
+                        </div>
                     </div>
-                </div>
-            )}
+                )}
 
-            {step === 6 && (
-                <div className="loan-breakdown-section">
-                    <div className="summary-card" style={{ background: '#f8fafc', padding: '30px', borderRadius: '24px', border: '2px solid #e2e8f0' }}>
-                        <div style={{ fontSize: '3rem', marginBottom: '15px', textAlign: 'center' }}>📄</div>
-                        <h3 style={{ fontSize: '1.5rem', color: '#1e293b', textAlign: 'center', marginBottom: '25px' }}>Loan Summary</h3>
+                {step === 7 && (
+                    <div className="penny-drop-section" style={{ textAlign: 'center', padding: '40px 0' }}>
+                        <div className="spinner" style={{ margin: '0 auto 30px', width: '60px', height: '60px', borderWidth: '5px' }}></div>
+                        <h3>Penny Drop Verification</h3>
+                        <p style={{ color: '#64748b', maxWidth: '400px', margin: '15px auto' }}>
+                            We are transferring ₹1 to <strong>{bankDetails.accountNumber.slice(-4).padStart(bankDetails.accountNumber.length, 'X')}</strong> to verify your account.
+                        </p>
+                        {pennyDropStatus.message && (
+                            <p style={{ color: '#0f172a', fontWeight: '600', maxWidth: '460px', margin: '0 auto 16px' }}>
+                                {pennyDropStatus.message}
+                            </p>
+                        )}
+                        <div className="verification-steps">
+                            <div className="v-step active">Checking Bank Status...</div>
+                            <div className="v-step">Initiating ₹1 Transfer...</div>
+                            <div className="v-step">Verifying Account Name...</div>
+                        </div>
+                    </div>
+                )}
 
-                        {loanJourney?.loanId && (
-                            <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '16px', marginBottom: '18px' }}>
+                {step === 8 && (
+                    <div className="disbursement-section" style={{ textAlign: 'center' }}>
+                        <div className="disbursement-hero" style={{ background: '#f8fafc', padding: '30px', borderRadius: '24px', marginBottom: '30px', border: '2px dashed #e2e8f0' }}>
+                            <div style={{ fontSize: '3rem', marginBottom: '15px' }}>💸</div>
+                            <h3 style={{ fontSize: '1.5rem', color: '#1e293b' }}>Ready for Disbursement</h3>
+                            <p style={{ color: '#64748b' }}>Verification complete.</p>
+
+                            <div style={{ margin: '25px 0', borderTop: '1px solid #e2e8f0', paddingTop: '20px' }}>
+                                <small style={{ color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '1px' }}>Total Amount to be Disbursed</small>
+                                <div style={{ fontSize: '2.5rem', fontWeight: '800', color: '#10b981', marginTop: '5px' }}>{formatINR(breakdown?.finalDisbursement || 0)}</div>
+                            </div>
+
+                            <div style={{ background: 'white', padding: '15px', borderRadius: '16px', textAlign: 'left', border: '1px solid #e2e8f0' }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                                    <span style={{ color: '#64748b' }}>Loan ID</span>
-                                    <strong style={{ color: '#0f172a' }}>{loanJourney.loanId}</strong>
-                                </div>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                                    <span style={{ color: '#64748b' }}>Sanction Date</span>
-                                    <strong style={{ color: '#0f172a' }}>{loanJourney.sanctionDate || '--'}</strong>
-                                </div>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                                    <span style={{ color: '#64748b' }}>Date of Birth</span>
-                                    <strong style={{ color: '#0f172a' }}>{loanJourney.dateOfBirth || fetchedData?.dob || '--'}</strong>
-                                </div>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                                    <span style={{ color: '#64748b' }}>Bank / IFSC</span>
-                                    <strong style={{ color: '#0f172a' }}>{loanJourney.bankName || '--'} / {loanJourney.ifscCode || '--'}</strong>
+                                    <span style={{ color: '#64748b' }}>Bank</span>
+                                    <strong style={{ color: '#1e293b' }}>{selectedOffer?.bank}</strong>
                                 </div>
                                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                                     <span style={{ color: '#64748b' }}>Account</span>
-                                    <strong style={{ color: '#0f172a' }}>XXXXXX{loanJourney.accountLast4 || '----'}</strong>
+                                    <strong style={{ color: '#1e293b' }}>{bankDetails.accountNumber.slice(-4).padStart(12, 'X')}</strong>
                                 </div>
                             </div>
-                        )}
-
-                        <div className="breakdown-list" style={{ color: '#475569' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '15px', fontSize: '1.1rem' }}>
-                                <span>Sanctioned Loan Amount</span>
-                                <strong style={{ color: '#1e293b' }}>{formatINR(sanctionedAmount)}</strong>
-                            </div>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
-                                <span>Processing Fee (10%)</span>
-                                <strong>- {formatINR(processingFee)}</strong>
-                            </div>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '20px', paddingBottom: '15px', borderBottom: '1px solid #e2e8f0' }}>
-                                <span>GST on Processing Fee (18%)</span>
-                                <strong>- {formatINR(gstAmount)}</strong>
-                            </div>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '1.4rem' }}>
-                                <span style={{ fontWeight: '600', color: '#1e293b' }}>Final Disbursement Amount</span>
-                                <strong style={{ color: '#10b981' }}>{formatINR(finalDisbursement)}</strong>
-                            </div>
                         </div>
-
-                        <div className="sanction-preview-inline">
-                            <div>
-                                <strong>Client-specific sanction letter</strong>
-                                <p>Name, date of birth, loan amount, repayment date, fees, and verified account details are filled automatically.</p>
-                            </div>
-                            <button
-                                type="button"
-                                className="secondary-btn"
-                                onClick={() => setShowSanctionPreview(true)}
-                            >
-                                Open Larger Preview
-                            </button>
-                        </div>
-
-                        <div className="sanction-preview-embed">
-                            <div className="sanction-preview-embed-header">
-                                <span>Visible sanction letter window</span>
-                                <strong>{loanJourney?.loanId || 'Pending Loan ID'}</strong>
-                            </div>
-                            <div
-                                className="sanction-preview-embed-body"
-                                dangerouslySetInnerHTML={{ __html: sanctionPreviewHtml }}
-                            />
-                        </div>
-
-                        <p style={{ marginTop: '25px', fontSize: '0.85rem', color: '#64748b', textAlign: 'center', fontStyle: 'italic' }}>
-                            *By clicking next, the sanction letter preview will be eSigned, sent to your verified email, and account verification transfer will start.
-                        </p>
 
                         <button
                             className="action-btn"
-                            style={{ width: '100%', marginTop: '30px' }}
-                            onClick={handleConfirmAndVerifyAccount}
+                            onClick={handleDisburse}
+                            style={{ width: '100%', padding: '20px', fontSize: '1.2rem', background: '#10b981' }}
                             disabled={loading}
                         >
-                            {loading ? 'eSigning & Sending Letter...' : 'eSign Sanction Letter & Verify Account →'}
+                            {loading ? 'Processing Disbursal...' : 'Disburse All Amount Now →'}
                         </button>
                     </div>
-                </div>
-            )}
-
-            {step === 7 && (
-                <div className="penny-drop-section" style={{ textAlign: 'center', padding: '40px 0' }}>
-                    <div className="spinner" style={{ margin: '0 auto 30px', width: '60px', height: '60px', borderWidth: '5px' }}></div>
-                    <h3>Penny Drop Verification</h3>
-                    <p style={{ color: '#64748b', maxWidth: '400px', margin: '15px auto' }}>
-                        We are transferring ₹1 to <strong>{bankDetails.accountNumber.slice(-4).padStart(bankDetails.accountNumber.length, 'X')}</strong> to verify your account.
-                    </p>
-                    {pennyDropStatus.message && (
-                        <p style={{ color: '#0f172a', fontWeight: '600', maxWidth: '460px', margin: '0 auto 16px' }}>
-                            {pennyDropStatus.message}
-                        </p>
-                    )}
-                    <div className="verification-steps">
-                        <div className="v-step active">Checking Bank Status...</div>
-                        <div className="v-step">Initiating ₹1 Transfer...</div>
-                        <div className="v-step">Verifying Account Name...</div>
-                    </div>
-                </div>
-            )}
-
-            {step === 8 && (
-                <div className="disbursement-section" style={{ textAlign: 'center' }}>
-                    <div className="disbursement-hero" style={{ background: '#f8fafc', padding: '30px', borderRadius: '24px', marginBottom: '30px', border: '2px dashed #e2e8f0' }}>
-                        <div style={{ fontSize: '3rem', marginBottom: '15px' }}>💸</div>
-                        <h3 style={{ fontSize: '1.5rem', color: '#1e293b' }}>Ready for Disbursement</h3>
-                        <p style={{ color: '#64748b' }}>Verification complete.</p>
-
-                        <div style={{ margin: '25px 0', borderTop: '1px solid #e2e8f0', paddingTop: '20px' }}>
-                            <small style={{ color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '1px' }}>Total Amount to be Disbursed</small>
-                            <div style={{ fontSize: '2.5rem', fontWeight: '800', color: '#10b981', marginTop: '5px' }}>{formatINR(breakdown?.finalDisbursement || 0)}</div>
-                        </div>
-
-                        <div style={{ background: 'white', padding: '15px', borderRadius: '16px', textAlign: 'left', border: '1px solid #e2e8f0' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                                <span style={{ color: '#64748b' }}>Bank</span>
-                                <strong style={{ color: '#1e293b' }}>{selectedOffer?.bank}</strong>
-                            </div>
-                            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                                <span style={{ color: '#64748b' }}>Account</span>
-                                <strong style={{ color: '#1e293b' }}>{bankDetails.accountNumber.slice(-4).padStart(12, 'X')}</strong>
-                            </div>
-                        </div>
-                    </div>
-
-                    <button
-                        className="action-btn"
-                        onClick={handleDisburse}
-                        style={{ width: '100%', padding: '20px', fontSize: '1.2rem', background: '#10b981' }}
-                        disabled={loading}
-                    >
-                        {loading ? 'Processing Disbursal...' : 'Disburse All Amount Now →'}
-                    </button>
-                </div>
-            )}
+                )}
+            </div>
         </div>
     );
 }

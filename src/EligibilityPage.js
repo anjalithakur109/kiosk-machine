@@ -172,7 +172,7 @@ const EligibilityPage = () => {
                     <h2>Check Eligibility</h2>
                     <p className="subtitle">Enter your details to check loan eligibility.</p>
 
-                    <form onSubmit={handleSubmit}>
+                    <form onSubmit={handleSubmit} autoComplete="off">
                         {/* Mobile Number & Send OTP (Now First) */}
                         <div className="form-group">
                             <label htmlFor="mobile">Mobile Number</label>
@@ -188,7 +188,10 @@ const EligibilityPage = () => {
                                     style={{ flex: 1 }}
                                     inputMode="none"
                                     data-layout="numeric"
-                                    autoComplete="tel"
+                                    autoComplete="off"
+                                    autoCorrect="off"
+                                    autoCapitalize="off"
+                                    spellCheck="false"
                                 />
                                 <button
                                     type="button"
@@ -234,7 +237,10 @@ const EligibilityPage = () => {
                                 required
                                 inputMode="none"
                                 data-layout="numeric"
-                                autoComplete="off"
+                                autoComplete="new-password"
+                                autoCorrect="off"
+                                autoCapitalize="off"
+                                spellCheck="false"
                             />
                         </div>
 
@@ -249,7 +255,9 @@ const EligibilityPage = () => {
                                 value={formData.pan}
                                 onChange={handleChange}
                                 required
-                                autoComplete="off"
+                                autoComplete="new-password"
+                                autoCorrect="off"
+                                autoCapitalize="characters"
                                 spellCheck="false"
                                 inputMode="none"
                                 data-layout="alphanumeric"

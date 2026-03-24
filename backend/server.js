@@ -182,6 +182,39 @@ function verifyMoneyoneWebhookSignature(rawBody, providedSignature) {
     return crypto.timingSafeEqual(expectedBuffer, providedBuffer);
 }
 
+function getMoneyoneWebhookVerification(rawBody, providedSignature) {
+    const signatureRequired = Boolean(MONEYONE_WEBHOOK_SECRET);
+    if (!signatureRequired) {
+        return {
+            signatureRequired: false,
+            verified: true,
+            reason: 'signature_not_configured'
+        };
+    }
+
+    if (!rawBody) {
+        return {
+            signatureRequired: true,
+            verified: false,
+            reason: 'missing_raw_body'
+        };
+    }
+
+    if (!providedSignature) {
+        return {
+            signatureRequired: true,
+            verified: false,
+            reason: 'missing_signature'
+        };
+    }
+
+    return {
+        signatureRequired: true,
+        verified: verifyMoneyoneWebhookSignature(rawBody, providedSignature),
+        reason: 'checked'
+    };
+}
+
 function extractMoneyoneRedirectUrl(payload = {}) {
     const candidates = [
         payload?.data?.webRedirectionUrl,
@@ -192,6 +225,52 @@ function extractMoneyoneRedirectUrl(payload = {}) {
         payload?.url
     ];
     return candidates.map((value) => String(value || '').trim()).find(Boolean) || null;
+}
+
+function formatPayuAmount(amount) {
+    const numeric = Number(amount || 0);
+    return Number.isFinite(numeric) ? numeric.toFixed(2) : '0.00';
+}
+
+function buildPayuHash({
+    key,
+    txnid,
+    amount,
+    productinfo,
+    firstname,
+    email,
+    udf1 = '',
+    udf2 = '',
+    udf3 = '',
+    udf4 = '',
+    udf5 = ''
+}) {
+    const hashString = `${key}|${txnid}|${amount}|${productinfo}|${firstname}|${email}|${udf1}|${udf2}|${udf3}|${udf4}|${udf5}||||||${PAYU_SALT}`;
+    return crypto.createHash('sha512').update(hashString).digest('hex');
+}
+
+function verifyPayuResponseHash(payload = {}) {
+    if (!PAYU_SALT) return false;
+    const status = String(payload.status || '').trim();
+    const udf1 = String(payload.udf1 || '').trim();
+    const udf2 = String(payload.udf2 || '').trim();
+    const udf3 = String(payload.udf3 || '').trim();
+    const udf4 = String(payload.udf4 || '').trim();
+    const udf5 = String(payload.udf5 || '').trim();
+    const email = String(payload.email || '').trim();
+    const firstname = String(payload.firstname || '').trim();
+    const productinfo = String(payload.productinfo || '').trim();
+    const amount = formatPayuAmount(payload.amount || 0);
+    const txnid = String(payload.txnid || '').trim();
+    const key = String(payload.key || '').trim();
+    const providedHash = String(payload.hash || '').trim().toLowerCase();
+
+    const reverseHash = crypto.createHash('sha512')
+        .update(`${PAYU_SALT}|${status}||||||${udf5}|${udf4}|${udf3}|${udf2}|${udf1}|${email}|${firstname}|${productinfo}|${amount}|${txnid}|${key}`)
+        .digest('hex')
+        .toLowerCase();
+
+    return reverseHash === providedHash;
 }
 
 function buildDigilockerSmsMessage(url) {
@@ -276,6 +355,12 @@ const MONEYONE_CONSENT_REQUEST_PATH = String(process.env.MONEYONE_CONSENT_REQUES
 const MONEYONE_FI_REQUEST_PATH = String(process.env.MONEYONE_FI_REQUEST_PATH || '/fi/request').trim();
 const MONEYONE_FI_REQUEST_STATUS_PATH = String(process.env.MONEYONE_FI_REQUEST_STATUS_PATH || '/fi/request/status').trim();
 const MONEYONE_FI_DATA_PATH = String(process.env.MONEYONE_FI_DATA_PATH || '/fidata').trim();
+const PAYU_KEY = String(process.env.PAYU_KEY || '').trim();
+const PAYU_SALT = String(process.env.PAYU_SALT || '').trim();
+const PAYU_PAYMENT_URL = String(process.env.PAYU_PAYMENT_URL || 'https://test.payu.in/_payment').trim();
+const PAYU_CALLBACK_BASE_URL = String(process.env.PAYU_CALLBACK_BASE_URL || 'http://localhost:5001').trim().replace(/\/+$/, '');
+const PAYU_SUCCESS_REDIRECT_URL = String(process.env.PAYU_SUCCESS_REDIRECT_URL || 'http://localhost:3000/payment-success').trim();
+const PAYU_FAILURE_REDIRECT_URL = String(process.env.PAYU_FAILURE_REDIRECT_URL || 'http://localhost:3000/payment-failure').trim();
 const CRIF_API_URL = String(process.env.CRIF_API_URL || '').trim();
 const CRIF_CUSTOMER_ID = String(process.env.CRIF_CUSTOMER_ID || '').trim();
 const CRIF_PRODUCT_TYPE = String(process.env.CRIF_PRODUCT_TYPE || 'CIR PRO V2').trim();
@@ -472,12 +557,61 @@ app.use(cors({
     }
 }));
 
-const RATE_LIMIT_WINDOW_MS = Math.max(60 * 1000, Number(process.env.RATE_LIMIT_WINDOW_MS || 15 * 60 * 1000));
-const API_RATE_LIMIT_MAX = Math.max(300, Number(process.env.API_RATE_LIMIT_MAX || 600));
-const AUTH_RATE_LIMIT_MAX = Math.max(20, Number(process.env.AUTH_RATE_LIMIT_MAX || 60));
-const OTP_RATE_LIMIT_MAX = Math.max(30, Number(process.env.OTP_RATE_LIMIT_MAX || 80));
-const VERIFICATION_RATE_LIMIT_MAX = Math.max(20, Number(process.env.VERIFICATION_RATE_LIMIT_MAX || 80));
-const JOURNEY_RATE_LIMIT_MAX = Math.max(20, Number(process.env.JOURNEY_RATE_LIMIT_MAX || 80));
+const ADMIN_DB_NAME = String(process.env.ADMIN_DB_NAME || 'admin').trim() || 'admin';
+const RATE_LIMIT_SETTINGS_CACHE_TTL_MS = Math.max(5 * 1000, Number(process.env.RATE_LIMIT_SETTINGS_CACHE_TTL_MS || 15 * 1000));
+const DEFAULT_RATE_LIMIT_CONFIG = {
+    globalApiRateLimitWindowMs: Math.max(30 * 1000, Number(process.env.RATE_LIMIT_WINDOW_MS || 30 * 1000)),
+    globalApiRateLimitMax: Math.max(300, Number(process.env.API_RATE_LIMIT_MAX || 600)),
+    authApiRateLimitWindowMs: Math.max(30 * 1000, Number(process.env.RATE_LIMIT_WINDOW_MS || 30 * 1000)),
+    authApiRateLimitMax: Math.max(20, Number(process.env.AUTH_RATE_LIMIT_MAX || 60)),
+    otpApiRateLimitWindowMs: Math.max(30 * 1000, Number(process.env.RATE_LIMIT_WINDOW_MS || 30 * 1000)),
+    otpApiRateLimitMax: Math.max(30, Number(process.env.OTP_RATE_LIMIT_MAX || 80)),
+    verificationApiRateLimitWindowMs: Math.max(30 * 1000, Number(process.env.RATE_LIMIT_WINDOW_MS || 30 * 1000)),
+    verificationApiRateLimitMax: Math.max(20, Number(process.env.VERIFICATION_RATE_LIMIT_MAX || 80)),
+    journeyApiRateLimitWindowMs: Math.max(30 * 1000, Number(process.env.RATE_LIMIT_WINDOW_MS || 30 * 1000)),
+    journeyApiRateLimitMax: Math.max(20, Number(process.env.JOURNEY_RATE_LIMIT_MAX || 80)),
+    smsOtpRequestWindowMs: Math.max(30 * 1000, Number(process.env.OTP_RATE_WINDOW_MS || 30 * 1000)),
+    smsOtpRequestMax: 5,
+    emailOtpRequestWindowMs: Math.max(30 * 1000, Number(process.env.OTP_RATE_WINDOW_MS || 30 * 1000)),
+    emailOtpRequestMax: 5,
+    emailOtpVerifyWindowMs: Math.max(30 * 1000, Number(process.env.VERIFICATION_RATE_WINDOW_MS || 30 * 1000)),
+    emailOtpVerifyMax: 12,
+    loginAttemptWindowMs: Math.max(30 * 1000, Number(process.env.VERIFICATION_RATE_WINDOW_MS || 30 * 1000)),
+    loginAttemptMax: 12,
+    authLockWindowMs: Math.max(30 * 1000, Number(process.env.AUTH_LOCK_WINDOW_MS || 30 * 1000)),
+    authLockMaxFailures: 5,
+    otpExpiryMinutes: Math.max(1, Number(process.env.OTP_EXPIRY_MINUTES || 3))
+};
+const RATE_LIMIT_SETTING_DEFINITIONS = {
+    globalApiRateLimitWindowMs: { category: 'global', valueType: 'number', min: 1000, description: 'Window for general /api rate limiting in milliseconds' },
+    globalApiRateLimitMax: { category: 'global', valueType: 'number', min: 1, description: 'Maximum general /api requests allowed per window' },
+    authApiRateLimitWindowMs: { category: 'auth', valueType: 'number', min: 1000, description: 'Window for /api/signup and /api/login route-group limiting in milliseconds' },
+    authApiRateLimitMax: { category: 'auth', valueType: 'number', min: 1, description: 'Maximum auth route-group requests allowed per window' },
+    otpApiRateLimitWindowMs: { category: 'otp', valueType: 'number', min: 1000, description: 'Window for OTP route-group limiting in milliseconds' },
+    otpApiRateLimitMax: { category: 'otp', valueType: 'number', min: 1, description: 'Maximum OTP route-group requests allowed per window' },
+    verificationApiRateLimitWindowMs: { category: 'verification', valueType: 'number', min: 1000, description: 'Window for verification route-group limiting in milliseconds' },
+    verificationApiRateLimitMax: { category: 'verification', valueType: 'number', min: 1, description: 'Maximum verification route-group requests allowed per window' },
+    journeyApiRateLimitWindowMs: { category: 'journey', valueType: 'number', min: 1000, description: 'Window for Digilocker/eSign journey route-group limiting in milliseconds' },
+    journeyApiRateLimitMax: { category: 'journey', valueType: 'number', min: 1, description: 'Maximum journey route-group requests allowed per window' },
+    smsOtpRequestWindowMs: { category: 'otp', valueType: 'number', min: 1000, description: 'Window for send OTP retries in milliseconds' },
+    smsOtpRequestMax: { category: 'otp', valueType: 'number', min: 1, description: 'Maximum SMS OTP sends allowed in the send OTP window' },
+    emailOtpRequestWindowMs: { category: 'otp', valueType: 'number', min: 1000, description: 'Window for email OTP retries in milliseconds' },
+    emailOtpRequestMax: { category: 'otp', valueType: 'number', min: 1, description: 'Maximum email OTP sends allowed in the send window' },
+    emailOtpVerifyWindowMs: { category: 'otp', valueType: 'number', min: 1000, description: 'Window for email OTP verification attempts in milliseconds' },
+    emailOtpVerifyMax: { category: 'otp', valueType: 'number', min: 1, description: 'Maximum email OTP verification attempts allowed per window' },
+    loginAttemptWindowMs: { category: 'auth', valueType: 'number', min: 1000, description: 'Window for login OTP verification attempts in milliseconds' },
+    loginAttemptMax: { category: 'auth', valueType: 'number', min: 1, description: 'Maximum OTP login verification attempts allowed per window' },
+    authLockWindowMs: { category: 'auth', valueType: 'number', min: 1000, description: 'Temporary lock duration after repeated failed auth or OTP verification attempts in milliseconds' },
+    authLockMaxFailures: { category: 'auth', valueType: 'number', min: 1, description: 'Number of failed attempts before temporary auth lock is applied' },
+    otpExpiryMinutes: { category: 'otp', valueType: 'number', min: 1, description: 'OTP validity duration in minutes for SMS and email OTPs' }
+};
+const requestCounters = new Map();
+const authFailures = new Map();
+const rateLimitSettingsCache = {
+    config: { ...DEFAULT_RATE_LIMIT_CONFIG },
+    loadedAt: 0,
+    loading: null
+};
 const captureRawBody = (req, _res, buf) => {
     if (buf?.length) req.rawBody = buf.toString('utf8');
 };
@@ -516,23 +650,176 @@ const getRateLimitKey = (req) => {
     return `${req.method}:${routeKey}:${getRateLimitIdentity(req)}`;
 };
 
-const createRateLimiter = (max, message) => rateLimit({
-    windowMs: RATE_LIMIT_WINDOW_MS,
-    max,
-    standardHeaders: true,
-    legacyHeaders: false,
-    keyGenerator: (req) => getRateLimitKey(req),
-    message: {
-        success: false,
-        message
+function hitRateLimit(key, maxRequests, windowMs) {
+    const now = Date.now();
+    const state = requestCounters.get(key);
+    if (!state || state.windowStart + windowMs <= now) {
+        requestCounters.set(key, { count: 1, windowStart: now });
+        return { blocked: false, retryAfterSec: 0 };
     }
-});
+    state.count += 1;
+    if (state.count > maxRequests) {
+        const retryAfterSec = Math.max(1, Math.ceil((state.windowStart + windowMs - now) / 1000));
+        return { blocked: true, retryAfterSec };
+    }
+    return { blocked: false, retryAfterSec: 0 };
+}
 
-const apiLimiter = createRateLimiter(API_RATE_LIMIT_MAX, 'Too many requests. Please try again later.');
+function getLockState(key) {
+    const now = Date.now();
+    const state = authFailures.get(key);
+    if (!state) return { locked: false, retryAfterSec: 0 };
+    if (!state.lockedUntil || state.lockedUntil <= now) return { locked: false, retryAfterSec: 0 };
+    return { locked: true, retryAfterSec: Math.max(1, Math.ceil((state.lockedUntil - now) / 1000)) };
+}
 
-const applyLimiterToPaths = (paths, max, message) => {
+function noteAuthFailure(key, maxFailures, lockMs) {
+    const now = Date.now();
+    const state = authFailures.get(key) || { count: 0, firstFailureAt: now, lockedUntil: 0 };
+    if (state.firstFailureAt + lockMs <= now) {
+        state.count = 0;
+        state.firstFailureAt = now;
+        state.lockedUntil = 0;
+    }
+    state.count += 1;
+    if (state.count >= maxFailures) {
+        state.lockedUntil = now + lockMs;
+        state.count = 0;
+        state.firstFailureAt = now;
+    }
+    authFailures.set(key, state);
+}
+
+function clearAuthFailures(key) {
+    authFailures.delete(key);
+}
+
+function normalizeRateLimitSettingValue(settingKey, rawValue) {
+    const definition = RATE_LIMIT_SETTING_DEFINITIONS[settingKey];
+    if (!definition) {
+        throw new Error(`Unsupported rate limit setting: ${settingKey}`);
+    }
+    const parsed = Number(rawValue);
+    if (!Number.isFinite(parsed)) {
+        throw new Error(`Invalid numeric value for ${settingKey}`);
+    }
+    if (typeof definition.min === 'number' && parsed < definition.min) {
+        throw new Error(`${settingKey} must be at least ${definition.min}`);
+    }
+    return String(Math.round(parsed));
+}
+
+async function ensureRateLimitSettingsTable() {
+    await db.executeOnDatabase(ADMIN_DB_NAME, `
+        CREATE TABLE IF NOT EXISTS rate_limit_settings (
+            setting_key VARCHAR(100) PRIMARY KEY,
+            setting_value VARCHAR(255) NOT NULL,
+            value_type ENUM('number') NOT NULL DEFAULT 'number',
+            category VARCHAR(100) NULL,
+            description VARCHAR(500) NULL,
+            updated_by VARCHAR(100) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        )
+    `);
+
+    for (const [settingKey, definition] of Object.entries(RATE_LIMIT_SETTING_DEFINITIONS)) {
+        await db.executeOnDatabase(
+            ADMIN_DB_NAME,
+            `INSERT INTO rate_limit_settings (setting_key, setting_value, value_type, category, description, updated_by)
+             VALUES (?, ?, 'number', ?, ?, 'system_seed')
+             ON DUPLICATE KEY UPDATE
+                value_type = VALUES(value_type),
+                category = VALUES(category),
+                description = VALUES(description)`,
+            [settingKey, String(DEFAULT_RATE_LIMIT_CONFIG[settingKey]), definition.category, definition.description]
+        );
+    }
+}
+
+async function loadRateLimitConfigFromDb() {
+    const rows = await db.queryOnDatabase(
+        ADMIN_DB_NAME,
+        `SELECT setting_key, setting_value
+         FROM rate_limit_settings
+         WHERE setting_key IN (?)`,
+        [Object.keys(RATE_LIMIT_SETTING_DEFINITIONS)]
+    );
+
+    const config = { ...DEFAULT_RATE_LIMIT_CONFIG };
+    for (const row of rows) {
+        const key = String(row.setting_key || '').trim();
+        if (!Object.prototype.hasOwnProperty.call(DEFAULT_RATE_LIMIT_CONFIG, key)) continue;
+        const parsed = Number(row.setting_value);
+        if (Number.isFinite(parsed)) {
+            config[key] = parsed;
+        }
+    }
+    return config;
+}
+
+async function refreshRateLimitSettingsCache(force = false) {
+    const now = Date.now();
+    if (!force && rateLimitSettingsCache.loadedAt && (now - rateLimitSettingsCache.loadedAt) < RATE_LIMIT_SETTINGS_CACHE_TTL_MS) {
+        return rateLimitSettingsCache.config;
+    }
+    if (rateLimitSettingsCache.loading) {
+        return rateLimitSettingsCache.loading;
+    }
+    rateLimitSettingsCache.loading = (async () => {
+        try {
+            const config = await loadRateLimitConfigFromDb();
+            rateLimitSettingsCache.config = config;
+            rateLimitSettingsCache.loadedAt = Date.now();
+            return config;
+        } catch (error) {
+            console.error('Rate limit settings load failed:', error.message);
+            return rateLimitSettingsCache.config;
+        } finally {
+            rateLimitSettingsCache.loading = null;
+        }
+    })();
+    return rateLimitSettingsCache.loading;
+}
+
+function getRateLimitConfigSnapshot() {
+    const now = Date.now();
+    if (!rateLimitSettingsCache.loadedAt || (now - rateLimitSettingsCache.loadedAt) >= RATE_LIMIT_SETTINGS_CACHE_TTL_MS) {
+        refreshRateLimitSettingsCache().catch(() => {});
+    }
+    return rateLimitSettingsCache.config || DEFAULT_RATE_LIMIT_CONFIG;
+}
+
+function getConfiguredRateLimitNumber(settingKey) {
+    const config = getRateLimitConfigSnapshot();
+    const definition = RATE_LIMIT_SETTING_DEFINITIONS[settingKey];
+    const fallback = DEFAULT_RATE_LIMIT_CONFIG[settingKey];
+    const parsed = Number(config[settingKey]);
+    if (!Number.isFinite(parsed)) return fallback;
+    if (typeof definition?.min === 'number' && parsed < definition.min) return definition.min;
+    return Math.round(parsed);
+}
+
+const createRateLimiter = (maxKey, windowKey, message) => (req, res, next) => {
+    const max = getConfiguredRateLimitNumber(maxKey);
+    const windowMs = getConfiguredRateLimitNumber(windowKey);
+    const rateKey = `middleware:${maxKey}:${getRateLimitKey(req)}`;
+    const rateState = hitRateLimit(rateKey, max, windowMs);
+    if (!rateState.blocked) {
+        return next();
+    }
+    res.setHeader('Retry-After', String(rateState.retryAfterSec));
+    return res.status(429).json({
+        success: false,
+        message: `${message} Retry in ${rateState.retryAfterSec}s.`
+    });
+};
+
+const apiLimiter = createRateLimiter('globalApiRateLimitMax', 'globalApiRateLimitWindowMs', 'Too many requests.');
+
+const applyLimiterToPaths = (paths, maxKey, windowKey, message) => {
     paths.forEach((routePath) => {
-        app.use(routePath, createRateLimiter(max, message));
+        app.use(routePath, createRateLimiter(maxKey, windowKey, message));
     });
 };
 
@@ -540,28 +827,28 @@ app.use('/api', apiLimiter);
 applyLimiterToPaths([
     '/api/signup',
     '/api/login'
-], AUTH_RATE_LIMIT_MAX, 'Too many login attempts. Please wait and retry.');
+], 'authApiRateLimitMax', 'authApiRateLimitWindowMs', 'Too many login attempts. Please wait and retry.');
 
 applyLimiterToPaths([
     '/api/send-otp',
     '/api/verify-otp',
     '/api/send-email-otp',
     '/api/verify-email-otp'
-], OTP_RATE_LIMIT_MAX, 'Too many OTP attempts. Please wait and retry.');
+], 'otpApiRateLimitMax', 'otpApiRateLimitWindowMs', 'Too many OTP attempts. Please wait and retry.');
 
 applyLimiterToPaths([
     '/api/verify-pan',
     '/api/check-eligibility',
     '/api/verify-bank-account',
     '/api/penny-drop'
-], VERIFICATION_RATE_LIMIT_MAX, 'Too many verification attempts. Please wait and retry.');
+], 'verificationApiRateLimitMax', 'verificationApiRateLimitWindowMs', 'Too many verification attempts. Please wait and retry.');
 
 applyLimiterToPaths([
     '/api/digilocker/create-url',
     '/api/digilocker/eaadhaar',
     '/api/esign',
     '/api/esign/certificate'
-], JOURNEY_RATE_LIMIT_MAX, 'Too many journey attempts. Please wait and retry.');
+], 'journeyApiRateLimitMax', 'journeyApiRateLimitWindowMs', 'Too many journey attempts. Please wait and retry.');
 
 const runtimeMetrics = {
     totalRequests: 0,
@@ -669,32 +956,6 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const isProduction = process.env.NODE_ENV === 'production';
 const ALLOW_MOCK_OTP = String(process.env.ALLOW_MOCK_OTP || '').toLowerCase() === 'true' && !isProduction;
 
-const requestCounters = new Map();
-const authFailures = new Map();
-
-function hitRateLimit(key, maxRequests, windowMs) {
-    const now = Date.now();
-    const state = requestCounters.get(key);
-    if (!state || state.windowStart + windowMs <= now) {
-        requestCounters.set(key, { count: 1, windowStart: now });
-        return { blocked: false, retryAfterSec: 0 };
-    }
-    state.count += 1;
-    if (state.count > maxRequests) {
-        const retryAfterSec = Math.max(1, Math.ceil((state.windowStart + windowMs - now) / 1000));
-        return { blocked: true, retryAfterSec };
-    }
-    return { blocked: false, retryAfterSec: 0 };
-}
-
-function getLockState(key) {
-    const now = Date.now();
-    const state = authFailures.get(key);
-    if (!state) return { locked: false, retryAfterSec: 0 };
-    if (!state.lockedUntil || state.lockedUntil <= now) return { locked: false, retryAfterSec: 0 };
-    return { locked: true, retryAfterSec: Math.max(1, Math.ceil((state.lockedUntil - now) / 1000)) };
-}
-
 process.on('unhandledRejection', (reason) => {
     console.error('[SYSTEM_UNHANDLED_REJECTION]', reason);
 });
@@ -703,29 +964,9 @@ process.on('uncaughtException', (error) => {
     console.error('[SYSTEM_UNCAUGHT_EXCEPTION]', error);
 });
 
-function noteAuthFailure(key, maxFailures, lockMs) {
-    const now = Date.now();
-    const state = authFailures.get(key) || { count: 0, firstFailureAt: now, lockedUntil: 0 };
-    if (state.firstFailureAt + lockMs <= now) {
-        state.count = 0;
-        state.firstFailureAt = now;
-        state.lockedUntil = 0;
-    }
-    state.count += 1;
-    if (state.count >= maxFailures) {
-        state.lockedUntil = now + lockMs;
-        state.count = 0;
-        state.firstFailureAt = now;
-    }
-    authFailures.set(key, state);
-}
-
-function clearAuthFailures(key) {
-    authFailures.delete(key);
-}
-
 async function sendEmailOtp(email, otp) {
     const normalizedEmail = String(email || '').trim().toLowerCase();
+    const otpExpiryMinutes = getConfiguredRateLimitNumber('otpExpiryMinutes');
     if (!EMAIL_REGEX.test(normalizedEmail)) {
         throw new Error('Invalid email address');
     }
@@ -740,7 +981,7 @@ async function sendEmailOtp(email, otp) {
         'Your Finncube verification code is below.',
         '',
         `Code: ${otp}`,
-        'Valid for 10 minutes.',
+        `Valid for ${otpExpiryMinutes} minute${otpExpiryMinutes === 1 ? '' : 's'}.`,
         '',
         'If you did not request this code, you can ignore this email.',
         '',
@@ -771,7 +1012,7 @@ async function sendEmailOtp(email, otp) {
                             </tr>
                             <tr>
                                 <td align="left" style="padding-top:0;">
-                                    <p style="margin:0 0 12px;font-size:14px;line-height:1.6;color:#475569;">Use this code to continue your verification. It is valid for 10 minutes.</p>
+                                    <p style="margin:0 0 12px;font-size:14px;line-height:1.6;color:#475569;">Use this code to continue your verification. It is valid for ${otpExpiryMinutes} minute${otpExpiryMinutes === 1 ? '' : 's'}.</p>
                                     <p style="margin:0 0 12px;font-size:14px;line-height:1.6;color:#475569;">If you did not request this code, you can safely ignore this email.</p>
                                     <p style="margin:0;font-size:14px;line-height:1.6;color:#334155;">Finncube</p>
                                 </td>
@@ -1769,6 +2010,40 @@ const insertMoneyoneFiDataLog = async (req, details = {}) => {
     }
 };
 
+const upsertPaymentTransaction = async (details = {}) => {
+    try {
+        await db.execute(
+            `INSERT INTO payment_transactions
+             (loan_id, user_id, mobile_number, email, txnid, amount, status, provider_name, provider_reference_id, request_payload, response_payload, error_message)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+                amount = VALUES(amount),
+                status = VALUES(status),
+                provider_reference_id = VALUES(provider_reference_id),
+                request_payload = VALUES(request_payload),
+                response_payload = VALUES(response_payload),
+                error_message = VALUES(error_message),
+                updated_at = CURRENT_TIMESTAMP`,
+            [
+                details.loanId || null,
+                details.userId || null,
+                details.mobileNumber || null,
+                details.email || null,
+                details.txnid || null,
+                formatPayuAmount(details.amount || 0),
+                details.status || 'PENDING',
+                details.providerName || 'PAYU',
+                details.providerReferenceId || null,
+                JSON.stringify(details.requestPayload || {}),
+                JSON.stringify(details.responsePayload || {}),
+                details.errorMessage || null
+            ]
+        );
+    } catch (error) {
+        console.error('Payment Transaction Log Error:', error.message);
+    }
+};
+
 const normalizeNameForMatch = (value) => String(value || '')
     .trim()
     .toUpperCase()
@@ -2331,6 +2606,24 @@ async function ensureEmailOtpTable() {
     await db.execute(sql);
 }
 
+async function ensureTroubleLoginRequestsTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS trouble_login_requests (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            contact_number VARCHAR(15) NOT NULL,
+            email VARCHAR(255) NOT NULL,
+            pan_number VARCHAR(10) NOT NULL,
+            issue_description TEXT NOT NULL,
+            kiosk_id VARCHAR(64) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_trouble_login_contact (contact_number),
+            INDEX idx_trouble_login_pan (pan_number),
+            INDEX idx_trouble_login_created (created_at)
+        )
+    `;
+    await db.execute(sql);
+}
+
 async function ensureLoanJourneysTable() {
     const sql = `
         CREATE TABLE IF NOT EXISTS loan_journeys (
@@ -2611,6 +2904,185 @@ async function ensureMoneyoneFiDataLogsTable() {
             INDEX idx_moneyone_fi_consent_handle (consent_handle),
             INDEX idx_moneyone_fi_consent_id (consent_id),
             INDEX idx_moneyone_fi_session_id (session_id)
+        )
+    `;
+    await db.execute(sql);
+}
+
+async function ensureMoneyoneSessionsTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS moneyone_sessions (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            loan_id VARCHAR(32) NULL,
+            user_id INT NULL,
+            mobile_number VARCHAR(15) NULL,
+            email VARCHAR(255) NULL,
+            consent_handle VARCHAR(120) NULL,
+            consent_id VARCHAR(120) NULL,
+            session_id VARCHAR(120) NULL,
+            fi_request_id VARCHAR(120) NULL,
+            vua VARCHAR(120) NULL,
+            account_id VARCHAR(120) NULL,
+            product_id VARCHAR(120) NULL,
+            fetch_type VARCHAR(40) NULL,
+            status VARCHAR(80) NULL,
+            last_event_type VARCHAR(80) NULL,
+            last_event_status VARCHAR(120) NULL,
+            redirect_url TEXT NULL,
+            source VARCHAR(32) NULL,
+            request_payload JSON NULL,
+            response_payload JSON NULL,
+            analysis_payload JSON NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_moneyone_sessions_loan (loan_id),
+            INDEX idx_moneyone_sessions_user (user_id),
+            INDEX idx_moneyone_sessions_mobile (mobile_number),
+            INDEX idx_moneyone_sessions_consent_handle (consent_handle),
+            INDEX idx_moneyone_sessions_consent_id (consent_id),
+            INDEX idx_moneyone_sessions_session_id (session_id),
+            INDEX idx_moneyone_sessions_fi_request_id (fi_request_id)
+        )
+    `;
+    await db.execute(sql);
+}
+
+async function upsertMoneyoneSession(details = {}) {
+    const loanId = String(details.loanId || '').trim() || null;
+    const userId = details.userId ? Number(details.userId) : null;
+    const mobileNumber = String(details.mobileNumber || '').trim() || null;
+    const email = String(details.email || '').trim().toLowerCase() || null;
+    const consentHandle = String(details.consentHandle || '').trim() || null;
+    const consentId = String(details.consentId || '').trim() || null;
+    const sessionId = String(details.sessionId || '').trim() || null;
+    const fiRequestId = String(details.fiRequestId || '').trim() || null;
+
+    const lookupClauses = [];
+    const lookupParams = [];
+    if (consentHandle) {
+        lookupClauses.push('consent_handle = ?');
+        lookupParams.push(consentHandle);
+    }
+    if (consentId) {
+        lookupClauses.push('consent_id = ?');
+        lookupParams.push(consentId);
+    }
+    if (sessionId) {
+        lookupClauses.push('session_id = ?');
+        lookupParams.push(sessionId);
+    }
+    if (fiRequestId) {
+        lookupClauses.push('fi_request_id = ?');
+        lookupParams.push(fiRequestId);
+    }
+    if (loanId) {
+        lookupClauses.push('loan_id = ?');
+        lookupParams.push(loanId);
+    }
+    if (!lookupClauses.length && userId) {
+        lookupClauses.push('user_id = ?');
+        lookupParams.push(userId);
+    }
+    if (!lookupClauses.length && mobileNumber) {
+        lookupClauses.push('mobile_number = ?');
+        lookupParams.push(mobileNumber);
+    }
+
+    let existing = null;
+    if (lookupClauses.length) {
+        const rows = await db.query(
+            `SELECT id
+             FROM moneyone_sessions
+             WHERE ${lookupClauses.join(' OR ')}
+             ORDER BY updated_at DESC, id DESC
+             LIMIT 1`,
+            lookupParams
+        );
+        existing = rows[0] || null;
+    }
+
+    const payload = {
+        loan_id: loanId,
+        user_id: userId,
+        mobile_number: mobileNumber,
+        email,
+        consent_handle: consentHandle,
+        consent_id: consentId,
+        session_id: sessionId,
+        fi_request_id: fiRequestId,
+        vua: String(details.vua || '').trim() || null,
+        account_id: String(details.accountId || '').trim() || null,
+        product_id: String(details.productId || '').trim() || null,
+        fetch_type: String(details.fetchType || '').trim() || null,
+        status: String(details.status || '').trim() || null,
+        last_event_type: String(details.lastEventType || '').trim() || null,
+        last_event_status: String(details.lastEventStatus || '').trim() || null,
+        redirect_url: String(details.redirectUrl || '').trim() || null,
+        source: String(details.source || '').trim() || null,
+        request_payload: details.requestPayload == null ? null : JSON.stringify(details.requestPayload),
+        response_payload: details.responsePayload == null ? null : JSON.stringify(details.responsePayload),
+        analysis_payload: details.analysisPayload == null ? null : JSON.stringify(details.analysisPayload)
+    };
+
+    if (existing?.id) {
+        const setClauses = [];
+        const values = [];
+        Object.entries(payload).forEach(([key, value]) => {
+            if (value === null || typeof value === 'undefined') return;
+            setClauses.push(`${key} = ?`);
+            values.push(value);
+        });
+        if (setClauses.length) {
+            values.push(existing.id);
+            await db.execute(
+                `UPDATE moneyone_sessions
+                 SET ${setClauses.join(', ')}
+                 WHERE id = ?`,
+                values
+            );
+        }
+        return existing.id;
+    }
+
+    const keys = [];
+    const placeholders = [];
+    const values = [];
+    Object.entries(payload).forEach(([key, value]) => {
+        if (value === null || typeof value === 'undefined') return;
+        keys.push(key);
+        placeholders.push('?');
+        values.push(value);
+    });
+    if (!keys.length) return null;
+    const result = await db.execute(
+        `INSERT INTO moneyone_sessions (${keys.join(', ')})
+         VALUES (${placeholders.join(', ')})`,
+        values
+    );
+    return result.insertId || null;
+}
+
+async function ensurePaymentTransactionsTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS payment_transactions (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            loan_id VARCHAR(32) NOT NULL,
+            user_id INT NULL,
+            mobile_number VARCHAR(15) NULL,
+            email VARCHAR(255) NULL,
+            txnid VARCHAR(64) NOT NULL UNIQUE,
+            amount DECIMAL(15, 2) NOT NULL DEFAULT 0,
+            status VARCHAR(32) NOT NULL DEFAULT 'PENDING',
+            provider_name VARCHAR(32) NOT NULL DEFAULT 'PAYU',
+            provider_reference_id VARCHAR(100) NULL,
+            request_payload JSON NULL,
+            response_payload JSON NULL,
+            error_message TEXT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_payment_transactions_loan (loan_id),
+            INDEX idx_payment_transactions_user (user_id),
+            INDEX idx_payment_transactions_status (status)
         )
     `;
     await db.execute(sql);
@@ -3155,6 +3627,27 @@ async function getSavedPanVerification(pan, userId = null, mobile = null) {
             result
         }
     };
+}
+
+function normalizeMobileForComparison(value) {
+    const digits = String(value || '').replace(/\D/g, '');
+    if (!digits) return '';
+    return digits.length > 10 ? digits.slice(-10) : digits;
+}
+
+function extractPanLinkedMobile(panVerification) {
+    const candidates = [
+        panVerification?.responseJson?.result?.mobile,
+        panVerification?.responseJson?.result?.phone,
+        panVerification?.responseJson?.mobile,
+        panVerification?.mobile
+    ];
+
+    for (const candidate of candidates) {
+        const normalized = normalizeMobileForComparison(candidate);
+        if (normalized.length === 10) return normalized;
+    }
+    return '';
 }
 
 function formatCrifDate(date = new Date()) {
@@ -3730,6 +4223,49 @@ function findFirstValueByKey(input, keyMatcher) {
     return null;
 }
 
+function collectPhoneNumbersFromCrifNode(node, path = [], collector = new Set()) {
+    if (!node || typeof node === 'undefined') return collector;
+    if (Array.isArray(node)) {
+        node.forEach((item, index) => collectPhoneNumbersFromCrifNode(item, [...path, String(index)], collector));
+        return collector;
+    }
+    if (typeof node !== 'object') return collector;
+
+    for (const [key, value] of Object.entries(node)) {
+        const nextPath = [...path, key];
+        const pathKey = nextPath.join('.').toUpperCase();
+
+        if (pathKey.includes('REQUEST-DATA')) {
+            continue;
+        }
+
+        const keyText = String(key || '').toUpperCase();
+        const looksLikePhoneField = (
+            keyText.includes('PHONE') ||
+            keyText.includes('MOBILE') ||
+            keyText.includes('CONTACT') ||
+            keyText.includes('TEL')
+        );
+
+        if (looksLikePhoneField && value !== null && typeof value !== 'object') {
+            const normalized = normalizeMobileForComparison(value);
+            if (normalized.length === 10) collector.add(normalized);
+        } else if (looksLikePhoneField && value && typeof value === 'object') {
+            const nestedValues = Array.isArray(value) ? value : Object.values(value);
+            nestedValues.forEach((nestedValue) => {
+                const normalized = normalizeMobileForComparison(nestedValue);
+                if (normalized.length === 10) collector.add(normalized);
+            });
+        }
+
+        if (value && typeof value === 'object') {
+            collectPhoneNumbersFromCrifNode(value, nextPath, collector);
+        }
+    }
+
+    return collector;
+}
+
 function parseCrifResponseSummary(responseJson, rawText, fallbackInquiryRefNo) {
     const cirReport = responseJson?.['CIR-REPORT-FILE'] || {};
     const standardData = cirReport?.['REPORT-DATA']?.['STANDARD-DATA'] || {};
@@ -3770,6 +4306,7 @@ function parseCrifResponseSummary(responseJson, rawText, fallbackInquiryRefNo) {
     const inquiryHistory = Array.isArray(standardData?.['INQUIRY-HISTORY']) ? standardData['INQUIRY-HISTORY'] : [];
     const accountSummary = cirReport?.['REPORT-DATA']?.['ACCOUNTS-SUMMARY'] || null;
     const signals = computeCrifSignals(tradelines, accountSummary);
+    const bureauMobiles = Array.from(collectPhoneNumbersFromCrifNode(cirReport?.['REPORT-DATA'] || {}));
 
     return {
         creditScore: Number.isFinite(creditScore) ? creditScore : null,
@@ -3787,6 +4324,7 @@ function parseCrifResponseSummary(responseJson, rawText, fallbackInquiryRefNo) {
         hasLargeAutoOrPersonalLoan: signals.hasLargeAutoOrPersonalLoan,
         noCurrentOverdue: signals.noCurrentOverdue,
         goodRepaymentHistoryRecently: signals.goodRepaymentHistoryRecently,
+        bureauMobiles,
         requestErrors: cirReport?.ERRORS || []
     };
 }
@@ -3819,6 +4357,7 @@ function buildCrifSummaryForStorage(summary) {
         hasLargeAutoOrPersonalLoan: Boolean(summary?.hasLargeAutoOrPersonalLoan),
         noCurrentOverdue: typeof summary?.noCurrentOverdue === 'boolean' ? summary.noCurrentOverdue : null,
         goodRepaymentHistoryRecently: typeof summary?.goodRepaymentHistoryRecently === 'boolean' ? summary.goodRepaymentHistoryRecently : null,
+        bureauMobiles: Array.isArray(summary?.bureauMobiles) ? summary.bureauMobiles : [],
         requestErrors: Array.isArray(summary?.requestErrors) ? summary.requestErrors : [],
         decodedReportType: summary?.decodedReportType || null,
         hasReportHtml: Boolean(summary?.reportHtml),
@@ -3842,6 +4381,7 @@ function buildCrifClientResult(summary, extra = {}) {
         hasLargeAutoOrPersonalLoan: Boolean(summary?.hasLargeAutoOrPersonalLoan),
         noCurrentOverdue: typeof summary?.noCurrentOverdue === 'boolean' ? summary.noCurrentOverdue : null,
         goodRepaymentHistoryRecently: typeof summary?.goodRepaymentHistoryRecently === 'boolean' ? summary.goodRepaymentHistoryRecently : null,
+        bureauMobiles: Array.isArray(summary?.bureauMobiles) ? summary.bureauMobiles : [],
         requestErrors: Array.isArray(summary?.requestErrors) ? summary.requestErrors : [],
         reportHtml: summary?.reportHtml || null,
         decodedReportType: summary?.decodedReportType || null,
@@ -3942,6 +4482,7 @@ async function fetchAndStoreCrifCreditReport({ userId, mobile, panNumber, panDat
                 goodRepaymentHistoryRecently: typeof cachedSummary?.goodRepaymentHistoryRecently === 'boolean'
                     ? cachedSummary.goodRepaymentHistoryRecently
                     : null,
+                bureauMobiles: Array.isArray(cachedSummary?.bureauMobiles) ? cachedSummary.bureauMobiles : [],
                 requestErrors: cachedSummary?.requestErrors || [],
                 reportHtml: cached.report_html || null,
                 decodedReportType: cached.decoded_report_type || cachedSummary?.decodedReportType || null
@@ -4134,6 +4675,9 @@ ensurePanDetailsTable().catch((err) => {
 ensureEmailOtpTable().catch((err) => {
     console.error('Email OTP Table Init Error:', err.message);
 });
+ensureTroubleLoginRequestsTable().catch((err) => {
+    console.error('Trouble Login Requests Table Init Error:', err.message);
+});
 ensureLoanJourneysTable().catch((err) => {
     console.error('Loan Journeys Table Init Error:', err.message);
 });
@@ -4161,9 +4705,23 @@ ensureMoneyoneWebhookLogsTable().catch((err) => {
 ensureMoneyoneFiDataLogsTable().catch((err) => {
     console.error('Moneyone FI Data Logs Table Init Error:', err.message);
 });
+ensureMoneyoneSessionsTable().catch((err) => {
+    console.error('Moneyone Sessions Table Init Error:', err.message);
+});
+ensurePaymentTransactionsTable().catch((err) => {
+    console.error('Payment Transactions Table Init Error:', err.message);
+});
 ensureBreRuleSettingsTable().catch((err) => {
     console.error('BRE Rule Settings Table Init Error:', err.message);
 });
+ensureAdminOpsTables().catch((err) => {
+    console.error('Admin Ops Tables Init Error:', err.message);
+});
+ensureRateLimitSettingsTable()
+    .then(() => refreshRateLimitSettingsCache(true))
+    .catch((err) => {
+        console.error('Rate Limit Settings Table Init Error:', err.message);
+    });
 ensureCreditBureauChecksTable()
     .then(() => ensureCreditBureauReportsTable())
     .then(() => cleanupLegacyCrifByteArraysInParsedSummary())
@@ -4204,10 +4762,7 @@ app.use((req, res, next) => {
     return next();
 });
 
-// This app is client-only. Admin and kiosk-setup APIs are intentionally disabled.
-app.use('/api/admin', (_req, res) => {
-    res.status(410).json({ success: false, message: 'Admin APIs are disabled in this client app' });
-});
+// Kiosk setup remains disabled in this client app build.
 app.use('/api/kiosk/setup', (_req, res) => {
     res.status(410).json({ success: false, message: 'Kiosk setup API is disabled in this client app' });
 });
@@ -4829,6 +5384,58 @@ app.post('/api/admin/bre-config', async (req, res) => {
         const afterConfig = await getBreRuleConfigFromDb();
         await logAudit(req, performedBy || 'System', 'BRE_RULE_ENGINE', 'UPDATE_BRE_CONFIG', { updatedKeys: Object.keys(updates) }, beforeConfig, afterConfig);
         res.json({ success: true, message: 'BRE configuration updated', config: afterConfig });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.get('/api/admin/rate-limit-config', async (_req, res) => {
+    try {
+        const config = await refreshRateLimitSettingsCache(true);
+        const settings = Object.entries(RATE_LIMIT_SETTING_DEFINITIONS).map(([key, definition]) => ({
+            key,
+            value: config[key],
+            valueType: definition.valueType,
+            category: definition.category,
+            description: definition.description,
+            min: definition.min ?? null
+        }));
+        res.json({ success: true, config, settings, database: ADMIN_DB_NAME });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.post('/api/admin/rate-limit-config', async (req, res) => {
+    const updates = req.body?.config && typeof req.body.config === 'object' ? req.body.config : null;
+    const performedBy = String(req.body?.performedBy || 'System').trim();
+    if (!updates || !Object.keys(updates).length) {
+        return res.status(400).json({ success: false, message: 'config object is required' });
+    }
+
+    try {
+        const beforeConfig = await refreshRateLimitSettingsCache(true);
+        for (const [key, rawValue] of Object.entries(updates)) {
+            const normalizedValue = normalizeRateLimitSettingValue(key, rawValue);
+            await db.executeOnDatabase(
+                ADMIN_DB_NAME,
+                `UPDATE rate_limit_settings
+                 SET setting_value = ?, updated_by = ?
+                 WHERE setting_key = ?`,
+                [normalizedValue, performedBy || 'System', key]
+            );
+        }
+        const afterConfig = await refreshRateLimitSettingsCache(true);
+        await logAudit(
+            req,
+            performedBy || 'System',
+            'RATE_LIMITER',
+            'UPDATE_RATE_LIMIT_CONFIG',
+            { updatedKeys: Object.keys(updates), database: ADMIN_DB_NAME },
+            beforeConfig,
+            afterConfig
+        );
+        res.json({ success: true, message: 'Rate limit configuration updated', config: afterConfig, database: ADMIN_DB_NAME });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
     }
@@ -5510,6 +6117,226 @@ app.get('/api/user-data', async (req, res) => {
     }
 });
 
+app.get('/api/repayments', async (req, res) => {
+    const userId = req.query?.userId ? Number(req.query.userId) : null;
+    const mobile = String(req.query?.mobile || '').trim();
+
+    if (!Number.isFinite(userId) && !mobile) {
+        return res.status(400).json({ success: false, message: 'userId or mobile is required' });
+    }
+
+    try {
+        const conditions = [];
+        const params = [];
+        if (Number.isFinite(userId)) {
+            conditions.push('user_id = ?');
+            params.push(userId);
+        }
+        if (mobile) {
+            conditions.push('mobile_number = ?');
+            params.push(mobile);
+        }
+
+        const loans = await db.query(
+            `SELECT loan_id, user_id, mobile_number, email, customer_name, sanctioned_amount, total_repayment_amount,
+                    repayment_date, stage, created_at
+             FROM loan_journeys
+             WHERE ${conditions.join(' OR ')}
+             ORDER BY created_at DESC, id DESC`,
+            params
+        );
+
+        const loanIds = loans.map((loan) => String(loan.loan_id || '').trim()).filter(Boolean);
+        let payments = [];
+        if (loanIds.length) {
+            const placeholders = loanIds.map(() => '?').join(', ');
+            payments = await db.query(
+                `SELECT loan_id,
+                        SUM(CASE WHEN status = 'SUCCESS' THEN amount ELSE 0 END) AS total_paid,
+                        MAX(updated_at) AS latest_update
+                 FROM payment_transactions
+                 WHERE loan_id IN (${placeholders})
+                 GROUP BY loan_id`,
+                loanIds
+            ).catch(() => []);
+        }
+
+        const paymentMap = new Map(
+            (Array.isArray(payments) ? payments : []).map((row) => [
+                String(row.loan_id || ''),
+                {
+                    totalPaid: Number(row.total_paid || 0)
+                }
+            ])
+        );
+
+        const rows = loans.map((loan) => {
+            const paymentSummary = paymentMap.get(String(loan.loan_id || '')) || { totalPaid: 0, status: null };
+            const totalRepaymentAmount = Number(loan.total_repayment_amount || loan.sanctioned_amount || 0);
+            const dueAmount = Math.max(0, totalRepaymentAmount - Number(paymentSummary.totalPaid || 0));
+            return {
+                loanId: loan.loan_id,
+                userId: loan.user_id,
+                mobile: loan.mobile_number,
+                email: loan.email,
+                customerName: loan.customer_name,
+                sanctionedAmount: Number(loan.sanctioned_amount || 0),
+                totalRepaymentAmount,
+                dueAmount,
+                repaymentDate: loan.repayment_date || null,
+                stage: loan.stage || null,
+                createdAt: loan.created_at || null,
+                paymentStatus: dueAmount <= 0 ? 'PAID' : 'PENDING'
+            };
+        });
+
+        return res.json({ success: true, loans: rows });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: 'Failed to fetch repayment data', error: error.message });
+    }
+});
+
+app.post('/api/create-payment', async (req, res) => {
+    const loanId = String(req.body?.loanId || '').trim();
+    const userId = req.body?.userId ? Number(req.body.userId) : null;
+    const mobile = String(req.body?.mobile || '').trim();
+
+    if (!loanId) {
+        return res.status(400).json({ success: false, message: 'loanId is required' });
+    }
+    if (!PAYU_KEY || !PAYU_SALT) {
+        return res.status(500).json({ success: false, message: 'PayU is not configured' });
+    }
+
+    try {
+        const conditions = ['loan_id = ?'];
+        const params = [loanId];
+        if (Number.isFinite(userId)) {
+            conditions.push('user_id = ?');
+            params.push(userId);
+        } else if (mobile) {
+            conditions.push('mobile_number = ?');
+            params.push(mobile);
+        }
+
+        const loans = await db.query(
+            `SELECT loan_id, user_id, mobile_number, email, customer_name, total_repayment_amount, sanctioned_amount
+             FROM loan_journeys
+             WHERE ${conditions.join(' AND ')}
+             LIMIT 1`,
+            params
+        );
+
+        if (!loans.length) {
+            return res.status(404).json({ success: false, message: 'Loan not found for payment' });
+        }
+
+        const loan = loans[0];
+        const amount = formatPayuAmount(loan.total_repayment_amount || loan.sanctioned_amount || 0);
+        const txnid = `PAY${Date.now()}${Math.floor(Math.random() * 1000)}`;
+        const paramsForPayu = {
+            key: PAYU_KEY,
+            txnid,
+            amount,
+            productinfo: `Loan Repayment ${loan.loan_id}`,
+            firstname: String(loan.customer_name || 'Customer').trim(),
+            email: String(loan.email || 'support@example.com').trim(),
+            phone: String(loan.mobile_number || '').trim(),
+            surl: `${PAYU_CALLBACK_BASE_URL}/api/payment/success`,
+            furl: `${PAYU_CALLBACK_BASE_URL}/api/payment/failure`,
+            udf1: loan.loan_id,
+            udf2: String(loan.user_id || ''),
+            udf3: String(loan.mobile_number || ''),
+            udf4: '',
+            udf5: ''
+        };
+
+        const hash = buildPayuHash(paramsForPayu);
+
+        await upsertPaymentTransaction({
+            loanId: loan.loan_id,
+            userId: loan.user_id,
+            mobileNumber: loan.mobile_number,
+            email: loan.email,
+            txnid,
+            amount,
+            status: 'PENDING',
+            requestPayload: paramsForPayu,
+            responsePayload: { action: PAYU_PAYMENT_URL, hash }
+        });
+
+        return res.json({
+            success: true,
+            action: PAYU_PAYMENT_URL,
+            ...paramsForPayu,
+            hash
+        });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: 'Failed to create payment request', error: error.message });
+    }
+});
+
+app.post('/api/payment/success', async (req, res) => {
+    const payload = req.body && typeof req.body === 'object' ? req.body : {};
+    const loanId = String(payload.udf1 || '').trim();
+    const txnid = String(payload.txnid || '').trim();
+    const status = String(payload.status || '').trim().toUpperCase() || 'SUCCESS';
+
+    try {
+        const isValid = verifyPayuResponseHash(payload);
+        await upsertPaymentTransaction({
+            loanId,
+            userId: payload.udf2 ? Number(payload.udf2) : null,
+            mobileNumber: String(payload.udf3 || '').trim() || null,
+            email: String(payload.email || '').trim() || null,
+            txnid,
+            amount: payload.amount || 0,
+            status: isValid ? status : 'HASH_MISMATCH',
+            providerReferenceId: String(payload.mihpayid || '').trim() || null,
+            responsePayload: payload,
+            errorMessage: isValid ? null : 'Hash mismatch'
+        });
+
+        const target = new URL(PAYU_SUCCESS_REDIRECT_URL);
+        target.searchParams.set('txnid', txnid);
+        target.searchParams.set('loanId', loanId);
+        target.searchParams.set('status', isValid ? status : 'HASH_MISMATCH');
+        return res.redirect(target.toString());
+    } catch (error) {
+        const target = new URL(PAYU_FAILURE_REDIRECT_URL);
+        target.searchParams.set('txnid', txnid);
+        target.searchParams.set('loanId', loanId);
+        target.searchParams.set('reason', error.message || 'Payment handling failed');
+        return res.redirect(target.toString());
+    }
+});
+
+app.post('/api/payment/failure', async (req, res) => {
+    const payload = req.body && typeof req.body === 'object' ? req.body : {};
+    const loanId = String(payload.udf1 || '').trim();
+    const txnid = String(payload.txnid || '').trim();
+    const reason = String(payload.error_Message || payload.error || payload.unmappedstatus || 'Payment failed').trim();
+
+    await upsertPaymentTransaction({
+        loanId,
+        userId: payload.udf2 ? Number(payload.udf2) : null,
+        mobileNumber: String(payload.udf3 || '').trim() || null,
+        email: String(payload.email || '').trim() || null,
+        txnid,
+        amount: payload.amount || 0,
+        status: 'FAILED',
+        providerReferenceId: String(payload.mihpayid || '').trim() || null,
+        responsePayload: payload,
+        errorMessage: reason
+    });
+
+    const target = new URL(PAYU_FAILURE_REDIRECT_URL);
+    target.searchParams.set('txnid', txnid);
+    target.searchParams.set('loanId', loanId);
+    target.searchParams.set('reason', reason);
+    return res.redirect(target.toString());
+});
+
 app.get('/api/credit-bureau-report/:id', async (req, res) => {
     const checkId = Number(req.params.id);
     if (!Number.isFinite(checkId) || checkId <= 0) {
@@ -5595,7 +6422,11 @@ app.post('/api/send-otp', async (req, res) => {
     }
 
     const sendOtpRateKey = `send-otp:${ip}:${mobile}`;
-    const sendOtpRate = hitRateLimit(sendOtpRateKey, 5, 10 * 60 * 1000);
+    const sendOtpRate = hitRateLimit(
+        sendOtpRateKey,
+        getConfiguredRateLimitNumber('smsOtpRequestMax'),
+        getConfiguredRateLimitNumber('smsOtpRequestWindowMs')
+    );
     if (sendOtpRate.blocked) {
         logOtpEvent('sms', 'rate_limited', { mobile, ip, purpose, reason: `retry_${sendOtpRate.retryAfterSec}s` });
         return res.status(429).json({ success: false, message: `Too many OTP requests. Retry in ${sendOtpRate.retryAfterSec}s.` });
@@ -5604,8 +6435,17 @@ app.post('/api/send-otp', async (req, res) => {
     const otp = Math.floor(1000 + Math.random() * 9000).toString();
 
     try {
-        // Store OTP in database with 10-minute expiry
-        const sqlInsert = `INSERT INTO otps (mobile_number, otp_code, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 10 MINUTE))`;
+        // Invalidate any previous active OTPs for this mobile before issuing a new one.
+        await db.execute(
+            `UPDATE otps
+             SET is_used = TRUE, expires_at = NOW()
+             WHERE mobile_number = ? AND is_used = FALSE AND expires_at > NOW()`,
+            [mobile]
+        );
+
+        // Store OTP with short kiosk expiry to keep the journey within a few minutes.
+        const otpExpiryMinutes = getConfiguredRateLimitNumber('otpExpiryMinutes');
+        const sqlInsert = `INSERT INTO otps (mobile_number, otp_code, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL ${otpExpiryMinutes} MINUTE))`;
         await db.execute(sqlInsert, [mobile, otp]);
 
         const smsConfig = buildSmsProviderConfig();
@@ -5628,6 +6468,44 @@ app.post('/api/send-otp', async (req, res) => {
     }
 });
 
+app.post('/api/trouble-login', async (req, res) => {
+    const email = String(req.body?.email || '').trim();
+    const contactNo = String(req.body?.contactNo || '').trim();
+    const panNumber = normalizePan(req.body?.panNumber || '');
+    const issueDescription = String(req.body?.issueDescription || '').trim();
+    const kioskId = String(req.body?.kioskId || process.env.REACT_APP_KIOSK_ID || '').trim() || null;
+
+    if (!EMAIL_REGEX.test(email)) {
+        return res.status(400).json({ success: false, message: 'Please provide a valid email address.' });
+    }
+    if (!/^[6-9]\d{9}$/.test(contactNo)) {
+        return res.status(400).json({ success: false, message: 'Please provide a valid mobile number.' });
+    }
+    if (!PAN_REGEX.test(panNumber)) {
+        return res.status(400).json({ success: false, message: 'Please enter a valid PAN number.' });
+    }
+    if (!issueDescription) {
+        return res.status(400).json({ success: false, message: 'Please describe the issue.' });
+    }
+
+    try {
+        await db.execute(
+            `INSERT INTO trouble_login_requests
+             (contact_number, email, pan_number, issue_description, kiosk_id)
+             VALUES (?, ?, ?, ?, ?)`,
+            [contactNo, email, panNumber, issueDescription, kioskId]
+        );
+
+        return res.json({
+            success: true,
+            message: 'Your complaint has been registered. Our team will contact you soon.'
+        });
+    } catch (error) {
+        console.error('Trouble login request save failed:', error.message);
+        return res.status(500).json({ success: false, message: 'Unable to register complaint right now.' });
+    }
+});
+
 app.post('/api/send-email-otp', async (req, res) => {
     const email = String(req.body?.email || '').trim().toLowerCase();
     const ip = getClientIp(req) || 'unknown';
@@ -5638,7 +6516,11 @@ app.post('/api/send-email-otp', async (req, res) => {
     }
 
     const sendEmailOtpRateKey = `send-email-otp:${ip}:${email}`;
-    const sendEmailOtpRate = hitRateLimit(sendEmailOtpRateKey, 5, 10 * 60 * 1000);
+    const sendEmailOtpRate = hitRateLimit(
+        sendEmailOtpRateKey,
+        getConfiguredRateLimitNumber('emailOtpRequestMax'),
+        getConfiguredRateLimitNumber('emailOtpRequestWindowMs')
+    );
     if (sendEmailOtpRate.blocked) {
         logOtpEvent('email', 'rate_limited', { email, ip, reason: `retry_${sendEmailOtpRate.retryAfterSec}s` });
         return res.status(429).json({ success: false, message: `Too many email OTP requests. Retry in ${sendEmailOtpRate.retryAfterSec}s.` });
@@ -5648,7 +6530,7 @@ app.post('/api/send-email-otp', async (req, res) => {
     try {
         await db.execute(
             `INSERT INTO email_otps (email, otp_code, expires_at)
-             VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 10 MINUTE))`,
+             VALUES (?, ?, DATE_ADD(NOW(), INTERVAL ${getConfiguredRateLimitNumber('otpExpiryMinutes')} MINUTE))`,
             [email, otp]
         );
         await sendEmailOtp(email, otp);
@@ -5672,7 +6554,11 @@ app.post('/api/verify-email-otp', async (req, res) => {
     }
     const ip = getClientIp(req) || 'unknown';
     const verifyEmailRateKey = `verify-email-rate:${ip}:${email}`;
-    const verifyEmailRate = hitRateLimit(verifyEmailRateKey, 12, 10 * 60 * 1000);
+    const verifyEmailRate = hitRateLimit(
+        verifyEmailRateKey,
+        getConfiguredRateLimitNumber('emailOtpVerifyMax'),
+        getConfiguredRateLimitNumber('emailOtpVerifyWindowMs')
+    );
     if (verifyEmailRate.blocked) {
         return res.status(429).json({ success: false, message: `Too many verification attempts. Retry in ${verifyEmailRate.retryAfterSec}s.` });
     }
@@ -5689,7 +6575,11 @@ app.post('/api/verify-email-otp', async (req, res) => {
             [email, otp]
         );
         if (!rows.length) {
-            noteAuthFailure(verifyEmailLockKey, 5, 15 * 60 * 1000);
+            noteAuthFailure(
+                verifyEmailLockKey,
+                getConfiguredRateLimitNumber('authLockMaxFailures'),
+                getConfiguredRateLimitNumber('authLockWindowMs')
+            );
             const lock = getLockState(verifyEmailLockKey);
             if (lock.locked) {
                 return res.status(429).json({ success: false, message: `Email OTP temporarily locked. Retry in ${lock.retryAfterSec}s.` });
@@ -5959,6 +6849,7 @@ app.post('/api/moneyone/check-profile', async (req, res) => {
 
 app.post('/api/moneyone/consent', async (req, res) => {
     const userId = req.body?.userId ? Number(req.body.userId) : null;
+    const loanId = String(req.body?.loanId || '').trim() || null;
     const mobile = String(req.body?.mobile || '').trim();
     const email = String(req.body?.email || '').trim().toLowerCase();
     const requestPayload = req.body && typeof req.body === 'object' ? { ...req.body } : {};
@@ -5988,6 +6879,25 @@ app.post('/api/moneyone/consent', async (req, res) => {
             requestPayload,
             responsePayload: payload
         });
+        await upsertMoneyoneSession({
+            loanId,
+            userId,
+            mobileNumber: mobile,
+            email,
+            consentHandle: normalized.consentHandle,
+            consentId: normalized.consentId,
+            vua: normalized.vua,
+            accountId: normalized.accountId,
+            productId: normalized.productId,
+            fetchType: normalized.fetchType,
+            status: normalized.eventStatus || payload?.status || 'CONSENT_CREATED',
+            lastEventType: normalized.eventType || 'CONSENT_CREATED',
+            lastEventStatus: normalized.eventStatus || payload?.status || 'CONSENT_CREATED',
+            redirectUrl,
+            source: 'CONSENT',
+            requestPayload,
+            responsePayload: payload
+        });
 
         return res.json({
             success: true,
@@ -6009,6 +6919,18 @@ app.post('/api/moneyone/consent', async (req, res) => {
             requestPayload,
             responsePayload: error.payload || { error: error.message }
         });
+        await upsertMoneyoneSession({
+            loanId,
+            userId,
+            mobileNumber: mobile,
+            email,
+            status: 'FAILED',
+            lastEventType: 'CONSENT_FAILED',
+            lastEventStatus: 'FAILED',
+            source: 'CONSENT',
+            requestPayload,
+            responsePayload: error.payload || { error: error.message }
+        });
         return res.status(error.statusCode || 500).json({
             success: false,
             message: error.message || 'Failed to create Moneyone consent',
@@ -6025,8 +6947,45 @@ app.post('/api/moneyone/fi-request', async (req, res) => {
             method: 'POST',
             body
         });
+        const normalized = normalizeMoneyoneEventPayload(payload?.data || body);
+        await upsertMoneyoneSession({
+            loanId: body.loanId,
+            userId: body.userId,
+            mobileNumber: body.mobile,
+            email: body.email,
+            consentHandle: normalized.consentHandle || body.consentHandle,
+            consentId: normalized.consentId || body.consentId,
+            sessionId: normalized.sessionId || body.sessionId,
+            fiRequestId: String(payload?.data?.fiRequestId || body.fiRequestId || '').trim() || null,
+            vua: normalized.vua,
+            accountId: normalized.accountId,
+            productId: normalized.productId,
+            fetchType: normalized.fetchType,
+            status: payload?.status || 'FI_REQUESTED',
+            lastEventType: normalized.eventType || 'FI_REQUESTED',
+            lastEventStatus: normalized.eventStatus || payload?.status || 'FI_REQUESTED',
+            source: 'FI_REQUEST',
+            requestPayload: body,
+            responsePayload: payload
+        });
         return res.json({ success: true, message: 'FI request triggered successfully', data: payload });
     } catch (error) {
+        await upsertMoneyoneSession({
+            loanId: body.loanId,
+            userId: body.userId,
+            mobileNumber: body.mobile,
+            email: body.email,
+            consentHandle: body.consentHandle,
+            consentId: body.consentId,
+            sessionId: body.sessionId,
+            fiRequestId: body.fiRequestId,
+            status: 'FAILED',
+            lastEventType: 'FI_REQUEST_FAILED',
+            lastEventStatus: 'FAILED',
+            source: 'FI_REQUEST',
+            requestPayload: body,
+            responsePayload: error.payload || { error: error.message }
+        });
         return res.status(error.statusCode || 500).json({
             success: false,
             message: error.message || 'Failed to trigger FI request',
@@ -6043,6 +7002,27 @@ app.post('/api/moneyone/fi-request-status', async (req, res) => {
             method: 'POST',
             body
         });
+        const normalized = normalizeMoneyoneEventPayload(payload?.data || body);
+        await upsertMoneyoneSession({
+            loanId: body.loanId,
+            userId: body.userId,
+            mobileNumber: body.mobile,
+            email: body.email,
+            consentHandle: normalized.consentHandle || body.consentHandle,
+            consentId: normalized.consentId || body.consentId,
+            sessionId: normalized.sessionId || body.sessionId,
+            fiRequestId: String(payload?.data?.fiRequestId || body.fiRequestId || '').trim() || null,
+            vua: normalized.vua,
+            accountId: normalized.accountId,
+            productId: normalized.productId,
+            fetchType: normalized.fetchType,
+            status: payload?.status || normalized.eventStatus || 'FI_STATUS_POLLED',
+            lastEventType: normalized.eventType || 'FI_STATUS_POLLED',
+            lastEventStatus: normalized.eventStatus || payload?.status || 'FI_STATUS_POLLED',
+            source: 'FI_STATUS',
+            requestPayload: body,
+            responsePayload: payload
+        });
         return res.json({ success: true, message: 'FI request status fetched successfully', data: payload });
     } catch (error) {
         return res.status(error.statusCode || 500).json({
@@ -6055,6 +7035,7 @@ app.post('/api/moneyone/fi-request-status', async (req, res) => {
 
 app.post('/api/moneyone/fi-data', async (req, res) => {
     const userId = req.body?.userId ? Number(req.body.userId) : null;
+    const loanId = String(req.body?.loanId || '').trim() || null;
     const mobile = String(req.body?.mobile || '').trim();
     const email = String(req.body?.email || '').trim().toLowerCase();
     const requestPayload = req.body && typeof req.body === 'object' ? { ...req.body } : {};
@@ -6081,6 +7062,23 @@ app.post('/api/moneyone/fi-data', async (req, res) => {
             responsePayload: payload,
             analysisPayload: analysis
         });
+        await upsertMoneyoneSession({
+            loanId,
+            userId,
+            mobileNumber: mobile,
+            email,
+            consentHandle: normalized.consentHandle || requestPayload.consentHandle || null,
+            consentId: normalized.consentId || requestPayload.consentId || null,
+            sessionId: normalized.sessionId || requestPayload.sessionId || null,
+            fiRequestId: String(payload?.data?.fiRequestId || requestPayload.fiRequestId || '').trim() || null,
+            status: payload?.status || 'FI_DATA_READY',
+            lastEventType: normalized.eventType || 'FI_DATA_READY',
+            lastEventStatus: normalized.eventStatus || payload?.status || 'FI_DATA_READY',
+            source: 'FI_DATA',
+            requestPayload,
+            responsePayload: payload,
+            analysisPayload: analysis
+        });
 
         return res.json({
             success: true,
@@ -6098,6 +7096,22 @@ app.post('/api/moneyone/fi-data', async (req, res) => {
             sessionId: String(requestPayload.sessionId || '').trim() || null,
             fiRequestId: String(requestPayload.fiRequestId || '').trim() || null,
             status: 'FAILED',
+            requestPayload,
+            responsePayload: error.payload || { error: error.message }
+        });
+        await upsertMoneyoneSession({
+            loanId,
+            userId,
+            mobileNumber: mobile,
+            email,
+            consentHandle: String(requestPayload.consentHandle || '').trim() || null,
+            consentId: String(requestPayload.consentId || '').trim() || null,
+            sessionId: String(requestPayload.sessionId || '').trim() || null,
+            fiRequestId: String(requestPayload.fiRequestId || '').trim() || null,
+            status: 'FAILED',
+            lastEventType: 'FI_DATA_FAILED',
+            lastEventStatus: 'FAILED',
+            source: 'FI_DATA',
             requestPayload,
             responsePayload: error.payload || { error: error.message }
         });
@@ -6127,45 +7141,145 @@ app.delete('/api/moneyone/fi-data', async (req, res) => {
     }
 });
 
-app.post('/api/moneyone/webhook', async (req, res) => {
+const handleMoneyoneWebhook = async (req, res) => {
     const signature = String(req.headers['x-webhook-signature'] || '').trim();
     const rawBody = typeof req.rawBody === 'string' && req.rawBody.trim()
         ? req.rawBody
         : JSON.stringify(req.body || {});
-    const isVerified = verifyMoneyoneWebhookSignature(rawBody, signature);
+    const verification = getMoneyoneWebhookVerification(rawBody, signature);
     const normalized = normalizeMoneyoneEventPayload(req.body || {});
 
-    await insertMoneyoneWebhookLog(req, {
-        ...normalized,
-        signature,
-        verified: isVerified,
-        payload: req.body || {}
-    });
-
-    if (!isVerified) {
-        return res.status(401).json({ success: false, message: 'Invalid webhook signature' });
-    }
-
-    if (normalized.consentHandle || normalized.consentId) {
-        await insertMoneyoneConsentLog(req, {
-            consentHandle: normalized.consentHandle,
-            consentId: normalized.consentId,
-            vua: normalized.vua,
-            accountId: normalized.accountId,
-            productId: normalized.productId,
-            fetchType: normalized.fetchType,
-            status: normalized.eventStatus || normalized.eventType || 'WEBHOOK_RECEIVED',
-            requestPayload: req.body || {},
-            responsePayload: { acknowledged: true }
+    if (!verification.verified) {
+        await insertMoneyoneWebhookLog(req, {
+            ...normalized,
+            signature,
+            verified: false,
+            payload: req.body || {}
+        });
+        return res.status(401).json({
+            success: false,
+            message: verification.reason === 'missing_signature' ? 'Missing webhook signature' : 'Invalid webhook signature'
         });
     }
 
-    return res.json({
+    const responsePayload = {
         success: true,
         message: 'Webhook received successfully',
         verified: true,
-        eventStatus: normalized.eventStatus || null
-    });
+        eventStatus: normalized.eventStatus || null,
+        signatureRequired: verification.signatureRequired
+    };
+
+    res.json(responsePayload);
+
+    // Finish persistence after acknowledging the webhook to reduce timeout risk.
+    Promise.resolve()
+        .then(async () => {
+            await insertMoneyoneWebhookLog(req, {
+                ...normalized,
+                signature,
+                verified: verification.verified,
+                payload: req.body || {}
+            });
+
+            if (normalized.consentHandle || normalized.consentId) {
+                await insertMoneyoneConsentLog(req, {
+                    consentHandle: normalized.consentHandle,
+                    consentId: normalized.consentId,
+                    vua: normalized.vua,
+                    accountId: normalized.accountId,
+                    productId: normalized.productId,
+                    fetchType: normalized.fetchType,
+                    status: normalized.eventStatus || normalized.eventType || 'WEBHOOK_RECEIVED',
+                    requestPayload: req.body || {},
+                    responsePayload: { acknowledged: true }
+                });
+            }
+
+            await upsertMoneyoneSession({
+                consentHandle: normalized.consentHandle,
+                consentId: normalized.consentId,
+                sessionId: normalized.sessionId,
+                vua: normalized.vua,
+                accountId: normalized.accountId,
+                productId: normalized.productId,
+                fetchType: normalized.fetchType,
+                status: normalized.eventStatus || normalized.eventType || 'WEBHOOK_RECEIVED',
+                lastEventType: normalized.eventType || 'WEBHOOK_RECEIVED',
+                lastEventStatus: normalized.eventStatus || normalized.eventType || 'WEBHOOK_RECEIVED',
+                source: 'WEBHOOK',
+                requestPayload: req.body || {},
+                responsePayload: { acknowledged: true, verified: verification.verified }
+            });
+        })
+        .catch((error) => {
+            console.error('Moneyone Webhook Persistence Error:', error.message);
+        });
+};
+
+app.post('/api/moneyone/account-aggregators', handleMoneyoneWebhook);
+app.post('/api/moneyone/webhook', handleMoneyoneWebhook);
+
+app.get('/api/moneyone/session-status', async (req, res) => {
+    const loanId = String(req.query?.loanId || '').trim();
+    const consentHandle = String(req.query?.consentHandle || '').trim();
+    const consentId = String(req.query?.consentId || '').trim();
+    const sessionId = String(req.query?.sessionId || '').trim();
+    const fiRequestId = String(req.query?.fiRequestId || '').trim();
+    const mobile = String(req.query?.mobile || '').trim();
+    const userId = req.query?.userId ? Number(req.query.userId) : null;
+
+    const conditions = [];
+    const params = [];
+    if (loanId) {
+        conditions.push('loan_id = ?');
+        params.push(loanId);
+    }
+    if (consentHandle) {
+        conditions.push('consent_handle = ?');
+        params.push(consentHandle);
+    }
+    if (consentId) {
+        conditions.push('consent_id = ?');
+        params.push(consentId);
+    }
+    if (sessionId) {
+        conditions.push('session_id = ?');
+        params.push(sessionId);
+    }
+    if (fiRequestId) {
+        conditions.push('fi_request_id = ?');
+        params.push(fiRequestId);
+    }
+    if (Number.isFinite(userId)) {
+        conditions.push('user_id = ?');
+        params.push(userId);
+    }
+    if (mobile) {
+        conditions.push('mobile_number = ?');
+        params.push(mobile);
+    }
+
+    if (!conditions.length) {
+        return res.status(400).json({ success: false, message: 'At least one lookup parameter is required' });
+    }
+
+    try {
+        const rows = await db.query(
+            `SELECT *
+             FROM moneyone_sessions
+             WHERE ${conditions.join(' OR ')}
+             ORDER BY updated_at DESC, id DESC
+             LIMIT 1`,
+            params
+        );
+        if (!rows.length) {
+            return res.status(404).json({ success: false, message: 'Moneyone session not found' });
+        }
+        return res.json({ success: true, session: rows[0] });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: 'Failed to fetch Moneyone session status', error: error.message });
+    }
 });
 
 app.post('/api/loan-journey/initiate', async (req, res) => {
@@ -6176,7 +7290,7 @@ app.post('/api/loan-journey/initiate', async (req, res) => {
     const aadhaarRequestId = String(req.body?.aadhaarRequestId || '').trim();
     const requestedAmount = Number(req.body?.requestedAmount || 0);
     const tenureDays = Math.max(1, Number(req.body?.tenureDays || DEFAULT_TENURE_DAYS));
-    const bankName = String(req.body?.bankName || 'IDFC First Bank').trim();
+    const bankName = String(req.body?.bankName || 'Pawansut Holding Limited').trim();
     const ifscCode = String(req.body?.ifscCode || '').trim().toUpperCase();
     const accountNumber = String(req.body?.accountNumber || '').replace(/\D/g, '');
     const customerName = String(req.body?.customerName || 'Customer').trim();
@@ -7008,9 +8122,14 @@ app.post('/api/loan-journey/send-sanction-email', async (req, res) => {
 app.post('/api/login', async (req, res) => {
     const { mobile, otp } = req.body;
     if (!mobile || !otp) return res.status(400).json({ message: 'Mobile and OTP are required' });
+    const normalizedLoginMobile = normalizeMobileForComparison(mobile);
     const ip = getClientIp(req) || 'unknown';
     const loginRateKey = `login-rate:${ip}:${mobile}`;
-    const loginRate = hitRateLimit(loginRateKey, 12, 10 * 60 * 1000);
+    const loginRate = hitRateLimit(
+        loginRateKey,
+        getConfiguredRateLimitNumber('loginAttemptMax'),
+        getConfiguredRateLimitNumber('loginAttemptWindowMs')
+    );
     if (loginRate.blocked) {
         return res.status(429).json({ success: false, message: `Too many login attempts. Retry in ${loginRate.retryAfterSec}s.` });
     }
@@ -7025,7 +8144,11 @@ app.post('/api/login', async (req, res) => {
         const results = await db.query(sqlSearch, [mobile, otp]);
 
         if (results.length === 0) {
-            noteAuthFailure(loginLockKey, 5, 15 * 60 * 1000);
+            noteAuthFailure(
+                loginLockKey,
+                getConfiguredRateLimitNumber('authLockMaxFailures'),
+                getConfiguredRateLimitNumber('authLockWindowMs')
+            );
             const lock = getLockState(loginLockKey);
             if (lock.locked) {
                 return res.status(429).json({ success: false, message: `OTP login temporarily locked. Retry in ${lock.retryAfterSec}s.` });
@@ -7037,20 +8160,58 @@ app.post('/api/login', async (req, res) => {
         await db.execute('UPDATE otps SET is_used = TRUE WHERE id = ?', [results[0].id]);
         clearAuthFailures(loginLockKey);
 
-        const userResults = await db.query(`SELECT * FROM users WHERE mobile_number = ?`, [mobile]);
         const panNumber = req.body.pan ? normalizePan(req.body.pan) : null;
         const location = req.body.location || null;
         let panVerification = null;
+        let panUser = null;
+        let mobileUser = null;
+
+        if (panNumber) {
+            const panUserRows = await db.query(`SELECT * FROM users WHERE pan_number = ? ORDER BY id ASC LIMIT 1`, [panNumber]);
+            panUser = panUserRows[0] || null;
+        }
+
+        const mobileUserRows = await db.query(`SELECT * FROM users WHERE mobile_number = ? ORDER BY id ASC LIMIT 1`, [mobile]);
+        mobileUser = mobileUserRows[0] || null;
 
         if (panNumber) {
             if (!PAN_REGEX.test(panNumber)) {
                 return res.status(400).json({ success: false, message: 'Invalid PAN format' });
             }
+
+            if (panUser && normalizeMobileForComparison(panUser.mobile_number) !== normalizedLoginMobile) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Please provide the same contact number from which this PAN number is linked.'
+                });
+            }
+
+            if (mobileUser && mobileUser.pan_number && normalizePan(mobileUser.pan_number) !== panNumber) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'This mobile number is already linked with another PAN. Please provide the same contact number from which this PAN number is linked.'
+                });
+            }
+
+            if (panUser && mobileUser && panUser.id !== mobileUser.id) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Please provide the same contact number from which this PAN number is linked.'
+                });
+            }
+
             panVerification = await getSavedPanVerification(
                 panNumber,
-                userResults[0]?.id || null,
+                panUser?.id || mobileUser?.id || null,
                 mobile
             );
+            if (!panVerification) {
+                const cachedPanVerification = await getSavedPanVerification(panNumber);
+                const cachedPanMobile = extractPanLinkedMobile(cachedPanVerification);
+                if (!cachedPanMobile || cachedPanMobile === normalizedLoginMobile) {
+                    panVerification = cachedPanVerification;
+                }
+            }
             if (!panVerification) {
                 panVerification = await verifyPanWithDigitap(panNumber, mobile);
             }
@@ -7061,11 +8222,20 @@ app.post('/api/login', async (req, res) => {
                     panCheck: panVerification.responseJson || null
                 });
             }
+
+            const panLinkedMobile = extractPanLinkedMobile(panVerification);
+            if (panLinkedMobile && panLinkedMobile !== normalizedLoginMobile) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Please provide the same contact number from which this PAN number is linked.'
+                });
+            }
         }
 
         const verifiedName = buildVerifiedFullName(panVerification?.responseJson?.result);
+        const targetUser = panUser || mobileUser || null;
 
-        if (userResults.length > 0) {
+        if (targetUser) {
             // Existing User: Update PAN and Location if provided
             const updateFields = [];
             const updateValues = [];
@@ -7074,7 +8244,7 @@ app.post('/api/login', async (req, res) => {
             if (verifiedName) { updateFields.push('full_name = ?'); updateValues.push(verifiedName); }
 
             if (updateFields.length > 0) {
-                updateValues.push(userResults[0].id);
+                updateValues.push(targetUser.id);
                 await db.execute(`UPDATE users SET ${updateFields.join(', ')} WHERE id = ?`, updateValues);
             }
 
@@ -7085,7 +8255,7 @@ app.post('/api/login', async (req, res) => {
                     (user_id, mobile_number, pan, pan_type, fullname, first_name, middle_name, last_name, gender, aadhaar_number, aadhaar_linked, dob, mobile, email, address_json, api_result_code, request_id, client_ref_num, response_payload)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                     [
-                        userResults[0].id,
+                        targetUser.id,
                         mobile,
                         panNumber,
                         panResult.pan_type || null,
@@ -7112,7 +8282,7 @@ app.post('/api/login', async (req, res) => {
             if (panVerification && panNumber) {
                 try {
                     creditReport = await fetchAndStoreCrifCreditReport({
-                        userId: userResults[0].id,
+                        userId: targetUser.id,
                         mobile,
                         panNumber,
                         panData: panVerification.responseJson.result || {}
@@ -7120,6 +8290,12 @@ app.post('/api/login', async (req, res) => {
                 } catch (creditError) {
                     console.error('CRIF bureau fetch failed for existing user:', creditError.message);
                 }
+            }
+            if (creditReport?.bureauMobiles?.length && !creditReport.bureauMobiles.includes(normalizedLoginMobile)) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Please provide the same contact number from which this PAN number is linked.'
+                });
             }
             const breConfig = await getBreRuleConfigFromDb();
             const breInput = {
@@ -7137,9 +8313,9 @@ app.post('/api/login', async (req, res) => {
             const offeredAmount = Number(offerDecision.amount || PRE_APPROVED_LOAN_AMOUNT);
 
             const updatedUser = {
-                ...userResults[0],
-                full_name: verifiedName || userResults[0].full_name,
-                pan_number: panNumber || userResults[0].pan_number,
+                ...targetUser,
+                full_name: verifiedName || targetUser.full_name,
+                pan_number: panNumber || targetUser.pan_number,
                 loan_target: offeredAmount,
                 cibil_score: creditReport?.creditScore ?? null,
                 credit_report: creditReport || null

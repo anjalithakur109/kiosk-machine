@@ -2,6 +2,7 @@ import { useEffect, useRef, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 
 const INACTIVITY_LIMIT = 3 * 60 * 1000; // 3 minutes in milliseconds
+const PUBLIC_PATHS = new Set(['/', '/login', '/check-eligibility', '/payment-success', '/payment-failure']);
 
 const SessionManager = () => {
     const navigate = useNavigate();
@@ -9,14 +10,16 @@ const SessionManager = () => {
     const timerRef = useRef(null);
 
     const handleLogout = useCallback(() => {
-        navigate('/');
+        localStorage.removeItem('user');
+        localStorage.removeItem('token');
+        sessionStorage.clear();
+        navigate('/login', { replace: true });
     }, [navigate]);
 
     const resetTimer = useCallback(() => {
         if (timerRef.current) clearTimeout(timerRef.current);
 
-        // Don't start timer on the landing page
-        if (location.pathname === '/') return;
+        if (PUBLIC_PATHS.has(location.pathname)) return;
 
         timerRef.current = setTimeout(() => {
             handleLogout();
@@ -30,29 +33,33 @@ const SessionManager = () => {
             'keypress',
             'scroll',
             'touchstart',
-            'click'
+            'click',
+            'keydown'
         ];
 
         const handleInteraction = () => resetTimer();
+        const handleVisibilityChange = () => {
+            if (document.hidden) return;
+            resetTimer();
+        };
 
-        // Initialize timer
         resetTimer();
 
-        // Add event listeners
         events.forEach(event => {
             window.addEventListener(event, handleInteraction);
         });
+        document.addEventListener('visibilitychange', handleVisibilityChange);
 
-        // Cleanup
         return () => {
             if (timerRef.current) clearTimeout(timerRef.current);
             events.forEach(event => {
                 window.removeEventListener(event, handleInteraction);
             });
+            document.removeEventListener('visibilitychange', handleVisibilityChange);
         };
-    }, [resetTimer]); // Reset when path changes
+    }, [resetTimer]);
 
-    return null; // This component doesn't render anything
+    return null;
 };
 
 export default SessionManager;

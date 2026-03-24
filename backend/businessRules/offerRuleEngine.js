@@ -6,6 +6,7 @@ function envNumber(name, fallback) {
 }
 
 const DEFAULT_OFFER_RULE_CONFIG = {
+  lowScoreAmount: envNumber('BRE_OFFER_LOW_SCORE_AMOUNT', 5000),
   defaultAmount: envNumber('BRE_OFFER_DEFAULT_AMOUNT', 10000),
   highTierAmount: envNumber('BRE_OFFER_HIGH_TIER_AMOUNT', 50000),
   score700TierAmount: envNumber('BRE_OFFER_SCORE_700_PLUS_AMOUNT', 40000),
@@ -13,6 +14,7 @@ const DEFAULT_OFFER_RULE_CONFIG = {
   score600TierAmount: envNumber('BRE_OFFER_SCORE_600_649_AMOUNT', 30000),
   minLargeLoanAmount: envNumber('BRE_MIN_LARGE_LOAN_AMOUNT', 500000),
   minHighTierScore: envNumber('BRE_MIN_HIGH_TIER_SCORE', 700),
+  minScore510: envNumber('BRE_MIN_SCORE_510_TIER', 510),
   minScore650: envNumber('BRE_MIN_SCORE_650_TIER', 650),
   minScore600: envNumber('BRE_MIN_SCORE_600_TIER', 600),
   maxEligibleAge: envNumber('BRE_MAX_ELIGIBLE_AGE', 59)
@@ -195,10 +197,24 @@ function evaluateOfferFromCreditReport(creditReport, config = DEFAULT_OFFER_RULE
     };
   }
 
+  if (score !== null && score < config.minScore510) {
+    return {
+      amount: config.lowScoreAmount,
+      ruleCode: 'SCORE_BELOW_510',
+      reason: 'Score below 510',
+      score,
+      age,
+      checks: {
+        noCurrentOverdue,
+        goodRepaymentHistoryRecently
+      }
+    };
+  }
+
   return {
     amount: config.defaultAmount,
     ruleCode: 'BASE_TIER_15K',
-    reason: 'Score below 600 or score unavailable',
+    reason: 'Score between 510 and 599 or score unavailable',
     score,
     age,
     checks: {

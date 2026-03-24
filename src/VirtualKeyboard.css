@@ -88,6 +88,11 @@
 .key.space {
     flex: 1;
     max-width: 520px;
+    min-width: 260px;
+}
+
+.key.compact {
+    min-width: 92px;
 }
 
 /* Numeric Layout Layout */
@@ -100,9 +105,24 @@
 }
 
 .numeric-layout .key {
+    width: 100%;
+    min-width: 0;
     height: 120px;
-    /* font-size: 2.1rem; */
     font-size: 2.3rem;
+}
+
+.numeric-layout .key.special,
+.numeric-layout .key.action {
+    min-width: 0;
+    width: 100%;
+}
+
+.numeric-layout .key.special {
+    font-size: 1rem;
+}
+
+.numeric-layout .key.action {
+    font-size: 1.15rem;
 }
 
 

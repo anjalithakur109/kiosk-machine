@@ -3,6 +3,18 @@ import './LoginPage.css';
 import { Link, useNavigate } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
 
+const preserveFirstProfilePic = (nextUser) => {
+    const existingUser = JSON.parse(localStorage.getItem('user') || '{}');
+    const existingProfilePic = String(existingUser.profile_pic_url || '').trim();
+    const nextProfilePic = String(nextUser?.profile_pic_url || '').trim();
+
+    if (existingProfilePic && existingProfilePic !== nextProfilePic) {
+        return { ...nextUser, profile_pic_url: existingProfilePic };
+    }
+
+    return nextUser;
+};
+
 // Carousel and slides are intentionally commented out for LoginPage.
 // import Carousel from './Carousel';
 // import slide1 from './assets/slide1.png';
@@ -32,7 +44,42 @@ import { getApiBaseUrl } from './apiBaseUrl';
 // ];
 
 const LoginPage = () => {
-    const [isExistingUser, setIsExistingUser] = useState(false);
+    const VisibilityIcon = ({ visible }) => (
+        <svg
+            viewBox="0 0 24 24"
+            width="24"
+            height="24"
+            aria-hidden="true"
+            focusable="false"
+        >
+            <path
+                d="M2 12C4.4 7.8 8 5.7 12 5.7S19.6 7.8 22 12c-2.4 4.2-6 6.3-10 6.3S4.4 16.2 2 12Z"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+            />
+            <circle
+                cx="12"
+                cy="12"
+                r="3"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+            />
+            {visible ? null : (
+                <path
+                    d="M4 4l16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                />
+            )}
+        </svg>
+    );
+
     const [formData, setFormData] = useState({
         panNumber: '',
         mobile: '',
@@ -47,11 +94,18 @@ const LoginPage = () => {
     const [popup, setPopup] = useState({
         show: false,
         message: '',
-        type: 'info'
+        type: 'info',
+        autoCloseMs: 0
     });
 
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [isSendingOtp, setIsSendingOtp] = useState(false);
+    const [otpCooldown, setOtpCooldown] = useState(0);
     const [location, setLocation] = useState(null);
+    const [showSensitiveFields, setShowSensitiveFields] = useState({
+        mobile: false,
+        panNumber: false
+    });
     const navigate = useNavigate();
 
     useEffect(() => {
@@ -102,12 +156,42 @@ const LoginPage = () => {
     }, [formData.mobile, formData.panNumber]);
 
 
-    const showPopup = (message, type = 'info') => {
-        setPopup({ show: true, message, type });
+    useEffect(() => {
+        if (!popup.show || !popup.autoCloseMs) return undefined;
+        const timer = setTimeout(() => {
+            setPopup((prev) => ({ ...prev, show: false, autoCloseMs: 0 }));
+        }, popup.autoCloseMs);
+        return () => clearTimeout(timer);
+    }, [popup.autoCloseMs, popup.show]);
+
+    useEffect(() => {
+        if (otpCooldown <= 0) return undefined;
+        const timer = setTimeout(() => {
+            setOtpCooldown((prev) => Math.max(0, prev - 1));
+        }, 1000);
+        return () => clearTimeout(timer);
+    }, [otpCooldown]);
+
+    const isValidMobileNumber = (mobile) => /^[6-9]\d{9}$/.test(mobile);
+
+    const showPopup = (message, type = 'info', options = {}) => {
+        setPopup({
+            show: true,
+            message,
+            type,
+            autoCloseMs: Number(options.autoCloseMs) || 0
+        });
     };
 
     const closePopup = () => {
-        setPopup({ ...popup, show: false });
+        setPopup({ ...popup, show: false, autoCloseMs: 0 });
+    };
+
+    const toggleFieldVisibility = (fieldName) => {
+        setShowSensitiveFields((prev) => ({
+            ...prev,
+            [fieldName]: !prev[fieldName]
+        }));
     };
 
     const handleChange = (e) => {
@@ -123,7 +207,11 @@ const LoginPage = () => {
         } else if (name === 'mobile' || name === 'mobileOtp') {
             const val = value.replace(/\D/g, '');
             if (name === 'mobile') {
-                setFormData({ ...formData, [name]: val.slice(0, 10) });
+                const nextMobile = val.slice(0, 10);
+                if (nextMobile.length > 0 && !/^[6-9]/.test(nextMobile)) {
+                    return;
+                }
+                setFormData({ ...formData, [name]: nextMobile });
             } else {
                 setFormData({ ...formData, [name]: val.slice(0, 4) });
             }
@@ -133,12 +221,14 @@ const LoginPage = () => {
     };
 
     const handleSendOtp = async () => {
-        if (formData.mobile.length !== 10) {
-            showPopup("Please enter a valid 10-digit mobile number first.", "error");
+        if (!isValidMobileNumber(formData.mobile)) {
+            showPopup("Please provide a valid mobile number.", "error");
             return;
         }
 
-        setIsSubmitting(true);
+        if (otpCooldown > 0) return;
+
+        setIsSendingOtp(true);
         const baseUrl = getApiBaseUrl();
         try {
             const response = await fetch(`${baseUrl}/api/send-otp`, {
@@ -161,8 +251,9 @@ const LoginPage = () => {
                 const message = data.devOtp
                     ? `OTP generated for testing: ${data.devOtp}`
                     : "OTP sent successfully to your mobile number.";
-                showPopup(message, "success");
+                showPopup(message, "success", { autoCloseMs: 2000 });
                 setOtpSent({ ...otpSent, mobile: true });
+                setOtpCooldown(30);
             } else {
                 showPopup(data.message || "Failed to send OTP.", "error");
             }
@@ -174,7 +265,7 @@ const LoginPage = () => {
                 showPopup("Server error. Please try again later.", "error");
             }
         } finally {
-            setIsSubmitting(false);
+            setIsSendingOtp(false);
         }
     };
 
@@ -185,17 +276,16 @@ const LoginPage = () => {
             showPopup("Please fill in PAN, Mobile and Verify OTP.", "error");
             return;
         }
-        if (!formData.consent) {
-            showPopup("Please provide the consent to continue.", "error");
-            return;
-        }
         if (formData.panNumber.length !== 10) {
             showPopup("Please enter a valid 10-digit PAN Number.", "error");
             return;
         }
-        if (formData.mobile.length !== 10) {
-            showPopup("Please enter a valid 10-digit Mobile Number.", "error");
+        if (!isValidMobileNumber(formData.mobile)) {
+            showPopup("Please provide a valid mobile number.", "error");
             return;
+        }
+        if (!formData.consent) {
+            setFormData((prev) => ({ ...prev, consent: true }));
         }
 
         setIsSubmitting(true);
@@ -224,9 +314,10 @@ const LoginPage = () => {
 
             if (response.ok) {
                 if (data.user) {
-                    localStorage.setItem('user', JSON.stringify(data.user));
-                    const displayName = data.user.full_name || 'Customer';
-                    const offeredAmount = Number(data.offeredAmount || data.user.loan_target || 50000);
+                    const mergedUser = preserveFirstProfilePic(data.user);
+                    localStorage.setItem('user', JSON.stringify(mergedUser));
+                    const displayName = mergedUser.full_name || 'Customer';
+                    const offeredAmount = Number(data.offeredAmount || mergedUser.loan_target || 50000);
                     const congratsMsg = `Congratulations ${displayName}, you are eligible for up to ₹${offeredAmount.toLocaleString('en-IN')} pre-approved loan`;
                     showPopup(congratsMsg, "success");
                     setTimeout(() => navigate('/dashboard'), 1400);
@@ -255,7 +346,7 @@ const LoginPage = () => {
                             {popup.type === 'success' ? '✓' : popup.type === 'error' ? '✕' : '!'}
                         </div>
                         <p>{popup.message}</p>
-                        <button onClick={closePopup}>OK</button>
+                        {!popup.autoCloseMs && <button onClick={closePopup}>OK</button>}
                     </div>
                 </div>
             )}
@@ -267,18 +358,16 @@ const LoginPage = () => {
             <div className="login-form-container">
                 <div className="form-wrapper">
                     <p className="brand-tag">FinnCube Technologies</p>
-                    <h2>{isExistingUser ? 'Welcome Back' : 'Get Started'}</h2>
-                    <p className="subtitle">
-                        {isExistingUser ? 'Login with your credentials' : 'Quick verify to check your limit.'}
-                    </p>
+                    <h2>Get Started</h2>
+                    <p className="subtitle">Quick verify to check your limit.</p>
 
-                    <form onSubmit={handleSubmit}>
+                    <form onSubmit={handleSubmit} autoComplete="off">
                         {/* Common Fields: Mobile & OTP (Now First) */}
                         <div className="form-group" style={{ marginTop: '20px' }}>
                             <label htmlFor="mobile">Mobile Number <span className="required">*</span></label>
-                            <div style={{ display: 'flex', gap: '10px' }}>
+                            <div className="input-with-toggle">
                                 <input
-                                    type="tel"
+                                    type={showSensitiveFields.mobile ? 'text' : 'password'}
                                     id="mobile"
                                     name="mobile"
                                     placeholder="9876543210"
@@ -286,20 +375,38 @@ const LoginPage = () => {
                                     onChange={handleChange}
                                     required
                                     maxLength="10"
-                                    style={{ flex: 1 }}
                                     inputMode="none"
                                     data-layout="numeric"
-                                    autoComplete="tel"
+                                    autoComplete="off"
+                                    autoCorrect="off"
+                                    autoCapitalize="off"
+                                    spellCheck="false"
                                 />
                                 <button
                                     type="button"
-                                    className="secondary-btn"
-                                    style={{ padding: '0 15px', fontSize: '0.85rem', whiteSpace: 'nowrap', borderRadius: '12px', width: 'auto' }}
-                                    onClick={handleSendOtp}
+                                    className="visibility-toggle-btn"
+                                    onClick={() => toggleFieldVisibility('mobile')}
+                                    aria-label={showSensitiveFields.mobile ? 'Hide mobile number' : 'Show mobile number'}
+                                    aria-pressed={showSensitiveFields.mobile}
                                 >
-                                    {otpSent.mobile ? 'Resend' : 'Send OTP'}
+                                    <VisibilityIcon visible={showSensitiveFields.mobile} />
                                 </button>
                             </div>
+                            <button
+                                type="button"
+                                className="secondary-btn"
+                                style={{ marginTop: '10px', width: '100%', borderRadius: '12px' }}
+                                onClick={handleSendOtp}
+                                disabled={isSendingOtp || otpCooldown > 0}
+                            >
+                                {isSendingOtp
+                                    ? 'Sending OTP...'
+                                    : otpCooldown > 0
+                                        ? `Resend OTP in ${otpCooldown}s`
+                                        : otpSent.mobile
+                                            ? 'Resend OTP'
+                                            : 'Send OTP'}
+                            </button>
                         </div>
 
                         {otpSent.mobile && (
@@ -324,24 +431,37 @@ const LoginPage = () => {
                         {/* Common Fields: PAN Number (Now Second) */}
                         <div className="form-group">
                             <label htmlFor="panNumber">PAN Number <span className="required">*</span></label>
-                            <input
-                                type="text"
-                                id="panNumber"
-                                name="panNumber"
-                                placeholder="ABCDE1234F"
-                                value={formData.panNumber}
-                                onChange={handleChange}
-                                required
-                                maxLength="10"
-                                autoComplete="off"
-                                spellCheck="false"
-                                inputMode="none"
-                                data-layout="alphanumeric"
-                            />
+                            <div className="input-with-toggle">
+                                <input
+                                    type={showSensitiveFields.panNumber ? 'text' : 'password'}
+                                    id="panNumber"
+                                    name="panNumber"
+                                    placeholder="ABCDE1234F"
+                                    value={formData.panNumber}
+                                    onChange={handleChange}
+                                    required
+                                    maxLength="10"
+                                    autoComplete="new-password"
+                                    autoCorrect="off"
+                                    autoCapitalize="characters"
+                                    spellCheck="false"
+                                    inputMode="none"
+                                    data-layout="alphanumeric"
+                                />
+                                <button
+                                    type="button"
+                                    className="visibility-toggle-btn"
+                                    onClick={() => toggleFieldVisibility('panNumber')}
+                                    aria-label={showSensitiveFields.panNumber ? 'Hide PAN number' : 'Show PAN number'}
+                                    aria-pressed={showSensitiveFields.panNumber}
+                                >
+                                    <VisibilityIcon visible={showSensitiveFields.panNumber} />
+                                </button>
+                            </div>
                         </div>
                         <div className="form-group" style={{ marginTop: '-4px' }}>
-                            <label style={{ marginBottom: '8px', color: '#000' }}>Consent <span className="required">*</span></label>
-                            <label htmlFor="consent" style={{ display: 'flex', alignItems: 'center', gap: '10px', color: '#000', fontSize: '0.92rem', cursor: 'pointer' }}>
+                            <label style={{ marginBottom: '15px', color: '#000', fontSize: '1.08rem', fontWeight: 700 }}>Consent <span className="required">*</span></label>
+                            <label htmlFor="consent" style={{ display: 'flex', alignItems: 'center', gap: '14px', color: '#000', fontSize: '1.08rem', cursor: 'pointer', lineHeight: 1.45 }}>
                                 <input
                                     type="checkbox"
                                     id="consent"
@@ -353,17 +473,17 @@ const LoginPage = () => {
                                 />
                                 <span
                                     style={{
-                                        width: '18px',
-                                        height: '18px',
+                                        width: '24px',
+                                        height: '24px',
                                         border: '2px solid #64748b',
-                                        borderRadius: '3px',
+                                        borderRadius: '4px',
                                         display: 'inline-flex',
                                         alignItems: 'center',
                                         justifyContent: 'center',
                                         background: formData.consent ? '#16a34a' : '#fff',
                                         color: '#fff',
                                         fontWeight: '800',
-                                        fontSize: '12px',
+                                        fontSize: '20px',
                                         lineHeight: 1
                                     }}
                                 >
@@ -373,19 +493,11 @@ const LoginPage = () => {
                             </label>
                         </div>
 
-
                         <button type="submit" className="login-btn" style={{ marginTop: '10px' }} disabled={isSubmitting}>
-                            {isSubmitting ? 'Verifying...' : (isExistingUser ? 'Login' : 'Continue')}
+                            {isSubmitting ? 'Verifying...' : 'Continue'}
                         </button>
 
                         <div className="form-footer">
-                            <button
-                                type="button"
-                                className="toggle-user-btn"
-                                onClick={() => setIsExistingUser(!isExistingUser)}
-                            >
-                                {isExistingUser ? "New user? Get started" : "Already a user? Login"}
-                            </button>
                             <div className="forgot-password">
                                 <Link to="/trouble-login" className="trouble-link">Trouble Logging in?</Link>
                             </div>

@@ -203,7 +203,16 @@ function LandingPage() {
       } else {
         setIsSpinning(false);
         setHasSpun(true);
-        setSpinResult(SEGMENTS[winIdx]);
+        const wonSegment = SEGMENTS[winIdx];
+        setSpinResult(wonSegment);
+        
+        // Save the 20% processing fee discount reward to localStorage
+        if (wonSegment.label.includes('20%') && wonSegment.label.includes('Processing\nFee')) {
+          localStorage.setItem('spin_reward_20_percent_fee', 'true');
+        } else {
+          localStorage.removeItem('spin_reward_20_percent_fee');
+        }
+
         setShowResult(true);
       }
     };
@@ -268,7 +277,7 @@ function LandingPage() {
                     playsInline
                     preload="metadata"
                     style={{
-                      opacity: hasSpun ? 0.3 : 1, // Fade out after spin to avoid covering text
+                      opacity: 1,
                       transition: 'opacity 0.5s ease'
                     }}
                   />
@@ -283,18 +292,6 @@ function LandingPage() {
                   <p className="lp-spin-teaser">
                     You won: <strong>{spinResult.emoji} {spinResult.label.replace('\n', ' ')}</strong>
                   </p>
-                  <div className="lp-fox-celebration">
-                    <video
-                      className="lp-fox-celebration-img"
-                      src={`${process.env.PUBLIC_URL}/fox.webm`}
-                      poster={`${process.env.PUBLIC_URL}/dancing-fox.png`}
-                      autoPlay
-                      loop
-                      muted
-                      playsInline
-                      preload="metadata"
-                    />
-                  </div>
                 </div>
               )}
             </div>

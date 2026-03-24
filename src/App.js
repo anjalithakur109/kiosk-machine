@@ -7,8 +7,11 @@ import Dashboard from './Dashboard';
 import LoanApplication from './LoanApplication';
 import TroubleLoginPage from './TroubleLoginPage';
 import ESignPage from './ESignPage';
+import PaymentSuccess from './PaymentSuccess';
+import PaymentFailure from './PaymentFailure';
 import SessionManager from './SessionManager';
 import ErrorBoundary from './ErrorBoundary';
+import ProtectedRoute from './ProtectedRoute';
 
 import VirtualKeyboard from './VirtualKeyboard';
 import './App.css';
@@ -25,9 +28,11 @@ function App() {
         <Route path="/login" element={<LoginPage />} />
         <Route path="/check-eligibility" element={<EligibilityPage />} />
 
-        <Route path="/dashboard" element={<Dashboard />} />
-        <Route path="/apply-loan" element={<LoanApplication />} />
-        <Route path="/esign" element={<ESignPage />} />
+        <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+        <Route path="/apply-loan" element={<ProtectedRoute><LoanApplication /></ProtectedRoute>} />
+        <Route path="/esign" element={<ProtectedRoute><ESignPage /></ProtectedRoute>} />
+        <Route path="/payment-success" element={<PaymentSuccess />} />
+        <Route path="/payment-failure" element={<PaymentFailure />} />
         <Route path="/trouble-login" element={<TroubleLoginPage />} />
         </Routes>
       </Router>

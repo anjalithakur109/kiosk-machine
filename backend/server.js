@@ -3541,6 +3541,29 @@ async function ensureAdminOpsTables() {
     await safeMigrationExecute('ALTER TABLE users ADD COLUMN admin_note TEXT NULL');
 }
 
+async function ensureKioskHeartbeatColumns() {
+    await ensureTableColumn('kiosks', 'last_seen_at', 'DATETIME NULL');
+    await ensureTableColumn('kiosks', 'last_heartbeat_at', 'DATETIME NULL');
+    await ensureTableColumn('kiosks', 'last_heartbeat_ip', 'VARCHAR(64) NULL');
+    await ensureTableColumn('kiosks', 'device_version', 'VARCHAR(50) NULL');
+}
+
+async function ensureKioskHeartbeatLogsTable() {
+    await db.execute(`
+        CREATE TABLE IF NOT EXISTS kiosk_heartbeats (
+            id BIGINT AUTO_INCREMENT PRIMARY KEY,
+            kiosk_id INT NOT NULL,
+            heartbeat_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+            ip_address VARCHAR(64) NULL,
+            app_version VARCHAR(50) NULL,
+            device_status VARCHAR(50) NULL,
+            payload JSON NULL,
+            INDEX idx_kiosk_heartbeat_kiosk_time (kiosk_id, heartbeat_at),
+            INDEX idx_kiosk_heartbeat_time (heartbeat_at)
+        )
+    `);
+}
+
 async function verifyPanWithDigitap(pan, mobile) {
     const clientRefNum = `${mobile || 'client'}-${Date.now()}`;
     const response = await fetch(DIGITAP_PAN_URL, {
@@ -4717,6 +4740,12 @@ ensureBreRuleSettingsTable().catch((err) => {
 ensureAdminOpsTables().catch((err) => {
     console.error('Admin Ops Tables Init Error:', err.message);
 });
+ensureKioskHeartbeatColumns().catch((err) => {
+    console.error('Kiosk Heartbeat Columns Init Error:', err.message);
+});
+ensureKioskHeartbeatLogsTable().catch((err) => {
+    console.error('Kiosk Heartbeat Logs Table Init Error:', err.message);
+});
 ensureRateLimitSettingsTable()
     .then(() => refreshRateLimitSettingsCache(true))
     .catch((err) => {
@@ -5124,6 +5153,74 @@ app.post('/api/kiosk/setup', async (req, res) => {
     }
 });
 
+app.post('/api/kiosk/heartbeat', async (req, res) => {
+    const kioskIdRaw = normalizeKioskIdInput(req.body?.kioskId);
+    const reason = String(req.body?.reason || 'heartbeat').trim().slice(0, 32);
+    const path = String(req.body?.path || '').trim().slice(0, 255);
+    const source = String(req.body?.source || 'kiosk-main-ui').trim().slice(0, 64);
+    const appVersion = String(req.body?.appVersion || req.body?.app_version || 'browser-test').trim().slice(0, 50);
+    const deviceStatus = String(req.body?.deviceStatus || req.body?.device_status || 'RUNNING').trim().slice(0, 50);
+    const payload = req.body?.payload && typeof req.body.payload === 'object' ? req.body.payload : {};
+    const ipAddress = String(
+        req.headers['x-forwarded-for']?.toString().split(',')[0]?.trim()
+        || req.ip
+        || req.socket?.remoteAddress
+        || ''
+    ).slice(0, 64) || null;
+
+    if (!kioskIdRaw) {
+        return res.status(400).json({ success: false, message: 'kioskId is required' });
+    }
+
+    try {
+        const kioskId = await resolveKioskId(kioskIdRaw);
+        if (!kioskId) {
+            return res.status(404).json({ success: false, message: 'Kiosk not found' });
+        }
+
+        await db.execute(
+            `UPDATE kiosks
+             SET last_seen_at = NOW(),
+                 last_heartbeat_at = NOW(),
+                 last_heartbeat_ip = ?,
+                 device_version = ?
+             WHERE id = ?`,
+            [ipAddress, appVersion, kioskId]
+        );
+        await db.execute(
+            `INSERT INTO kiosk_heartbeats
+             (kiosk_id, heartbeat_at, ip_address, app_version, device_status, payload)
+             VALUES (?, NOW(), ?, ?, ?, ?)`,
+            [
+                kioskId,
+                ipAddress,
+                appVersion,
+                deviceStatus,
+                JSON.stringify({
+                    source,
+                    route: path || null,
+                    reason: reason || null,
+                    ...payload
+                })
+            ]
+        );
+
+        res.json({
+            success: true,
+            kioskId: kioskIdRaw,
+            receivedAt: new Date().toISOString(),
+            reason,
+            path,
+            source,
+            appVersion,
+            deviceStatus
+        });
+    } catch (err) {
+        console.error('Kiosk Heartbeat Error:', err.message);
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
 // --- Admin Dashboard API Routes ---
 
 // 1. Overview Statistics
@@ -5458,7 +5555,14 @@ app.get('/api/admin/kiosks', async (req, res) => {
         const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
         const totalRows = await db.query(`SELECT COUNT(*) AS total FROM kiosks ${whereSql}`, params);
         const results = await db.query(
-            `SELECT * FROM kiosks ${whereSql} ORDER BY ${sortBy} ${sortDir} LIMIT ? OFFSET ?`,
+            `SELECT *,
+                    CASE
+                        WHEN last_heartbeat_at IS NOT NULL
+                         AND last_heartbeat_at >= DATE_SUB(NOW(), INTERVAL 5 MINUTE)
+                        THEN TRUE
+                        ELSE FALSE
+                    END AS is_online
+             FROM kiosks ${whereSql} ORDER BY ${sortBy} ${sortDir} LIMIT ? OFFSET ?`,
             [...params, pageSize, offset]
         );
         const paged = buildPagedResponse(results, totalRows[0]?.total || 0, page, pageSize);

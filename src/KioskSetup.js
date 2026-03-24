@@ -103,6 +103,10 @@ const KioskSetup = () => {
                 // Save to localStorage so App knows this Kiosk ID
                 localStorage.setItem('kiosk_initialized', 'true');
                 localStorage.setItem('kiosk_id', setupData.kioskId);
+                localStorage.setItem('kiosk_coordinates', setupData.coordinates || '');
+                localStorage.setItem('kiosk_city', setupData.city || '');
+                localStorage.setItem('kiosk_state', setupData.state || '');
+                localStorage.setItem('kiosk_landmark', setupData.landmark || '');
                 alert('Kiosk Setup Complete!');
                 navigate('/');
             } else {

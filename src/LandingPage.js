@@ -11,6 +11,7 @@ import { useNavigate } from 'react-router-dom';
 const IDLE_CAROUSEL_DELAY = 10 * 1000;
 
 const slides = [
+  { image: process.env.PUBLIC_URL + '/nbfc.jpeg'},
   { image: slide3, text: "No CIBIL Required \n Apply now" },
   { image: process.env.PUBLIC_URL + '/image3_corporate_final.png', text: "Zero Paperwork for Salaried Employees \n Apply now" },
   { image: process.env.PUBLIC_URL + '/Rahul_Sir1.png', text: "Simple Process. Quick Disbursal. Trusted by Professionals \n Apply now" },
@@ -23,7 +24,7 @@ const slides = [
   { image: process.env.PUBLIC_URL + '/school.jpg', text: "Bacche ki school fees bharni hai? \n Salary khatam ho gayi \n Apply now" },
   { image: process.env.PUBLIC_URL + '/hospital.jpg', text: "Medical Emergency? \n We are here to help \n Apply now" },
   { image: process.env.PUBLIC_URL + '/loan_rejection.png', text: "Loan Rejection se Pareshan Don't worry meri jaan? \n Apply now" },
-  { image: process.env.PUBLIC_URL + '/Insurance_Due.png', text: "Insurance Premium due Pareshan Kyu? \n Apply now" }
+  { image: process.env.PUBLIC_URL + '/Insurance_Due.png', text: "Insurance Premium due Pareshan Kyu? \n Apply now" },
 
 ];
 

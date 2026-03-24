@@ -182,6 +182,39 @@ function verifyMoneyoneWebhookSignature(rawBody, providedSignature) {
     return crypto.timingSafeEqual(expectedBuffer, providedBuffer);
 }
 
+function getMoneyoneWebhookVerification(rawBody, providedSignature) {
+    const signatureRequired = Boolean(MONEYONE_WEBHOOK_SECRET);
+    if (!signatureRequired) {
+        return {
+            signatureRequired: false,
+            verified: true,
+            reason: 'signature_not_configured'
+        };
+    }
+
+    if (!rawBody) {
+        return {
+            signatureRequired: true,
+            verified: false,
+            reason: 'missing_raw_body'
+        };
+    }
+
+    if (!providedSignature) {
+        return {
+            signatureRequired: true,
+            verified: false,
+            reason: 'missing_signature'
+        };
+    }
+
+    return {
+        signatureRequired: true,
+        verified: verifyMoneyoneWebhookSignature(rawBody, providedSignature),
+        reason: 'checked'
+    };
+}
+
 function extractMoneyoneRedirectUrl(payload = {}) {
     const candidates = [
         payload?.data?.webRedirectionUrl,
@@ -7108,62 +7141,84 @@ app.delete('/api/moneyone/fi-data', async (req, res) => {
     }
 });
 
-app.post('/api/moneyone/webhook', async (req, res) => {
+const handleMoneyoneWebhook = async (req, res) => {
     const signature = String(req.headers['x-webhook-signature'] || '').trim();
     const rawBody = typeof req.rawBody === 'string' && req.rawBody.trim()
         ? req.rawBody
         : JSON.stringify(req.body || {});
-    const isVerified = verifyMoneyoneWebhookSignature(rawBody, signature);
+    const verification = getMoneyoneWebhookVerification(rawBody, signature);
     const normalized = normalizeMoneyoneEventPayload(req.body || {});
 
-    await insertMoneyoneWebhookLog(req, {
-        ...normalized,
-        signature,
-        verified: isVerified,
-        payload: req.body || {}
-    });
-
-    if (!isVerified) {
-        return res.status(401).json({ success: false, message: 'Invalid webhook signature' });
-    }
-
-    if (normalized.consentHandle || normalized.consentId) {
-        await insertMoneyoneConsentLog(req, {
-            consentHandle: normalized.consentHandle,
-            consentId: normalized.consentId,
-            vua: normalized.vua,
-            accountId: normalized.accountId,
-            productId: normalized.productId,
-            fetchType: normalized.fetchType,
-            status: normalized.eventStatus || normalized.eventType || 'WEBHOOK_RECEIVED',
-            requestPayload: req.body || {},
-            responsePayload: { acknowledged: true }
+    if (!verification.verified) {
+        await insertMoneyoneWebhookLog(req, {
+            ...normalized,
+            signature,
+            verified: false,
+            payload: req.body || {}
+        });
+        return res.status(401).json({
+            success: false,
+            message: verification.reason === 'missing_signature' ? 'Missing webhook signature' : 'Invalid webhook signature'
         });
     }
 
-    await upsertMoneyoneSession({
-        consentHandle: normalized.consentHandle,
-        consentId: normalized.consentId,
-        sessionId: normalized.sessionId,
-        vua: normalized.vua,
-        accountId: normalized.accountId,
-        productId: normalized.productId,
-        fetchType: normalized.fetchType,
-        status: normalized.eventStatus || normalized.eventType || 'WEBHOOK_RECEIVED',
-        lastEventType: normalized.eventType || 'WEBHOOK_RECEIVED',
-        lastEventStatus: normalized.eventStatus || normalized.eventType || 'WEBHOOK_RECEIVED',
-        source: 'WEBHOOK',
-        requestPayload: req.body || {},
-        responsePayload: { acknowledged: true, verified: isVerified }
-    });
-
-    return res.json({
+    const responsePayload = {
         success: true,
         message: 'Webhook received successfully',
         verified: true,
-        eventStatus: normalized.eventStatus || null
-    });
-});
+        eventStatus: normalized.eventStatus || null,
+        signatureRequired: verification.signatureRequired
+    };
+
+    res.json(responsePayload);
+
+    // Finish persistence after acknowledging the webhook to reduce timeout risk.
+    Promise.resolve()
+        .then(async () => {
+            await insertMoneyoneWebhookLog(req, {
+                ...normalized,
+                signature,
+                verified: verification.verified,
+                payload: req.body || {}
+            });
+
+            if (normalized.consentHandle || normalized.consentId) {
+                await insertMoneyoneConsentLog(req, {
+                    consentHandle: normalized.consentHandle,
+                    consentId: normalized.consentId,
+                    vua: normalized.vua,
+                    accountId: normalized.accountId,
+                    productId: normalized.productId,
+                    fetchType: normalized.fetchType,
+                    status: normalized.eventStatus || normalized.eventType || 'WEBHOOK_RECEIVED',
+                    requestPayload: req.body || {},
+                    responsePayload: { acknowledged: true }
+                });
+            }
+
+            await upsertMoneyoneSession({
+                consentHandle: normalized.consentHandle,
+                consentId: normalized.consentId,
+                sessionId: normalized.sessionId,
+                vua: normalized.vua,
+                accountId: normalized.accountId,
+                productId: normalized.productId,
+                fetchType: normalized.fetchType,
+                status: normalized.eventStatus || normalized.eventType || 'WEBHOOK_RECEIVED',
+                lastEventType: normalized.eventType || 'WEBHOOK_RECEIVED',
+                lastEventStatus: normalized.eventStatus || normalized.eventType || 'WEBHOOK_RECEIVED',
+                source: 'WEBHOOK',
+                requestPayload: req.body || {},
+                responsePayload: { acknowledged: true, verified: verification.verified }
+            });
+        })
+        .catch((error) => {
+            console.error('Moneyone Webhook Persistence Error:', error.message);
+        });
+};
+
+app.post('/api/moneyone/account-aggregators', handleMoneyoneWebhook);
+app.post('/api/moneyone/webhook', handleMoneyoneWebhook);
 
 app.get('/api/moneyone/session-status', async (req, res) => {
     const loanId = String(req.query?.loanId || '').trim();

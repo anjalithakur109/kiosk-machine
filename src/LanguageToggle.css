@@ -1,0 +1,46 @@
+.lang-switch-shell {
+  position: absolute;
+  top: 12px;
+  right: 24px;
+  z-index: 1200;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  background: #f59e0b;
+  border: 2px solid #f97316;
+  box-shadow: 0 4px 12px rgba(249, 115, 22, 0.25);
+}
+
+.lang-text-btn {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-size: 1.05rem;
+  font-weight: 900;
+  color: rgba(0, 0, 0, 0.55);
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.lang-text-btn.active {
+  color: #000;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+}
+
+@media (max-width: 768px) {
+  .lang-switch-shell {
+    top: 8px;
+    right: 14px;
+    padding: 6px 10px;
+    gap: 6px;
+  }
+
+  .lang-text-btn {
+    font-size: 0.8rem;
+  }
+}

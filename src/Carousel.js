@@ -15,24 +15,32 @@ const Carousel = ({ slides, interval = 5000 }) => {
     return (
         <div className="carousel-container">
             {slides.map((slide, index) => (
+                (() => {
+                    const slideText = typeof slide.text === 'string' ? slide.text : '';
+                    const lines = slideText ? slideText.split('\n') : [];
+                    return (
                 <div
                     key={index}
                     className={`carousel-slide ${index === currentIndex ? 'active' : ''} ${slide.className || ''}`}
                     style={{ backgroundImage: `url(${slide.image})` }}
                 >
                     <div className="carousel-overlay">
-                        <h2 className="carousel-text">
-                            {slide.text.split('\n').map((line, i) => (
-                                <div
-                                    key={i}
-                                    className={line.toLowerCase().includes('apply now') ? 'carousel-cta' : ''}
-                                >
-                                    {line}
-                                </div>
-                            ))}
-                        </h2>
+                        {lines.length > 0 && (
+                            <h2 className="carousel-text">
+                                {lines.map((line, i) => (
+                                    <div
+                                        key={i}
+                                        className={line.toLowerCase().includes('apply now') ? 'carousel-cta' : ''}
+                                    >
+                                        {line}
+                                    </div>
+                                ))}
+                            </h2>
+                        )}
                     </div>
                 </div>
+                    );
+                })()
             ))}
             {/* Logo Overlay */}
             {/* <img

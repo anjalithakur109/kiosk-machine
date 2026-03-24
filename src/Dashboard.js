@@ -8,6 +8,7 @@ import {
     requestKioskAdminExit,
     subscribeToKioskSystemEvents
 } from './kioskBridge';
+import { useLanguage } from './languageContext';
 
 const getCreditScoreMeta = (score) => {
     const numericScore = Number(score);
@@ -98,6 +99,8 @@ const preserveFirstProfilePic = (nextUser) => {
 
 function Dashboard() {
     const navigate = useNavigate();
+    const { language } = useLanguage();
+    const isHindi = language === 'hi';
     const payuPopupRef = useRef(null);
     const [confetti, setConfetti] = useState([]);
     const [user, setUser] = useState(() => {
@@ -164,7 +167,19 @@ function Dashboard() {
         loans: [],
         error: ''
     });
-    const creditScoreMeta = getCreditScoreMeta(user.cibilScore);
+    const creditScoreMetaBase = getCreditScoreMeta(user.cibilScore);
+    const creditScoreMeta = {
+        ...creditScoreMetaBase,
+        label: isHindi
+            ? ({
+                'Bureau score unavailable': 'ब्यूरो स्कोर उपलब्ध नहीं',
+                Excellent: 'उत्कृष्ट',
+                Good: 'अच्छा',
+                Fair: 'सामान्य',
+                'Needs improvement': 'सुधार आवश्यक'
+            }[creditScoreMetaBase.label] || creditScoreMetaBase.label)
+            : creditScoreMetaBase.label
+    };
     const activeLoanCount = repaymentState.loans.filter((loan) => Number(loan.dueAmount || 0) > 0).length;
 
     useEffect(() => {

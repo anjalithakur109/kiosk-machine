@@ -1,57 +1,131 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import './App.css';
 import './LandingPage.css';
 import Carousel from './Carousel';
 import slide1 from './assets/slide1.png';
 import slide3 from './assets/slide3.png';
-// import slide5 from './assets/slide5.png';
 import { useNavigate } from 'react-router-dom';
+import { useLanguage } from './languageContext';
+import LanguageToggle from './LanguageToggle';
 
 // const IDLE_CAROUSEL_DELAY = 3 * 60 * 1000;
 const IDLE_CAROUSEL_DELAY = 10 * 1000;
 
-const slides = [
-  { image: process.env.PUBLIC_URL + '/nbfc.jpeg'},
-  { image: slide3, text: "No CIBIL Required \n Apply now" },
-  { image: process.env.PUBLIC_URL + '/image3_corporate_final.png', text: "Zero Paperwork for Salaried Employees \n Apply now" },
-  { image: process.env.PUBLIC_URL + '/Rahul_Sir1.png', text: "Simple Process. Quick Disbursal. Trusted by Professionals \n Apply now" },
-  { image: process.env.PUBLIC_URL + '/Depresd.png', text: "Expenses More Than Salary? Get a Top-up instantly! \n Apply now" },
-  { image: slide1, text: "Upgrade Your Lifestyle Today \n Apply now" },
-  { image: process.env.PUBLIC_URL + '/travling.jpg', text: "Salary khatam ho gayi,Pahado pe jana hai \n Apply now" },
-  { image: process.env.PUBLIC_URL + '/indian_parents.png', text: "Salary khatam ho gayi! \n Mummy papa ko anniversary gift Dena hai? \n Apply now" },
-  { image: process.env.PUBLIC_URL + '/Dating+blog1.webp', text: "Salary khatam ho gayi! \n Date pe jana hai \n Apply now" },
-  { image: process.env.PUBLIC_URL + '/Birthday2.png', text: "Apke bacche ka birthday hai \n Salary khatam ho gayi \n Apply now" },
-  { image: process.env.PUBLIC_URL + '/school.jpg', text: "Bacche ki school fees bharni hai? \n Salary khatam ho gayi \n Apply now" },
-  { image: process.env.PUBLIC_URL + '/hospital.jpg', text: "Medical Emergency? \n We are here to help \n Apply now" },
-  { image: process.env.PUBLIC_URL + '/loan_rejection.png', text: "Loan Rejection se Pareshan Don't worry meri jaan? \n Apply now" },
-  { image: process.env.PUBLIC_URL + '/Insurance_Due.png', text: "Insurance Premium due Pareshan Kyu? \n Apply now" },
+const TRANSLATIONS = {
+  en: {
+    headingLine1: 'Instant Loans',
+    headingLine2: 'for Salaried Professionals',
+    subtitle: 'Zero Paperwork. 100% Digital.',
+    applyNow: 'APPLY NOW',
+    luckyDraw: 'Lucky Draw',
+    spinTitle: 'Spin & Win!',
+    spinSub: 'Win cashback, fee cuts, and surprise perks in one quick spin.',
+    spinning: 'Spinning...',
+    rewardLocked: 'Reward Locked In',
+    spinNow: 'Spin Now',
+    youWon: 'You won:',
+    modalTitle: 'You Won!',
+    modalDescLine1: 'Your reward is applied automatically.',
+    modalDescLine2: 'Apply for a loan to redeem it!',
+    modalApply: 'Apply Now ->',
+    close: 'Close',
+    slides: [
+      { image: process.env.PUBLIC_URL + '/nbfc.jpeg' },
+      { image: slide3, text: 'No CIBIL Required \n Apply now' },
+      { image: process.env.PUBLIC_URL + '/image3_corporate_final.png', text: 'Zero Paperwork for Salaried Employees \n Apply now' },
+      { image: process.env.PUBLIC_URL + '/Rahul_Sir1.png', text: 'Simple Process. Quick Disbursal. Trusted by Professionals \n Apply now' },
+      { image: process.env.PUBLIC_URL + '/Depresd.png', text: 'Expenses More Than Salary? Get a Top-up instantly! \n Apply now' },
+      { image: slide1, text: 'Upgrade Your Lifestyle Today \n Apply now' },
+      { image: process.env.PUBLIC_URL + '/travling.jpg', text: 'Salary khatam ho gayi,Pahado pe jana hai \n Apply now' },
+      { image: process.env.PUBLIC_URL + '/indian_parents.png', text: 'Salary khatam ho gayi! \n Mummy papa ko anniversary gift Dena hai? \n Apply now' },
+      { image: process.env.PUBLIC_URL + '/Dating+blog1.webp', text: 'Salary khatam ho gayi! \n Date pe jana hai \n Apply now' },
+      { image: process.env.PUBLIC_URL + '/Birthday2.png', text: 'Apke bacche ka birthday hai \n Salary khatam ho gayi \n Apply now' },
+      { image: process.env.PUBLIC_URL + '/school.jpg', text: 'Bacche ki school fees bharni hai? \n Salary khatam ho gayi \n Apply now' },
+      { image: process.env.PUBLIC_URL + '/hospital.jpg', text: 'Medical Emergency? \n We are here to help \n Apply now' },
+      { image: process.env.PUBLIC_URL + '/loan_rejection.png', text: "Loan Rejection se Pareshan Don't worry meri jaan? \n Apply now" },
+      { image: process.env.PUBLIC_URL + '/Insurance_Due.png', text: 'Insurance Premium due Pareshan Kyu? \n Apply now' }
+    ],
+    segmentLabels: {
+      amazon: 'Amazon\n₹1000\nVoucher',
+      flipkart: 'Flipkart\n₹1500\nVoucher',
+      croma: 'Croma\n₹2000\nVoucher',
+      processingFee: '20%\nProcessing\nFee'
+    }
+  },
+  hi: {
+    headingLine1: 'सैलरीड प्रोफेशनल्स के लिए',
+    headingLine2: 'इंस्टेंट लोन',
+    subtitle: 'जीरो पेपरवर्क। 100% डिजिटल।',
+    applyNow: 'अभी अप्लाई करें',
+    luckyDraw: 'लकी ड्रॉ',
+    spinTitle: 'स्पिन करो और जीतों!',
+    spinSub: 'एक स्पिन में कैशबैक, प्रोसेसिंग फी छूट और सरप्राइज फायदे पाएं।',
+    spinning: 'स्पिन हो रहा है...',
+    rewardLocked: 'रिवॉर्ड लॉक हो गया',
+    spinNow: 'अभी स्पिन करें',
+    youWon: 'आपने जीता:',
+    modalTitle: 'बधाई हो!',
+    modalDescLine1: 'आपका रिवॉर्ड अपने आप लागू हो गया है।',
+    modalDescLine2: 'इसे पाने के लिए लोन अप्लाई करें!',
+    modalApply: 'अभी अप्लाई करें ->',
+    close: 'बंद करें',
+    slides: [
+      { image: process.env.PUBLIC_URL + '/nbfc.jpeg' },
+      { image: slide3, text: 'CIBIL की जरूरत नहीं \n अभी अप्लाई करें' },
+      { image: process.env.PUBLIC_URL + '/image3_corporate_final.png', text: 'सैलरीड कर्मचारियों के लिए जीरो पेपरवर्क \n अभी अप्लाई करें' },
+      { image: process.env.PUBLIC_URL + '/Rahul_Sir1.png', text: 'आसान प्रक्रिया। तेज डिस्बर्सल। प्रोफेशनल्स का भरोसा। \n अभी अप्लाई करें' },
+      { image: process.env.PUBLIC_URL + '/Depresd.png', text: 'खर्च सैलरी से ज्यादा? तुरंत टॉप-अप लें! \n अभी अप्लाई करें' },
+      { image: slide1, text: 'आज ही अपनी लाइफस्टाइल अपग्रेड करें \n अभी अप्लाई करें' },
+      { image: process.env.PUBLIC_URL + '/travling.jpg', text: 'सैलरी खत्म हो गई, पहाड़ों पर जाना है \n अभी अप्लाई करें' },
+      { image: process.env.PUBLIC_URL + '/indian_parents.png', text: 'सैलरी खत्म हो गई! \n मम्मी-पापा को एनिवर्सरी गिफ्ट देना है? \n अभी अप्लाई करें' },
+      { image: process.env.PUBLIC_URL + '/Dating+blog1.webp', text: 'सैलरी खत्म हो गई! \n डेट पर जाना है \n अभी अप्लाई करें' },
+      { image: process.env.PUBLIC_URL + '/Birthday2.png', text: 'आपके बच्चे का जन्मदिन है \n सैलरी खत्म हो गई \n अभी अप्लाई करें' },
+      { image: process.env.PUBLIC_URL + '/school.jpg', text: 'बच्चे की स्कूल फीस भरनी है? \n सैलरी खत्म हो गई \n अभी अप्लाई करें' },
+      { image: process.env.PUBLIC_URL + '/hospital.jpg', text: 'मेडिकल इमरजेंसी? \n हम आपकी मदद के लिए हैं \n अभी अप्लाई करें' },
+      { image: process.env.PUBLIC_URL + '/loan_rejection.png', text: 'लोन रिजेक्शन से परेशान? चिंता मत करो मेरी जान \n अभी अप्लाई करें' },
+      { image: process.env.PUBLIC_URL + '/Insurance_Due.png', text: 'इंश्योरेंस प्रीमियम ड्यू है? परेशान क्यों? \n अभी अप्लाई करें' }
+    ],
+    segmentLabels: {
+      amazon: 'अमेज़न\n₹1000\nवाउचर',
+      flipkart: 'फ्लिपकार्ट\n₹1500\nवाउचर',
+      croma: 'क्रोमा\n₹2000\nवाउचर',
+      processingFee: '20%\nप्रोसेसिंग\nफीस'
+    }
+  }
+};
 
-];
-
-// ── Spin Wheel segments ──
-const SEGMENTS = [
-  { label: 'Amazon\n₹1000\nVoucher', color: '#ef4444', textColor: '#fff', emoji: '💸' },
-  { label: 'Flipkart\n₹1500\nVoucher', color: '#3b82f6', textColor: '#fff', emoji: '💰' },
-  { label: 'Croma\n₹2000\nVoucher', color: '#10b981', textColor: '#fff', emoji: '🎉' },
-  { label: '20%\nProcessing\nFee', color: '#f59e0b', textColor: '#fff', emoji: '🎁' },
+const SEGMENT_META = [
+  { key: 'amazon', color: '#ef4444', textColor: '#fff', emoji: '💸' },
+  { key: 'flipkart', color: '#3b82f6', textColor: '#fff', emoji: '💰' },
+  { key: 'croma', color: '#10b981', textColor: '#fff', emoji: '🎉' },
+  { key: 'processingFee', color: '#f59e0b', textColor: '#fff', emoji: '🎁' }
 ];
 
 function LandingPage() {
   const navigate = useNavigate();
+  const { language } = useLanguage();
+  const t = TRANSLATIONS[language] || TRANSLATIONS.en;
+
+  const slides = useMemo(() => t.slides, [t]);
+  const segments = useMemo(
+    () =>
+      SEGMENT_META.map((segment) => ({
+        ...segment,
+        label: t.segmentLabels[segment.key]
+      })),
+    [t]
+  );
+
   const getLandingWheelSize = () => {
     const isPortrait = window.innerHeight > window.innerWidth;
-    // if (isPortrait) {
-    //   return Math.max(460, Math.min(590, Math.floor(window.innerWidth * 0.84)));
-    // }
-    // return 460;
-      if (isPortrait) {
-    return Math.max(700, Math.min(900, Math.floor(window.innerWidth * 0.95)));
-  }
+    if (isPortrait) {
+      return Math.max(700, Math.min(900, Math.floor(window.innerWidth * 0.95)));
+    }
 
     return 700;
   };
 
-  // ── Spin state ──
+  // Spin state
   const canvasRef = useRef(null);
   const spinRef = useRef({ rotation: 0, rafId: null });
   const idleTimerRef = useRef(null);
@@ -62,7 +136,6 @@ function LandingPage() {
   const [wheelSize, setWheelSize] = useState(() => getLandingWheelSize());
   const [showIdleCarousel, setShowIdleCarousel] = useState(false);
 
-  // ── Draw wheel ──
   const drawWheel = (rotation) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -71,7 +144,7 @@ function LandingPage() {
     const cx = size / 2;
     const cy = size / 2;
     const r = cx - 6;
-    const n = SEGMENTS.length;
+    const n = segments.length;
     const arc = (2 * Math.PI) / n;
 
     ctx.clearRect(0, 0, size, size);
@@ -87,12 +160,11 @@ function LandingPage() {
     ctx.stroke();
     ctx.restore();
 
-    SEGMENTS.forEach((seg, i) => {
+    segments.forEach((seg, i) => {
       const start = rotation + i * arc;
       const end = start + arc;
       const mid = start + arc / 2;
 
-      // Fill
       ctx.beginPath();
       ctx.moveTo(cx, cy);
       ctx.arc(cx, cy, r, start, end);
@@ -103,7 +175,6 @@ function LandingPage() {
       ctx.lineWidth = 2;
       ctx.stroke();
 
-      // Label
       ctx.save();
       ctx.translate(cx + Math.cos(mid) * r * 0.60, cy + Math.sin(mid) * r * 0.60);
       ctx.rotate(mid + Math.PI / 2);
@@ -156,27 +227,24 @@ function LandingPage() {
     };
   }, []);
 
-  // Draw + adaptive wheel size for portrait kiosks
   useEffect(() => {
     const handleResize = () => setWheelSize(getLandingWheelSize());
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  // Initial draw
   useEffect(() => {
-    drawWheel(0);
+    drawWheel(spinRef.current.rotation);
     const ref = spinRef.current;
     return () => cancelAnimationFrame(ref.rafId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wheelSize]);
+  }, [wheelSize, segments]);
 
-  // ── Spin handler ──
   const handleSpin = () => {
     if (isSpinning || hasSpun) return;
     setIsSpinning(true);
 
-    const n = SEGMENTS.length;
+    const n = segments.length;
     const fullCircle = 2 * Math.PI;
     const arc = (2 * Math.PI) / n;
     const winIdx = Math.floor(Math.random() * n);
@@ -186,11 +254,10 @@ function LandingPage() {
     const normalizedTarget = ((winnerCenterAtTop % fullCircle) + fullCircle) % fullCircle;
     const deltaToTarget = normalizedTarget - normalizedStart;
     const positiveDelta = deltaToTarget >= 0 ? deltaToTarget : deltaToTarget + fullCircle;
-    // 5 full turns + exact pointer alignment at top center
     const delta = 5 * fullCircle + positiveDelta;
     const dur = 4200;
     let t0 = null;
-    const easeOut = (t) => 1 - Math.pow(1 - t, 4);
+    const easeOut = (time) => 1 - Math.pow(1 - time, 4);
 
     const tick = (ts) => {
       if (!t0) t0 = ts;
@@ -203,11 +270,10 @@ function LandingPage() {
       } else {
         setIsSpinning(false);
         setHasSpun(true);
-        const wonSegment = SEGMENTS[winIdx];
+        const wonSegment = segments[winIdx];
         setSpinResult(wonSegment);
-        
-        // Save the 20% processing fee discount reward to localStorage
-        if (wonSegment.label.includes('20%') && wonSegment.label.includes('Processing\nFee')) {
+
+        if (wonSegment.key === 'processingFee') {
           localStorage.setItem('spin_reward_20_percent_fee', 'true');
         } else {
           localStorage.removeItem('spin_reward_20_percent_fee');
@@ -223,29 +289,28 @@ function LandingPage() {
 
   return (
     <div className="kiosk-container">
+      {!showIdleCarousel && <LanguageToggle />}
       <div className="kiosk-bottom">
         <div className="lp-inner">
           <div className="lp-cta">
-            <h1>Instant Loans<br />for Salaried Professionals</h1>
-            <p className="subtitle">Zero Paperwork. 100% Digital.</p>
+            <h1>{t.headingLine1}<br />{t.headingLine2}</h1>
+            <p className="subtitle">{t.subtitle}</p>
 
             <button
               type="button"
               className="primary-btn landing-apply-btn"
               onClick={handleApplyNow}
             >
-              APPLY NOW
+              {t.applyNow}
             </button>
 
-            {/* Spin Wheel */}
             <div className="lp-spin">
               <div className="lp-spin-header">
-                <span className="lp-spin-badge">🎁 Lucky Draw</span>
-                <p className="lp-spin-title">Spin &amp; Win!</p>
-                <p className="lp-spin-sub">Win cashback, fee cuts, and surprise perks in one quick spin.</p>
+                <span className="lp-spin-badge">🎁 {t.luckyDraw}</span>
+                <p className="lp-spin-title">{t.spinTitle}</p>
+                <p className="lp-spin-sub">{t.spinSub}</p>
               </div>
 
-              {/* Pointer + Canvas */}
               <div className="lp-spin-arena">
                 <div className="lp-spin-pointer">▼</div>
                 <div className="lp-spin-spark lp-spin-spark-a" />
@@ -283,14 +348,14 @@ function LandingPage() {
                   />
                 </span>
                 <span className="lp-spin-btn-copy">
-                  {isSpinning ? 'Spinning…' : hasSpun ? 'Reward Locked In' : 'Spin Now'}
+                  {isSpinning ? t.spinning : hasSpun ? t.rewardLocked : t.spinNow}
                 </span>
               </button>
 
               {hasSpun && !showResult && spinResult && (
                 <div className="lp-spin-teaser-container">
                   <p className="lp-spin-teaser">
-                    You won: <strong>{spinResult.emoji} {spinResult.label.replace('\n', ' ')}</strong>
+                    {t.youWon} <strong>{spinResult.emoji} {spinResult.label.replace('\n', ' ')}</strong>
                   </p>
                 </div>
               )}
@@ -305,23 +370,22 @@ function LandingPage() {
         </div>
       )}
 
-      {/* Result Modal */}
       {showResult && spinResult && (
         <div className="lp-overlay" onClick={() => setShowResult(false)}>
-          <div className="lp-result-box" onClick={e => e.stopPropagation()}>
+          <div className="lp-result-box" onClick={(e) => e.stopPropagation()}>
             <div className="lp-result-emoji">{spinResult.emoji}</div>
-            <h2 className="lp-result-title">You Won!</h2>
+            <h2 className="lp-result-title">{t.modalTitle}</h2>
             <div className="lp-result-prize" style={{ background: spinResult.color }}>
               {spinResult.label.replace('\n', ' ')}
             </div>
             <p className="lp-result-desc">
-              Your reward is applied automatically.<br />Apply for a loan to redeem it!
+              {t.modalDescLine1}<br />{t.modalDescLine2}
             </p>
             <button className="lp-result-cta" onClick={() => { setShowResult(false); navigate('/login'); }}>
-              Apply Now →
+              {t.modalApply}
             </button>
             <button className="lp-result-close" onClick={() => setShowResult(false)}>
-              Close
+              {t.close}
             </button>
           </div>
         </div>

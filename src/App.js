@@ -12,11 +12,7 @@ import PaymentFailure from './PaymentFailure';
 import SessionManager from './SessionManager';
 import ErrorBoundary from './ErrorBoundary';
 import ProtectedRoute from './ProtectedRoute';
-<<<<<<< HEAD
-=======
 import KioskHeartbeat from './KioskHeartbeat';
-
->>>>>>> 5379376b8c10cc58ab2dc89fc9631a85a0072b7b
 import VirtualKeyboard from './VirtualKeyboard';
 import { LanguageProvider } from './languageContext';
 import './App.css';
@@ -27,17 +23,12 @@ function App() {
       <LanguageProvider>
         <Router>
           <SessionManager />
+          <KioskHeartbeat />
           <VirtualKeyboard />
           <Routes>
             <Route path="/" element={<LandingPage />} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="/check-eligibility" element={<EligibilityPage />} />
-      <Router>
-        <SessionManager />
-        <KioskHeartbeat />
-        <VirtualKeyboard />
-        <Routes>
-
             <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
             <Route path="/apply-loan" element={<ProtectedRoute><LoanApplication /></ProtectedRoute>} />
             <Route path="/esign" element={<ProtectedRoute><ESignPage /></ProtectedRoute>} />

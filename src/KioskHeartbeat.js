@@ -14,12 +14,35 @@ const getKioskId = () => {
     return stored || envValue || '';
 };
 
-const buildHeartbeatPayload = (reason, pathname) => ({
-    kioskId: getKioskId(),
-    reason,
-    path: pathname,
-    sentAt: new Date().toISOString()
-});
+const getStoredValue = (key) => String(localStorage.getItem(key) || '').trim();
+
+const buildHeartbeatPayload = (reason, pathname) => {
+    const coordinates = getStoredValue('kiosk_coordinates');
+    const city = getStoredValue('kiosk_city');
+    const state = getStoredValue('kiosk_state');
+    const landmark = getStoredValue('kiosk_landmark');
+
+    return {
+        kioskId: getKioskId(),
+        reason,
+        path: pathname,
+        sentAt: new Date().toISOString(),
+        source: 'kiosk-main-ui',
+        appVersion: process.env.REACT_APP_KIOSK_APP_VERSION || 'browser-test',
+        deviceStatus: navigator.onLine ? 'RUNNING' : 'OFFLINE',
+        payload: {
+            source: 'kiosk-main-ui',
+            route: pathname,
+            reason,
+            coordinates: coordinates || null,
+            city: city || null,
+            state: state || null,
+            landmark: landmark || null,
+            visibilityState: document.visibilityState,
+            online: navigator.onLine
+        }
+    };
+};
 
 const canSendHeartbeat = (signature, force) => {
     if (force) return true;

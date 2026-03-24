@@ -16,7 +16,24 @@ CREATE TABLE IF NOT EXISTS kiosks (
     state VARCHAR(100),
     landmark VARCHAR(255),
     coordinates VARCHAR(100),
-    last_heartbeat_at DATETIME NULL
+    last_seen_at DATETIME NULL,
+    last_heartbeat_at DATETIME NULL,
+    last_heartbeat_ip VARCHAR(64) NULL,
+    device_version VARCHAR(50) NULL
+);
+
+CREATE TABLE IF NOT EXISTS kiosk_heartbeats (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    kiosk_id INT NOT NULL,
+    heartbeat_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+    ip_address VARCHAR(64) NULL,
+    app_version VARCHAR(50) NULL,
+    device_status VARCHAR(50) NULL,
+    payload JSON NULL,
+    INDEX idx_kiosk_heartbeat_kiosk_time (kiosk_id, heartbeat_at),
+    INDEX idx_kiosk_heartbeat_time (heartbeat_at),
+    CONSTRAINT fk_kiosk_heartbeats_kiosk
+        FOREIGN KEY (kiosk_id) REFERENCES kiosks(id) ON DELETE CASCADE
 );
 
 -- 1b. Admins Table

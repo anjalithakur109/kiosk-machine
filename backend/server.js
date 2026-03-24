@@ -3542,7 +3542,26 @@ async function ensureAdminOpsTables() {
 }
 
 async function ensureKioskHeartbeatColumns() {
+    await ensureTableColumn('kiosks', 'last_seen_at', 'DATETIME NULL');
     await ensureTableColumn('kiosks', 'last_heartbeat_at', 'DATETIME NULL');
+    await ensureTableColumn('kiosks', 'last_heartbeat_ip', 'VARCHAR(64) NULL');
+    await ensureTableColumn('kiosks', 'device_version', 'VARCHAR(50) NULL');
+}
+
+async function ensureKioskHeartbeatLogsTable() {
+    await db.execute(`
+        CREATE TABLE IF NOT EXISTS kiosk_heartbeats (
+            id BIGINT AUTO_INCREMENT PRIMARY KEY,
+            kiosk_id INT NOT NULL,
+            heartbeat_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+            ip_address VARCHAR(64) NULL,
+            app_version VARCHAR(50) NULL,
+            device_status VARCHAR(50) NULL,
+            payload JSON NULL,
+            INDEX idx_kiosk_heartbeat_kiosk_time (kiosk_id, heartbeat_at),
+            INDEX idx_kiosk_heartbeat_time (heartbeat_at)
+        )
+    `);
 }
 
 async function verifyPanWithDigitap(pan, mobile) {
@@ -4724,6 +4743,9 @@ ensureAdminOpsTables().catch((err) => {
 ensureKioskHeartbeatColumns().catch((err) => {
     console.error('Kiosk Heartbeat Columns Init Error:', err.message);
 });
+ensureKioskHeartbeatLogsTable().catch((err) => {
+    console.error('Kiosk Heartbeat Logs Table Init Error:', err.message);
+});
 ensureRateLimitSettingsTable()
     .then(() => refreshRateLimitSettingsCache(true))
     .catch((err) => {
@@ -5135,6 +5157,16 @@ app.post('/api/kiosk/heartbeat', async (req, res) => {
     const kioskIdRaw = normalizeKioskIdInput(req.body?.kioskId);
     const reason = String(req.body?.reason || 'heartbeat').trim().slice(0, 32);
     const path = String(req.body?.path || '').trim().slice(0, 255);
+    const source = String(req.body?.source || 'kiosk-main-ui').trim().slice(0, 64);
+    const appVersion = String(req.body?.appVersion || req.body?.app_version || 'browser-test').trim().slice(0, 50);
+    const deviceStatus = String(req.body?.deviceStatus || req.body?.device_status || 'RUNNING').trim().slice(0, 50);
+    const payload = req.body?.payload && typeof req.body.payload === 'object' ? req.body.payload : {};
+    const ipAddress = String(
+        req.headers['x-forwarded-for']?.toString().split(',')[0]?.trim()
+        || req.ip
+        || req.socket?.remoteAddress
+        || ''
+    ).slice(0, 64) || null;
 
     if (!kioskIdRaw) {
         return res.status(400).json({ success: false, message: 'kioskId is required' });
@@ -5147,8 +5179,30 @@ app.post('/api/kiosk/heartbeat', async (req, res) => {
         }
 
         await db.execute(
-            'UPDATE kiosks SET last_heartbeat_at = NOW() WHERE id = ?',
-            [kioskId]
+            `UPDATE kiosks
+             SET last_seen_at = NOW(),
+                 last_heartbeat_at = NOW(),
+                 last_heartbeat_ip = ?,
+                 device_version = ?
+             WHERE id = ?`,
+            [ipAddress, appVersion, kioskId]
+        );
+        await db.execute(
+            `INSERT INTO kiosk_heartbeats
+             (kiosk_id, heartbeat_at, ip_address, app_version, device_status, payload)
+             VALUES (?, NOW(), ?, ?, ?, ?)`,
+            [
+                kioskId,
+                ipAddress,
+                appVersion,
+                deviceStatus,
+                JSON.stringify({
+                    source,
+                    route: path || null,
+                    reason: reason || null,
+                    ...payload
+                })
+            ]
         );
 
         res.json({
@@ -5156,7 +5210,10 @@ app.post('/api/kiosk/heartbeat', async (req, res) => {
             kioskId: kioskIdRaw,
             receivedAt: new Date().toISOString(),
             reason,
-            path
+            path,
+            source,
+            appVersion,
+            deviceStatus
         });
     } catch (err) {
         console.error('Kiosk Heartbeat Error:', err.message);

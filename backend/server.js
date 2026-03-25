@@ -7060,12 +7060,18 @@ app.post('/api/moneyone/consent', async (req, res) => {
     const mobile = String(req.body?.mobile || '').trim();
     const email = String(req.body?.email || '').trim().toLowerCase();
     const requestPayload = req.body && typeof req.body === 'object' ? { ...req.body } : {};
+    const providerPayload = { ...requestPayload };
 
-    if (!String(requestPayload.productID || requestPayload.productId || '').trim()) {
-        requestPayload.productID = MONEYONE_PRODUCT_ID;
+    delete providerPayload.userId;
+    delete providerPayload.loanId;
+    delete providerPayload.mobile;
+    delete providerPayload.email;
+
+    if (!String(providerPayload.productID || providerPayload.productId || '').trim()) {
+        providerPayload.productID = MONEYONE_PRODUCT_ID;
     }
 
-    if (!String(requestPayload.productID || '').trim()) {
+    if (!String(providerPayload.productID || '').trim()) {
         return res.status(400).json({
             success: false,
             message: 'Moneyone product ID is not configured'
@@ -7076,7 +7082,7 @@ app.post('/api/moneyone/consent', async (req, res) => {
         const payload = await callMoneyoneApi({
             endpointPath: MONEYONE_CONSENT_REQUEST_PATH,
             method: 'POST',
-            body: requestPayload
+            body: providerPayload
         });
 
         const normalized = normalizeMoneyoneEventPayload(payload?.data || payload);

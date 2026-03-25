@@ -148,9 +148,6 @@ function LoanApplication() {
         ifscCode: ''
     });
     const [savedBankSuggestion, setSavedBankSuggestion] = useState(savedState.savedBankSuggestion || null);
-    const [moneyOneConfig, setMoneyOneConfig] = useState(savedState.moneyOneConfig || {
-        aaHandle: DEFAULT_MONEYONE_AA_HANDLE
-    });
     const [moneyOneState, setMoneyOneState] = useState(savedState.moneyOneState || {
         connecting: false,
         polling: false,
@@ -181,18 +178,18 @@ function LoanApplication() {
                 loanJourney,
                 bankDetails,
                 savedBankSuggestion,
-                moneyOneConfig,
                 moneyOneState
             };
             localStorage.setItem('loan_application_saved_state', JSON.stringify(stateToSave));
         }
-    }, [step, fetchedData, verificationData, aadhaarFetchState, selectedOffer, selectedAmount, selectedTenure, loanJourney, bankDetails, savedBankSuggestion, moneyOneConfig, moneyOneState]);
+    }, [step, fetchedData, verificationData, aadhaarFetchState, selectedOffer, selectedAmount, selectedTenure, loanJourney, bankDetails, savedBankSuggestion, moneyOneState]);
     const [pennyDropStatus, setPennyDropStatus] = useState({
         started: false,
         completed: false,
         message: ''
     });
     const [showSanctionPreview, setShowSanctionPreview] = useState(false);
+    const [showMoneyOneModal, setShowMoneyOneModal] = useState(false);
     const [isSavingProgress, setIsSavingProgress] = useState(false);
 
     // UI states for sensitive fields
@@ -217,7 +214,6 @@ function LoanApplication() {
                 loanJourney,
                 bankDetails,
                 savedBankSuggestion,
-                moneyOneConfig,
                 moneyOneState
             }));
         }
@@ -295,6 +291,7 @@ function LoanApplication() {
         }
         setMoneyOneState((prev) => ({ ...prev, polling: false }));
     };
+    const closeMoneyOneModal = () => setShowMoneyOneModal(false);
     const applyFetchedAadhaarDetails = (details) => {
         if (!details) return;
         setAadhaarFetchState({
@@ -544,7 +541,7 @@ function LoanApplication() {
         const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
         const mobileNumber = String(storedUser.mobile_number || fetchedData?.mobile || '').trim();
         const panNumber = String(storedUser.pan_number || fetchedData?.pan || '').trim().toUpperCase();
-        const aaHandle = String(moneyOneConfig.aaHandle || DEFAULT_MONEYONE_AA_HANDLE).trim() || DEFAULT_MONEYONE_AA_HANDLE;
+        const aaHandle = DEFAULT_MONEYONE_AA_HANDLE;
 
         if (!/^\d{10}$/.test(mobileNumber)) {
             showPopup("A valid mobile number is required for MoneyOne consent.", "error");
@@ -598,7 +595,7 @@ function LoanApplication() {
             }));
 
             if (redirectUrl) {
-                window.open(redirectUrl, '_blank', 'noopener,noreferrer');
+                setShowMoneyOneModal(true);
             }
 
             if (consentHandle) {
@@ -1524,24 +1521,7 @@ function LoanApplication() {
                         <form className="bank-form" onSubmit={handleBankDetailsSubmit}>
                             <div className="moneyone-panel">
                                 <div className="moneyone-panel__header">
-                                    <div>
-                                        <h3>MoneyOne Account Discovery</h3>
-                                        <p>Fetch linked accounts via Account Aggregator, then keep full account number and IFSC here for penny drop and disbursement.</p>
-                                    </div>
-                                    <span className="moneyone-status-chip">{moneyOneState.status || 'Not started'}</span>
-                                </div>
-                                <div className="moneyone-grid">
-                                    <div className="form-group">
-                                        <label htmlFor="moneyoneAaHandle">AA Handle</label>
-                                        <input
-                                            type="text"
-                                            id="moneyoneAaHandle"
-                                            placeholder="onemoney"
-                                            value={moneyOneConfig.aaHandle}
-                                            onChange={(e) => setMoneyOneConfig((prev) => ({ ...prev, aaHandle: e.target.value.trim().toLowerCase() }))}
-                                            autoComplete="off"
-                                        />
-                                    </div>
+                                    <h3>Provide Consent for Salary Check</h3>
                                 </div>
                                 <div className="moneyone-actions">
                                     <button
@@ -1550,30 +1530,21 @@ function LoanApplication() {
                                         onClick={handleMoneyoneConsent}
                                         disabled={moneyOneState.connecting || loading}
                                     >
-                                        {moneyOneState.connecting ? 'Connecting...' : 'Connect MoneyOne'}
+                                        Provide Consent
                                     </button>
-                                    <button
-                                        type="button"
-                                        className="secondary-btn"
-                                        onClick={() => pollMoneyoneSession(moneyOneState.consentHandle)}
-                                        disabled={!moneyOneState.consentHandle || moneyOneState.connecting || loading}
-                                    >
-                                        Refresh Status
-                                    </button>
-                                    <button
-                                        type="button"
-                                        className="secondary-btn"
-                                        onClick={handleMoneyoneFetchAccounts}
-                                        disabled={!moneyOneState.consentId || moneyOneState.fetchingData || loading}
-                                    >
-                                        {moneyOneState.fetchingData ? 'Fetching Accounts...' : 'Fetch Accounts'}
-                                    </button>
+                                    {moneyOneState.consentId && (
+                                        <button
+                                            type="button"
+                                            className="secondary-btn"
+                                            onClick={handleMoneyoneFetchAccounts}
+                                            disabled={moneyOneState.fetchingData || loading}
+                                        >
+                                            {moneyOneState.fetchingData ? 'Fetching...' : 'Fetch'}
+                                        </button>
+                                    )}
                                 </div>
-                                {(moneyOneState.consentHandle || moneyOneState.consentId) && (
-                                    <div className="moneyone-meta">
-                                        {moneyOneState.consentHandle && <span>Consent Handle: {moneyOneState.consentHandle}</span>}
-                                        {moneyOneState.consentId && <span>Consent ID: {moneyOneState.consentId}</span>}
-                                    </div>
+                                {moneyOneState.connecting && (
+                                    <div className="moneyone-inline-status">Opening MoneyOne consent...</div>
                                 )}
                                 {moneyOneState.accounts.length > 0 && (
                                     <div className="moneyone-accounts">
@@ -1596,8 +1567,7 @@ function LoanApplication() {
                                 )}
                                 {moneyOneState.selectedAccount && (
                                     <div className="moneyone-selection-note">
-                                        Selected account: {moneyOneState.selectedAccount.bank || '--'} | {moneyOneState.selectedAccount.maskedAccountNumber || '--'}
-                                        {moneyOneState.selectedAccount.ifscCode ? ` | IFSC prefilled: ${moneyOneState.selectedAccount.ifscCode}` : ''}
+                                        {moneyOneState.selectedAccount.bank || '--'} | {moneyOneState.selectedAccount.maskedAccountNumber || '--'}
                                     </div>
                                 )}
                             </div>
@@ -1736,6 +1706,54 @@ function LoanApplication() {
                                 </button>
                             </div>
                         </form>
+                    </div>
+                )}
+
+                {showMoneyOneModal && moneyOneState.redirectUrl && (
+                    <div className="sanction-preview-overlay">
+                        <div className="moneyone-modal">
+                            <div className="moneyone-modal__header">
+                                <div>
+                                    <h3>Salary Check Consent</h3>
+                                    <p>Complete the MoneyOne consent journey here, then return and fetch the account.</p>
+                                </div>
+                                <button
+                                    type="button"
+                                    className="moneyone-modal__close"
+                                    onClick={closeMoneyOneModal}
+                                    aria-label="Close MoneyOne window"
+                                >
+                                    ×
+                                </button>
+                            </div>
+                            <div className="moneyone-modal__body">
+                                <iframe
+                                    title="MoneyOne Consent"
+                                    src={moneyOneState.redirectUrl}
+                                    className="moneyone-modal__frame"
+                                    allow="clipboard-write"
+                                />
+                            </div>
+                            <div className="moneyone-modal__actions">
+                                <button
+                                    type="button"
+                                    className="secondary-btn"
+                                    onClick={closeMoneyOneModal}
+                                >
+                                    Close
+                                </button>
+                                <button
+                                    type="button"
+                                    className="action-btn"
+                                    onClick={async () => {
+                                        await pollMoneyoneSession(moneyOneState.consentHandle);
+                                        closeMoneyOneModal();
+                                    }}
+                                >
+                                    Done
+                                </button>
+                            </div>
+                        </div>
                     </div>
                 )}
 

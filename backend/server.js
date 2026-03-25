@@ -173,6 +173,10 @@ function computeMoneyoneWebhookSignature(rawBody, secret) {
     return crypto.createHmac('sha256', secret).update(rawBody).digest('base64');
 }
 
+function computeGenericWebhookSignature(rawBody, secret) {
+    return crypto.createHmac('sha256', secret).update(rawBody).digest('base64');
+}
+
 function verifyMoneyoneWebhookSignature(rawBody, providedSignature) {
     if (!MONEYONE_WEBHOOK_SECRET || !rawBody || !providedSignature) return false;
     const expectedSignature = computeMoneyoneWebhookSignature(rawBody, MONEYONE_WEBHOOK_SECRET);
@@ -211,6 +215,48 @@ function getMoneyoneWebhookVerification(rawBody, providedSignature) {
     return {
         signatureRequired: true,
         verified: verifyMoneyoneWebhookSignature(rawBody, providedSignature),
+        reason: 'checked'
+    };
+}
+
+function verifyGenericWebhookSignature(rawBody, providedSignature) {
+    if (!GENERAL_WEBHOOK_SECRET || !rawBody || !providedSignature) return false;
+    const expectedSignature = computeGenericWebhookSignature(rawBody, GENERAL_WEBHOOK_SECRET);
+    const expectedBuffer = Buffer.from(expectedSignature);
+    const providedBuffer = Buffer.from(String(providedSignature).trim());
+    if (expectedBuffer.length !== providedBuffer.length) return false;
+    return crypto.timingSafeEqual(expectedBuffer, providedBuffer);
+}
+
+function getGeneralWebhookVerification(rawBody, providedSignature) {
+    const signatureRequired = Boolean(GENERAL_WEBHOOK_SECRET);
+    if (!signatureRequired) {
+        return {
+            signatureRequired: false,
+            verified: true,
+            reason: 'signature_not_configured'
+        };
+    }
+
+    if (!rawBody) {
+        return {
+            signatureRequired: true,
+            verified: false,
+            reason: 'missing_raw_body'
+        };
+    }
+
+    if (!providedSignature) {
+        return {
+            signatureRequired: true,
+            verified: false,
+            reason: 'missing_signature'
+        };
+    }
+
+    return {
+        signatureRequired: true,
+        verified: verifyGenericWebhookSignature(rawBody, providedSignature),
         reason: 'checked'
     };
 }
@@ -312,6 +358,7 @@ const SIGNZY_DIGILOCKER_SIGNUP = String(process.env.SIGNZY_DIGILOCKER_SIGNUP || 
 const SIGNZY_DIGILOCKER_CALLBACK_URL = String(process.env.SIGNZY_DIGILOCKER_CALLBACK_URL || '').trim();
 const SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_URL = String(process.env.SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_URL || '').trim();
 const SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_TIME = Number(process.env.SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_TIME || 5);
+const GENERAL_WEBHOOK_SECRET = String(process.env.GENERAL_WEBHOOK_SECRET || '').trim();
 const SIGNZY_DIGILOCKER_FAILURE_REDIRECT_URL = String(process.env.SIGNZY_DIGILOCKER_FAILURE_REDIRECT_URL || '').trim();
 const SIGNZY_DIGILOCKER_FAILURE_REDIRECT_TIME = Number(process.env.SIGNZY_DIGILOCKER_FAILURE_REDIRECT_TIME || 5);
 const SIGNZY_DIGILOCKER_LOGO_VISIBLE = String(process.env.SIGNZY_DIGILOCKER_LOGO_VISIBLE || 'true').trim().toLowerCase() !== 'false';
@@ -2010,6 +2057,30 @@ const insertMoneyoneFiDataLog = async (req, details = {}) => {
     }
 };
 
+const insertGeneralWebhookLog = async (req, details = {}) => {
+    try {
+        await db.execute(
+            `INSERT INTO general_webhook_logs
+             (source, event_type, reference_id, signature, verified, payload, headers_json, ip_address, user_agent, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+                details.source || null,
+                details.eventType || null,
+                details.referenceId || null,
+                details.signature || null,
+                details.verified ? 1 : 0,
+                JSON.stringify(details.payload || {}),
+                JSON.stringify(details.headersJson || {}),
+                details.ipAddress || (req ? getClientIp(req) : null),
+                String(details.userAgent || req?.headers?.['user-agent'] || '').slice(0, 500),
+                details.status || null
+            ]
+        );
+    } catch (error) {
+        console.error('General Webhook Log Error:', error.message);
+    }
+};
+
 const upsertPaymentTransaction = async (details = {}) => {
     try {
         await db.execute(
@@ -2942,6 +3013,32 @@ async function ensureMoneyoneSessionsTable() {
             INDEX idx_moneyone_sessions_consent_id (consent_id),
             INDEX idx_moneyone_sessions_session_id (session_id),
             INDEX idx_moneyone_sessions_fi_request_id (fi_request_id)
+        )
+    `;
+    await db.execute(sql);
+}
+
+async function ensureGeneralWebhookLogsTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS general_webhook_logs (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            source VARCHAR(120) NULL,
+            event_type VARCHAR(120) NULL,
+            reference_id VARCHAR(160) NULL,
+            signature VARCHAR(255) NULL,
+            verified BOOLEAN DEFAULT FALSE,
+            payload JSON NULL,
+            headers_json JSON NULL,
+            ip_address VARCHAR(100) NULL,
+            user_agent VARCHAR(500) NULL,
+            status VARCHAR(80) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_general_webhook_source (source),
+            INDEX idx_general_webhook_event_type (event_type),
+            INDEX idx_general_webhook_reference_id (reference_id),
+            INDEX idx_general_webhook_status (status),
+            INDEX idx_general_webhook_created_at (created_at)
         )
     `;
     await db.execute(sql);
@@ -4730,6 +4827,9 @@ ensureMoneyoneFiDataLogsTable().catch((err) => {
 });
 ensureMoneyoneSessionsTable().catch((err) => {
     console.error('Moneyone Sessions Table Init Error:', err.message);
+});
+ensureGeneralWebhookLogsTable().catch((err) => {
+    console.error('General Webhook Logs Table Init Error:', err.message);
 });
 ensurePaymentTransactionsTable().catch((err) => {
     console.error('Payment Transactions Table Init Error:', err.message);
@@ -7323,6 +7423,55 @@ const handleMoneyoneWebhook = async (req, res) => {
 
 app.post('/api/moneyone/account-aggregators', handleMoneyoneWebhook);
 app.post('/api/moneyone/webhook', handleMoneyoneWebhook);
+
+app.post('/api/webhooks/general-ingest', async (req, res) => {
+    const signature = String(
+        req.headers['x-webhook-signature'] ||
+        req.headers['x-signature'] ||
+        req.headers['x-hook-signature'] ||
+        ''
+    ).trim();
+    const rawBody = typeof req.rawBody === 'string' && req.rawBody.trim()
+        ? req.rawBody
+        : JSON.stringify(req.body || {});
+    const verification = getGeneralWebhookVerification(rawBody, signature);
+    const source = String(req.body?.source || req.headers['x-webhook-source'] || req.headers['x-source'] || 'unknown').trim() || 'unknown';
+    const eventType = String(req.body?.eventType || req.body?.event_type || req.headers['x-event-type'] || 'GENERIC').trim() || 'GENERIC';
+    const referenceId = String(req.body?.referenceId || req.body?.reference_id || req.body?.id || req.body?.eventId || '').trim() || null;
+    const status = verification.verified ? 'RECEIVED' : 'REJECTED';
+
+    const headersJson = Object.fromEntries(
+        Object.entries(req.headers || {}).map(([key, value]) => [key, Array.isArray(value) ? value.join(', ') : String(value || '')])
+    );
+
+    await insertGeneralWebhookLog(req, {
+        source,
+        eventType,
+        referenceId,
+        signature,
+        verified: verification.verified,
+        payload: req.body || {},
+        headersJson,
+        status
+    });
+
+    if (!verification.verified) {
+        return res.status(401).json({
+            success: false,
+            message: verification.reason === 'missing_signature' ? 'Missing webhook signature' : 'Invalid webhook signature',
+            signatureRequired: verification.signatureRequired
+        });
+    }
+
+    return res.json({
+        success: true,
+        message: 'General webhook received successfully',
+        signatureRequired: verification.signatureRequired,
+        source,
+        eventType,
+        referenceId
+    });
+});
 
 app.get('/api/moneyone/session-status', async (req, res) => {
     const loanId = String(req.query?.loanId || '').trim();

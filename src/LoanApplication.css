@@ -533,6 +533,126 @@
     cursor: pointer;
 }
 
+.field-helper-text {
+    margin: 4px 0 10px;
+    color: #64748b;
+    font-size: 0.84rem;
+    line-height: 1.4;
+}
+
+.moneyone-panel {
+    border: 1px solid #dbeafe;
+    background: linear-gradient(180deg, #f8fbff 0%, #eef6ff 100%);
+    border-radius: 18px;
+    padding: 18px;
+    margin-bottom: 18px;
+}
+
+.moneyone-panel__header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+    margin-bottom: 14px;
+}
+
+.moneyone-panel__header h3 {
+    margin: 0 0 6px;
+    color: #0f172a;
+    font-size: 1rem;
+}
+
+.moneyone-panel__header p {
+    margin: 0;
+    color: #475569;
+    font-size: 0.9rem;
+    line-height: 1.5;
+}
+
+.moneyone-status-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 6px 10px;
+    border-radius: 999px;
+    background: #fff;
+    border: 1px solid #bfdbfe;
+    color: #1d4ed8;
+    font-size: 0.78rem;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.moneyone-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+}
+
+.moneyone-actions {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-top: 8px;
+}
+
+.moneyone-actions .action-btn,
+.moneyone-actions .secondary-btn {
+    width: auto;
+    min-width: 170px;
+    margin-top: 0;
+}
+
+.moneyone-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 14px;
+    color: #334155;
+    font-size: 0.85rem;
+}
+
+.moneyone-accounts {
+    display: grid;
+    gap: 12px;
+    margin-top: 14px;
+}
+
+.moneyone-account-card {
+    width: 100%;
+    padding: 14px 16px;
+    border-radius: 14px;
+    border: 1px solid #cbd5e1;
+    background: #fff;
+    text-align: left;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    color: #334155;
+}
+
+.moneyone-account-card strong {
+    color: #0f172a;
+    font-size: 0.95rem;
+}
+
+.moneyone-account-card.selected {
+    border-color: #2563eb;
+    box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
+    background: #eff6ff;
+}
+
+.moneyone-selection-note {
+    margin-top: 14px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: #ecfeff;
+    border: 1px solid #bae6fd;
+    color: #155e75;
+    font-size: 0.88rem;
+    line-height: 1.5;
+}
+
 .dashboard-save-btn:hover,
 .dashboard-save-btn:focus-visible {
     background: white;
@@ -731,6 +851,20 @@
 
     .digilocker-primary-btn,
     .digilocker-secondary-btn {
+        width: 100%;
+    }
+
+    .moneyone-panel__header,
+    .moneyone-actions {
+        flex-direction: column;
+    }
+
+    .moneyone-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .moneyone-actions .action-btn,
+    .moneyone-actions .secondary-btn {
         width: 100%;
     }
 }

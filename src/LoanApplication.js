@@ -10,6 +10,8 @@ const PROCESSING_FEE_RATE = 0.10;
 const GST_ON_FEE_RATE = 0.18;
 const DIGILOCKER_SESSION_STORAGE_KEY = 'pendingDigilockerSession';
 const DIGILOCKER_POLL_INTERVAL_MS = 8000;
+const MONEYONE_POLL_INTERVAL_MS = 5000;
+const DEFAULT_MONEYONE_AA_HANDLE = 'onemoney';
 const JOURNEY_STAGES = [
     { id: 1, title: 'Profile Verified' },
     { id: 2, title: 'Bank Details' },
@@ -57,6 +59,29 @@ const maskTrailingVisible = (value, visibleCount = 4, maskChar = '*') => {
     }
 
     return `${maskChar.repeat(normalized.length - visibleCount)}${normalized.slice(-visibleCount)}`;
+};
+
+const normalizeMoneyoneAccounts = (payload) => {
+    const items = Array.isArray(payload?.data)
+        ? payload.data
+        : Array.isArray(payload?.data?.data)
+            ? payload.data.data
+            : [];
+
+    return items.map((item, index) => {
+        const holder = item?.Profile?.Holders?.Holder?.[0] || {};
+        const summary = item?.Summary || {};
+        return {
+            id: String(item?.linkReferenceNumber || item?.linkRefNumber || `moneyone-${index}`),
+            linkRefNumber: String(item?.linkReferenceNumber || item?.linkRefNumber || '').trim(),
+            maskedAccountNumber: String(item?.maskedAccountNumber || '').trim(),
+            bank: String(item?.bank || '').trim(),
+            fiType: String(item?.fiType || '').trim(),
+            accountType: String(summary?.type || summary?.accountType || '').trim(),
+            ifscCode: String(summary?.ifscCode || summary?.ifsc || '').trim().toUpperCase(),
+            holderName: String(holder?.name || '').trim()
+        };
+    }).filter((item) => item.linkRefNumber);
 };
 
 const VisibilityIcon = ({ visible }) => (
@@ -123,6 +148,23 @@ function LoanApplication() {
         ifscCode: ''
     });
     const [savedBankSuggestion, setSavedBankSuggestion] = useState(savedState.savedBankSuggestion || null);
+    const [moneyOneConfig, setMoneyOneConfig] = useState(savedState.moneyOneConfig || {
+        productId: '',
+        aaHandle: DEFAULT_MONEYONE_AA_HANDLE
+    });
+    const [moneyOneState, setMoneyOneState] = useState(savedState.moneyOneState || {
+        connecting: false,
+        polling: false,
+        fetchingData: false,
+        consentHandle: '',
+        consentId: '',
+        redirectUrl: '',
+        status: '',
+        accounts: [],
+        selectedLinkRefNumber: '',
+        selectedAccount: null,
+        session: null
+    });
 
     useEffect(() => {
         // Only start auto-saving once step 1 data fetch resolves OR if we restored from a future step
@@ -139,11 +181,13 @@ function LoanApplication() {
                 selectedTenure,
                 loanJourney,
                 bankDetails,
-                savedBankSuggestion
+                savedBankSuggestion,
+                moneyOneConfig,
+                moneyOneState
             };
             localStorage.setItem('loan_application_saved_state', JSON.stringify(stateToSave));
         }
-    }, [step, fetchedData, verificationData, aadhaarFetchState, selectedOffer, selectedAmount, selectedTenure, loanJourney, bankDetails, savedBankSuggestion]);
+    }, [step, fetchedData, verificationData, aadhaarFetchState, selectedOffer, selectedAmount, selectedTenure, loanJourney, bankDetails, savedBankSuggestion, moneyOneConfig, moneyOneState]);
     const [pennyDropStatus, setPennyDropStatus] = useState({
         started: false,
         completed: false,
@@ -173,7 +217,9 @@ function LoanApplication() {
                 selectedTenure,
                 loanJourney,
                 bankDetails,
-                savedBankSuggestion
+                savedBankSuggestion,
+                moneyOneConfig,
+                moneyOneState
             }));
         }
         setIsSavingProgress(true);
@@ -198,6 +244,7 @@ function LoanApplication() {
     const digilockerPollRef = useRef(null);
     const digilockerStatusRequestRef = useRef({ inFlight: false, requestId: '' });
     const digilockerTerminalRequestRef = useRef('');
+    const moneyOnePollRef = useRef(null);
     const showPopup = (message, type = 'info') => setPopup({ show: true, message: getDisplayMessage(message), type });
     const closePopup = () => setPopup(p => ({ ...p, show: false }));
     const clearDigilockerPendingState = () => {
@@ -241,6 +288,13 @@ function LoanApplication() {
     };
     const clearStoredDigilockerSession = () => {
         sessionStorage.removeItem(DIGILOCKER_SESSION_STORAGE_KEY);
+    };
+    const stopMoneyonePolling = () => {
+        if (moneyOnePollRef.current) {
+            window.clearInterval(moneyOnePollRef.current);
+            moneyOnePollRef.current = null;
+        }
+        setMoneyOneState((prev) => ({ ...prev, polling: false }));
     };
     const applyFetchedAadhaarDetails = (details) => {
         if (!details) return;
@@ -337,6 +391,7 @@ function LoanApplication() {
 
     useEffect(() => () => {
         clearDigilockerPendingState();
+        stopMoneyonePolling();
     }, []);
 
     useEffect(() => {
@@ -449,6 +504,184 @@ function LoanApplication() {
             showPopup("Please ensure a clean background and no other people in the frame for your selfie.", "info");
         }
     }, [step]);
+
+    const pollMoneyoneSession = useEffectEvent(async (consentHandle) => {
+        if (!consentHandle) return null;
+
+        try {
+            const baseUrl = getApiBaseUrl();
+            const response = await fetch(`${baseUrl}/api/moneyone/session-status?consentHandle=${encodeURIComponent(consentHandle)}`);
+            const data = await response.json();
+
+            if (!response.ok || !data.success || !data.session) {
+                return null;
+            }
+
+            const session = data.session;
+            const nextStatus = String(session.last_event_status || session.status || '').trim();
+            const nextConsentId = String(session.consent_id || '').trim();
+            const shouldStopPolling = ['DATA_READY', 'FI_DATA_READY', 'DATA_DENIED', 'SESSION_FAILED', 'SESSION_EXPIRED', 'CONSENT_REJECTED', 'CONSENT_REVOKED', 'CONSENT_EXPIRED'].includes(nextStatus);
+
+            setMoneyOneState((prev) => ({
+                ...prev,
+                session,
+                consentId: nextConsentId || prev.consentId,
+                status: nextStatus || prev.status,
+                polling: shouldStopPolling ? false : prev.polling
+            }));
+
+            if (shouldStopPolling) {
+                stopMoneyonePolling();
+            }
+
+            return session;
+        } catch (error) {
+            console.error('MoneyOne session polling failed:', error);
+            return null;
+        }
+    });
+
+    const handleMoneyoneConsent = async () => {
+        const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+        const mobileNumber = String(storedUser.mobile_number || fetchedData?.mobile || '').trim();
+        const panNumber = String(storedUser.pan_number || fetchedData?.pan || '').trim().toUpperCase();
+        const productId = String(moneyOneConfig.productId || '').trim();
+        const aaHandle = String(moneyOneConfig.aaHandle || DEFAULT_MONEYONE_AA_HANDLE).trim() || DEFAULT_MONEYONE_AA_HANDLE;
+
+        if (!productId) {
+            showPopup("Enter the MoneyOne Product ID before continuing.", "error");
+            return;
+        }
+        if (!/^\d{10}$/.test(mobileNumber)) {
+            showPopup("A valid mobile number is required for MoneyOne consent.", "error");
+            return;
+        }
+
+        setMoneyOneState((prev) => ({
+            ...prev,
+            connecting: true,
+            status: '',
+            accounts: [],
+            selectedLinkRefNumber: '',
+            selectedAccount: null
+        }));
+
+        try {
+            const baseUrl = getApiBaseUrl();
+            const response = await fetch(`${baseUrl}/api/moneyone/consent`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    userId: storedUser.id || null,
+                    mobile: mobileNumber,
+                    email: storedUser.email || verificationData.officialEmail || '',
+                    productID: productId,
+                    vua: `${mobileNumber}@${aaHandle}`,
+                    partyIdentifierType: 'MOBILE',
+                    partyIdentifierValue: mobileNumber,
+                    accountID: `USER-${storedUser.id || mobileNumber}`,
+                    pan: panNumber || undefined,
+                    redirectUrl: `${window.location.origin}/apply-loan`
+                })
+            });
+            const data = await response.json();
+
+            if (!response.ok || !data.success) {
+                showPopup(data.message || "Unable to create MoneyOne consent.", "error");
+                setMoneyOneState((prev) => ({ ...prev, connecting: false }));
+                return;
+            }
+
+            const consentHandle = String(data?.consent?.consentHandle || '').trim();
+            const redirectUrl = String(data?.consent?.redirectUrl || '').trim();
+
+            setMoneyOneState((prev) => ({
+                ...prev,
+                connecting: false,
+                consentHandle,
+                redirectUrl,
+                status: String(data?.consent?.status || 'PENDING').trim(),
+                polling: Boolean(consentHandle)
+            }));
+
+            if (redirectUrl) {
+                window.open(redirectUrl, '_blank', 'noopener,noreferrer');
+            }
+
+            if (consentHandle) {
+                stopMoneyonePolling();
+                moneyOnePollRef.current = window.setInterval(() => {
+                    pollMoneyoneSession(consentHandle);
+                }, MONEYONE_POLL_INTERVAL_MS);
+                pollMoneyoneSession(consentHandle);
+            }
+        } catch (error) {
+            console.error('MoneyOne consent creation failed:', error);
+            showPopup("Unable to connect MoneyOne right now. Please try again.", "error");
+            setMoneyOneState((prev) => ({ ...prev, connecting: false }));
+        }
+    };
+
+    const handleMoneyoneFetchAccounts = async () => {
+        const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+        const consentId = String(moneyOneState.consentId || '').trim();
+
+        if (!consentId) {
+            showPopup("MoneyOne consent ID is not available yet. Complete the consent journey first.", "error");
+            return;
+        }
+
+        setMoneyOneState((prev) => ({ ...prev, fetchingData: true }));
+        try {
+            const baseUrl = getApiBaseUrl();
+            const response = await fetch(`${baseUrl}/api/moneyone/fi-data`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    userId: storedUser.id || null,
+                    mobile: storedUser.mobile_number || fetchedData?.mobile || '',
+                    email: storedUser.email || verificationData.officialEmail || '',
+                    consentId
+                })
+            });
+            const data = await response.json();
+            if (!response.ok || !data.success) {
+                showPopup(data.message || "Unable to fetch MoneyOne accounts.", "error");
+                setMoneyOneState((prev) => ({ ...prev, fetchingData: false }));
+                return;
+            }
+
+            const accounts = normalizeMoneyoneAccounts(data.data || {});
+            setMoneyOneState((prev) => ({
+                ...prev,
+                fetchingData: false,
+                accounts
+            }));
+
+            if (!accounts.length) {
+                showPopup("MoneyOne returned no accounts for this consent.", "info");
+                return;
+            }
+
+            showPopup("MoneyOne accounts fetched successfully.", "success");
+        } catch (error) {
+            console.error('MoneyOne account fetch failed:', error);
+            showPopup("Unable to fetch MoneyOne accounts right now. Please try again.", "error");
+            setMoneyOneState((prev) => ({ ...prev, fetchingData: false }));
+        }
+    };
+
+    const handleMoneyoneAccountSelect = (account) => {
+        setMoneyOneState((prev) => ({
+            ...prev,
+            selectedLinkRefNumber: account.linkRefNumber,
+            selectedAccount: account
+        }));
+        if (account.ifscCode) {
+            setBankDetails((prev) => ({ ...prev, ifscCode: account.ifscCode }));
+        }
+        showPopup("MoneyOne account selected. Enter full account number for penny drop and verification.", "success");
+    };
 
     const stopCameraStream = () => {
         const stream = videoRef.current?.srcObject;
@@ -897,7 +1130,7 @@ function LoanApplication() {
                         aadhaarRequestId,
                         requestedAmount: requestAmount,
                         tenureDays,
-                        bankName: selectedOffer?.bank || 'Pawansut Holding Limited',
+                        bankName: moneyOneState.selectedAccount?.bank || selectedOffer?.bank || 'Pawansut Holding Limited',
                         accountNumber: bankDetails.accountNumber,
                         ifscCode: bankDetails.ifscCode,
                         customerName: customerNameForLoan,
@@ -1296,6 +1529,96 @@ function LoanApplication() {
                 {step === 2 && (
                     <div className="bank-details-section">
                         <form className="bank-form" onSubmit={handleBankDetailsSubmit}>
+                            <div className="moneyone-panel">
+                                <div className="moneyone-panel__header">
+                                    <div>
+                                        <h3>MoneyOne Account Discovery</h3>
+                                        <p>Fetch linked accounts via Account Aggregator, then keep full account number and IFSC here for penny drop and disbursement.</p>
+                                    </div>
+                                    <span className="moneyone-status-chip">{moneyOneState.status || 'Not started'}</span>
+                                </div>
+                                <div className="moneyone-grid">
+                                    <div className="form-group">
+                                        <label htmlFor="moneyoneProductId">MoneyOne Product ID</label>
+                                        <input
+                                            type="text"
+                                            id="moneyoneProductId"
+                                            placeholder="Enter FinPro Product ID"
+                                            value={moneyOneConfig.productId}
+                                            onChange={(e) => setMoneyOneConfig((prev) => ({ ...prev, productId: e.target.value.trim() }))}
+                                            autoComplete="off"
+                                        />
+                                    </div>
+                                    <div className="form-group">
+                                        <label htmlFor="moneyoneAaHandle">AA Handle</label>
+                                        <input
+                                            type="text"
+                                            id="moneyoneAaHandle"
+                                            placeholder="onemoney"
+                                            value={moneyOneConfig.aaHandle}
+                                            onChange={(e) => setMoneyOneConfig((prev) => ({ ...prev, aaHandle: e.target.value.trim().toLowerCase() }))}
+                                            autoComplete="off"
+                                        />
+                                    </div>
+                                </div>
+                                <div className="moneyone-actions">
+                                    <button
+                                        type="button"
+                                        className="action-btn"
+                                        onClick={handleMoneyoneConsent}
+                                        disabled={moneyOneState.connecting || loading}
+                                    >
+                                        {moneyOneState.connecting ? 'Connecting...' : 'Connect MoneyOne'}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="secondary-btn"
+                                        onClick={() => pollMoneyoneSession(moneyOneState.consentHandle)}
+                                        disabled={!moneyOneState.consentHandle || moneyOneState.connecting || loading}
+                                    >
+                                        Refresh Status
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="secondary-btn"
+                                        onClick={handleMoneyoneFetchAccounts}
+                                        disabled={!moneyOneState.consentId || moneyOneState.fetchingData || loading}
+                                    >
+                                        {moneyOneState.fetchingData ? 'Fetching Accounts...' : 'Fetch Accounts'}
+                                    </button>
+                                </div>
+                                {(moneyOneState.consentHandle || moneyOneState.consentId) && (
+                                    <div className="moneyone-meta">
+                                        {moneyOneState.consentHandle && <span>Consent Handle: {moneyOneState.consentHandle}</span>}
+                                        {moneyOneState.consentId && <span>Consent ID: {moneyOneState.consentId}</span>}
+                                    </div>
+                                )}
+                                {moneyOneState.accounts.length > 0 && (
+                                    <div className="moneyone-accounts">
+                                        {moneyOneState.accounts.map((account) => {
+                                            const isSelected = moneyOneState.selectedLinkRefNumber === account.linkRefNumber;
+                                            return (
+                                                <button
+                                                    key={account.id}
+                                                    type="button"
+                                                    className={`moneyone-account-card${isSelected ? ' selected' : ''}`}
+                                                    onClick={() => handleMoneyoneAccountSelect(account)}
+                                                >
+                                                    <strong>{account.bank || 'Bank'} | {account.maskedAccountNumber || '--'}</strong>
+                                                    <span>{account.fiType || 'Account'}{account.accountType ? ` | ${account.accountType}` : ''}</span>
+                                                    <span>{account.ifscCode ? `IFSC: ${account.ifscCode}` : 'IFSC not available from MoneyOne'}</span>
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+                                {moneyOneState.selectedAccount && (
+                                    <div className="moneyone-selection-note">
+                                        Selected account: {moneyOneState.selectedAccount.bank || '--'} | {moneyOneState.selectedAccount.maskedAccountNumber || '--'}
+                                        {moneyOneState.selectedAccount.ifscCode ? ` | IFSC prefilled: ${moneyOneState.selectedAccount.ifscCode}` : ''}
+                                    </div>
+                                )}
+                            </div>
                             {savedBankSuggestion?.accountNumber && savedBankSuggestion?.ifscCode && (
                                 <div
                                     style={{
@@ -1327,6 +1650,7 @@ function LoanApplication() {
                             )}
                             <div className="form-group">
                                 <label htmlFor="accountNumber">Account Number</label>
+                                <div className="field-helper-text">Required for penny drop, bank verification, and disbursement. MoneyOne does not expose the full account number here.</div>
                                 <div className="input-with-toggle">
                                     <input
                                         type="text"
@@ -1361,6 +1685,7 @@ function LoanApplication() {
                             </div>
                             <div className="form-group">
                                 <label htmlFor="ifscCode">IFSC Code</label>
+                                <div className="field-helper-text">If MoneyOne provides IFSC for the selected account, it will be prefilled here and can still be edited manually.</div>
                                 <div className="input-with-toggle">
                                     <input
                                         type={showSensitiveFields.ifscCode || isIfscFocused ? 'text' : 'password'}

@@ -450,6 +450,26 @@ function LoanApplication() {
                             ifscCode: prev.ifscCode || camsProfile.ifscCode
                         }));
                     }
+                    if (camsProfile?.accountNumberMasked) {
+                        setMoneyOneState((prev) => {
+                            if (prev.accounts.length) return prev;
+                            return {
+                                ...prev,
+                                accounts: [
+                                    {
+                                        id: `cams-profile-${camsProfile.accountLast4 || 'account'}`,
+                                        linkRefNumber: `cams-profile-${camsProfile.accountLast4 || 'account'}`,
+                                        maskedAccountNumber: camsProfile.accountNumberMasked,
+                                        bank: camsProfile.bankName || '',
+                                        fiType: 'DEPOSIT',
+                                        accountType: camsProfile.accountType || '',
+                                        ifscCode: camsProfile.ifscCode || '',
+                                        holderName: camsProfile.fullName || ''
+                                    }
+                                ]
+                            };
+                        });
+                    }
                     if (savedAadhaar?.aadhaarLast4) {
                         applyFetchedAadhaarDetails(savedAadhaar);
                     }
@@ -771,7 +791,8 @@ function LoanApplication() {
                     userId: storedUser.id || null,
                     mobile: storedUser.mobile_number || fetchedData?.mobile || '',
                     email: storedUser.email || verificationData.officialEmail || '',
-                    consentId
+                    consentId,
+                    panNumber: storedUser.pan_number || fetchedData?.pan || ''
                 })
             });
             const data = await response.json();

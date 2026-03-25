@@ -2230,6 +2230,78 @@ const getLatestCamsSalaryProfile = async ({ mobileNumber, panNumber } = {}) => {
     }
 };
 
+const getStoredFinduitFiItems = async ({ mobileNumber, panNumber, consentId, sessionId } = {}) => {
+    const conditions = [];
+    const params = [];
+
+    const normalizedMobile = String(mobileNumber || '').trim();
+    const normalizedPan = String(panNumber || '').trim().toUpperCase();
+    const normalizedConsentId = String(consentId || '').trim();
+    const normalizedSessionId = String(sessionId || '').trim();
+
+    if (normalizedConsentId) {
+        conditions.push(`sp.consent_id = ?`);
+        params.push(normalizedConsentId);
+    }
+    if (normalizedSessionId) {
+        conditions.push(`sp.consent_handle = ?`);
+        params.push(normalizedSessionId);
+    }
+    if (normalizedMobile) {
+        conditions.push(`sp.mobile_number = ?`);
+        params.push(normalizedMobile);
+    }
+    if (normalizedPan) {
+        conditions.push(`sp.pan_number = ?`);
+        params.push(normalizedPan);
+    }
+
+    if (!conditions.length) return [];
+
+    try {
+        const rows = await db.queryOnDatabase(
+            GENERAL_WEBHOOK_DB_NAME,
+            `SELECT sp.*
+             FROM cams_salary_profiles sp
+             WHERE ${conditions.join(' OR ')}
+             ORDER BY sp.created_at DESC, sp.id DESC
+             LIMIT 20`,
+            params
+        );
+
+        return rows.map((row) => ({
+            linkReferenceNumber: `cams-${row.id}`,
+            linkRefNumber: `cams-${row.id}`,
+            maskedAccountNumber: row.account_number_masked || '',
+            bank: row.bank_name || '',
+            fiType: 'DEPOSIT',
+            Profile: {
+                Holders: {
+                    Holder: [
+                        {
+                            name: row.full_name || ''
+                        }
+                    ]
+                }
+            },
+            Summary: {
+                type: row.account_type || '',
+                ifscCode: row.ifsc_code || ''
+            },
+            camsProfile: {
+                salaryAmount: row.salary_amount == null ? null : Number(row.salary_amount),
+                latestSalaryAmount: row.latest_salary_amount == null ? null : Number(row.latest_salary_amount),
+                latestSalaryDate: row.latest_salary_date || null,
+                latestSalaryNarration: row.latest_salary_narration || null,
+                accountLast4: row.account_last4 || null
+            }
+        }));
+    } catch (error) {
+        console.error('Stored Finduit FI Item Lookup Error:', error.message);
+        return [];
+    }
+};
+
 const validateAccountAgainstCamsProfile = async ({ accountNumber, mobileNumber, panNumber } = {}) => {
     const enteredLast4 = getLast4Digits(accountNumber);
     if (!enteredLast4) {
@@ -8588,11 +8660,11 @@ app.post('/api/moneyone/consent', async (req, res) => {
     delete providerPayload.mobile;
     delete providerPayload.email;
 
-    if (!String(providerPayload.productID || providerPayload.productId || '').trim()) {
+    if (!isFinduitProviderActive() && !String(providerPayload.productID || providerPayload.productId || '').trim()) {
         providerPayload.productID = MONEYONE_PRODUCT_ID;
     }
 
-    if (!String(providerPayload.productID || '').trim()) {
+    if (!isFinduitProviderActive() && !String(providerPayload.productID || '').trim()) {
         return res.status(400).json({
             success: false,
             message: 'Moneyone product ID is not configured'
@@ -8933,6 +9005,7 @@ app.post('/api/moneyone/fi-data', async (req, res) => {
     const loanId = String(req.body?.loanId || '').trim() || null;
     const mobile = String(req.body?.mobile || '').trim();
     const email = String(req.body?.email || '').trim().toLowerCase();
+    const panNumber = String(req.body?.panNumber || '').trim().toUpperCase();
     const requestPayload = req.body && typeof req.body === 'object' ? { ...req.body } : {};
 
     try {
@@ -9016,17 +9089,27 @@ app.post('/api/moneyone/fi-data', async (req, res) => {
                 ...extractFinduitFiItems(consentData),
                 ...extractFinduitFiItems(periodicData)
             ];
+            const storedItems = items.length
+                ? []
+                : await getStoredFinduitFiItems({
+                    mobileNumber: mobile,
+                    panNumber,
+                    consentId,
+                    sessionId
+                });
+            const resolvedItems = items.length ? items : storedItems;
 
             responseData = {
-                data: items,
+                data: resolvedItems,
                 raw: {
                     consentData,
-                    periodicData
+                    periodicData,
+                    source: items.length ? 'finduit-api' : (storedItems.length ? 'webhook-store' : 'finduit-api')
                 }
             };
             payload = {
                 provider: 'finduit',
-                status: items.length ? 'SUCCESS' : extractFinduitStatus(periodicData || consentData) || 'SUCCESS',
+                status: resolvedItems.length ? 'SUCCESS' : extractFinduitStatus(periodicData || consentData) || 'SUCCESS',
                 data: responseData
             };
             analysis = analyzeMoneyoneFiData(responseData);

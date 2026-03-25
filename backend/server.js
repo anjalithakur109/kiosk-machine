@@ -55,16 +55,74 @@ function extractProviderErrorMessage(payload, fallbackMessage) {
     return fallbackMessage;
 }
 
+function findNestedFirstValue(payload, matcher, visited = new Set()) {
+    if (payload == null) return null;
+    if (typeof payload !== 'object') return null;
+    if (visited.has(payload)) return null;
+    visited.add(payload);
+
+    if (Array.isArray(payload)) {
+        for (const item of payload) {
+            const nested = findNestedFirstValue(item, matcher, visited);
+            if (nested != null) return nested;
+        }
+        return null;
+    }
+
+    for (const [key, value] of Object.entries(payload)) {
+        if (matcher(key, value, payload)) {
+            return value;
+        }
+    }
+
+    for (const value of Object.values(payload)) {
+        const nested = findNestedFirstValue(value, matcher, visited);
+        if (nested != null) return nested;
+    }
+
+    return null;
+}
+
+function collectNestedMatches(payload, matcher, visited = new Set(), matches = []) {
+    if (payload == null || typeof payload !== 'object') return matches;
+    if (visited.has(payload)) return matches;
+    visited.add(payload);
+
+    if (Array.isArray(payload)) {
+        if (payload.some((item) => matcher(item))) {
+            matches.push(payload);
+        }
+        payload.forEach((item) => collectNestedMatches(item, matcher, visited, matches));
+        return matches;
+    }
+
+    Object.values(payload).forEach((value) => collectNestedMatches(value, matcher, visited, matches));
+    return matches;
+}
+
+function decodeJwtExpiryEpoch(token) {
+    const raw = String(token || '').trim();
+    if (!raw || !raw.includes('.')) return 0;
+    try {
+        const payload = raw.split('.')[1];
+        const normalized = payload.replace(/-/g, '+').replace(/_/g, '/');
+        const decoded = JSON.parse(Buffer.from(normalized, 'base64').toString('utf8'));
+        return Number(decoded?.exp || 0);
+    } catch (_error) {
+        return 0;
+    }
+}
+
 function buildMoneyoneUrl(endpointPath) {
     if (!MONEYONE_BASE_URL) {
-        throw new Error('Moneyone base URL is not configured');
+        throw new Error('Legacy AA provider base URL is not configured');
     }
     return new URL(endpointPath.startsWith('/') ? endpointPath : `/${endpointPath}`, MONEYONE_BASE_URL).toString();
 }
 
 function getMoneyoneHeaders() {
     if (!MONEYONE_CLIENT_ID || !MONEYONE_CLIENT_SECRET || !MONEYONE_ORGANISATION_ID || !MONEYONE_APP_IDENTIFIER) {
-        throw new Error('Moneyone credentials are not configured');
+        throw new Error('Legacy AA provider credentials are not configured');
     }
 
     return {
@@ -97,7 +155,7 @@ async function callMoneyoneApi({ endpointPath, method = 'POST', body, headers = 
 
     const payload = await parseJsonOrText(response);
     if (!response.ok) {
-        const message = extractProviderErrorMessage(payload, `Moneyone request failed with status ${response.status}`);
+        const message = extractProviderErrorMessage(payload, `Legacy AA provider request failed with status ${response.status}`);
         const error = new Error(message);
         error.statusCode = response.status;
         error.payload = payload;
@@ -105,6 +163,197 @@ async function callMoneyoneApi({ endpointPath, method = 'POST', body, headers = 
     }
 
     return payload;
+}
+
+function buildFinduitUrl(endpointPath) {
+    if (!FINDUIT_BASE_URL) {
+        throw new Error('Finduit base URL is not configured');
+    }
+    return new URL(endpointPath.startsWith('/') ? endpointPath : `/${endpointPath}`, FINDUIT_BASE_URL).toString();
+}
+
+async function callFinduitApi({ endpointPath, method = 'POST', body, token = '', headers = {} } = {}) {
+    const response = await fetch(buildFinduitUrl(endpointPath), {
+        method,
+        headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            ...headers
+        },
+        body: body == null ? undefined : JSON.stringify(body)
+    });
+
+    const payload = await parseJsonOrText(response);
+    if (!response.ok) {
+        const message = extractProviderErrorMessage(payload, `Finduit request failed with status ${response.status}`);
+        const error = new Error(message);
+        error.statusCode = response.status;
+        error.payload = payload;
+        throw error;
+    }
+
+    return payload;
+}
+
+function extractFinduitToken(payload = {}) {
+    const directCandidates = [
+        payload?.token,
+        payload?.accessToken,
+        payload?.access_token,
+        payload?.jwt,
+        payload?.bearerToken,
+        payload?.data?.token,
+        payload?.data?.accessToken,
+        payload?.data?.access_token
+    ];
+
+    for (const candidate of directCandidates) {
+        const normalized = String(candidate || '').trim();
+        if (normalized) return normalized;
+    }
+
+    return findNestedFirstValue(payload, (_key, value) => {
+        const normalized = String(value || '').trim();
+        return normalized.split('.').length === 3 && normalized.length > 50;
+    });
+}
+
+function extractFinduitRedirectUrl(payload = {}) {
+    const directCandidates = [
+        payload?.redirectUrl,
+        payload?.redirectionUrl,
+        payload?.redirectURL,
+        payload?.url,
+        payload?.redirecturl,
+        payload?.data?.redirectUrl,
+        payload?.data?.redirectionUrl,
+        payload?.data?.url
+    ];
+
+    for (const candidate of directCandidates) {
+        const normalized = String(candidate || '').trim();
+        if (/^https?:\/\//i.test(normalized)) return normalized;
+    }
+
+    const nested = findNestedFirstValue(payload, (key, value) => {
+        const normalized = String(value || '').trim();
+        return /^https?:\/\//i.test(normalized) && /redirect|aa|finduit|webrd/i.test(String(key || ''));
+    });
+    return String(nested || '').trim() || null;
+}
+
+function extractFinduitConsentId(payload = {}) {
+    const nested = findNestedFirstValue(payload, (key, value) => {
+        const normalizedKey = String(key || '').toLowerCase();
+        const normalizedValue = String(value || '').trim();
+        return normalizedValue && normalizedKey === 'consentid';
+    });
+    return String(nested || '').trim() || null;
+}
+
+function extractFinduitSessionId(payload = {}) {
+    const nested = findNestedFirstValue(payload, (key, value) => {
+        const normalizedKey = String(key || '').toLowerCase();
+        const normalizedValue = String(value || '').trim();
+        return normalizedValue && normalizedKey === 'sessionid';
+    });
+    return String(nested || '').trim() || null;
+}
+
+function extractFinduitStatus(payload = {}) {
+    const directCandidates = [
+        payload?.status,
+        payload?.eventStatus,
+        payload?.message,
+        payload?.data?.status,
+        payload?.data?.eventStatus,
+        payload?.data?.message
+    ];
+
+    for (const candidate of directCandidates) {
+        const normalized = String(candidate || '').trim();
+        if (normalized) return normalized;
+    }
+
+    return String(findNestedFirstValue(payload, (key, value) => {
+        const normalizedKey = String(key || '').toLowerCase();
+        const normalizedValue = String(value || '').trim();
+        return normalizedValue && (normalizedKey === 'status' || normalizedKey === 'eventstatus');
+    }) || '').trim() || null;
+}
+
+function extractFinduitFiItems(payload = {}) {
+    const arrays = collectNestedMatches(
+        payload,
+        (item) => item && typeof item === 'object' && (
+            item.Profile ||
+            item.Summary ||
+            item.Transactions ||
+            item.maskedAccountNumber ||
+            item.linkReferenceNumber ||
+            item.linkRefNumber ||
+            item.fiType
+        )
+    );
+
+    if (!arrays.length) return [];
+
+    const seen = new Set();
+    return arrays
+        .flatMap((items) => items)
+        .filter((item) => item && typeof item === 'object')
+        .filter((item) => {
+            const key = JSON.stringify({
+                linkReferenceNumber: item.linkReferenceNumber || item.linkRefNumber || null,
+                maskedAccountNumber: item.maskedAccountNumber || null,
+                fiType: item.fiType || null,
+                bank: item.bank || null
+            });
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+        });
+}
+
+async function authenticateFinduit() {
+    if (!FINDUIT_FIU_ID || !FINDUIT_REDIRECTION_KEY || !FINDUIT_USER_ID) {
+        throw new Error('Finduit credentials are not configured');
+    }
+
+    if (FINDUIT_BEARER_TOKEN) {
+        return FINDUIT_BEARER_TOKEN;
+    }
+
+    const nowEpoch = Math.floor(Date.now() / 1000);
+    if (finduitAuthCache.token && finduitAuthCache.expiresAtEpoch > nowEpoch + 60) {
+        return finduitAuthCache.token;
+    }
+
+    const payload = await callFinduitApi({
+        endpointPath: FINDUIT_AUTH_PATH,
+        method: 'POST',
+        body: {
+            fiuID: FINDUIT_FIU_ID,
+            redirection_key: FINDUIT_REDIRECTION_KEY,
+            userId: FINDUIT_USER_ID
+        }
+    });
+
+    const token = extractFinduitToken(payload);
+    if (!token) {
+        throw new Error('Finduit authentication did not return a bearer token');
+    }
+
+    const exp = decodeJwtExpiryEpoch(token);
+    finduitAuthCache = {
+        token,
+        expiresAtEpoch: exp || (Math.floor(Date.now() / 1000) + 900)
+    };
+    return token;
+}
+
+function isFinduitProviderActive() {
+    return AA_PROVIDER === 'finduit';
 }
 
 function normalizeMoneyoneEventPayload(payload = {}) {
@@ -261,6 +510,48 @@ function getGeneralWebhookVerification(rawBody, providedSignature) {
     };
 }
 
+function verifyCamsWebhookSignature(rawBody, providedSignature) {
+    if (!CAMS_WEBHOOK_SECRET || !rawBody || !providedSignature) return false;
+    const expectedSignature = computeGenericWebhookSignature(rawBody, CAMS_WEBHOOK_SECRET);
+    const expectedBuffer = Buffer.from(expectedSignature);
+    const providedBuffer = Buffer.from(String(providedSignature).trim());
+    if (expectedBuffer.length !== providedBuffer.length) return false;
+    return crypto.timingSafeEqual(expectedBuffer, providedBuffer);
+}
+
+function getCamsWebhookVerification(rawBody, providedSignature) {
+    const signatureRequired = Boolean(CAMS_WEBHOOK_SECRET);
+    if (!signatureRequired) {
+        return {
+            signatureRequired: false,
+            verified: true,
+            reason: 'signature_not_configured'
+        };
+    }
+
+    if (!rawBody) {
+        return {
+            signatureRequired: true,
+            verified: false,
+            reason: 'missing_raw_body'
+        };
+    }
+
+    if (!providedSignature) {
+        return {
+            signatureRequired: true,
+            verified: false,
+            reason: 'missing_signature'
+        };
+    }
+
+    return {
+        signatureRequired: true,
+        verified: verifyCamsWebhookSignature(rawBody, providedSignature),
+        reason: 'checked'
+    };
+}
+
 function extractMoneyoneRedirectUrl(payload = {}) {
     const candidates = [
         payload?.data?.webRedirectionUrl,
@@ -404,6 +695,19 @@ const MONEYONE_CONSENT_REQUEST_PATH = String(process.env.MONEYONE_CONSENT_REQUES
 const MONEYONE_FI_REQUEST_PATH = String(process.env.MONEYONE_FI_REQUEST_PATH || '/fi/request').trim();
 const MONEYONE_FI_REQUEST_STATUS_PATH = String(process.env.MONEYONE_FI_REQUEST_STATUS_PATH || '/fi/request/status').trim();
 const MONEYONE_FI_DATA_PATH = String(process.env.MONEYONE_FI_DATA_PATH || '/fidata').trim();
+const AA_PROVIDER = String(process.env.AA_PROVIDER || 'moneyone').trim().toLowerCase();
+const FINDUIT_BASE_URL = String(process.env.FINDUIT_BASE_URL || 'https://services.finduit.in').trim();
+const FINDUIT_FIU_ID = String(process.env.FINDUIT_FIU_ID || '').trim();
+const FINDUIT_REDIRECTION_KEY = String(process.env.FINDUIT_REDIRECTION_KEY || '').trim();
+const FINDUIT_USER_ID = String(process.env.FINDUIT_USER_ID || '').trim();
+const FINDUIT_USE_CASE_ID = String(process.env.FINDUIT_USE_CASE_ID || '').trim();
+const FINDUIT_FIP_ID = String(process.env.FINDUIT_FIP_ID || '').trim();
+const FINDUIT_BEARER_TOKEN = String(process.env.FINDUIT_BEARER_TOKEN || '').trim();
+const FINDUIT_AUTH_PATH = String(process.env.FINDUIT_AUTH_PATH || '/api/FIU/Authentication').trim();
+const FINDUIT_REDIRECT_AA_PATH = String(process.env.FINDUIT_REDIRECT_AA_PATH || '/api/FIU/RedirectAA').trim();
+const FINDUIT_GET_CONSENT_DATA_PATH = String(process.env.FINDUIT_GET_CONSENT_DATA_PATH || '/api/fidata/GetConsentData').trim();
+const FINDUIT_FETCH_PERIODIC_DATA_PATH = String(process.env.FINDUIT_FETCH_PERIODIC_DATA_PATH || '/api/FIData/v2/FetchPeriodicData').trim();
+const CAMS_WEBHOOK_SECRET = String(process.env.CAMS_WEBHOOK_SECRET || process.env.GENERAL_WEBHOOK_SECRET || '').trim();
 const PAYU_KEY = String(process.env.PAYU_KEY || '').trim();
 const PAYU_SALT = String(process.env.PAYU_SALT || '').trim();
 const PAYU_PAYMENT_URL = String(process.env.PAYU_PAYMENT_URL || 'https://test.payu.in/_payment').trim();
@@ -438,6 +742,10 @@ const SANCTION_EMAIL_RETRY_MAX_ATTEMPTS = Math.max(1, Number(process.env.SANCTIO
 const SANCTION_EMAIL_RETRY_BASE_MINUTES = Math.max(1, Number(process.env.SANCTION_EMAIL_RETRY_BASE_MINUTES || 5));
 const SANCTION_EMAIL_RETRY_POLL_MS = Math.max(30000, Number(process.env.SANCTION_EMAIL_RETRY_POLL_MS || 120000));
 const logDir = process.env.VERCEL ? '/tmp/backend-logs' : path.join(__dirname, 'logs');
+let finduitAuthCache = {
+    token: '',
+    expiresAtEpoch: 0
+};
 
 if (!fs.existsSync(logDir)) {
     try {
@@ -2084,6 +2392,97 @@ const insertGeneralWebhookLog = async (req, details = {}) => {
     }
 };
 
+const insertCamsWebhookEventLog = async (req, details = {}) => {
+    try {
+        await db.executeOnDatabase(
+            GENERAL_WEBHOOK_DB_NAME,
+            `INSERT INTO cams_webhook_events
+             (source, purpose, version, timestamp_utc, txnid, clienttxnid, customer_id, notifier_type, notifier_id, fip_id, consent_id, consent_handle, consent_status, masked_account_number, acc_ref_number, data_requested, encryption_enabled, signature, verified, status, redirect_target, query_json, body_json, headers_json, ip_address, user_agent)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+                details.source || 'cams',
+                details.purpose || null,
+                details.version || null,
+                details.timestampUtc || null,
+                details.txnid || null,
+                details.clienttxnid || null,
+                details.customerId || null,
+                details.notifierType || null,
+                details.notifierId || null,
+                details.fipId || null,
+                details.consentId || null,
+                details.consentHandle || null,
+                details.consentStatus || null,
+                details.maskedAccountNumber || null,
+                details.accRefNumber || null,
+                details.dataRequested || null,
+                details.encryptionEnabled == null ? null : (details.encryptionEnabled ? 1 : 0),
+                details.signature || null,
+                details.verified ? 1 : 0,
+                details.status || null,
+                details.redirectTarget || null,
+                JSON.stringify(details.query || {}),
+                JSON.stringify(details.body || {}),
+                JSON.stringify(details.headersJson || {}),
+                details.ipAddress || (req ? getClientIp(req) : null),
+                String(details.userAgent || req?.headers?.['user-agent'] || '').slice(0, 500)
+            ]
+        );
+    } catch (error) {
+        console.error('CAMS Webhook Event Log Error:', error.message);
+    }
+};
+
+function normalizeCamsWebhookPayload(payload = {}) {
+    const purpose = String(payload?.purpose || '').trim() || null;
+    const consentStatusNode = payload?.ConsentStatusNotification && typeof payload.ConsentStatusNotification === 'object'
+        ? payload.ConsentStatusNotification
+        : {};
+    const consentId = String(
+        consentStatusNode?.consentId ||
+        payload?.consentid ||
+        payload?.consentId ||
+        ''
+    ).trim() || null;
+    const consentHandle = String(
+        consentStatusNode?.consentHandle ||
+        payload?.consentHandle ||
+        payload?.consent_handle ||
+        ''
+    ).trim() || null;
+    const consentStatus = String(
+        consentStatusNode?.consentStatus ||
+        payload?.consentStatus ||
+        payload?.status ||
+        ''
+    ).trim() || null;
+    const customerId = String(payload?.customerId || '').trim() || null;
+    const mobileNumber = customerId && customerId.includes('@')
+        ? String(customerId.split('@')[0] || '').trim() || null
+        : null;
+
+    return {
+        purpose,
+        version: String(payload?.ver || '').trim() || null,
+        timestampUtc: String(payload?.timestamp || '').trim() || null,
+        txnid: String(payload?.txnid || '').trim() || null,
+        clienttxnid: String(payload?.clienttxnid || '').trim() || null,
+        customerId,
+        notifierType: String(payload?.Notifier?.type || '').trim() || null,
+        notifierId: String(payload?.Notifier?.id || '').trim() || null,
+        fipId: String(payload?.fipId || payload?.fipid || '').trim() || null,
+        consentId,
+        consentHandle,
+        consentStatus,
+        maskedAccountNumber: String(payload?.maskedAccountNumber || '').trim() || null,
+        accRefNumber: String(payload?.accRefNumber || '').trim() || null,
+        dataRequested: String(payload?.datarequested || '').trim() || null,
+        encryptionEnabled: payload?.encryption == null ? null : Boolean(payload.encryption),
+        status: consentStatus || (purpose === 'Push_Data' ? 'DATA_PUSH_RECEIVED' : (purpose || 'RECEIVED')),
+        mobileNumber
+    };
+}
+
 const upsertPaymentTransaction = async (details = {}) => {
     try {
         await db.execute(
@@ -3042,6 +3441,49 @@ async function ensureGeneralWebhookLogsTable() {
             INDEX idx_general_webhook_reference_id (reference_id),
             INDEX idx_general_webhook_status (status),
             INDEX idx_general_webhook_created_at (created_at)
+        )
+    `;
+    await db.executeOnDatabase(GENERAL_WEBHOOK_DB_NAME, sql);
+}
+
+async function ensureCamsWebhookEventsTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS cams_webhook_events (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            source VARCHAR(80) NULL,
+            purpose VARCHAR(120) NULL,
+            version VARCHAR(32) NULL,
+            timestamp_utc VARCHAR(64) NULL,
+            txnid VARCHAR(160) NULL,
+            clienttxnid VARCHAR(160) NULL,
+            customer_id VARCHAR(160) NULL,
+            notifier_type VARCHAR(80) NULL,
+            notifier_id VARCHAR(160) NULL,
+            fip_id VARCHAR(160) NULL,
+            consent_id VARCHAR(160) NULL,
+            consent_handle VARCHAR(160) NULL,
+            consent_status VARCHAR(80) NULL,
+            masked_account_number VARCHAR(80) NULL,
+            acc_ref_number VARCHAR(160) NULL,
+            data_requested VARCHAR(120) NULL,
+            encryption_enabled BOOLEAN NULL,
+            signature VARCHAR(255) NULL,
+            verified BOOLEAN DEFAULT FALSE,
+            status VARCHAR(80) NULL,
+            redirect_target TEXT NULL,
+            query_json JSON NULL,
+            body_json JSON NULL,
+            headers_json JSON NULL,
+            ip_address VARCHAR(100) NULL,
+            user_agent VARCHAR(500) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_cams_webhook_purpose (purpose),
+            INDEX idx_cams_webhook_clienttxnid (clienttxnid),
+            INDEX idx_cams_webhook_customer_id (customer_id),
+            INDEX idx_cams_webhook_consent_handle (consent_handle),
+            INDEX idx_cams_webhook_consent_id (consent_id),
+            INDEX idx_cams_webhook_status (status),
+            INDEX idx_cams_webhook_created (created_at)
         )
     `;
     await db.executeOnDatabase(GENERAL_WEBHOOK_DB_NAME, sql);
@@ -4833,6 +5275,9 @@ ensureMoneyoneSessionsTable().catch((err) => {
 });
 ensureGeneralWebhookLogsTable().catch((err) => {
     console.error('General Webhook Logs Table Init Error:', err.message);
+});
+ensureCamsWebhookEventsTable().catch((err) => {
+    console.error('CAMS Webhook Events Table Init Error:', err.message);
 });
 ensurePaymentTransactionsTable().catch((err) => {
     console.error('Payment Transactions Table Init Error:', err.message);
@@ -7006,6 +7451,20 @@ app.post('/api/digilocker/create-url', async (req, res) => {
 
 app.get('/api/moneyone/account-aggregators', async (_req, res) => {
     try {
+        if (isFinduitProviderActive()) {
+            return res.json({
+                success: true,
+                message: 'Account aggregators fetched successfully',
+                data: {
+                    provider: 'finduit',
+                    items: [
+                        { id: 'onemoney', name: 'OneMoney' },
+                        { id: 'CAMSAA', name: 'CAMSAA' }
+                    ]
+                }
+            });
+        }
+
         const payload = await callMoneyoneApi({
             endpointPath: MONEYONE_ACCOUNT_AGGREGATOR_LIST_PATH,
             method: 'POST'
@@ -7022,6 +7481,22 @@ app.get('/api/moneyone/account-aggregators', async (_req, res) => {
 
 app.get('/api/moneyone/fips', async (_req, res) => {
     try {
+        if (isFinduitProviderActive()) {
+            const items = String(FINDUIT_FIP_ID || '')
+                .split(',')
+                .map((item) => item.trim())
+                .filter(Boolean);
+
+            return res.json({
+                success: true,
+                message: 'FIP list fetched successfully',
+                data: {
+                    provider: 'finduit',
+                    items
+                }
+            });
+        }
+
         const payload = await callMoneyoneApi({
             endpointPath: MONEYONE_FIP_LIST_PATH,
             method: 'GET'
@@ -7039,6 +7514,19 @@ app.get('/api/moneyone/fips', async (_req, res) => {
 app.post('/api/moneyone/check-profile', async (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     try {
+        if (isFinduitProviderActive()) {
+            const token = await authenticateFinduit();
+            return res.json({
+                success: true,
+                message: 'Finduit provider is configured successfully',
+                data: {
+                    provider: 'finduit',
+                    authenticated: Boolean(token),
+                    fiuID: FINDUIT_FIU_ID || null
+                }
+            });
+        }
+
         const payload = await callMoneyoneApi({
             endpointPath: MONEYONE_CHECK_PROFILE_PATH,
             method: 'POST',
@@ -7078,15 +7566,90 @@ app.post('/api/moneyone/consent', async (req, res) => {
         });
     }
 
-    try {
-        const payload = await callMoneyoneApi({
-            endpointPath: MONEYONE_CONSENT_REQUEST_PATH,
-            method: 'POST',
-            body: providerPayload
-        });
+    console.log('[MONEYONE_CONSENT_CLICK]', {
+        userId,
+        loanId,
+        mobile: maskMobile(mobile),
+        email: maskEmail(email),
+        consentPath: isFinduitProviderActive() ? FINDUIT_REDIRECT_AA_PATH : MONEYONE_CONSENT_REQUEST_PATH,
+        baseUrl: isFinduitProviderActive() ? FINDUIT_BASE_URL : MONEYONE_BASE_URL,
+        requestPayload: {
+            ...requestPayload,
+            mobile: requestPayload.mobile ? maskMobile(requestPayload.mobile) : null,
+            email: requestPayload.email ? maskEmail(requestPayload.email) : null
+        },
+        providerPayload
+    });
 
-        const normalized = normalizeMoneyoneEventPayload(payload?.data || payload);
-        const redirectUrl = extractMoneyoneRedirectUrl(payload);
+    try {
+        let payload;
+        let redirectUrl = null;
+        let normalized;
+
+        if (isFinduitProviderActive()) {
+            const aaMobile = String(providerPayload.partyIdentifierValue || mobile || '').trim();
+            const aaHandleId = String(providerPayload.vua || '').trim();
+            const generatedSessionId = crypto.randomUUID();
+            const clientTransactionId = crypto.randomUUID();
+            const token = await authenticateFinduit();
+
+            const finduitPayload = {
+                clienttrnxid: clientTransactionId,
+                fiuID: FINDUIT_FIU_ID,
+                userId: FINDUIT_USER_ID,
+                aaCustomerHandleId: aaHandleId,
+                aaCustomerMobile: aaMobile,
+                sessionId: generatedSessionId,
+                useCaseid: FINDUIT_USE_CASE_ID,
+                fipid: Array.isArray(providerPayload.fipID)
+                    ? providerPayload.fipID.join(',')
+                    : String(providerPayload.fipid || FINDUIT_FIP_ID || '').trim()
+            };
+
+            payload = await callFinduitApi({
+                endpointPath: FINDUIT_REDIRECT_AA_PATH,
+                method: 'POST',
+                token,
+                body: finduitPayload
+            });
+
+            redirectUrl = extractFinduitRedirectUrl(payload);
+            const sessionId = extractFinduitSessionId(payload) || generatedSessionId;
+            const consentId = extractFinduitConsentId(payload);
+            const eventStatus = extractFinduitStatus(payload) || (consentId ? 'CONSENT_APPROVED' : 'PENDING');
+
+            normalized = {
+                timestamp: new Date().toISOString(),
+                consentHandle: sessionId,
+                eventType: 'CONSENT',
+                eventStatus,
+                consentId,
+                vua: aaHandleId || null,
+                eventMessage: extractProviderErrorMessage(payload, eventStatus),
+                productId: FINDUIT_USE_CASE_ID || null,
+                accountId: String(providerPayload.accountID || '').trim() || null,
+                fetchType: 'ONETIME',
+                consentExpiry: null,
+                dataExpiry: null,
+                sessionId
+            };
+        } else {
+            payload = await callMoneyoneApi({
+                endpointPath: MONEYONE_CONSENT_REQUEST_PATH,
+                method: 'POST',
+                body: providerPayload
+            });
+            normalized = normalizeMoneyoneEventPayload(payload?.data || payload);
+            redirectUrl = extractMoneyoneRedirectUrl(payload);
+        }
+
+        console.log('[MONEYONE_CONSENT_SUCCESS]', {
+            userId,
+            mobile: maskMobile(mobile),
+            status: payload?.status || null,
+            consentHandle: normalized?.consentHandle || null,
+            redirectUrl
+        });
 
         await insertMoneyoneConsentLog(req, {
             userId,
@@ -7125,7 +7688,7 @@ app.post('/api/moneyone/consent', async (req, res) => {
 
         return res.json({
             success: true,
-            message: 'Moneyone consent created successfully',
+            message: 'Salary account consent created successfully',
             consent: {
                 consentHandle: normalized.consentHandle,
                 consentId: normalized.consentId,
@@ -7135,6 +7698,18 @@ app.post('/api/moneyone/consent', async (req, res) => {
             data: payload
         });
     } catch (error) {
+        console.error('[MONEYONE_CONSENT_ERROR]', {
+            userId,
+            loanId,
+            mobile: maskMobile(mobile),
+            email: maskEmail(email),
+            consentPath: isFinduitProviderActive() ? FINDUIT_REDIRECT_AA_PATH : MONEYONE_CONSENT_REQUEST_PATH,
+            baseUrl: isFinduitProviderActive() ? FINDUIT_BASE_URL : MONEYONE_BASE_URL,
+            providerPayload,
+            statusCode: error.statusCode || 500,
+            message: error.message || 'Failed to create salary account consent',
+            errorPayload: error.payload || null
+        });
         await insertMoneyoneConsentLog(req, {
             userId,
             mobileNumber: mobile,
@@ -7157,7 +7732,7 @@ app.post('/api/moneyone/consent', async (req, res) => {
         });
         return res.status(error.statusCode || 500).json({
             success: false,
-            message: error.message || 'Failed to create Moneyone consent',
+            message: error.message || 'Failed to create salary account consent',
             error: error.payload || null
         });
     }
@@ -7166,6 +7741,35 @@ app.post('/api/moneyone/consent', async (req, res) => {
 app.post('/api/moneyone/fi-request', async (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     try {
+        if (isFinduitProviderActive()) {
+            const sessionId = String(body.sessionId || body.consentHandle || '').trim() || null;
+            const consentId = String(body.consentId || '').trim() || null;
+            await upsertMoneyoneSession({
+                loanId: body.loanId,
+                userId: body.userId,
+                mobileNumber: body.mobile,
+                email: body.email,
+                consentHandle: sessionId,
+                consentId,
+                sessionId,
+                status: 'FI_REQUESTED',
+                lastEventType: 'FI_REQUESTED',
+                lastEventStatus: 'FI_REQUESTED',
+                source: 'FI_REQUEST',
+                requestPayload: body,
+                responsePayload: { provider: 'finduit', skipped: true }
+            });
+            return res.json({
+                success: true,
+                message: 'Finduit fetch is triggered during FI data retrieval',
+                data: {
+                    provider: 'finduit',
+                    sessionId,
+                    consentId
+                }
+            });
+        }
+
         const payload = await callMoneyoneApi({
             endpointPath: MONEYONE_FI_REQUEST_PATH,
             method: 'POST',
@@ -7221,6 +7825,39 @@ app.post('/api/moneyone/fi-request', async (req, res) => {
 app.post('/api/moneyone/fi-request-status', async (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     try {
+        if (isFinduitProviderActive()) {
+            const lookupClauses = [];
+            const lookupParams = [];
+            const sessionId = String(body.sessionId || body.consentHandle || '').trim();
+            const consentId = String(body.consentId || '').trim();
+
+            if (sessionId) {
+                lookupClauses.push('session_id = ?');
+                lookupParams.push(sessionId);
+            }
+            if (consentId) {
+                lookupClauses.push('consent_id = ?');
+                lookupParams.push(consentId);
+            }
+            if (!lookupClauses.length) {
+                return res.status(400).json({ success: false, message: 'sessionId or consentId is required' });
+            }
+
+            const rows = await db.query(
+                `SELECT *
+                 FROM moneyone_sessions
+                 WHERE ${lookupClauses.join(' OR ')}
+                 ORDER BY updated_at DESC, id DESC
+                 LIMIT 1`,
+                lookupParams
+            );
+            return res.json({
+                success: true,
+                message: 'Finduit session status fetched successfully',
+                data: rows[0] || null
+            });
+        }
+
         const payload = await callMoneyoneApi({
             endpointPath: MONEYONE_FI_REQUEST_STATUS_PATH,
             method: 'POST',
@@ -7265,13 +7902,117 @@ app.post('/api/moneyone/fi-data', async (req, res) => {
     const requestPayload = req.body && typeof req.body === 'object' ? { ...req.body } : {};
 
     try {
-        const payload = await callMoneyoneApi({
-            endpointPath: MONEYONE_FI_DATA_PATH,
-            method: 'POST',
-            body: requestPayload
-        });
-        const analysis = analyzeMoneyoneFiData(payload);
-        const normalized = normalizeMoneyoneEventPayload(payload?.data || requestPayload);
+        let payload;
+        let analysis;
+        let normalized;
+        let responseData;
+
+        if (isFinduitProviderActive()) {
+            let consentId = String(requestPayload.consentId || '').trim() || null;
+            let sessionId = String(requestPayload.sessionId || requestPayload.consentHandle || '').trim() || null;
+
+            if (!consentId || !sessionId) {
+                const lookupClauses = [];
+                const lookupParams = [];
+                if (consentId) {
+                    lookupClauses.push('consent_id = ?');
+                    lookupParams.push(consentId);
+                }
+                if (sessionId) {
+                    lookupClauses.push('session_id = ?');
+                    lookupParams.push(sessionId);
+                }
+                if (userId) {
+                    lookupClauses.push('user_id = ?');
+                    lookupParams.push(userId);
+                }
+                if (mobile) {
+                    lookupClauses.push('mobile_number = ?');
+                    lookupParams.push(mobile);
+                }
+                if (lookupClauses.length) {
+                    const rows = await db.query(
+                        `SELECT consent_id, session_id, consent_handle
+                         FROM moneyone_sessions
+                         WHERE ${lookupClauses.join(' OR ')}
+                         ORDER BY updated_at DESC, id DESC
+                         LIMIT 1`,
+                        lookupParams
+                    );
+                    const latestSession = rows[0] || null;
+                    consentId = consentId || String(latestSession?.consent_id || '').trim() || null;
+                    sessionId = sessionId || String(latestSession?.session_id || latestSession?.consent_handle || '').trim() || null;
+                }
+            }
+
+            if (!consentId) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Consent ID is required before fetching Finduit FI data'
+                });
+            }
+
+            const token = await authenticateFinduit();
+            const consentData = await callFinduitApi({
+                endpointPath: FINDUIT_GET_CONSENT_DATA_PATH,
+                method: 'POST',
+                token,
+                body: {
+                    consentId,
+                    fiuID: FINDUIT_FIU_ID
+                }
+            });
+
+            let periodicData = null;
+            if (sessionId) {
+                periodicData = await callFinduitApi({
+                    endpointPath: FINDUIT_FETCH_PERIODIC_DATA_PATH,
+                    method: 'POST',
+                    token,
+                    body: {
+                        sessionId,
+                        txnId: crypto.randomUUID(),
+                        consentId,
+                        fiuID: FINDUIT_FIU_ID
+                    }
+                });
+            }
+
+            const items = [
+                ...extractFinduitFiItems(consentData),
+                ...extractFinduitFiItems(periodicData)
+            ];
+
+            responseData = {
+                data: items,
+                raw: {
+                    consentData,
+                    periodicData
+                }
+            };
+            payload = {
+                provider: 'finduit',
+                status: items.length ? 'SUCCESS' : extractFinduitStatus(periodicData || consentData) || 'SUCCESS',
+                data: responseData
+            };
+            analysis = analyzeMoneyoneFiData(responseData);
+            normalized = {
+                consentHandle: sessionId,
+                consentId,
+                sessionId,
+                eventType: 'FI_DATA',
+                eventStatus: payload.status
+            };
+        } else {
+            payload = await callMoneyoneApi({
+                endpointPath: MONEYONE_FI_DATA_PATH,
+                method: 'POST',
+                body: requestPayload
+            });
+            analysis = analyzeMoneyoneFiData(payload);
+            normalized = normalizeMoneyoneEventPayload(payload?.data || requestPayload);
+            responseData = payload;
+        }
 
         await insertMoneyoneFiDataLog(req, {
             userId,
@@ -7308,7 +8049,7 @@ app.post('/api/moneyone/fi-data', async (req, res) => {
             success: true,
             message: 'Financial data fetched successfully',
             analysis,
-            data: payload
+            data: responseData
         });
     } catch (error) {
         await insertMoneyoneFiDataLog(req, {
@@ -7493,6 +8234,174 @@ app.post('/api/webhooks/general-ingest', async (req, res) => {
     });
 });
 
+app.post('/api/webhooks/cams', async (req, res) => {
+    const signature = String(
+        req.headers['x-webhook-signature'] ||
+        req.headers['x-signature'] ||
+        req.headers['x-hook-signature'] ||
+        ''
+    ).trim();
+    const rawBody = typeof req.rawBody === 'string' && req.rawBody.trim()
+        ? req.rawBody
+        : JSON.stringify(req.body || {});
+    const verification = getCamsWebhookVerification(rawBody, signature);
+    const payload = req.body && typeof req.body === 'object' ? { ...req.body } : {};
+    const headersJson = Object.fromEntries(
+        Object.entries(req.headers || {}).map(([key, value]) => [key, Array.isArray(value) ? value.join(', ') : String(value || '')])
+    );
+    const normalized = normalizeCamsWebhookPayload(payload);
+
+    await insertCamsWebhookEventLog(req, {
+        source: 'cams-webhook',
+        ...normalized,
+        signature,
+        verified: verification.verified,
+        query: req.query || {},
+        body: payload,
+        headersJson
+    });
+
+    if (!verification.verified) {
+        return res.status(401).json({
+            clienttxnid: normalized.clienttxnid || null,
+            timestamp: new Date().toISOString(),
+            result: 'false',
+            message: verification.reason === 'missing_signature' ? 'Missing webhook signature' : 'Invalid webhook signature'
+        });
+    }
+
+    await upsertMoneyoneSession({
+        consentHandle: normalized.consentHandle,
+        consentId: normalized.consentId,
+        sessionId: normalized.consentHandle,
+        mobileNumber: normalized.mobileNumber,
+        status: normalized.status,
+        lastEventType: normalized.purpose || 'CAMS_WEBHOOK',
+        lastEventStatus: normalized.status,
+        source: 'CAMS_WEBHOOK',
+        requestPayload: payload,
+        responsePayload: { acknowledged: true, purpose: normalized.purpose }
+    });
+
+    return res.json({
+        clienttxnid: normalized.clienttxnid || null,
+        timestamp: new Date().toISOString(),
+        result: 'true',
+        message: 'success'
+    });
+});
+
+app.all('/api/webhooks/cams-consent-callback', async (req, res) => {
+    const query = req.query && typeof req.query === 'object' ? { ...req.query } : {};
+    const body = req.body && typeof req.body === 'object' ? { ...req.body } : {};
+    const headersJson = Object.fromEntries(
+        Object.entries(req.headers || {}).map(([key, value]) => [key, Array.isArray(value) ? value.join(', ') : String(value || '')])
+    );
+
+    const consentHandle = String(
+        body.consentHandle ||
+        body.consent_handle ||
+        body.requestId ||
+        body.request_id ||
+        query.consentHandle ||
+        query.consent_handle ||
+        query.requestId ||
+        query.request_id ||
+        ''
+    ).trim() || null;
+    const consentId = String(
+        body.consentId ||
+        body.consent_id ||
+        query.consentId ||
+        query.consent_id ||
+        ''
+    ).trim() || null;
+    const sessionId = String(
+        body.sessionId ||
+        body.session_id ||
+        query.sessionId ||
+        query.session_id ||
+        ''
+    ).trim() || null;
+    const status = String(
+        body.status ||
+        body.eventStatus ||
+        body.consentStatus ||
+        query.status ||
+        query.eventStatus ||
+        query.consentStatus ||
+        ''
+    ).trim() || null;
+    const redirectTarget = String(body.redirectTarget || query.redirectTarget || query.redirect || '').trim() || null;
+    const userId = body.userId ? Number(body.userId) : (query.userId ? Number(query.userId) : null);
+    const mobileNumber = String(body.mobile || body.mobileNumber || query.mobile || query.mobileNumber || '').trim() || null;
+
+    await insertCamsWebhookEventLog(req, {
+        source: 'frontend-return',
+        purpose: 'FrontendReturn',
+        version: null,
+        timestampUtc: new Date().toISOString(),
+        txnid: null,
+        clienttxnid: null,
+        customerId: null,
+        notifierType: null,
+        notifierId: null,
+        fipId: null,
+        consentHandle,
+        consentId,
+        consentStatus: status,
+        maskedAccountNumber: null,
+        accRefNumber: null,
+        dataRequested: null,
+        encryptionEnabled: null,
+        signature: null,
+        verified: true,
+        status,
+        redirectTarget,
+        query,
+        body,
+        headersJson
+    });
+
+    if (consentHandle || consentId || sessionId || Number.isFinite(userId) || mobileNumber) {
+        await upsertMoneyoneSession({
+            consentHandle: consentHandle || sessionId,
+            consentId,
+            sessionId: sessionId || consentHandle,
+            userId: Number.isFinite(userId) ? userId : null,
+            mobileNumber,
+            status: status || (consentId ? 'CONSENT_APPROVED' : 'CONSENT_CALLBACK_RECEIVED'),
+            lastEventType: 'CAMS_CALLBACK',
+            lastEventStatus: status || (consentId ? 'CONSENT_APPROVED' : 'CONSENT_CALLBACK_RECEIVED'),
+            source: 'CAMS_CALLBACK',
+            requestPayload: body,
+            responsePayload: { query, headers: headersJson }
+        });
+    }
+
+    if (req.method === 'GET' && redirectTarget) {
+        const redirectUrl = new URL(redirectTarget);
+        Object.entries(query).forEach(([key, value]) => {
+            if (key === 'redirect' || key === 'redirectTarget') return;
+            if (Array.isArray(value)) {
+                value.forEach((entry) => redirectUrl.searchParams.append(key, String(entry)));
+            } else if (typeof value !== 'undefined') {
+                redirectUrl.searchParams.set(key, String(value));
+            }
+        });
+        return res.redirect(302, redirectUrl.toString());
+    }
+
+    return res.json({
+        success: true,
+        message: 'CAMS callback stored successfully',
+        consentHandle,
+        consentId,
+        sessionId,
+        status
+    });
+});
+
 app.get('/api/moneyone/session-status', async (req, res) => {
     const loanId = String(req.query?.loanId || '').trim();
     const consentHandle = String(req.query?.consentHandle || '').trim();
@@ -7547,11 +8456,11 @@ app.get('/api/moneyone/session-status', async (req, res) => {
             params
         );
         if (!rows.length) {
-            return res.status(404).json({ success: false, message: 'Moneyone session not found' });
+            return res.status(404).json({ success: false, message: 'Consent session not found' });
         }
         return res.json({ success: true, session: rows[0] });
     } catch (error) {
-        return res.status(500).json({ success: false, message: 'Failed to fetch Moneyone session status', error: error.message });
+        return res.status(500).json({ success: false, message: 'Failed to fetch consent session status', error: error.message });
     }
 });
 

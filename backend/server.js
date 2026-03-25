@@ -3094,6 +3094,80 @@ async function reprocessGeneralWebhookLogIntoCamsProcessedData(generalWebhookLog
     };
 }
 
+async function reprocessAllGeneralWebhookLogsIntoCamsProcessedData(options = {}) {
+    const force = Boolean(options.force);
+    const limit = Math.max(1, Math.min(1000, Number(options.limit || 100) || 100));
+    const fromId = Number(options.fromId || 0) || null;
+    const toId = Number(options.toId || 0) || null;
+
+    const whereClauses = [
+        `JSON_UNQUOTE(JSON_EXTRACT(payload, '$.purpose')) = 'Processed_Data'`
+    ];
+    const params = [];
+
+    if (fromId) {
+        whereClauses.push(`id >= ?`);
+        params.push(fromId);
+    }
+    if (toId) {
+        whereClauses.push(`id <= ?`);
+        params.push(toId);
+    }
+
+    params.push(limit);
+
+    const rows = await db.queryOnDatabase(
+        GENERAL_WEBHOOK_DB_NAME,
+        `SELECT id
+         FROM general_webhook_logs
+         WHERE ${whereClauses.join(' AND ')}
+         ORDER BY id ASC
+         LIMIT ?`,
+        params
+    );
+
+    const summary = {
+        success: true,
+        totalFound: rows.length,
+        processed: 0,
+        inserted: 0,
+        skipped: 0,
+        failed: 0,
+        results: []
+    };
+
+    for (const row of rows) {
+        const logId = Number(row.id || 0);
+        if (!logId) continue;
+
+        try {
+            const result = await reprocessGeneralWebhookLogIntoCamsProcessedData(logId, { force });
+            summary.processed += 1;
+            if (result.success && result.skipped) {
+                summary.skipped += 1;
+            } else if (result.success) {
+                summary.inserted += 1;
+            } else {
+                summary.failed += 1;
+            }
+            summary.results.push({
+                logId,
+                ...result
+            });
+        } catch (error) {
+            summary.processed += 1;
+            summary.failed += 1;
+            summary.results.push({
+                logId,
+                success: false,
+                message: error.message
+            });
+        }
+    }
+
+    return summary;
+}
+
 const upsertPaymentTransaction = async (details = {}) => {
     try {
         await db.execute(
@@ -9231,6 +9305,31 @@ app.post('/api/webhooks/general-ingest/reprocess/:logId', async (req, res) => {
         return res.status(500).json({
             success: false,
             message: 'Failed to reprocess webhook log',
+            error: error.message
+        });
+    }
+});
+
+app.post('/api/webhooks/general-ingest/reprocess-all', async (req, res) => {
+    try {
+        const force = String(req.query?.force || req.body?.force || '').trim().toLowerCase() === 'true';
+        const limit = Number(req.query?.limit || req.body?.limit || 100) || 100;
+        const fromId = Number(req.query?.fromId || req.body?.fromId || 0) || null;
+        const toId = Number(req.query?.toId || req.body?.toId || 0) || null;
+
+        const result = await reprocessAllGeneralWebhookLogsIntoCamsProcessedData({
+            force,
+            limit,
+            fromId,
+            toId
+        });
+
+        return res.json(result);
+    } catch (error) {
+        console.error('General Webhook Bulk Reprocess Error:', error.message);
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to bulk reprocess webhook logs',
             error: error.message
         });
     }

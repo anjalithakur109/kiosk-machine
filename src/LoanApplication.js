@@ -71,6 +71,7 @@ function LoanApplication() {
     const navigate = useNavigate();
     const location = useLocation();
     const { language } = useLanguage();
+    const isHindi = language === 'hi';
     const requestedAmount = location.state?.requestedAmount || 50000;
 
     const loadSavedState = () => {
@@ -1208,13 +1209,13 @@ function LoanApplication() {
                 )}
                 <div className="loan-app-header">
                     <h2>
-                        {step === 1 ? 'Fetching Details...' :
-                            step === 2 ? 'Disbursement Bank' :
-                                step === 3 ? 'Choose Loan Amount & Tenure' :
-                                    step === 4 ? 'Complete Verification' :
-                                        step === 5 ? 'Final Security Check' :
-                                            step === 6 ? 'Loan Summary' :
-                                                step === 7 ? 'Penny Drop Verification' : 'Disburse Funds'}
+                        {step === 1 ? (isHindi ? 'विवरण लाया जा रहा है...' : 'Fetching Details...') :
+                            step === 2 ? (isHindi ? 'डिस्बर्समेंट बैंक' : 'Disbursement Bank') :
+                                step === 3 ? (isHindi ? 'लोन राशि और अवधि चुनें' : 'Choose Loan Amount & Tenure') :
+                                    step === 4 ? (isHindi ? 'सत्यापन पूरा करें' : 'Complete Verification') :
+                                        step === 5 ? (isHindi ? 'अंतिम सुरक्षा जांच' : 'Final Security Check') :
+                                            step === 6 ? (isHindi ? 'लोन सारांश' : 'Loan Summary') :
+                                                step === 7 ? (isHindi ? 'पेनी ड्रॉप सत्यापन' : 'Penny Drop Verification') : (isHindi ? 'राशि वितरित करें' : 'Disburse Funds')}
                     </h2>
                     {renderJourneyTracker()}
                 </div>
@@ -1226,23 +1227,23 @@ function LoanApplication() {
                         ) : (
                             <div className="user-details-grid">
                                 <div className="detail-card">
-                                    <label>Full Name</label>
+                                    <label>{isHindi ? 'पूरा नाम' : 'Full Name'}</label>
                                     <strong>{localizedFetchedName}</strong>
                                 </div>
                                 <div className="detail-card">
-                                    <label>Mobile Number</label>
+                                    <label>{isHindi ? 'मोबाइल नंबर' : 'Mobile Number'}</label>
                                     <strong>{fetchedData?.mobile}</strong>
                                 </div>
                                 <div className="detail-card">
-                                    <label>PAN Number</label>
+                                    <label>{isHindi ? 'पैन नंबर' : 'PAN Number'}</label>
                                     <strong>{fetchedData?.pan}</strong>
                                 </div>
                                 <div className="detail-card" style={{ background: '#fff7ed', borderColor: '#fed7aa' }}>
-                                    <label style={{ color: '#ea580c' }}>Requested Amount</label>
+                                    <label style={{ color: '#ea580c' }}>{isHindi ? 'अनुरोधित राशि' : 'Requested Amount'}</label>
                                     <strong style={{ color: '#c2410c' }}>{formatINR(requestedAmount)}</strong>
                                 </div>
                                 <div className="detail-card" style={{ gridColumn: '1 / -1', background: '#ecfdf5', borderColor: '#10b981' }}>
-                                    <label style={{ color: '#047857' }}>CIBIL Score</label>
+                                    <label style={{ color: '#047857' }}>{isHindi ? 'सिबिल स्कोर' : 'CIBIL Score'}</label>
                                     <strong style={{ color: '#065f46', fontSize: '1.5rem' }}>{fetchedData?.cibil}</strong>
                                 </div>
                                 {/* Indicative Loan Breakdown Summary */}
@@ -1255,36 +1256,36 @@ function LoanApplication() {
                                     const fmt = (n) => `₹${Math.round(n).toLocaleString('en-IN')}`;
                                     return (
                                         <div style={{ gridColumn: '1 / -1', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '20px', fontSize: '0.9rem' }}>
-                                            <p style={{ fontWeight: '700', color: '#1e293b', margin: '0 0 14px', fontSize: '1rem' }}>📋 Indicative Loan Breakdown</p>
+                                            <p style={{ fontWeight: '700', color: '#1e293b', margin: '0 0 14px', fontSize: '1rem' }}>{isHindi ? '📋 सांकेतिक लोन ब्रेकडाउन' : '📋 Indicative Loan Breakdown'}</p>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', color: '#475569' }}>
-                                                <span>Loan Amount</span>
+                                                <span>{isHindi ? 'लोन राशि' : 'Loan Amount'}</span>
                                                 <strong style={{ color: '#1e293b' }}>{formatINR(requestedAmount)}</strong>
                                             </div>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
-                                                <span>Processing Fee (10%){hasProcessorFeeDiscount && <span style={{ color: '#10b981', marginLeft: '6px', fontSize: '0.85rem' }}>🎁 20% OFF</span>}</span>
+                                                <span>{isHindi ? 'प्रोसेसिंग शुल्क (10%)' : 'Processing Fee (10%)'}{hasProcessorFeeDiscount && <span style={{ color: '#10b981', marginLeft: '6px', fontSize: '0.85rem' }}>{isHindi ? '🎁 20% छूट' : '🎁 20% OFF'}</span>}</span>
                                                 <strong style={{ color: '#ef4444' }}>− {fmt(processingFee)}</strong>
                                             </div>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
-                                                <span>GST on Processing Fee (18%)</span>
+                                                <span>{isHindi ? 'प्रोसेसिंग शुल्क पर GST (18%)' : 'GST on Processing Fee (18%)'}</span>
                                                 <strong style={{ color: '#ef4444' }}>− {fmt(gst)}</strong>
                                             </div>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '14px', paddingBottom: '14px', borderBottom: '1px dashed #e2e8f0', color: '#475569' }}>
-                                                <span>Interest (1%/day × {tenure} days)</span>
+                                                <span>{isHindi ? `ब्याज (1%/दिन × ${tenure} दिन)` : `Interest (1%/day × ${tenure} days)`}</span>
                                                 <strong style={{ color: '#f59e0b' }}>+ {fmt(interest)}</strong>
                                             </div>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
-                                                <span style={{ fontWeight: '700', color: '#1e293b' }}>You Will Receive</span>
+                                                <span style={{ fontWeight: '700', color: '#1e293b' }}>{isHindi ? 'आपको प्राप्त होगा' : 'You Will Receive'}</span>
                                                 <strong style={{ color: '#10b981', fontSize: '1.05rem' }}>{fmt(youReceive)}</strong>
                                             </div>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', background: '#fff7ed', padding: '10px 14px', borderRadius: '10px' }}>
-                                                <span style={{ fontWeight: '700', color: '#ea580c' }}>Total Repayable</span>
+                                                <span style={{ fontWeight: '700', color: '#ea580c' }}>{isHindi ? 'कुल देय राशि' : 'Total Repayable'}</span>
                                                 <strong style={{ color: '#ea580c', fontSize: '1.1rem' }}>{fmt(totalRepayable)}</strong>
                                             </div>
                                         </div>
                                     );
                                 })()}
 
-                                <button className="action-btn" onClick={handleProceedFromDetails}>Proceed →</button>
+                                <button className="action-btn" onClick={handleProceedFromDetails}>{isHindi ? 'आगे बढ़ें →' : 'Proceed →'}</button>
                             </div>
                         )}
                     </div>
@@ -1444,7 +1445,7 @@ function LoanApplication() {
                             </div>
                             <div className="form-group">
                                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#1e293b', fontWeight: '700' }}>
-                                    <label style={{ marginBottom: 0 }}>Loan Amount</label>
+                                    <label style={{ marginBottom: 0 }}>{isHindi ? 'लोन राशि' : 'Loan Amount'}</label>
                                     <span>{formatINR(selectedAmount)}</span>
                                 </div>
                                 <input
@@ -1495,27 +1496,27 @@ function LoanApplication() {
                                 return (
                                     <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '20px', marginTop: '18px' }}>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', color: '#475569' }}>
-                                            <span>Loan Amount</span>
+                                            <span>{isHindi ? 'लोन राशि' : 'Loan Amount'}</span>
                                             <strong style={{ color: '#1e293b' }}>{fmt(selectedAmount)}</strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
-                                            <span>Processing Fee (10%){hasProcessorFeeDiscount && <span style={{ color: '#10b981', marginLeft: '6px', fontSize: '0.85rem' }}>🎁 20% OFF</span>}</span>
+                                            <span>{isHindi ? 'प्रोसेसिंग शुल्क (10%)' : 'Processing Fee (10%)'}{hasProcessorFeeDiscount && <span style={{ color: '#10b981', marginLeft: '6px', fontSize: '0.85rem' }}>{isHindi ? '🎁 20% छूट' : '🎁 20% OFF'}</span>}</span>
                                             <strong style={{ color: '#ef4444' }}>− {fmt(processingFee)}</strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
-                                            <span>GST on Processing Fee (18%)</span>
+                                            <span>{isHindi ? 'प्रोसेसिंग शुल्क पर GST (18%)' : 'GST on Processing Fee (18%)'}</span>
                                             <strong style={{ color: '#ef4444' }}>− {fmt(gst)}</strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '14px', paddingBottom: '14px', borderBottom: '1px dashed #e2e8f0', color: '#475569' }}>
-                                            <span>Interest (1%/day × {selectedTenure} days)</span>
+                                            <span>{isHindi ? `ब्याज (1%/दिन × ${selectedTenure} दिन)` : `Interest (1%/day × ${selectedTenure} days)`}</span>
                                             <strong style={{ color: '#f59e0b' }}>+ {fmt(interest)}</strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
-                                            <span style={{ fontWeight: '700', color: '#1e293b' }}>You Will Receive</span>
+                                            <span style={{ fontWeight: '700', color: '#1e293b' }}>{isHindi ? 'आपको प्राप्त होगा' : 'You Will Receive'}</span>
                                             <strong style={{ color: '#10b981', fontSize: '1.05rem' }}>{fmt(youReceive)}</strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', background: '#fff7ed', padding: '10px 14px', borderRadius: '10px' }}>
-                                            <span style={{ fontWeight: '700', color: '#ea580c' }}>Total Repayable</span>
+                                            <span style={{ fontWeight: '700', color: '#ea580c' }}>{isHindi ? 'कुल देय राशि' : 'Total Repayable'}</span>
                                             <strong style={{ color: '#ea580c', fontSize: '1.1rem' }}>{fmt(totalRepayable)}</strong>
                                         </div>
                                     </div>

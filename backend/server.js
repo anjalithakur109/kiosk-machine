@@ -395,6 +395,7 @@ const MONEYONE_CLIENT_ID = String(process.env.MONEYONE_CLIENT_ID || '').trim();
 const MONEYONE_CLIENT_SECRET = String(process.env.MONEYONE_CLIENT_SECRET || '').trim();
 const MONEYONE_ORGANISATION_ID = String(process.env.MONEYONE_ORGANISATION_ID || '').trim();
 const MONEYONE_APP_IDENTIFIER = String(process.env.MONEYONE_APP_IDENTIFIER || '').trim();
+const MONEYONE_PRODUCT_ID = String(process.env.MONEYONE_PRODUCT_ID || '').trim();
 const MONEYONE_WEBHOOK_SECRET = String(process.env.MONEYONE_WEBHOOK_SECRET || '').trim();
 const MONEYONE_ACCOUNT_AGGREGATOR_LIST_PATH = String(process.env.MONEYONE_ACCOUNT_AGGREGATOR_LIST_PATH || '/accountaggregatorlist').trim();
 const MONEYONE_FIP_LIST_PATH = String(process.env.MONEYONE_FIP_LIST_PATH || '/list/fips').trim();
@@ -7059,6 +7060,17 @@ app.post('/api/moneyone/consent', async (req, res) => {
     const mobile = String(req.body?.mobile || '').trim();
     const email = String(req.body?.email || '').trim().toLowerCase();
     const requestPayload = req.body && typeof req.body === 'object' ? { ...req.body } : {};
+
+    if (!String(requestPayload.productID || requestPayload.productId || '').trim()) {
+        requestPayload.productID = MONEYONE_PRODUCT_ID;
+    }
+
+    if (!String(requestPayload.productID || '').trim()) {
+        return res.status(400).json({
+            success: false,
+            message: 'Moneyone product ID is not configured'
+        });
+    }
 
     try {
         const payload = await callMoneyoneApi({

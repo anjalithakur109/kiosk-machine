@@ -149,7 +149,6 @@ function LoanApplication() {
     });
     const [savedBankSuggestion, setSavedBankSuggestion] = useState(savedState.savedBankSuggestion || null);
     const [moneyOneConfig, setMoneyOneConfig] = useState(savedState.moneyOneConfig || {
-        productId: '',
         aaHandle: DEFAULT_MONEYONE_AA_HANDLE
     });
     const [moneyOneState, setMoneyOneState] = useState(savedState.moneyOneState || {
@@ -545,13 +544,8 @@ function LoanApplication() {
         const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
         const mobileNumber = String(storedUser.mobile_number || fetchedData?.mobile || '').trim();
         const panNumber = String(storedUser.pan_number || fetchedData?.pan || '').trim().toUpperCase();
-        const productId = String(moneyOneConfig.productId || '').trim();
         const aaHandle = String(moneyOneConfig.aaHandle || DEFAULT_MONEYONE_AA_HANDLE).trim() || DEFAULT_MONEYONE_AA_HANDLE;
 
-        if (!productId) {
-            showPopup("Enter the MoneyOne Product ID before continuing.", "error");
-            return;
-        }
         if (!/^\d{10}$/.test(mobileNumber)) {
             showPopup("A valid mobile number is required for MoneyOne consent.", "error");
             return;
@@ -575,7 +569,6 @@ function LoanApplication() {
                     userId: storedUser.id || null,
                     mobile: mobileNumber,
                     email: storedUser.email || verificationData.officialEmail || '',
-                    productID: productId,
                     vua: `${mobileNumber}@${aaHandle}`,
                     partyIdentifierType: 'MOBILE',
                     partyIdentifierValue: mobileNumber,
@@ -1538,17 +1531,6 @@ function LoanApplication() {
                                     <span className="moneyone-status-chip">{moneyOneState.status || 'Not started'}</span>
                                 </div>
                                 <div className="moneyone-grid">
-                                    <div className="form-group">
-                                        <label htmlFor="moneyoneProductId">MoneyOne Product ID</label>
-                                        <input
-                                            type="text"
-                                            id="moneyoneProductId"
-                                            placeholder="Enter FinPro Product ID"
-                                            value={moneyOneConfig.productId}
-                                            onChange={(e) => setMoneyOneConfig((prev) => ({ ...prev, productId: e.target.value.trim() }))}
-                                            autoComplete="off"
-                                        />
-                                    </div>
                                     <div className="form-group">
                                         <label htmlFor="moneyoneAaHandle">AA Handle</label>
                                         <input

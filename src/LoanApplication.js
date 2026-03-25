@@ -3,6 +3,8 @@ import './LoanApplication.css';
 import './LoginPage.css';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
+import { useLanguage } from './languageContext';
+import { getLocalizedName } from './nameLocalization';
 
 const PROCESSING_FEE_RATE = 0.10;
 const GST_ON_FEE_RATE = 0.18;
@@ -68,6 +70,7 @@ const VisibilityIcon = ({ visible }) => (
 function LoanApplication() {
     const navigate = useNavigate();
     const location = useLocation();
+    const { language } = useLanguage();
     const requestedAmount = location.state?.requestedAmount || 50000;
 
     const loadSavedState = () => {
@@ -401,7 +404,7 @@ function LoanApplication() {
                 clearStoredDigilockerSession();
                 applyFetchedAadhaarDetails(data.aadhaar);
                 setDigilockerState((prev) => ({ ...prev, polling: false, requestId, url: prev.url || '' }));
-                showPopup(`e-Aadhaar fetched for ${data.aadhaar.name || 'customer'}`, "success");
+                showPopup(`e-Aadhaar fetched for ${getLocalizedName(data.aadhaar.name || 'customer', language) || data.aadhaar.name || 'customer'}`, "success");
                 return true;
             }
 
@@ -1010,6 +1013,9 @@ function LoanApplication() {
     }
     const resolvedCustomerName = (fetchedData?.name || storedUserName || 'Customer').trim();
     const displayCustomerName = resolvedCustomerName.split(' ')[0] || 'Customer';
+    const localizedDisplayCustomerName = getLocalizedName(displayCustomerName, language) || displayCustomerName;
+    const localizedFetchedName = getLocalizedName(fetchedData?.name || '', language) || fetchedData?.name || '--';
+    const localizedAadhaarName = getLocalizedName(aadhaarFetchState.details?.name || '', language) || aadhaarFetchState.details?.name || '--';
     const tenureDays = Number(String(loanJourney?.tenureDays || selectedOffer?.tenure || selectedTenure || '30').replace(/\D/g, '')) || 30;
     const sanctionedAmount = loanJourney?.sanctionedAmount ?? breakdown?.principal ?? requestedAmount;
     const processingFee = loanJourney?.processingFee ?? breakdown?.processingFee ?? 0;
@@ -1116,7 +1122,7 @@ function LoanApplication() {
                 <div className="success-content slide-down" style={{ position: 'relative', zIndex: 10 }}>
                     {renderJourneyTracker()}
                     <div style={{ fontSize: '6rem', marginBottom: '30px' }}>🎊</div>
-                    <h1 className="congrats-title" style={{ fontSize: '3rem', marginBottom: '20px' }}>Congratulations, {displayCustomerName}!</h1>
+                    <h1 className="congrats-title" style={{ fontSize: '3rem', marginBottom: '20px' }}>Congratulations, {localizedDisplayCustomerName}!</h1>
                     <h2 style={{ color: '#10b981', fontSize: '2rem', marginBottom: '20px' }}>Money Disbursed Successfully!</h2>
 
                     <div style={{ background: '#ecfdf5', padding: '30px', borderRadius: '24px', display: 'inline-block', border: '2px dashed #10b981', margin: '20px 0' }}>
@@ -1221,7 +1227,7 @@ function LoanApplication() {
                             <div className="user-details-grid">
                                 <div className="detail-card">
                                     <label>Full Name</label>
-                                    <strong>{fetchedData?.name}</strong>
+                                    <strong>{localizedFetchedName}</strong>
                                 </div>
                                 <div className="detail-card">
                                     <label>Mobile Number</label>
@@ -1671,7 +1677,7 @@ function LoanApplication() {
                                     <div className="form-group slide-down">
                                         <label>Verified e-Aadhaar Details</label>
                                         <div className="digilocker-result-card">
-                                            <div><strong>Name:</strong> {aadhaarFetchState.details.name || '--'}</div>
+                                            <div><strong>Name:</strong> {localizedAadhaarName}</div>
                                             <div><strong>Masked Aadhaar:</strong> {aadhaarFetchState.details.maskedUid || `XXXX XXXX ${aadhaarFetchState.details.aadhaarLast4 || '--'}`}</div>
                                             <div><strong>DOB:</strong> {aadhaarFetchState.details.dob || '--'}</div>
                                             <div><strong>Gender:</strong> {aadhaarFetchState.details.gender || '--'}</div>

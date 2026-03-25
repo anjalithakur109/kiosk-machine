@@ -462,6 +462,17 @@ export function LanguageProvider({ children }) {
 
     const observer = new MutationObserver((mutations) => {
       mutations.forEach((mutation) => {
+        if (mutation.type === 'characterData') {
+          const textNode = mutation.target;
+          if (textNode?.nodeType === Node.TEXT_NODE && !shouldSkipNode(textNode)) {
+            const translated = translateText(textNode.nodeValue, language);
+            if (translated !== textNode.nodeValue) {
+              textNode.nodeValue = translated;
+            }
+          }
+          return;
+        }
+
         mutation.addedNodes.forEach((addedNode) => {
           if (addedNode.nodeType === Node.ELEMENT_NODE) {
             translateDom(addedNode, language);
@@ -476,7 +487,7 @@ export function LanguageProvider({ children }) {
       });
     });
 
-    observer.observe(document.body, { childList: true, subtree: true });
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
     return () => observer.disconnect();
   }, [language]);
 

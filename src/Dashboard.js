@@ -9,6 +9,7 @@ import {
     subscribeToKioskSystemEvents
 } from './kioskBridge';
 import { useLanguage } from './languageContext';
+import { getLocalizedName } from './nameLocalization';
 
 const getCreditScoreMeta = (score) => {
     const numericScore = Number(score);
@@ -181,6 +182,8 @@ function Dashboard() {
             : creditScoreMetaBase.label
     };
     const activeLoanCount = repaymentState.loans.filter((loan) => Number(loan.dueAmount || 0) > 0).length;
+    const localizedUserName = getLocalizedName(user.name, language) || user.name;
+    const localizedFirstName = localizedUserName.split(' ')[0] || localizedUserName;
 
     useEffect(() => {
         const fetchRepayments = async () => {
@@ -338,8 +341,8 @@ function Dashboard() {
         }
 
         try {
-            popup.document.title = 'Redirecting to PayU';
-            popup.document.body.innerHTML = '<div style="font-family:Inter,sans-serif;padding:24px;text-align:center;color:#0f172a;">Redirecting to PayU payment page...</div>';
+            popup.document.title = isHindi ? 'PayU पर रीडायरेक्ट हो रहा है' : 'Redirecting to PayU';
+            popup.document.body.innerHTML = `<div style="font-family:Inter,sans-serif;padding:24px;text-align:center;color:#0f172a;">${isHindi ? 'PayU भुगतान पेज पर रीडायरेक्ट हो रहा है...' : 'Redirecting to PayU payment page...'}</div>`;
         } catch (_error) {
             // The form target still works even after cross-origin navigation starts.
         }
@@ -495,10 +498,12 @@ function Dashboard() {
                                                 <div className="action-info-head">
                                                     <h4>Repayment Service</h4>
                                                     <span className="action-status-chip">
-                                                        {activeLoanCount ? `${activeLoanCount} Active Loan${activeLoanCount > 1 ? 's' : ''}` : 'No Active Loan'}
+                                                        {activeLoanCount
+                                                            ? (isHindi ? `${activeLoanCount} सक्रिय ऋण` : `${activeLoanCount} Active Loan${activeLoanCount > 1 ? 's' : ''}`)
+                                                            : (isHindi ? 'कोई सक्रिय ऋण नहीं' : 'No Active Loan')}
                                                     </span>
                                                 </div>
-                                                <p>View repayment amount and continue to PayU hosted checkout.</p>
+                                                <p>{isHindi ? 'पुनर्भुगतान राशि देखें और PayU होस्टेड चेकआउट पर जारी रखें।' : 'View repayment amount and continue to PayU hosted checkout.'}</p>
                                             </div>
                                             <div className="action-arrow" aria-hidden="true">
                                                 →
@@ -541,7 +546,15 @@ function Dashboard() {
                                             <span className="insight-icon insight-icon-info">{activeLoanCount}</span>
                                             <div>
                                                 <h4>Repayment status</h4>
-                                                <p>{activeLoanCount ? `${activeLoanCount} active loan${activeLoanCount > 1 ? 's are' : ' is'} available for repayment.` : 'No active liabilities are currently visible.'}</p>
+                                                <p>
+                                                    {activeLoanCount
+                                                        ? (isHindi
+                                                            ? `${activeLoanCount} सक्रिय ऋण पुनर्भुगतान के लिए उपलब्ध ${activeLoanCount > 1 ? 'हैं' : 'है'}।`
+                                                            : `${activeLoanCount} active loan${activeLoanCount > 1 ? 's are' : ' is'} available for repayment.`)
+                                                        : (isHindi
+                                                            ? 'फिलहाल कोई सक्रिय देनदारी दिखाई नहीं दे रही है।'
+                                                            : 'No active liabilities are currently visible.')}
+                                                </p>
                                             </div>
                                         </div>
                                     </div>
@@ -557,13 +570,17 @@ function Dashboard() {
                             <div className="profile-avatar" style={{ background: 'rgba(255,255,255,0.2)', fontSize: '2.5rem' }}>💰</div>
                             <div className="profile-header-info repayment-header-info">
                                 <div className="repayment-header-top">
-                                    <h2>My Loans</h2>
+                                    <h2>{isHindi ? 'मेरे लोन' : 'My Loans'}</h2>
                                     <span className="kyc-badge repayment-badge" style={{ background: 'rgba(255,255,255,0.15)', color: 'white', border: '1px solid rgba(255,255,255,0.3)' }}>
-                                        {activeLoanCount} Active Loan{activeLoanCount > 1 ? 's' : ''}
+                                        {isHindi
+                                            ? `${activeLoanCount} सक्रिय लोन`
+                                            : `${activeLoanCount} Active Loan${activeLoanCount > 1 ? 's' : ''}`}
                                     </span>
                                 </div>
                                 <p className="repayment-header-copy" style={{ color: 'rgba(255,255,255,0.7)', margin: '6px 0 0', fontSize: '0.9rem' }}>
-                                    {activeLoanCount ? 'Repayment-ready loans are listed below' : 'No outstanding liabilities'}
+                                    {activeLoanCount
+                                        ? (isHindi ? 'पुनर्भुगतान-योग्य लोन नीचे दिए गए हैं' : 'Repayment-ready loans are listed below')
+                                        : (isHindi ? 'कोई बकाया देनदारी नहीं' : 'No outstanding liabilities')}
                                 </p>
                             </div>
                         </div>
@@ -575,23 +592,25 @@ function Dashboard() {
                                         <div className="repayment-loan-head">
                                             <div>
                                                 <h3>{loan.loanId}</h3>
-                                                <p>{loan.customerName || user.name}</p>
+                                                <p>{getLocalizedName(loan.customerName || user.name, language) || (loan.customerName || user.name)}</p>
                                             </div>
                                             <span className={`repayment-status-pill ${Number(loan.dueAmount || 0) > 0 ? 'pending' : 'paid'}`}>
-                                                {Number(loan.dueAmount || 0) > 0 ? 'Active' : 'Closed'}
+                                                {Number(loan.dueAmount || 0) > 0
+                                                    ? (isHindi ? 'सक्रिय' : 'Active')
+                                                    : (isHindi ? 'बंद' : 'Closed')}
                                             </span>
                                         </div>
                                         <div className="repayment-loan-metrics">
                                             <div>
-                                                <span>Sanctioned</span>
+                                                <span>{isHindi ? 'स्वीकृत राशि' : 'Sanctioned'}</span>
                                                 <strong>₹{Number(loan.sanctionedAmount || 0).toLocaleString('en-IN')}</strong>
                                             </div>
                                             <div>
-                                                <span>Total Repayment</span>
+                                                <span>{isHindi ? 'कुल पुनर्भुगतान' : 'Total Repayment'}</span>
                                                 <strong>₹{Number(loan.totalRepaymentAmount || 0).toLocaleString('en-IN')}</strong>
                                             </div>
                                             <div>
-                                                <span>Repayment Date</span>
+                                                <span>{isHindi ? 'पुनर्भुगतान तिथि' : 'Repayment Date'}</span>
                                                 <strong>{loan.repaymentDate || '--'}</strong>
                                             </div>
                                         </div>
@@ -601,31 +620,41 @@ function Dashboard() {
                         ) : (
                             <div style={{ background: 'white', border: '2px dashed #e2e8f0', borderRadius: '20px', padding: '50px 30px', textAlign: 'center' }}>
                                 <div style={{ fontSize: '4rem', marginBottom: '16px' }}>🏦</div>
-                                <h3 style={{ color: '#1e293b', fontSize: '1.4rem', marginBottom: '10px' }}>No Active Loans</h3>
-                                <p style={{ color: '#64748b', marginBottom: '28px', lineHeight: '1.6' }}>You don't have any active loans right now.<br />Apply instantly with your pre-approved limit.</p>
-                                <button className="primary-btn" onClick={() => setActiveTab('dashboard')} style={{ padding: '14px 40px', fontSize: '1rem' }}>Apply Now →</button>
+                                <h3 style={{ color: '#1e293b', fontSize: '1.4rem', marginBottom: '10px' }}>{isHindi ? 'कोई सक्रिय लोन नहीं' : 'No Active Loans'}</h3>
+                                <p style={{ color: '#64748b', marginBottom: '28px', lineHeight: '1.6' }}>
+                                    {isHindi
+                                        ? 'अभी आपके पास कोई सक्रिय लोन नहीं है।'
+                                        : "You don't have any active loans right now."}
+                                    <br />
+                                    {isHindi
+                                        ? 'अपने प्री-अप्रूव्ड लिमिट के साथ तुरंत आवेदन करें।'
+                                        : 'Apply instantly with your pre-approved limit.'}
+                                </p>
+                                <button className="primary-btn" onClick={() => setActiveTab('dashboard')} style={{ padding: '14px 40px', fontSize: '1rem' }}>
+                                    {isHindi ? 'अभी आवेदन करें →' : 'Apply Now →'}
+                                </button>
                             </div>
                         )}
 
                         <div className="profile-stats-row">
                             <div className="profile-stat">
                                 <div className="profile-stat-value" style={{ color: '#3b82f6' }}>{repaymentState.loans.length}</div>
-                                <div className="profile-stat-label">Total Loans</div>
-                                <div className="profile-stat-sub">Lifetime</div>
+                                <div className="profile-stat-label">{isHindi ? 'कुल लोन' : 'Total Loans'}</div>
+                                <div className="profile-stat-sub">{isHindi ? 'लाइफटाइम' : 'Lifetime'}</div>
                             </div>
                             <div className="profile-stat-divider" />
                             <div className="profile-stat">
                                 <div className="profile-stat-value" style={{ color: '#10b981' }}>
                                     ₹{repaymentState.loans.reduce((sum, loan) => sum + Math.max(0, Number(loan.totalRepaymentAmount || 0) - Number(loan.dueAmount || 0)), 0).toLocaleString('en-IN')}
                                 </div>
-                                <div className="profile-stat-label">Amount Repaid</div>
-                                <div className="profile-stat-sub">Visible loans</div>
+                                <div className="profile-stat-label">{isHindi ? 'चुकाई गई राशि' : 'Amount Repaid'}</div>
+                                <div className="profile-stat-sub">{isHindi ? 'दिख रहे लोन' : 'Visible loans'}</div>
                             </div>
                             <div className="profile-stat-divider" />
                             <div className="profile-stat">
                                 <div className="profile-stat-value" style={{ color: '#ea580c' }}>Up to ₹{user.loanTarget.toLocaleString('en-IN')}</div>
-                                <div className="profile-stat-label">Available Limit</div>
-                                <div className="profile-stat-sub">Pre-approved</div>
+                                <div className="profile-stat-label">{isHindi ? 'उपलब्ध सीमा' : 'Available Limit'}</div>
+                                <div className="profile-stat-sub">{isHindi ? 'प्री-अप्रूव्ड' : 'Pre-approved'}</div>
                             </div>
                         </div>
                     </div>
@@ -637,13 +666,15 @@ function Dashboard() {
                             <div className="profile-avatar repayment-avatar" style={{ background: 'rgba(255,255,255,0.2)', fontSize: '2.5rem' }}>💳</div>
                             <div className="profile-header-info repayment-header-info">
                                 <div className="repayment-header-top">
-                                    <h2>Repayment Service</h2>
+                                    <h2>{isHindi ? 'रीपेमेंट सेवा' : 'Repayment Service'}</h2>
                                     <span className="kyc-badge repayment-badge" style={{ background: 'rgba(255,255,255,0.15)', color: 'white', border: '1px solid rgba(255,255,255,0.3)' }}>
-                                        {activeLoanCount ? `${activeLoanCount} Active Loan${activeLoanCount > 1 ? 's' : ''}` : 'No Dues Pending'}
+                                        {activeLoanCount
+                                            ? (isHindi ? `${activeLoanCount} सक्रिय ऋण` : `${activeLoanCount} Active Loan${activeLoanCount > 1 ? 's' : ''}`)
+                                            : (isHindi ? 'कोई बकाया नहीं' : 'No Dues Pending')}
                                     </span>
                                 </div>
                                 <p className="repayment-header-copy" style={{ color: 'rgba(255,255,255,0.7)', margin: '6px 0 0', fontSize: '0.9rem' }}>
-                                    View repayment amount and continue to PayU hosted checkout.
+                                    {isHindi ? 'पुनर्भुगतान राशि देखें और PayU होस्टेड चेकआउट पर जारी रखें।' : 'View repayment amount and continue to PayU hosted checkout.'}
                                 </p>
                             </div>
                         </div>
@@ -653,22 +684,22 @@ function Dashboard() {
                                 <div className="profile-stat-value" style={{ color: '#10b981' }}>
                                     ₹{repaymentState.loans.reduce((sum, loan) => sum + Number(loan.totalRepaymentAmount || 0), 0).toLocaleString('en-IN')}
                                 </div>
-                                <div className="profile-stat-label">Total Repayment Book</div>
-                                <div className="profile-stat-sub">Across visible loans</div>
+                                <div className="profile-stat-label">{isHindi ? 'कुल पुनर्भुगतान बुक' : 'Total Repayment Book'}</div>
+                                <div className="profile-stat-sub">{isHindi ? 'दिख रहे लोन में' : 'Across visible loans'}</div>
                             </div>
                             <div className="profile-stat-divider" />
                             <div className="profile-stat">
                                 <div className="profile-stat-value" style={{ color: '#3b82f6' }}>
                                     ₹{repaymentState.loans.reduce((sum, loan) => sum + Number(loan.dueAmount || 0), 0).toLocaleString('en-IN')}
                                 </div>
-                                <div className="profile-stat-label">Outstanding Due</div>
-                                <div className="profile-stat-sub">Payable now</div>
+                                <div className="profile-stat-label">{isHindi ? 'बकाया देय' : 'Outstanding Due'}</div>
+                                <div className="profile-stat-sub">{isHindi ? 'अभी देय' : 'Payable now'}</div>
                             </div>
                             <div className="profile-stat-divider" />
                             <div className="profile-stat">
                                 <div className="profile-stat-value" style={{ color: '#f59e0b' }}>{activeLoanCount}</div>
-                                <div className="profile-stat-label">Loans Available</div>
-                                <div className="profile-stat-sub">Hosted checkout enabled</div>
+                                <div className="profile-stat-label">{isHindi ? 'लोन उपलब्ध' : 'Loans Available'}</div>
+                                <div className="profile-stat-sub">{isHindi ? 'होस्टेड चेकआउट सक्षम' : 'Hosted checkout enabled'}</div>
                             </div>
                         </div>
 
@@ -679,8 +710,8 @@ function Dashboard() {
                         {repaymentState.loading ? (
                             <div className="repayment-empty-card">
                                 <div style={{ fontSize: '2.6rem', marginBottom: '12px' }}>⏳</div>
-                                <h3>Loading repayment details</h3>
-                                <p>Please wait while we fetch your loans and payable amount.</p>
+                                <h3>{isHindi ? 'पुनर्भुगतान विवरण लोड हो रहा है' : 'Loading repayment details'}</h3>
+                                <p>{isHindi ? 'कृपया प्रतीक्षा करें, हम आपके लोन और देय राशि ला रहे हैं।' : 'Please wait while we fetch your loans and payable amount.'}</p>
                             </div>
                         ) : repaymentState.loans.length ? (
                             <div className="repayment-loan-grid">
@@ -689,37 +720,52 @@ function Dashboard() {
                                         <div className="repayment-loan-head">
                                             <div>
                                                 <h3>{loan.loanId}</h3>
-                                                <p>{loan.customerName || user.name}</p>
+                                                <p>{getLocalizedName(loan.customerName || user.name, language) || (loan.customerName || user.name)}</p>
                                             </div>
                                             <span className={`repayment-status-pill ${Number(loan.dueAmount || 0) > 0 ? 'pending' : 'paid'}`}>
-                                                {Number(loan.dueAmount || 0) > 0 ? 'Due now' : 'Paid'}
+                                                {Number(loan.dueAmount || 0) > 0
+                                                    ? (isHindi ? 'अभी देय' : 'Due now')
+                                                    : (isHindi ? 'भुगतान हो चुका' : 'Paid')}
                                             </span>
                                         </div>
                                         <div className="repayment-loan-metrics">
                                             <div>
-                                                <span>Total Repayment</span>
+                                                <span>{isHindi ? 'कुल पुनर्भुगतान' : 'Total Repayment'}</span>
                                                 <strong>₹{Number(loan.totalRepaymentAmount || 0).toLocaleString('en-IN')}</strong>
                                             </div>
                                             <div>
-                                                <span>Outstanding</span>
+                                                <span>{isHindi ? 'बकाया' : 'Outstanding'}</span>
                                                 <strong>₹{Number(loan.dueAmount || 0).toLocaleString('en-IN')}</strong>
                                             </div>
                                             <div>
-                                                <span>Repayment Date</span>
+                                                <span>{isHindi ? 'पुनर्भुगतान तिथि' : 'Repayment Date'}</span>
                                                 <strong>{loan.repaymentDate || '--'}</strong>
                                             </div>
                                         </div>
                                         <div className="repayment-loan-footer">
                                             <div>
-                                                <span className="repayment-footer-label">Stage</span>
-                                                <strong>{loan.stage || '--'}</strong>
+                                                <span className="repayment-footer-label">{isHindi ? 'स्थिति' : 'Stage'}</span>
+                                                <strong>
+                                                    {isHindi
+                                                        ? ({
+                                                            SUMMARY_CONFIRMED: 'सारांश पुष्ट',
+                                                            SUMMARY_READY: 'सारांश तैयार',
+                                                            DISBURSED: 'वितरित',
+                                                            CLOSED: 'बंद'
+                                                        }[String(loan.stage || '').toUpperCase()] || (loan.stage || '--'))
+                                                        : (loan.stage || '--')}
+                                                </strong>
                                             </div>
                                             <button
                                                 className="primary-btn repayment-pay-btn"
                                                 disabled={Number(loan.dueAmount || 0) <= 0 || repaymentState.initiating === loan.loanId}
                                                 onClick={() => handleInitiatePayment(loan)}
                                             >
-                                                {repaymentState.initiating === loan.loanId ? 'Redirecting...' : `Pay ₹${Number(loan.dueAmount || 0).toLocaleString('en-IN')}`}
+                                                {repaymentState.initiating === loan.loanId
+                                                    ? (isHindi ? 'रीडायरेक्ट हो रहा है...' : 'Redirecting...')
+                                                    : (isHindi
+                                                        ? `भुगतान करें ₹${Number(loan.dueAmount || 0).toLocaleString('en-IN')}`
+                                                        : `Pay ₹${Number(loan.dueAmount || 0).toLocaleString('en-IN')}`)}
                                             </button>
                                         </div>
                                     </div>
@@ -728,8 +774,8 @@ function Dashboard() {
                         ) : (
                             <div className="repayment-empty-card">
                                 <div style={{ fontSize: '4rem', marginBottom: '16px' }}>📋</div>
-                                <h3>No repayment loans available</h3>
-                                <p>Your loan details will appear here once a disbursal-ready journey is available.</p>
+                                <h3>{isHindi ? 'कोई पुनर्भुगतान लोन उपलब्ध नहीं' : 'No repayment loans available'}</h3>
+                                <p>{isHindi ? 'जैसे ही डिस्बर्सल-रेडी जर्नी उपलब्ध होगी, आपके लोन का विवरण यहाँ दिखेगा।' : 'Your loan details will appear here once a disbursal-ready journey is available.'}</p>
                             </div>
                         )}
                     </div>
@@ -757,15 +803,20 @@ function Dashboard() {
                                 {user.profilePic ? (
                                     <img src={user.profilePic} alt="Profile" style={{ width: '100%', height: '100%', borderRadius: '18px', objectFit: 'cover' }} />
                                 ) : (
-                                    <div style={{ fontSize: '4rem' }}>{(user.name || 'U').split(' ').map(n => n[0]).join('')}</div>
+                                    <div style={{ fontSize: '4rem' }}>{(localizedUserName || 'U').split(' ').map(n => n[0]).join('')}</div>
                                 )}
                             </div>
 
                             <div className="profile-header-info" style={{ marginLeft: 0 }}>
-                                <h2 style={{ fontSize: '2.4rem', color: 'white', marginBottom: '8px' }}>{user.name}</h2>
-                                <span className="kyc-badge" style={{ fontSize: '1rem', padding: '6px 16px' }}>✓ KYC Verified</span>
+                                <h2 style={{ fontSize: '2.4rem', color: 'white', marginBottom: '8px' }}>{localizedUserName}</h2>
+                                <span className="kyc-badge" style={{ fontSize: '1rem', padding: '6px 16px' }}>
+                                    {isHindi ? '✓ केवाईसी सत्यापित' : '✓ KYC Verified'}
+                                </span>
                                 <p style={{ color: 'rgba(255,255,255,0.5)', margin: '15px 0 0', fontSize: '1rem' }}>
-                                    Member since {user.joinedAt ? new Date(user.joinedAt).toLocaleString('en-IN', { month: 'short', year: 'numeric' }) : 'N/A'}
+                                    {isHindi ? 'सदस्यता शुरू: ' : 'Member since '}
+                                    {user.joinedAt
+                                        ? new Date(user.joinedAt).toLocaleString(isHindi ? 'hi-IN' : 'en-IN', { month: 'short', year: 'numeric' })
+                                        : (isHindi ? 'उपलब्ध नहीं' : 'N/A')}
                                 </p>
                             </div>
                         </div>
@@ -773,20 +824,20 @@ function Dashboard() {
                         {/* Info Grid */}
                         <div className="profile-info-grid">
                             <div className="profile-info-card">
-                                <span className="info-label">📱 Mobile Number</span>
+                                <span className="info-label">{isHindi ? '📱 मोबाइल नंबर' : '📱 Mobile Number'}</span>
                                 <span className="info-value">+91 {user.mobile}</span>
                             </div>
 
                             <div className="profile-info-card">
-                                <span className="info-label">🪪 PAN Number</span>
+                                <span className="info-label">{isHindi ? '🪪 पैन नंबर' : '🪪 PAN Number'}</span>
                                 <span className="info-value">{user.panNumber || '--'}</span>
                             </div>
                             <div className="profile-info-card">
-                                <span className="info-label">🆔 Aadhaar (Last 4)</span>
+                                <span className="info-label">{isHindi ? '🆔 आधार (आखिरी 4)' : '🆔 Aadhaar (Last 4)'}</span>
                                 <span className="info-value">{getAadhaarDisplayValue(user.aadhaarMaskedUid, user.aadhaarLast4)}</span>
                             </div>
                             <div className="profile-info-card">
-                                <span className="info-label">📍 PAN Address</span>
+                                <span className="info-label">{isHindi ? '📍 पैन पता' : '📍 PAN Address'}</span>
                                 <span className="info-value">{user.panAddress || '--'}</span>
                             </div>
                         </div>
@@ -795,20 +846,20 @@ function Dashboard() {
                         <div className="profile-stats-row">
                             <div className="profile-stat">
                                 <div className="profile-stat-value" style={{ color: creditScoreMeta.color }}>{creditScoreMeta.value}</div>
-                                <div className="profile-stat-label">CIBIL Score</div>
+                                <div className="profile-stat-label">{isHindi ? 'सिबिल स्कोर' : 'CIBIL Score'}</div>
                                 <div className="profile-stat-sub">{creditScoreMeta.label}</div>
                             </div>
                             <div className="profile-stat-divider" />
                             <div className="profile-stat">
                                 <div className="profile-stat-value" style={{ color: '#ea580c' }}>₹{user.loanTarget.toLocaleString('en-IN')}</div>
-                                <div className="profile-stat-label">Up To Pre-approved Limit</div>
-                                <div className="profile-stat-sub">Available now</div>
+                                <div className="profile-stat-label">{isHindi ? 'प्री-अप्रूव्ड सीमा तक' : 'Up To Pre-approved Limit'}</div>
+                                <div className="profile-stat-sub">{isHindi ? 'अभी उपलब्ध' : 'Available now'}</div>
                             </div>
                             <div className="profile-stat-divider" />
                             <div className="profile-stat">
                                 <div className="profile-stat-value" style={{ color: '#3b82f6' }}>0</div>
-                                <div className="profile-stat-label">Active Loans</div>
-                                <div className="profile-stat-sub">{activeLoanCount ? 'Repayment enabled' : 'No liabilities'}</div>
+                                <div className="profile-stat-label">{isHindi ? 'सक्रिय लोन' : 'Active Loans'}</div>
+                                <div className="profile-stat-sub">{activeLoanCount ? (isHindi ? 'पुनर्भुगतान सक्षम' : 'Repayment enabled') : (isHindi ? 'कोई देनदारी नहीं' : 'No liabilities')}</div>
                             </div>
                         </div>
                     </div>
@@ -818,14 +869,14 @@ function Dashboard() {
                     <div className="settings-page">
                         <section className="settings-hero">
                             <div className="settings-hero-copy">
-                                <p className="settings-kicker">System Preferences</p>
-                                <h2>Settings & Security</h2>
-                                <p>Review session controls, service status, and support details for this kiosk-assisted account.</p>
+                                <p className="settings-kicker">{isHindi ? 'सिस्टम प्राथमिकताएँ' : 'System Preferences'}</p>
+                                <h2>{isHindi ? 'सेटिंग्स और सुरक्षा' : 'Settings & Security'}</h2>
+                                <p>{isHindi ? 'इस कियोस्क-सहायता प्राप्त खाते के लिए सेशन नियंत्रण, सेवा स्थिति और सहायता विवरण देखें।' : 'Review session controls, service status, and support details for this kiosk-assisted account.'}</p>
                             </div>
                             <div className="settings-version-card">
-                                <span>Application Version</span>
+                                <span>{isHindi ? 'एप्लिकेशन संस्करण' : 'Application Version'}</span>
                                 <strong>v1.0.0</strong>
-                                <small>Latest deployed build</small>
+                                <small>{isHindi ? 'नवीनतम डिप्लॉय किया गया बिल्ड' : 'Latest deployed build'}</small>
                             </div>
                         </section>
 
@@ -833,32 +884,32 @@ function Dashboard() {
                             <div className="settings-card settings-card-primary">
                                 <div className="settings-card-head">
                                     <div>
-                                        <p className="settings-card-kicker">Account Control</p>
-                                        <h3>Security Overview</h3>
+                                        <p className="settings-card-kicker">{isHindi ? 'खाता नियंत्रण' : 'Account Control'}</p>
+                                        <h3>{isHindi ? 'सुरक्षा अवलोकन' : 'Security Overview'}</h3>
                                     </div>
-                                    <span className="settings-status-pill">Protected</span>
+                                    <span className="settings-status-pill">{isHindi ? 'सुरक्षित' : 'Protected'}</span>
                                 </div>
                                 <div className="settings-list">
                                     <div className="settings-row">
                                         <div>
-                                            <strong>OTP Authentication</strong>
-                                            <span>Login access is validated using mobile OTP.</span>
+                                            <strong>{isHindi ? 'ओटीपी प्रमाणीकरण' : 'OTP Authentication'}</strong>
+                                            <span>{isHindi ? 'लॉगिन एक्सेस मोबाइल ओटीपी से सत्यापित होता है।' : 'Login access is validated using mobile OTP.'}</span>
                                         </div>
-                                        <b>Enabled</b>
+                                        <b>{isHindi ? 'सक्षम' : 'Enabled'}</b>
                                     </div>
                                     <div className="settings-row">
                                         <div>
-                                            <strong>Session Binding</strong>
-                                            <span>PAN, mobile, and bureau matching are checked before profile access.</span>
+                                            <strong>{isHindi ? 'सेशन बाइंडिंग' : 'Session Binding'}</strong>
+                                            <span>{isHindi ? 'प्रोफाइल एक्सेस से पहले पैन, मोबाइल और ब्यूरो मिलान जाँचा जाता है।' : 'PAN, mobile, and bureau matching are checked before profile access.'}</span>
                                         </div>
-                                        <b>Active</b>
+                                        <b>{isHindi ? 'सक्रिय' : 'Active'}</b>
                                     </div>
                                     <div className="settings-row">
                                         <div>
-                                            <strong>KYC Continuation</strong>
-                                            <span>Your dashboard resumes from the latest verified stage.</span>
+                                            <strong>{isHindi ? 'केवाईसी निरंतरता' : 'KYC Continuation'}</strong>
+                                            <span>{isHindi ? 'आपका डैशबोर्ड नवीनतम सत्यापित चरण से फिर शुरू होता है।' : 'Your dashboard resumes from the latest verified stage.'}</span>
                                         </div>
-                                        <b>Ready</b>
+                                        <b>{isHindi ? 'तैयार' : 'Ready'}</b>
                                     </div>
                                 </div>
                             </div>
@@ -866,31 +917,31 @@ function Dashboard() {
                             <div className="settings-card">
                                 <div className="settings-card-head">
                                     <div>
-                                        <p className="settings-card-kicker">Preferences</p>
-                                        <h3>General Settings</h3>
+                                        <p className="settings-card-kicker">{isHindi ? 'प्राथमिकताएँ' : 'Preferences'}</p>
+                                        <h3>{isHindi ? 'सामान्य सेटिंग्स' : 'General Settings'}</h3>
                                     </div>
                                 </div>
                                 <div className="settings-list">
                                     <div className="settings-row">
                                         <div>
-                                            <strong>Language</strong>
-                                            <span>Current display language for the kiosk workflow.</span>
+                                            <strong>{isHindi ? 'भाषा' : 'Language'}</strong>
+                                            <span>{isHindi ? 'कियोस्क वर्कफ़्लो की वर्तमान डिस्प्ले भाषा।' : 'Current display language for the kiosk workflow.'}</span>
                                         </div>
-                                        <b>English</b>
+                                        <b>{isHindi ? 'हिंदी' : 'English'}</b>
                                     </div>
                                     <div className="settings-row">
                                         <div>
-                                            <strong>Notifications</strong>
-                                            <span>Journey prompts and repayment reminders remain visible.</span>
+                                            <strong>{isHindi ? 'सूचनाएँ' : 'Notifications'}</strong>
+                                            <span>{isHindi ? 'जर्नी प्रॉम्प्ट और पुनर्भुगतान रिमाइंडर दिखाई देते रहेंगे।' : 'Journey prompts and repayment reminders remain visible.'}</span>
                                         </div>
-                                        <b>Enabled</b>
+                                        <b>{isHindi ? 'सक्षम' : 'Enabled'}</b>
                                     </div>
                                     <div className="settings-row">
                                         <div>
-                                            <strong>Support Channel</strong>
-                                            <span>Assistance is available through kiosk support escalation.</span>
+                                            <strong>{isHindi ? 'सहायता चैनल' : 'Support Channel'}</strong>
+                                            <span>{isHindi ? 'कियोस्क सपोर्ट एस्केलेशन के माध्यम से सहायता उपलब्ध है।' : 'Assistance is available through kiosk support escalation.'}</span>
                                         </div>
-                                        <b>Live</b>
+                                        <b>{isHindi ? 'सक्रिय' : 'Live'}</b>
                                     </div>
                                 </div>
                             </div>
@@ -898,25 +949,25 @@ function Dashboard() {
                             <div className="settings-card">
                                 <div className="settings-card-head">
                                     <div>
-                                        <p className="settings-card-kicker">Service Details</p>
-                                        <h3>Institution & Help</h3>
+                                        <p className="settings-card-kicker">{isHindi ? 'सेवा विवरण' : 'Service Details'}</p>
+                                        <h3>{isHindi ? 'संस्था और सहायता' : 'Institution & Help'}</h3>
                                     </div>
                                 </div>
                                 <div className="settings-service-grid">
                                     <div className="settings-service-item">
-                                        <span>Registered NBFC</span>
+                                        <span>{isHindi ? 'पंजीकृत एनबीएफसी' : 'Registered NBFC'}</span>
                                         <strong>Pawansut Holding Limited</strong>
                                     </div>
                                     <div className="settings-service-item">
-                                        <span>Support Number</span>
+                                        <span>{isHindi ? 'सहायता नंबर' : 'Support Number'}</span>
                                         <strong>1800-XXX-XXXX</strong>
                                     </div>
                                     <div className="settings-service-item">
-                                        <span>Repayment Mode</span>
+                                        <span>{isHindi ? 'पुनर्भुगतान मोड' : 'Repayment Mode'}</span>
                                         <strong>PayU Hosted Checkout</strong>
                                     </div>
                                     <div className="settings-service-item">
-                                        <span>Verification Mode</span>
+                                        <span>{isHindi ? 'सत्यापन मोड' : 'Verification Mode'}</span>
                                         <strong>OTP + PAN + KYC</strong>
                                     </div>
                                 </div>
@@ -924,9 +975,9 @@ function Dashboard() {
 
                             <div className="settings-card settings-signout-card">
                                 <div>
-                                    <p className="settings-card-kicker">Session Exit</p>
-                                    <h3>Sign Out</h3>
-                                    <p className="settings-signout-copy">End this kiosk session securely when you are done reviewing your account.</p>
+                                    <p className="settings-card-kicker">{isHindi ? 'सेशन समाप्ति' : 'Session Exit'}</p>
+                                    <h3>{isHindi ? 'साइन आउट' : 'Sign Out'}</h3>
+                                    <p className="settings-signout-copy">{isHindi ? 'जब आप खाता समीक्षा पूरी कर लें, तब इस कियोस्क सेशन को सुरक्षित रूप से समाप्त करें।' : 'End this kiosk session securely when you are done reviewing your account.'}</p>
                                 </div>
                                 <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                                     {kioskRuntime.isElectron && (
@@ -938,10 +989,12 @@ function Dashboard() {
                                                 color: '#fff'
                                             }}
                                         >
-                                            {kioskRuntime.adminExitConfigured ? 'Exit Kiosk' : 'Exit Kiosk Setup'}
+                                            {kioskRuntime.adminExitConfigured
+                                                ? (isHindi ? 'कियोस्क से बाहर निकलें' : 'Exit Kiosk')
+                                                : (isHindi ? 'कियोस्क एक्ज़िट सेटअप' : 'Exit Kiosk Setup')}
                                         </button>
                                     )}
-                                    <button className="settings-logout-btn" onClick={handleLogout}>Logout</button>
+                                    <button className="settings-logout-btn" onClick={handleLogout}>{isHindi ? 'लॉगआउट' : 'Logout'}</button>
                                 </div>
                             </div>
                         </section>
@@ -979,7 +1032,7 @@ function Dashboard() {
                     <div className="popup-box congrats-modal">
                         <div style={{ fontSize: '4rem', marginBottom: '10px' }}>🎊</div>
                         <h2 className="congrats-title">
-                            Congratulations, {(user.name && user.name.toLowerCase() !== 'new user') ? user.name.split(' ')[0] : 'Customer'}!
+                            Congratulations, {(user.name && user.name.toLowerCase() !== 'new user') ? localizedFirstName : 'Customer'}!
                         </h2>
                         <p style={{ fontSize: '1.2rem', margin: '10px 0' }}>We have something special for you.</p>
                         <div style={{ padding: '20px', background: '#fff7ed', borderRadius: '20px', border: '1px dashed #f97316', margin: '20px 0' }}>
@@ -997,22 +1050,22 @@ function Dashboard() {
             {showLogoutConfirm && (
                 <div className="popup-overlay">
                     <div className="popup-box" style={{ paddingTop: '28px' }}>
-                        <h3 style={{ margin: '0 0 10px', color: '#1e293b' }}>Confirm Logout</h3>
-                        <p style={{ marginTop: 0 }}>Do you want to log out from this session?</p>
+                        <h3 style={{ margin: '0 0 10px', color: '#1e293b' }}>{isHindi ? 'लॉगआउट की पुष्टि करें' : 'Confirm Logout'}</h3>
+                        <p style={{ marginTop: 0 }}>{isHindi ? 'क्या आप इस सेशन से लॉगआउट करना चाहते हैं?' : 'Do you want to log out from this session?'}</p>
                         <div style={{ display: 'flex', gap: '12px', marginTop: '18px' }}>
                             <button
                                 type="button"
                                 onClick={() => setShowLogoutConfirm(false)}
                                 style={{ flex: 1, background: '#cb7b18ff', color: '#1e293b', border: 'none', borderRadius: '12px', padding: '12px 16px', fontWeight: 700, cursor: 'pointer' }}
                             >
-                                Cancel
+                                {isHindi ? 'रद्द करें' : 'Cancel'}
                             </button>
                             <button
                                 type="button"
                                 onClick={confirmLogout}
                                 style={{ flex: 1, background: '#dc2626', color: '#fff', border: 'none', borderRadius: '12px', padding: '12px 16px', fontWeight: 700, cursor: 'pointer' }}
                             >
-                                Logout
+                                {isHindi ? 'लॉगआउट' : 'Logout'}
                             </button>
                         </div>
                     </div>
@@ -1024,37 +1077,37 @@ function Dashboard() {
                 <div
                     className={`sidebar-icon ${activeTab === 'dashboard' ? 'active' : ''}`}
                     onClick={() => setActiveTab('dashboard')}
-                    title="Dashboard"
+                    title={isHindi ? 'डैशबोर्ड' : 'Dashboard'}
                 ><UiIcon name="home" /></div>
                 <div
                     className={`sidebar-icon ${activeTab === 'loans' ? 'active' : ''}`}
                     onClick={() => setActiveTab('loans')}
-                    title="My Loans"
+                    title={isHindi ? 'मेरे लोन' : 'My Loans'}
                 ><UiIcon name="loans" /></div>
                 <div
                     className={`sidebar-icon ${activeTab === 'repayment' ? 'active' : ''}`}
                     onClick={() => setActiveTab('repayment')}
-                    title="Repayment Service"
+                    title={isHindi ? 'रीपेमेंट सेवा' : 'Repayment Service'}
                 ><UiIcon name="payments" /></div>
                 <div
                     className={`sidebar-icon ${activeTab === 'profile' ? 'active' : ''}`}
                     onClick={() => setActiveTab('profile')}
-                    title="Profile"
+                    title={isHindi ? 'प्रोफाइल' : 'Profile'}
                 ><UiIcon name="profile" /></div>
 
                 <div
                     className={`sidebar-icon ${activeTab === 'settings' ? 'active' : ''}`}
                     onClick={() => setActiveTab('settings')}
-                    title="Settings"
+                    title={isHindi ? 'सेटिंग्स' : 'Settings'}
                 ><UiIcon name="settings" /></div>
-                <div className="sidebar-icon logout" onClick={handleLogout} title="Log Out"><UiIcon name="logout" /></div>
+                <div className="sidebar-icon logout" onClick={handleLogout} title={isHindi ? 'लॉग आउट' : 'Log Out'}><UiIcon name="logout" /></div>
             </nav>
 
             <div className="dashboard-container">
                 {/* Header */}
                 <header className="dashboard-header">
                     <div className="user-welcome">
-                        <h2>Welcome back, {user.name}!</h2>
+                        <h2>Welcome back, {localizedUserName}!</h2>
                         <p>Financial freedom is just a click away.</p>
                     </div>
                 </header>

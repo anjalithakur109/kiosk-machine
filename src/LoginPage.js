@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import './LoginPage.css';
 import { Link, useNavigate } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
+import { useLanguage } from './languageContext';
+import { getLocalizedName } from './nameLocalization';
 
 const preserveFirstProfilePic = (nextUser) => {
     const existingUser = JSON.parse(localStorage.getItem('user') || '{}');
@@ -44,6 +46,7 @@ const preserveFirstProfilePic = (nextUser) => {
 // ];
 
 const LoginPage = () => {
+    const { language } = useLanguage();
     const VisibilityIcon = ({ visible }) => (
         <svg
             viewBox="0 0 24 24"
@@ -317,8 +320,9 @@ const LoginPage = () => {
                     const mergedUser = preserveFirstProfilePic(data.user);
                     localStorage.setItem('user', JSON.stringify(mergedUser));
                     const displayName = mergedUser.full_name || 'Customer';
+                    const localizedDisplayName = getLocalizedName(displayName, language) || displayName;
                     const offeredAmount = Number(data.offeredAmount || mergedUser.loan_target || 50000);
-                    const congratsMsg = `Congratulations ${displayName}, you are eligible for up to ₹${offeredAmount.toLocaleString('en-IN')} pre-approved loan`;
+                    const congratsMsg = `Congratulations ${localizedDisplayName}, you are eligible for up to ₹${offeredAmount.toLocaleString('en-IN')} pre-approved loan`;
                     showPopup(congratsMsg, "success");
                     setTimeout(() => navigate('/dashboard'), 1400);
                 } else if (data.isNewUser) {
@@ -514,3 +518,4 @@ const LoginPage = () => {
 };
 
 export default LoginPage;
+

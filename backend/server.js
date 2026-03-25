@@ -358,6 +358,7 @@ const SIGNZY_DIGILOCKER_SIGNUP = String(process.env.SIGNZY_DIGILOCKER_SIGNUP || 
 const SIGNZY_DIGILOCKER_CALLBACK_URL = String(process.env.SIGNZY_DIGILOCKER_CALLBACK_URL || '').trim();
 const SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_URL = String(process.env.SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_URL || '').trim();
 const SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_TIME = Number(process.env.SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_TIME || 5);
+const GENERAL_WEBHOOK_DB_NAME = String(process.env.GENERAL_WEBHOOK_DB_NAME || process.env.DB_NAME || '').trim();
 const GENERAL_WEBHOOK_SECRET = String(process.env.GENERAL_WEBHOOK_SECRET || '').trim();
 const SIGNZY_DIGILOCKER_FAILURE_REDIRECT_URL = String(process.env.SIGNZY_DIGILOCKER_FAILURE_REDIRECT_URL || '').trim();
 const SIGNZY_DIGILOCKER_FAILURE_REDIRECT_TIME = Number(process.env.SIGNZY_DIGILOCKER_FAILURE_REDIRECT_TIME || 5);
@@ -2059,7 +2060,8 @@ const insertMoneyoneFiDataLog = async (req, details = {}) => {
 
 const insertGeneralWebhookLog = async (req, details = {}) => {
     try {
-        await db.execute(
+        await db.executeOnDatabase(
+            GENERAL_WEBHOOK_DB_NAME,
             `INSERT INTO general_webhook_logs
              (source, event_type, reference_id, signature, verified, payload, headers_json, ip_address, user_agent, status)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -3041,7 +3043,7 @@ async function ensureGeneralWebhookLogsTable() {
             INDEX idx_general_webhook_created_at (created_at)
         )
     `;
-    await db.execute(sql);
+    await db.executeOnDatabase(GENERAL_WEBHOOK_DB_NAME, sql);
 }
 
 async function upsertMoneyoneSession(details = {}) {

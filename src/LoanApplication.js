@@ -86,6 +86,13 @@ const normalizeMoneyoneAccounts = (payload) => {
     }).filter((item) => item.linkRefNumber);
 };
 
+const getLast4FromMaskedAccount = (value) => {
+    const raw = String(value || '').trim();
+    if (!raw) return '';
+    const tail = raw.match(/(\d{4})$/);
+    return tail ? tail[1] : '';
+};
+
 const getFirstSearchParam = (searchParams, keys = []) => {
     for (const key of keys) {
         const value = String(searchParams.get(key) || '').trim();
@@ -258,6 +265,18 @@ function LoanApplication() {
     const digilockerTerminalRequestRef = useRef('');
     const moneyOnePollRef = useRef(null);
     const moneyOnePollMetaRef = useRef({ attempts: 0 });
+    const expectedAccountLast4 = moneyOneState.selectedAccount?.maskedAccountNumber
+        ? getLast4FromMaskedAccount(moneyOneState.selectedAccount.maskedAccountNumber)
+        : String(fetchedData?.camsProfile?.accountLast4 || '').trim();
+
+    const validateEnteredAccountAgainstCams = () => {
+        if (!expectedAccountLast4) return true;
+        const enteredLast4 = bankDetails.accountNumber.slice(-4);
+        if (enteredLast4 && enteredLast4 === expectedAccountLast4) return true;
+        showPopup(`Please enter the correct account number ending with ${expectedAccountLast4}.`, "error");
+        return false;
+    };
+    const validateEnteredAccountAgainstCamsEvent = useEffectEvent(() => validateEnteredAccountAgainstCams());
     const showPopup = (message, type = 'info') => setPopup({ show: true, message: getDisplayMessage(message), type });
     const closePopup = () => setPopup(p => ({ ...p, show: false }));
     const closeMoneyOneModal = () => setMoneyOneModal({ open: false, url: '' });
@@ -408,6 +427,7 @@ function LoanApplication() {
                 if (d.success && d.user) {
                     const savedSuggestion = d.user.saved_bank_suggestion || null;
                     const savedAadhaar = d.user.aadhaar_verification || null;
+                    const camsProfile = d.user.cams_profile || null;
                     setFetchedData({
                         name: d.user.full_name || storedUser.full_name || 'User',
                         pan: d.user.pan_number || storedUser.pan_number || '--',
@@ -415,13 +435,21 @@ function LoanApplication() {
                         dob: d.user.dob || '',
                         cibil: (typeof d.user.cibil_score === 'number' ? d.user.cibil_score : '--'),
                         panAddress: d.user.pan_address || '',
-                        creditReport: d.user.credit_report || null
+                        creditReport: d.user.credit_report || null,
+                        aadhaarLast4: d.user.aadhaar_last4 || '',
+                        camsProfile
                     });
                     setVerificationData((prev) => ({
                         ...prev,
                         officialEmail: prev.officialEmail || d.user.email || storedUser.email || '',
                         aadhaarRequestId: prev.aadhaarRequestId || savedAadhaar?.requestId || ''
                     }));
+                    if (camsProfile?.ifscCode) {
+                        setBankDetails((prev) => ({
+                            ...prev,
+                            ifscCode: prev.ifscCode || camsProfile.ifscCode
+                        }));
+                    }
                     if (savedAadhaar?.aadhaarLast4) {
                         applyFetchedAadhaarDetails(savedAadhaar);
                     }
@@ -437,7 +465,9 @@ function LoanApplication() {
                         mobile,
                         dob: '',
                         panAddress: '',
-                        cibil: '--'
+                        cibil: '--',
+                        aadhaarLast4: '',
+                        camsProfile: null
                     });
                     setSavedBankSuggestion(null);
                 }
@@ -450,7 +480,9 @@ function LoanApplication() {
                     mobile: storedUser.mobile_number || '--',
                     dob: '',
                     panAddress: '',
-                    cibil: '--'
+                    cibil: '--',
+                    aadhaarLast4: '',
+                    camsProfile: null
                 });
                 setSavedBankSuggestion(null);
             } finally {
@@ -854,6 +886,7 @@ function LoanApplication() {
         if (step !== 7 || pennyDropStatus.started || pennyDropStatus.completed) return;
 
         const runPennyDrop = async () => {
+            if (!validateEnteredAccountAgainstCamsEvent()) return;
             setPennyDropStatus({ started: true, completed: false, message: 'Initiating penny drop...' });
             setLoading(true);
             try {
@@ -867,7 +900,8 @@ function LoanApplication() {
                         beneficiaryIFSC: bankDetails.ifscCode,
                         beneficiaryMobile: storedUser.mobile_number || fetchedData?.mobile || '',
                         beneficiaryName: fetchedData?.name || storedUser.full_name || '',
-                        email: storedUser.email || ''
+                        email: storedUser.email || '',
+                        panNumber: storedUser.pan_number || fetchedData?.pan || ''
                     })
                 });
                 const data = await response.json();
@@ -889,7 +923,7 @@ function LoanApplication() {
         };
 
         runPennyDrop();
-    }, [step, pennyDropStatus.started, pennyDropStatus.completed, bankDetails.accountNumber, bankDetails.ifscCode, fetchedData]);
+    }, [step, pennyDropStatus.started, pennyDropStatus.completed, bankDetails.accountNumber, bankDetails.ifscCode, fetchedData, expectedAccountLast4, validateEnteredAccountAgainstCamsEvent]);
 
     // Celebration effect for final step
     useEffect(() => {
@@ -927,6 +961,9 @@ function LoanApplication() {
             showPopup("Please enter valid account number and 11-digit IFSC code.", "error");
             return;
         }
+        if (!validateEnteredAccountAgainstCams()) {
+            return;
+        }
         if (!bankConsent) {
             showPopup("Please provide the consent to continue.", "error");
             return;
@@ -944,7 +981,8 @@ function LoanApplication() {
                     beneficiaryIFSC: bankDetails.ifscCode,
                     beneficiaryMobile: storedUser.mobile_number || fetchedData?.mobile || '',
                     beneficiaryName: fetchedData?.name || storedUser.full_name || '',
-                    email: storedUser.email || ''
+                    email: storedUser.email || '',
+                    panNumber: storedUser.pan_number || fetchedData?.pan || ''
                 })
             });
             const data = await response.json();
@@ -1805,6 +1843,15 @@ function LoanApplication() {
                                         {moneyOneState.selectedAccount.ifscCode ? ` | IFSC prefilled: ${moneyOneState.selectedAccount.ifscCode}` : ''}
                                     </div>
                                 )}
+                                {fetchedData?.camsProfile && (
+                                    <div className="moneyone-selection-note" style={{ marginTop: '10px' }}>
+                                        CAMS profile: {fetchedData.camsProfile.bankName || '--'}
+                                        {fetchedData.camsProfile.accountNumberMasked ? ` | Account: ${fetchedData.camsProfile.accountNumberMasked}` : ''}
+                                        {fetchedData.camsProfile.ifscCode ? ` | IFSC: ${fetchedData.camsProfile.ifscCode}` : ''}
+                                        {fetchedData.camsProfile.salaryAmount ? ` | Salary: ₹${Number(fetchedData.camsProfile.salaryAmount).toLocaleString('en-IN')}` : ''}
+                                        {fetchedData.camsProfile.aadhaarLast4 ? ` | Aadhaar: XXXX ${fetchedData.camsProfile.aadhaarLast4}` : ''}
+                                    </div>
+                                )}
                             </div>
                             {savedBankSuggestion?.accountNumber && savedBankSuggestion?.ifscCode && (
                                 <div
@@ -1838,6 +1885,11 @@ function LoanApplication() {
                             <div className="form-group">
                                 <label htmlFor="accountNumber">Account Number</label>
                                 <div className="field-helper-text">Required for penny drop, bank verification, and disbursement. The account aggregator does not expose the full account number here.</div>
+                                {expectedAccountLast4 && (
+                                    <div className="field-helper-text" style={{ color: '#0f766e' }}>
+                                        Enter the salary account number ending with {expectedAccountLast4}. We will match this before penny drop.
+                                    </div>
+                                )}
                                 <div className="input-with-toggle">
                                     <input
                                         type="text"

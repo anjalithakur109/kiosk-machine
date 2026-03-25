@@ -2196,6 +2196,62 @@ const getUserByMobile = async (mobile) => {
     }
 };
 
+const getLatestCamsSalaryProfile = async ({ mobileNumber, panNumber } = {}) => {
+    const normalizedMobile = String(mobileNumber || '').trim();
+    const normalizedPan = String(panNumber || '').trim().toUpperCase();
+    if (!normalizedMobile && !normalizedPan) return null;
+
+    try {
+        const conditions = [];
+        const params = [];
+
+        if (normalizedMobile) {
+            conditions.push(`mobile_number = ?`);
+            params.push(normalizedMobile);
+        }
+        if (normalizedPan) {
+            conditions.push(`pan_number = ?`);
+            params.push(normalizedPan);
+        }
+
+        const rows = await db.queryOnDatabase(
+            GENERAL_WEBHOOK_DB_NAME,
+            `SELECT *
+             FROM cams_salary_profiles
+             WHERE ${conditions.join(' OR ')}
+             ORDER BY created_at DESC, id DESC
+             LIMIT 1`,
+            params
+        );
+        return rows[0] || null;
+    } catch (error) {
+        console.error('CAMS Salary Profile Lookup Error:', error.message);
+        return null;
+    }
+};
+
+const validateAccountAgainstCamsProfile = async ({ accountNumber, mobileNumber, panNumber } = {}) => {
+    const enteredLast4 = getLast4Digits(accountNumber);
+    if (!enteredLast4) {
+        return { valid: false, reason: 'Entered account number is invalid.' };
+    }
+
+    const profile = await getLatestCamsSalaryProfile({ mobileNumber, panNumber });
+    if (!profile || !profile.account_last4) {
+        return { valid: true, profile: null };
+    }
+
+    if (String(profile.account_last4).trim() !== enteredLast4) {
+        return {
+            valid: false,
+            profile,
+            reason: `Entered account number does not match the salary account received from CAMS. Please enter the account ending with ${profile.account_last4}.`
+        };
+    }
+
+    return { valid: true, profile };
+};
+
 function sanitizeEsignPayloadForLog(payload = {}) {
     if (!payload || typeof payload !== 'object') return {};
 
@@ -2508,6 +2564,155 @@ function normalizeDecimal(value) {
     return Number.isFinite(parsed) ? parsed : null;
 }
 
+function getLast4Digits(value) {
+    const digits = String(value || '').replace(/\D/g, '');
+    return digits.length >= 4 ? digits.slice(-4) : null;
+}
+
+function getMaskedAccountLast4(value) {
+    const raw = String(value || '').trim();
+    if (!raw) return null;
+    const tail = raw.match(/(\d{4})$/);
+    return tail ? tail[1] : getLast4Digits(raw);
+}
+
+function matchesPossibleIfscKey(key = '') {
+    const normalized = String(key || '').trim().toLowerCase();
+    return ['ifsc', 'ifsccode', 'ifsc_code', 'beneifsc', 'beneficiaryifsc'].includes(normalized);
+}
+
+function extractIfscCodeFromPayload(payload = {}) {
+    const value = findNestedFirstValue(payload, (key, currentValue) => {
+        if (!matchesPossibleIfscKey(key)) return false;
+        return typeof currentValue === 'string' && currentValue.trim();
+    });
+    const normalized = String(value || '').trim().toUpperCase();
+    return /^[A-Z]{4}0[A-Z0-9]{6}$/.test(normalized) ? normalized : null;
+}
+
+function extractAadhaarLast4FromPayload(payload = {}) {
+    const value = findNestedFirstValue(payload, (key, currentValue) => {
+        const normalizedKey = String(key || '').trim().toLowerCase();
+        return ['aadhaar', 'aadhar', 'aadhaar_number', 'aadhar_number', 'masked_uid', 'aadhaarlast4', 'aadhaar_last4'].includes(normalizedKey)
+            && currentValue != null;
+    });
+    const digits = String(value || '').replace(/\D/g, '');
+    return digits.length >= 4 ? digits.slice(-4) : null;
+}
+
+function extractNameFromPayload(payload = {}) {
+    const value = findNestedFirstValue(payload, (key, currentValue) => {
+        const normalizedKey = String(key || '').trim().toLowerCase();
+        return ['name', 'fullname', 'full_name', 'applicantname', 'applicant_name', 'customername', 'customer_name', 'holdername', 'holder_name'].includes(normalizedKey)
+            && typeof currentValue === 'string'
+            && currentValue.trim();
+    });
+    return String(value || '').trim() || null;
+}
+
+function extractSalaryFromTransactions(accounts = []) {
+    const allTransactions = accounts.flatMap((account) => Array.isArray(account.transactions) ? account.transactions : []);
+    const salaryCredits = allTransactions.filter((txn) => {
+        const text = [
+            txn?.narration,
+            txn?.counterParty,
+            txn?.classification,
+            txn?.purpose
+        ].map((item) => String(item || '').toLowerCase()).join(' ');
+        const txnType = String(txn?.txnType || '').trim().toUpperCase();
+        return (txnType === 'CREDIT' || String(txn?.purpose || '').trim().toUpperCase() === 'INCOME')
+            && (text.includes('salary') || text.includes('payroll') || text.includes('sal credit') || text.includes('salary credit'));
+    });
+
+    if (!salaryCredits.length) {
+        return {
+            salaryAmount: null,
+            latestSalaryAmount: null,
+            latestSalaryDate: null,
+            latestSalaryNarration: null,
+            salaryCreditCount: 0
+        };
+    }
+
+    const normalizedCredits = salaryCredits
+        .map((txn) => ({
+            amount: normalizeDecimal(txn.amount),
+            transactionTimestamp: String(txn.transactionTimestamp || '').trim() || null,
+            narration: String(txn.narration || txn.counterParty || '').trim() || null
+        }))
+        .filter((txn) => txn.amount != null)
+        .sort((a, b) => String(b.transactionTimestamp || '').localeCompare(String(a.transactionTimestamp || '')));
+
+    if (!normalizedCredits.length) {
+        return {
+            salaryAmount: null,
+            latestSalaryAmount: null,
+            latestSalaryDate: null,
+            latestSalaryNarration: null,
+            salaryCreditCount: 0
+        };
+    }
+
+    const averageAmount = Number((normalizedCredits.reduce((sum, item) => sum + item.amount, 0) / normalizedCredits.length).toFixed(2));
+    const latestSalary = normalizedCredits[0];
+
+    return {
+        salaryAmount: averageAmount,
+        latestSalaryAmount: latestSalary.amount,
+        latestSalaryDate: latestSalary.transactionTimestamp,
+        latestSalaryNarration: latestSalary.narration,
+        salaryCreditCount: normalizedCredits.length
+    };
+}
+
+function extractSalaryHintFromPayload(payload = {}) {
+    const salaryKeys = new Set([
+        'salary', 'salaryamount', 'salary_amount', 'monthlysalary', 'monthly_salary',
+        'averagesalary', 'average_salary', 'netsalary', 'net_salary', 'income', 'monthlyincome', 'monthly_income'
+    ]);
+
+    const value = findNestedFirstValue(payload, (key, currentValue) => {
+        const normalizedKey = String(key || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+        return salaryKeys.has(normalizedKey) && (typeof currentValue === 'number' || typeof currentValue === 'string');
+    });
+
+    return normalizeDecimal(value);
+}
+
+function buildCamsSalaryProfile(payload = {}, normalized = {}, model = null) {
+    if (!model?.accounts?.length) return null;
+
+    const accounts = model.accounts;
+    const primaryAccount = accounts[0] || null;
+    const txnSalary = extractSalaryFromTransactions(accounts);
+    const salaryHintAmount = extractSalaryHintFromPayload(payload);
+    const ifscCode = extractIfscCodeFromPayload(payload);
+    const mobileNumber = normalized?.mobileNumber || null;
+    const accountLast4 = getMaskedAccountLast4(primaryAccount?.accountNumberMasked);
+
+    return {
+        consentId: normalized?.consentId || null,
+        consentHandle: normalized?.consentHandle || null,
+        clienttxnid: normalized?.clienttxnid || null,
+        txnid: normalized?.txnid || null,
+        customerId: normalized?.customerId || null,
+        mobileNumber,
+        panNumber: String(payload?.pan || '').trim().toUpperCase() || null,
+        aadhaarLast4: extractAadhaarLast4FromPayload(payload),
+        fullName: extractNameFromPayload(payload),
+        bankName: primaryAccount?.bankName || null,
+        accountType: primaryAccount?.accType || null,
+        accountNumberMasked: primaryAccount?.accountNumberMasked || normalized?.maskedAccountNumber || null,
+        accountLast4,
+        ifscCode,
+        salaryAmount: txnSalary.salaryAmount != null ? txnSalary.salaryAmount : salaryHintAmount,
+        latestSalaryAmount: txnSalary.latestSalaryAmount,
+        latestSalaryDate: txnSalary.latestSalaryDate,
+        latestSalaryNarration: txnSalary.latestSalaryNarration,
+        salaryCreditCount: txnSalary.salaryCreditCount
+    };
+}
+
 function buildCamsProcessedDataModel(payload = {}, normalized = {}) {
     if (String(normalized?.purpose || '').trim() !== 'Processed_Data') return null;
 
@@ -2655,6 +2860,8 @@ async function ingestCamsProcessedData(payload = {}, normalized = {}, refs = {})
         const batchId = Number(batchResult?.insertId || 0);
         if (!batchId) return null;
 
+        const insertedAccountIds = [];
+
         for (const account of model.accounts) {
             const accountResult = await db.executeOnDatabase(
                 GENERAL_WEBHOOK_DB_NAME,
@@ -2674,6 +2881,7 @@ async function ingestCamsProcessedData(payload = {}, normalized = {}, refs = {})
 
             const accountId = Number(accountResult?.insertId || 0);
             if (!accountId) continue;
+            insertedAccountIds.push(accountId);
 
             const categoryIdByName = new Map();
 
@@ -2723,6 +2931,41 @@ async function ingestCamsProcessedData(payload = {}, normalized = {}, refs = {})
                     ]
                 );
             }
+        }
+
+        const salaryProfile = buildCamsSalaryProfile(payload, normalized, model);
+        if (salaryProfile) {
+            await db.executeOnDatabase(
+                GENERAL_WEBHOOK_DB_NAME,
+                `INSERT INTO cams_salary_profiles
+                 (batch_id, general_webhook_log_id, cams_webhook_event_id, source, consent_id, consent_handle, clienttxnid, txnid, customer_id, mobile_number, pan_number, aadhaar_last4, full_name, bank_name, account_type, account_number_masked, account_last4, ifsc_code, salary_amount, latest_salary_amount, latest_salary_date, latest_salary_narration, salary_credit_count)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                [
+                    batchId,
+                    refs.generalWebhookLogId || null,
+                    refs.camsWebhookEventId || null,
+                    String(refs.source || '').trim() || null,
+                    salaryProfile.consentId,
+                    salaryProfile.consentHandle,
+                    salaryProfile.clienttxnid,
+                    salaryProfile.txnid,
+                    salaryProfile.customerId,
+                    salaryProfile.mobileNumber,
+                    salaryProfile.panNumber,
+                    salaryProfile.aadhaarLast4,
+                    salaryProfile.fullName,
+                    salaryProfile.bankName,
+                    salaryProfile.accountType,
+                    salaryProfile.accountNumberMasked,
+                    salaryProfile.accountLast4,
+                    salaryProfile.ifscCode,
+                    salaryProfile.salaryAmount,
+                    salaryProfile.latestSalaryAmount,
+                    salaryProfile.latestSalaryDate,
+                    salaryProfile.latestSalaryNarration,
+                    salaryProfile.salaryCreditCount
+                ]
+            );
         }
 
         return batchId;
@@ -3955,6 +4198,42 @@ async function ensureCamsProcessedDataTables() {
             INDEX idx_cams_processed_transactions_category_name (category_name),
             INDEX idx_cams_processed_transactions_txn_id (txn_id),
             INDEX idx_cams_processed_transactions_timestamp (transaction_timestamp)
+        )`
+    );
+
+    await db.executeOnDatabase(
+        GENERAL_WEBHOOK_DB_NAME,
+        `CREATE TABLE IF NOT EXISTS cams_salary_profiles (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            batch_id INT NOT NULL,
+            general_webhook_log_id INT NULL,
+            cams_webhook_event_id INT NULL,
+            source VARCHAR(80) NULL,
+            consent_id VARCHAR(160) NULL,
+            consent_handle VARCHAR(160) NULL,
+            clienttxnid VARCHAR(160) NULL,
+            txnid VARCHAR(160) NULL,
+            customer_id VARCHAR(160) NULL,
+            mobile_number VARCHAR(20) NULL,
+            pan_number VARCHAR(20) NULL,
+            aadhaar_last4 VARCHAR(4) NULL,
+            full_name VARCHAR(255) NULL,
+            bank_name VARCHAR(255) NULL,
+            account_type VARCHAR(80) NULL,
+            account_number_masked VARCHAR(80) NULL,
+            account_last4 VARCHAR(4) NULL,
+            ifsc_code VARCHAR(11) NULL,
+            salary_amount DECIMAL(18, 2) NULL,
+            latest_salary_amount DECIMAL(18, 2) NULL,
+            latest_salary_date VARCHAR(64) NULL,
+            latest_salary_narration TEXT NULL,
+            salary_credit_count INT NOT NULL DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_cams_salary_profiles_batch_id (batch_id),
+            INDEX idx_cams_salary_profiles_mobile (mobile_number),
+            INDEX idx_cams_salary_profiles_pan (pan_number),
+            INDEX idx_cams_salary_profiles_customer_id (customer_id),
+            INDEX idx_cams_salary_profiles_account_last4 (account_last4)
         )`
     );
 }
@@ -7355,6 +7634,10 @@ app.get('/api/user-data', async (req, res) => {
             let panFromDetails = null;
             let fullNameFromPanDetails = null;
             let savedBankSuggestion = null;
+            const latestCamsProfile = await getLatestCamsSalaryProfile({
+                mobileNumber: mobile,
+                panNumber: user.pan_number || ''
+            });
             if (panRows.length > 0) {
                 const aadhaarNumber = String(panRows[0].aadhaar_number || '').replace(/\D/g, '');
                 aadhaarLast4 = aadhaarNumber.length >= 4 ? aadhaarNumber.slice(-4) : null;
@@ -7404,6 +7687,7 @@ app.get('/api/user-data', async (req, res) => {
                     };
                 }
             }
+            const resolvedAadhaarLast4 = aadhaarLast4 || latestCamsProfile?.aadhaar_last4 || null;
 
             res.json({
                 success: true,
@@ -7412,12 +7696,28 @@ app.get('/api/user-data', async (req, res) => {
                     full_name: fullNameFromPanDetails || user.full_name,
                     pan_number: panFromDetails || user.pan_number,
                     dob: panRows[0]?.dob || null,
-                    aadhaar_last4: aadhaarLast4,
+                    aadhaar_last4: resolvedAadhaarLast4,
                     pan_address: panAddress,
                     cibil_score: eligibilityRows[0]?.cibil_score ?? null,
                     credit_report: creditBureauRows[0] || null,
                     aadhaar_verification: aadhaarVerificationRows[0] ? mapEAadhaarRowToResponse(aadhaarVerificationRows[0]) : null,
-                    saved_bank_suggestion: savedBankSuggestion
+                    saved_bank_suggestion: savedBankSuggestion,
+                    cams_profile: latestCamsProfile ? {
+                        mobileNumber: latestCamsProfile.mobile_number || null,
+                        panNumber: latestCamsProfile.pan_number || null,
+                        aadhaarLast4: latestCamsProfile.aadhaar_last4 || null,
+                        fullName: latestCamsProfile.full_name || null,
+                        bankName: latestCamsProfile.bank_name || null,
+                        accountType: latestCamsProfile.account_type || null,
+                        accountNumberMasked: latestCamsProfile.account_number_masked || null,
+                        accountLast4: latestCamsProfile.account_last4 || null,
+                        ifscCode: latestCamsProfile.ifsc_code || null,
+                        salaryAmount: latestCamsProfile.salary_amount == null ? null : Number(latestCamsProfile.salary_amount),
+                        latestSalaryAmount: latestCamsProfile.latest_salary_amount == null ? null : Number(latestCamsProfile.latest_salary_amount),
+                        latestSalaryDate: latestCamsProfile.latest_salary_date || null,
+                        latestSalaryNarration: latestCamsProfile.latest_salary_narration || null,
+                        salaryCreditCount: Number(latestCamsProfile.salary_credit_count || 0)
+                    } : null
                 }
             });
         } else {
@@ -9346,6 +9646,7 @@ app.post('/api/verify-bank-account', async (req, res) => {
     const beneficiaryMobile = String(req.body?.beneficiaryMobile || '').trim();
     const beneficiaryName = String(req.body?.beneficiaryName || '').trim();
     const email = String(req.body?.email || '').trim().toLowerCase();
+    const panNumber = String(req.body?.panNumber || '').trim().toUpperCase();
     const ip = getClientIp(req) || 'unknown';
     const requestPayload = {
         beneficiaryAccount,
@@ -9414,6 +9715,40 @@ app.post('/api/verify-bank-account', async (req, res) => {
         });
         return res.status(400).json({ success: false, message: 'Valid 11-character IFSC code is required' });
     }
+
+    const camsAccountValidation = await validateAccountAgainstCamsProfile({
+        accountNumber: beneficiaryAccount,
+        mobileNumber: beneficiaryMobile,
+        panNumber
+    });
+    if (!camsAccountValidation.valid) {
+        logBankVerificationEvent('rejected', {
+            mobile: beneficiaryMobile,
+            accountNumber: beneficiaryAccount,
+            ifscCode: beneficiaryIFSC,
+            ip,
+            reason: 'cams_account_last4_mismatch'
+        });
+        await insertBankVerificationLog(req, {
+            mobileNumber: beneficiaryMobile,
+            beneficiaryName,
+            accountLast4: beneficiaryAccount.slice(-4) || null,
+            ifscCode: beneficiaryIFSC || null,
+            requestPayload,
+            responsePayload: {
+                expectedAccountLast4: camsAccountValidation.profile?.account_last4 || null,
+                camsProfileId: camsAccountValidation.profile?.id || null
+            },
+            verificationStatus: 'REJECTED',
+            reason: 'cams_account_last4_mismatch'
+        });
+        return res.status(400).json({
+            success: false,
+            code: 'ACCOUNT_MISMATCH',
+            message: camsAccountValidation.reason
+        });
+    }
+
     if (!SIGNZY_BANK_VERIFICATION_AUTH_TOKEN) {
         logBankVerificationEvent('failed', {
             mobile: beneficiaryMobile,
@@ -9679,6 +10014,38 @@ app.post('/api/penny-drop', async (req, res) => {
         });
         return res.status(400).json({ success: false, message: 'Account number and IFSC are required for penny drop' });
     }
+
+    const camsAccountValidation = await validateAccountAgainstCamsProfile({
+        accountNumber: beneficiaryAccount,
+        mobileNumber: beneficiaryMobile,
+        panNumber
+    });
+    if (!camsAccountValidation.valid) {
+        await insertPennyDropLog(req, {
+            userId,
+            mobileNumber: beneficiaryMobile,
+            panNumber,
+            accountNumber: beneficiaryAccount || null,
+            ifscCode: beneficiaryIFSC || null,
+            beneficiaryName,
+            email,
+            userValidationStatus,
+            pennyDropStatus: 'INVALID',
+            failureStage: 'ACCOUNT_MATCH',
+            reason: camsAccountValidation.reason,
+            requestPayload,
+            responsePayload: {
+                expectedAccountLast4: camsAccountValidation.profile?.account_last4 || null,
+                camsProfileId: camsAccountValidation.profile?.id || null
+            }
+        });
+        return res.status(400).json({
+            success: false,
+            code: 'ACCOUNT_MISMATCH',
+            message: camsAccountValidation.reason
+        });
+    }
+
     if (!SIGNZY_BANK_VERIFICATION_AUTH_TOKEN) {
         await insertPennyDropLog(req, {
             userId,

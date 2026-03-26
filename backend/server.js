@@ -4781,6 +4781,18 @@ async function updateMoneyoneSessionById(id, details = {}) {
     return id;
 }
 
+function isReusableFinduitConsentStatus(status) {
+    const normalized = String(status || '').trim().toUpperCase();
+    return [
+        'PENDING',
+        'CONSENT_CREATED',
+        'CONSENT_PENDING',
+        'CONSENT',
+        'ACTIVE',
+        'WAITING_FOR_CONSENT'
+    ].includes(normalized);
+}
+
 async function syncMoneyoneSessionFromCamsWebhook(normalized = {}, payload = {}, headersJson = {}) {
     const existing = await findMoneyoneSessionForWebhook({
         consentId: normalized.consentId,
@@ -9091,6 +9103,33 @@ app.post('/api/moneyone/consent', async (req, res) => {
         let normalized;
 
         if (isFinduitProviderActive()) {
+            const reusableSession = await findMoneyoneSessionForWebhook({
+                consentId: String(providerPayload.consentId || '').trim() || null,
+                consentHandle: String(providerPayload.consentHandle || '').trim() || null,
+                sessionId: String(providerPayload.sessionId || '').trim() || null,
+                mobileNumber: mobile || String(providerPayload.partyIdentifierValue || '').trim() || null
+            });
+
+            if (
+                reusableSession?.id &&
+                isReusableFinduitConsentStatus(reusableSession.last_event_status || reusableSession.status) &&
+                String(reusableSession.redirect_url || '').trim() &&
+                String(reusableSession.consent_handle || reusableSession.session_id || '').trim()
+            ) {
+                return res.json({
+                    success: true,
+                    message: 'Reusing existing salary account consent session',
+                    consent: {
+                        consentHandle: String(reusableSession.consent_handle || reusableSession.session_id || '').trim() || null,
+                        consentId: String(reusableSession.consent_id || '').trim() || null,
+                        redirectUrl: String(reusableSession.redirect_url || '').trim() || null,
+                        status: String(reusableSession.last_event_status || reusableSession.status || 'PENDING').trim() || 'PENDING'
+                    },
+                    data: reusableSession.response_payload ? parseJsonObject(reusableSession.response_payload) : null,
+                    reused: true
+                });
+            }
+
             const aaMobile = String(providerPayload.partyIdentifierValue || mobile || '').trim();
             const aaHandleId = String(providerPayload.vua || '').trim();
             const generatedSessionId = crypto.randomUUID();

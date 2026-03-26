@@ -757,6 +757,10 @@ function LoanApplication() {
                 polling: Boolean(consentHandle)
             }));
 
+            if (data?.reused) {
+                showPopup("Resuming existing validation session.", "info");
+            }
+
             if (redirectUrl) {
                 setMoneyOneModal({ open: true, url: redirectUrl });
             }

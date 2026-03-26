@@ -681,6 +681,9 @@ const SIGNZY_DOC_SIGNER_X = Number.isFinite(Number.parseInt(process.env.SIGNZY_D
 const SIGNZY_DOC_SIGNER_Y = Number.isFinite(Number.parseInt(process.env.SIGNZY_DOC_SIGNER_Y, 10)) ? Number.parseInt(process.env.SIGNZY_DOC_SIGNER_Y, 10) : 10;
 const SIGNZY_DOC_SIGNER_HEIGHT = Math.max(70, Number.isFinite(Number.parseInt(process.env.SIGNZY_DOC_SIGNER_HEIGHT, 10)) ? Number.parseInt(process.env.SIGNZY_DOC_SIGNER_HEIGHT, 10) : 70);
 const SIGNZY_DOC_SIGNER_WIDTH = Math.max(130, Number.isFinite(Number.parseInt(process.env.SIGNZY_DOC_SIGNER_WIDTH, 10)) ? Number.parseInt(process.env.SIGNZY_DOC_SIGNER_WIDTH, 10) : 130);
+const FACE_MATCH_AWS_REGION = String(process.env.FACE_MATCH_AWS_REGION || process.env.AWS_REGION || 'ap-south-1').trim();
+const FACE_MATCH_SIMILARITY_THRESHOLD = Math.min(99, Math.max(50, Number(process.env.FACE_MATCH_SIMILARITY_THRESHOLD || 50) || 50));
+const FACE_MATCH_ENABLED = String(process.env.FACE_MATCH_ENABLED || 'true').trim().toLowerCase() !== 'false';
 const MONEYONE_BASE_URL = String(process.env.MONEYONE_BASE_URL || '').trim();
 const MONEYONE_CLIENT_ID = String(process.env.MONEYONE_CLIENT_ID || '').trim();
 const MONEYONE_CLIENT_SECRET = String(process.env.MONEYONE_CLIENT_SECRET || '').trim();
@@ -2223,12 +2226,143 @@ const getLatestCamsSalaryProfile = async ({ mobileNumber, panNumber } = {}) => {
              LIMIT 1`,
             params
         );
-        return rows[0] || null;
+        if (rows[0]) return rows[0];
+        return getLatestCamsSalaryProfileFromWebhookLogs({
+            mobileNumber: normalizedMobile,
+            panNumber: normalizedPan
+        });
     } catch (error) {
         console.error('CAMS Salary Profile Lookup Error:', error.message);
-        return null;
+        return getLatestCamsSalaryProfileFromWebhookLogs({
+            mobileNumber: normalizedMobile,
+            panNumber: normalizedPan
+        });
     }
 };
+
+const mapSalaryProfileToStoredFinduitItem = (row = {}) => ({
+    linkReferenceNumber: `cams-${row.id || row.general_webhook_log_id || row.txnid || row.customer_id || 'profile'}`,
+    linkRefNumber: `cams-${row.id || row.general_webhook_log_id || row.txnid || row.customer_id || 'profile'}`,
+    maskedAccountNumber: row.account_number_masked || '',
+    bank: row.bank_name || '',
+    fiType: 'DEPOSIT',
+    Profile: {
+        Holders: {
+            Holder: [
+                {
+                    name: row.full_name || ''
+                }
+            ]
+        }
+    },
+    Summary: {
+        type: row.account_type || '',
+        ifscCode: row.ifsc_code || ''
+    },
+    camsProfile: {
+        salaryAmount: row.salary_amount == null ? null : Number(row.salary_amount),
+        latestSalaryAmount: row.latest_salary_amount == null ? null : Number(row.latest_salary_amount),
+        latestSalaryDate: row.latest_salary_date || null,
+        latestSalaryNarration: row.latest_salary_narration || null,
+        salaryCreditCount: Number(row.salary_credit_count || 0),
+        accountLast4: row.account_last4 || null,
+        mobileNumber: row.mobile_number || null,
+        panNumber: row.pan_number || null
+    }
+});
+
+async function getLatestCamsSalaryProfileFromWebhookLogs({ mobileNumber, panNumber } = {}) {
+    const normalizedMobile = String(mobileNumber || '').trim();
+    const normalizedPan = String(panNumber || '').trim().toUpperCase();
+    if (!normalizedMobile && !normalizedPan) return null;
+
+    try {
+        const conditions = [`JSON_UNQUOTE(JSON_EXTRACT(payload, '$.purpose')) = 'Processed_Data'`];
+        const params = [];
+        const identityClauses = [];
+
+        if (normalizedMobile) {
+            identityClauses.push(`JSON_UNQUOTE(JSON_EXTRACT(payload, '$.customerId')) LIKE ?`);
+            params.push(`${normalizedMobile}@%`);
+        }
+        if (normalizedPan) {
+            identityClauses.push(`UPPER(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.pan'))) = ?`);
+            params.push(normalizedPan);
+        }
+
+        if (!identityClauses.length) return null;
+        conditions.push(`(${identityClauses.join(' OR ')})`);
+
+        const rows = await db.queryOnDatabase(
+            GENERAL_WEBHOOK_DB_NAME,
+            `SELECT id, source, payload, status, created_at
+             FROM general_webhook_logs
+             WHERE ${conditions.join(' AND ')}
+             ORDER BY created_at DESC, id DESC
+             LIMIT 5`,
+            params
+        );
+
+        for (const row of rows) {
+            const payload = parseJsonObject(row.payload) || row.payload;
+            if (!payload || typeof payload !== 'object') continue;
+
+            const customerId = String(payload?.customerId || '').trim() || null;
+            const derivedMobile = customerId && customerId.includes('@')
+                ? String(customerId.split('@')[0] || '').trim() || null
+                : null;
+            const normalized = {
+                purpose: String(payload?.purpose || '').trim() || null,
+                consentId: String(payload?.consentid || payload?.consentId || '').trim() || null,
+                consentHandle: String(payload?.consentHandle || payload?.sessionId || '').trim() || null,
+                clienttxnid: String(payload?.clienttxnid || '').trim() || null,
+                txnid: String(payload?.txnid || '').trim() || null,
+                customerId,
+                mobileNumber: normalizedMobile || derivedMobile,
+                maskedAccountNumber: String(payload?.maskedAccountNumber || payload?.dataDetail?.maskedAccountNumber || '').trim() || null,
+                accRefNumber: String(payload?.accRefNumber || payload?.dataDetail?.accRefNumber || '').trim() || null,
+                timestampUtc: String(payload?.timestamp || '').trim() || null,
+                status: String(row.status || '').trim() || null
+            };
+
+            const model = buildCamsProcessedDataModel(payload, normalized);
+            const salaryProfile = buildCamsSalaryProfile(payload, normalized, model);
+            if (!salaryProfile) continue;
+
+            return {
+                id: null,
+                batch_id: null,
+                general_webhook_log_id: row.id,
+                cams_webhook_event_id: null,
+                source: row.source || null,
+                consent_id: salaryProfile.consentId,
+                consent_handle: salaryProfile.consentHandle,
+                clienttxnid: salaryProfile.clienttxnid,
+                txnid: salaryProfile.txnid,
+                customer_id: salaryProfile.customerId,
+                mobile_number: salaryProfile.mobileNumber,
+                pan_number: salaryProfile.panNumber,
+                aadhaar_last4: salaryProfile.aadhaarLast4,
+                full_name: salaryProfile.fullName,
+                bank_name: salaryProfile.bankName,
+                account_type: salaryProfile.accountType,
+                account_number_masked: salaryProfile.accountNumberMasked,
+                account_last4: salaryProfile.accountLast4,
+                ifsc_code: salaryProfile.ifscCode,
+                salary_amount: salaryProfile.salaryAmount,
+                latest_salary_amount: salaryProfile.latestSalaryAmount,
+                latest_salary_date: salaryProfile.latestSalaryDate,
+                latest_salary_narration: salaryProfile.latestSalaryNarration,
+                salary_credit_count: salaryProfile.salaryCreditCount,
+                created_at: row.created_at || null
+            };
+        }
+        return null;
+    } catch (error) {
+        console.error('CAMS Salary Profile Webhook Fallback Error:', error.message);
+        return null;
+    }
+}
 
 const getStoredFinduitFiItems = async ({ mobileNumber, panNumber, consentId, sessionId } = {}) => {
     const conditions = [];
@@ -2268,37 +2402,22 @@ const getStoredFinduitFiItems = async ({ mobileNumber, panNumber, consentId, ses
              LIMIT 20`,
             params
         );
+        if (rows.length) {
+            return rows.map((row) => mapSalaryProfileToStoredFinduitItem(row));
+        }
 
-        return rows.map((row) => ({
-            linkReferenceNumber: `cams-${row.id}`,
-            linkRefNumber: `cams-${row.id}`,
-            maskedAccountNumber: row.account_number_masked || '',
-            bank: row.bank_name || '',
-            fiType: 'DEPOSIT',
-            Profile: {
-                Holders: {
-                    Holder: [
-                        {
-                            name: row.full_name || ''
-                        }
-                    ]
-                }
-            },
-            Summary: {
-                type: row.account_type || '',
-                ifscCode: row.ifsc_code || ''
-            },
-            camsProfile: {
-                salaryAmount: row.salary_amount == null ? null : Number(row.salary_amount),
-                latestSalaryAmount: row.latest_salary_amount == null ? null : Number(row.latest_salary_amount),
-                latestSalaryDate: row.latest_salary_date || null,
-                latestSalaryNarration: row.latest_salary_narration || null,
-                accountLast4: row.account_last4 || null
-            }
-        }));
+        const webhookFallback = await getLatestCamsSalaryProfileFromWebhookLogs({
+            mobileNumber: normalizedMobile,
+            panNumber: normalizedPan
+        });
+        return webhookFallback ? [mapSalaryProfileToStoredFinduitItem(webhookFallback)] : [];
     } catch (error) {
         console.error('Stored Finduit FI Item Lookup Error:', error.message);
-        return [];
+        const webhookFallback = await getLatestCamsSalaryProfileFromWebhookLogs({
+            mobileNumber: normalizedMobile,
+            panNumber: normalizedPan
+        });
+        return webhookFallback ? [mapSalaryProfileToStoredFinduitItem(webhookFallback)] : [];
     }
 };
 
@@ -4024,6 +4143,34 @@ async function ensurePennyDropLogsTable() {
     await db.execute(sql);
 }
 
+async function ensureFaceMatchLogsTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS face_match_logs (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            user_id INT NULL,
+            mobile_number VARCHAR(15) NULL,
+            email VARCHAR(255) NULL,
+            aadhaar_request_id VARCHAR(100) NULL,
+            aadhaar_image_url TEXT NULL,
+            selfie_image_url TEXT NULL,
+            provider_name VARCHAR(50) NOT NULL DEFAULT 'aws-rekognition',
+            similarity_score DECIMAL(5,2) NULL,
+            threshold_score DECIMAL(5,2) NULL,
+            match_status VARCHAR(32) NULL,
+            reason VARCHAR(255) NULL,
+            request_payload JSON NULL,
+            response_payload JSON NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_face_match_user (user_id),
+            INDEX idx_face_match_mobile (mobile_number),
+            INDEX idx_face_match_email (email),
+            INDEX idx_face_match_aadhaar_request (aadhaar_request_id),
+            INDEX idx_face_match_status (match_status)
+        )
+    `;
+    await db.execute(sql);
+}
+
 async function ensureEsignLogsTable() {
     const sql = `
         CREATE TABLE IF NOT EXISTS esign_logs (
@@ -5018,6 +5165,245 @@ function mapEAadhaarRowToResponse(row = {}) {
         x509SubjectName: row.x509_subject_name || null,
         validAadhaarDsc: row.valid_aadhaar_dsc || null
     };
+}
+
+function streamToBuffer(stream) {
+    return new Promise((resolve, reject) => {
+        const chunks = [];
+        stream.on('data', (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+        stream.on('error', reject);
+        stream.on('end', () => resolve(Buffer.concat(chunks)));
+    });
+}
+
+function sha256Hex(value) {
+    return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+function hmacSha256(key, value, encoding) {
+    return crypto.createHmac('sha256', key).update(value).digest(encoding);
+}
+
+function getAwsSignatureKey(secretAccessKey, dateStamp, region, service) {
+    const kDate = hmacSha256(`AWS4${secretAccessKey}`, dateStamp);
+    const kRegion = hmacSha256(kDate, region);
+    const kService = hmacSha256(kRegion, service);
+    return hmacSha256(kService, 'aws4_request');
+}
+
+async function callAwsRekognitionCompareFaces({ sourceBytes, targetBytes, similarityThreshold = FACE_MATCH_SIMILARITY_THRESHOLD } = {}) {
+    const accessKeyId = String(process.env.AWS_ACCESS_KEY_ID || '').trim();
+    const secretAccessKey = String(process.env.AWS_SECRET_ACCESS_KEY || '').trim();
+    const sessionToken = String(process.env.AWS_SESSION_TOKEN || '').trim();
+    if (!accessKeyId || !secretAccessKey) {
+        throw new Error('AWS credentials are not configured for face matching');
+    }
+
+    const region = FACE_MATCH_AWS_REGION || 'ap-south-1';
+    const service = 'rekognition';
+    const host = `rekognition.${region}.amazonaws.com`;
+    const endpoint = `https://${host}/`;
+    const amzDate = new Date().toISOString().replace(/[:-]|\.\d{3}/g, '');
+    const dateStamp = amzDate.slice(0, 8);
+    const payload = JSON.stringify({
+        SourceImage: { Bytes: Buffer.from(sourceBytes).toString('base64') },
+        TargetImage: { Bytes: Buffer.from(targetBytes).toString('base64') },
+        SimilarityThreshold: similarityThreshold
+    });
+    const payloadHash = sha256Hex(payload);
+    const canonicalHeaders = [
+        `content-type:application/x-amz-json-1.1`,
+        `host:${host}`,
+        `x-amz-date:${amzDate}`,
+        `x-amz-target:RekognitionService.CompareFaces`
+    ];
+    const signedHeaders = 'content-type;host;x-amz-date;x-amz-target';
+    const canonicalRequest = [
+        'POST',
+        '/',
+        '',
+        `${canonicalHeaders.join('\n')}\n`,
+        signedHeaders,
+        payloadHash
+    ].join('\n');
+    const credentialScope = `${dateStamp}/${region}/${service}/aws4_request`;
+    const stringToSign = [
+        'AWS4-HMAC-SHA256',
+        amzDate,
+        credentialScope,
+        sha256Hex(canonicalRequest)
+    ].join('\n');
+    const signingKey = getAwsSignatureKey(secretAccessKey, dateStamp, region, service);
+    const signature = hmacSha256(signingKey, stringToSign, 'hex');
+    const authorization = `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
+    const headers = {
+        'Content-Type': 'application/x-amz-json-1.1',
+        'X-Amz-Date': amzDate,
+        'X-Amz-Target': 'RekognitionService.CompareFaces',
+        Authorization: authorization
+    };
+    if (sessionToken) {
+        headers['X-Amz-Security-Token'] = sessionToken;
+    }
+
+    const response = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: payload
+    });
+    const responsePayload = await parseJsonOrText(response);
+    if (!response.ok) {
+        const message = extractProviderErrorMessage(responsePayload, `AWS Rekognition CompareFaces failed with status ${response.status}`);
+        const error = new Error(message);
+        error.statusCode = response.status;
+        error.payload = responsePayload;
+        throw error;
+    }
+    return responsePayload;
+}
+
+function resolveInternalImageUrlParts(inputUrl = '') {
+    const raw = String(inputUrl || '').trim();
+    if (!raw) return null;
+
+    try {
+        const normalized = raw.startsWith('http://') || raw.startsWith('https://')
+            ? new URL(raw)
+            : new URL(raw, 'http://internal.local');
+        const pathname = normalized.pathname || '';
+        if (pathname === '/api/view-image') {
+            const key = String(normalized.searchParams.get('key') || '').trim();
+            return key ? { type: 's3', key } : null;
+        }
+        if (pathname.startsWith('/api/uploads/')) {
+            return { type: 'local', filename: path.basename(decodeURIComponent(pathname.replace('/api/uploads/', ''))) };
+        }
+    } catch (_error) {
+        return null;
+    }
+
+    return null;
+}
+
+async function loadImageBufferFromStoredUrl(inputUrl = '') {
+    const raw = String(inputUrl || '').trim();
+    if (!raw) {
+        throw new Error('Image URL is missing');
+    }
+
+    const internal = resolveInternalImageUrlParts(raw);
+    if (internal?.type === 's3') {
+        if (!s3Enabled || !s3) {
+            throw new Error('S3 is not configured for image retrieval');
+        }
+        const response = await s3.send(new GetObjectCommand({
+            Bucket: process.env.AWS_S3_BUCKET,
+            Key: internal.key
+        }));
+        return streamToBuffer(response.Body);
+    }
+
+    if (internal?.type === 'local') {
+        const fullPath = path.join(uploadDir, internal.filename);
+        return fs.promises.readFile(fullPath);
+    }
+
+    if (raw.startsWith('http://') || raw.startsWith('https://')) {
+        const response = await fetch(raw);
+        if (!response.ok) {
+            throw new Error(`Failed to fetch image bytes (HTTP ${response.status})`);
+        }
+        return Buffer.from(await response.arrayBuffer());
+    }
+
+    throw new Error('Unsupported image URL format');
+}
+
+async function findLatestEAadhaarVerification({ requestId = '', userId = null, mobile = '', email = '' } = {}) {
+    if (requestId) {
+        const byRequestId = await db.query(
+            `SELECT *
+             FROM e_aadhaar_verifications
+             WHERE request_id = ?
+             ORDER BY updated_at DESC, created_at DESC
+             LIMIT 1`,
+            [requestId]
+        );
+        if (byRequestId.length) return byRequestId[0];
+    }
+
+    if (Number.isFinite(userId) && userId > 0) {
+        const byUser = await db.query(
+            `SELECT *
+             FROM e_aadhaar_verifications
+             WHERE user_id = ?
+             ORDER BY updated_at DESC, created_at DESC
+             LIMIT 1`,
+            [userId]
+        );
+        if (byUser.length) return byUser[0];
+    }
+
+    if (mobile) {
+        const byMobile = await db.query(
+            `SELECT *
+             FROM e_aadhaar_verifications
+             WHERE mobile_number = ?
+             ORDER BY updated_at DESC, created_at DESC
+             LIMIT 1`,
+            [mobile]
+        );
+        if (byMobile.length) return byMobile[0];
+    }
+
+    if (email) {
+        const byEmail = await db.query(
+            `SELECT *
+             FROM e_aadhaar_verifications
+             WHERE email = ?
+             ORDER BY updated_at DESC, created_at DESC
+             LIMIT 1`,
+            [email]
+        );
+        if (byEmail.length) return byEmail[0];
+    }
+
+    return null;
+}
+
+async function insertFaceMatchLog({
+    userId = null,
+    mobile = '',
+    email = '',
+    aadhaarRequestId = '',
+    aadhaarImageUrl = '',
+    selfieImageUrl = '',
+    similarityScore = null,
+    thresholdScore = FACE_MATCH_SIMILARITY_THRESHOLD,
+    matchStatus = '',
+    reason = '',
+    requestPayload = null,
+    responsePayload = null
+} = {}) {
+    return db.execute(
+        `INSERT INTO face_match_logs
+         (user_id, mobile_number, email, aadhaar_request_id, aadhaar_image_url, selfie_image_url, provider_name, similarity_score, threshold_score, match_status, reason, request_payload, response_payload)
+         VALUES (?, ?, ?, ?, ?, ?, 'aws-rekognition', ?, ?, ?, ?, ?, ?)`,
+        [
+            Number.isFinite(userId) ? userId : null,
+            mobile || null,
+            email || null,
+            aadhaarRequestId || null,
+            aadhaarImageUrl || null,
+            selfieImageUrl || null,
+            similarityScore != null ? Number(similarityScore) : null,
+            Number(thresholdScore),
+            matchStatus || null,
+            reason || null,
+            requestPayload ? JSON.stringify(requestPayload) : null,
+            responsePayload ? JSON.stringify(responsePayload) : null
+        ]
+    );
 }
 
 const BRE_SETTING_DEFINITIONS = {
@@ -6339,6 +6725,9 @@ ensureBankVerificationLogsTable().catch((err) => {
 ensurePennyDropLogsTable().catch((err) => {
     console.error('Penny Drop Logs Table Init Error:', err.message);
 });
+ensureFaceMatchLogsTable().catch((err) => {
+    console.error('Face Match Logs Table Init Error:', err.message);
+});
 ensureEsignLogsTable().catch((err) => {
     console.error('eSign Logs Table Init Error:', err.message);
 });
@@ -7426,7 +7815,7 @@ app.get('/api/health', async (req, res) => {
     }
 });
 
-const { S3Client } = require('@aws-sdk/client-s3');
+const { S3Client, GetObjectCommand } = require('@aws-sdk/client-s3');
 const multerS3 = require('multer-s3');
 
 const isVercelRuntime = Boolean(process.env.VERCEL);
@@ -10977,6 +11366,124 @@ app.get('/api/uploads/:filename', (req, res) => {
             if (!res.headersSent) res.status(404).send('File not found');
         }
     });
+});
+
+app.post('/api/face-match/selfie-vs-aadhaar', async (req, res) => {
+    const userId = req.body?.userId ? Number(req.body.userId) : null;
+    const mobile = String(req.body?.mobile || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const aadhaarRequestId = String(req.body?.aadhaarRequestId || '').trim();
+    const selfieUrl = String(req.body?.selfieUrl || '').trim();
+
+    if (!FACE_MATCH_ENABLED) {
+        return res.status(503).json({ success: false, matched: false, message: 'Face match is disabled' });
+    }
+    if (!selfieUrl) {
+        return res.status(400).json({ success: false, matched: false, message: 'Selfie image URL is required' });
+    }
+
+    const requestPayload = {
+        userId: Number.isFinite(userId) ? userId : null,
+        mobile: mobile || null,
+        email: email || null,
+        aadhaarRequestId: aadhaarRequestId || null,
+        selfieUrl
+    };
+
+    try {
+        const eAadhaarRow = await findLatestEAadhaarVerification({ requestId: aadhaarRequestId, userId, mobile, email });
+        if (!eAadhaarRow) {
+            await insertFaceMatchLog({
+                userId,
+                mobile,
+                email,
+                aadhaarRequestId,
+                selfieImageUrl: selfieUrl,
+                matchStatus: 'AADHAAR_NOT_FOUND',
+                reason: 'Aadhaar verification record not found',
+                requestPayload
+            });
+            return res.status(404).json({ success: false, matched: false, message: 'Aadhaar image not found. Please complete Aadhaar verification again.' });
+        }
+
+        const aadhaarImageUrl = String(eAadhaarRow.aadhaar_jpeg_url || eAadhaarRow.photo_url || '').trim();
+        if (!aadhaarImageUrl) {
+            await insertFaceMatchLog({
+                userId,
+                mobile,
+                email,
+                aadhaarRequestId: eAadhaarRow.request_id || aadhaarRequestId,
+                selfieImageUrl: selfieUrl,
+                matchStatus: 'AADHAAR_IMAGE_MISSING',
+                reason: 'Aadhaar image URL is missing',
+                requestPayload
+            });
+            return res.status(404).json({ success: false, matched: false, message: 'Aadhaar image is not available for face match.' });
+        }
+
+        const [selfieBytes, aadhaarBytes] = await Promise.all([
+            loadImageBufferFromStoredUrl(selfieUrl),
+            loadImageBufferFromStoredUrl(aadhaarImageUrl)
+        ]);
+        const responsePayload = await callAwsRekognitionCompareFaces({
+            sourceBytes: selfieBytes,
+            targetBytes: aadhaarBytes,
+            similarityThreshold: FACE_MATCH_SIMILARITY_THRESHOLD
+        });
+        const bestMatch = Array.isArray(responsePayload?.FaceMatches) && responsePayload.FaceMatches.length
+            ? responsePayload.FaceMatches[0]
+            : null;
+        const similarity = bestMatch?.Similarity != null ? Number(bestMatch.Similarity) : 0;
+        const matched = similarity >= FACE_MATCH_SIMILARITY_THRESHOLD;
+        const message = matched
+            ? 'Face match successful'
+            : 'Selfie does not match the Aadhaar photo. Please capture a clear selfie of the same person.';
+
+        const insertResult = await insertFaceMatchLog({
+            userId,
+            mobile,
+            email,
+            aadhaarRequestId: eAadhaarRow.request_id || aadhaarRequestId,
+            aadhaarImageUrl,
+            selfieImageUrl: selfieUrl,
+            similarityScore: similarity,
+            thresholdScore: FACE_MATCH_SIMILARITY_THRESHOLD,
+            matchStatus: matched ? 'MATCHED' : 'MISMATCH',
+            reason: matched ? 'Face matched successfully' : 'Similarity below threshold',
+            requestPayload,
+            responsePayload
+        });
+
+        return res.status(matched ? 200 : 422).json({
+            success: matched,
+            matched,
+            similarity,
+            threshold: FACE_MATCH_SIMILARITY_THRESHOLD,
+            faceMatchLogId: insertResult?.insertId || null,
+            aadhaarRequestId: eAadhaarRow.request_id || aadhaarRequestId || null,
+            aadhaarImageUrl,
+            selfieUrl,
+            message
+        });
+    } catch (error) {
+        console.error('Face Match Error:', error.message);
+        try {
+            await insertFaceMatchLog({
+                userId,
+                mobile,
+                email,
+                aadhaarRequestId,
+                selfieImageUrl: selfieUrl,
+                matchStatus: 'ERROR',
+                reason: error.message,
+                requestPayload,
+                responsePayload: error.payload || { message: error.message }
+            });
+        } catch (logError) {
+            console.error('Face Match Log Error:', logError.message);
+        }
+        return res.status(500).json({ success: false, matched: false, message: `Face match failed: ${error.message}` });
+    }
 });
 
 // 7. Upload Document Route (Salary Slips, Photos)

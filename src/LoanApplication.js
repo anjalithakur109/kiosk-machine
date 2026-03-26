@@ -103,6 +103,29 @@ const getFirstSearchParam = (searchParams, keys = []) => {
     return '';
 };
 
+const buildCenteredPopupFeatures = ({ width = 672, height = 672 } = {}) => {
+    const dualScreenLeft = window.screenLeft ?? window.screenX ?? 0;
+    const dualScreenTop = window.screenTop ?? window.screenY ?? 0;
+    const viewportWidth = window.innerWidth || document.documentElement.clientWidth || window.screen.width || width;
+    const viewportHeight = window.innerHeight || document.documentElement.clientHeight || window.screen.height || height;
+    const left = Math.max(0, dualScreenLeft + Math.round((viewportWidth - width) / 2));
+    const top = Math.max(0, dualScreenTop + Math.round((viewportHeight - height) / 2));
+
+    return [
+        'popup=yes',
+        'toolbar=no',
+        'menubar=no',
+        'location=yes',
+        'status=no',
+        'resizable=yes',
+        'scrollbars=yes',
+        `width=${width}`,
+        `height=${height}`,
+        `left=${left}`,
+        `top=${top}`
+    ].join(',');
+};
+
 const buildPersistedLoanApplicationState = ({
     userMobile,
     step,
@@ -237,7 +260,10 @@ function LoanApplication() {
     const [verificationData, setVerificationData] = useState(savedState.verificationData || {
         aadhaarRequestId: '',
         officialEmail: '',
-        emailOtp: ''
+        emailOtp: '',
+        selfieTempUrl: '',
+        faceMatchDone: false,
+        faceMatchSimilarity: null
     });
     const [otpStatus, setOtpStatus] = useState({
         emailSent: false
@@ -365,10 +391,14 @@ function LoanApplication() {
     const [digilockerModal, setDigilockerModal] = useState({ open: false, url: '' });
     const [cameraReady, setCameraReady] = useState(false);
     const videoRef = useRef(null);
+    const cameraRetryTimeoutRef = useRef(null);
     const digilockerPollRef = useRef(null);
+    const digilockerPollingRequestRef = useRef('');
     const digilockerStatusRequestRef = useRef({ inFlight: false, requestId: '' });
     const digilockerTerminalRequestRef = useRef('');
     const moneyOnePollRef = useRef(null);
+    const moneyOnePollingConsentRef = useRef('');
+    const moneyOneStatusRequestRef = useRef({ inFlight: false, consentHandle: '' });
     const moneyOnePollMetaRef = useRef({ attempts: 0 });
     const expectedAccountLast4 = moneyOneState.selectedAccount?.maskedAccountNumber
         ? getLast4FromMaskedAccount(moneyOneState.selectedAccount.maskedAccountNumber)
@@ -391,6 +421,7 @@ function LoanApplication() {
             window.clearInterval(digilockerPollRef.current);
             digilockerPollRef.current = null;
         }
+        digilockerPollingRequestRef.current = '';
         setDigilockerModal({ open: false, url: '' });
     };
     const stopDigilockerPolling = ({ closePopup = false, clearSession = false } = {}) => {
@@ -398,6 +429,7 @@ function LoanApplication() {
             window.clearInterval(digilockerPollRef.current);
             digilockerPollRef.current = null;
         }
+        digilockerPollingRequestRef.current = '';
         digilockerStatusRequestRef.current = { inFlight: false, requestId: '' };
         if (closePopup) {
             setDigilockerModal({ open: false, url: '' });
@@ -427,6 +459,8 @@ function LoanApplication() {
             window.clearInterval(moneyOnePollRef.current);
             moneyOnePollRef.current = null;
         }
+        moneyOnePollingConsentRef.current = '';
+        moneyOneStatusRequestRef.current = { inFlight: false, consentHandle: '' };
         moneyOnePollMetaRef.current = { attempts: 0 };
         setMoneyOneState((prev) => ({ ...prev, polling: false }));
     };
@@ -711,7 +745,14 @@ function LoanApplication() {
     useEffect(() => {
         if (!verificationData.aadhaarRequestId || aadhaarFetchState.fetched) return;
         if (digilockerTerminalRequestRef.current === verificationData.aadhaarRequestId) return;
+        if (
+            digilockerPollingRequestRef.current === verificationData.aadhaarRequestId &&
+            digilockerPollRef.current
+        ) {
+            return;
+        }
         setDigilockerState((prev) => ({ ...prev, polling: true, requestId: verificationData.aadhaarRequestId }));
+        digilockerPollingRequestRef.current = verificationData.aadhaarRequestId;
         pollDigilockerStatus(verificationData.aadhaarRequestId, { silent: true });
         if (digilockerPollRef.current) {
             window.clearInterval(digilockerPollRef.current);
@@ -724,8 +765,9 @@ function LoanApplication() {
                 window.clearInterval(digilockerPollRef.current);
                 digilockerPollRef.current = null;
             }
+            digilockerPollingRequestRef.current = '';
         };
-    }, [verificationData.aadhaarRequestId, aadhaarFetchState.fetched, pollDigilockerStatus]);
+    }, [verificationData.aadhaarRequestId, aadhaarFetchState.fetched]);
 
     useEffect(() => {
         if (step === 4) {
@@ -735,6 +777,14 @@ function LoanApplication() {
 
     const pollMoneyoneSession = useEffectEvent(async (consentHandle) => {
         if (!consentHandle) return null;
+        if (
+            moneyOneStatusRequestRef.current.inFlight &&
+            moneyOneStatusRequestRef.current.consentHandle === consentHandle
+        ) {
+            return null;
+        }
+
+        moneyOneStatusRequestRef.current = { inFlight: true, consentHandle };
 
         try {
             const baseUrl = getApiBaseUrl();
@@ -785,6 +835,10 @@ function LoanApplication() {
         } catch (error) {
             console.error('Consent session polling failed:', error);
             return null;
+        } finally {
+            if (moneyOneStatusRequestRef.current.consentHandle === consentHandle) {
+                moneyOneStatusRequestRef.current = { inFlight: false, consentHandle: '' };
+            }
         }
     });
 
@@ -871,9 +925,15 @@ function LoanApplication() {
             }
 
             if (consentHandle) {
-                stopMoneyonePolling();
+                if (moneyOnePollRef.current) {
+                    window.clearInterval(moneyOnePollRef.current);
+                    moneyOnePollRef.current = null;
+                }
+                moneyOnePollingConsentRef.current = consentHandle;
+                moneyOneStatusRequestRef.current = { inFlight: false, consentHandle: '' };
                 moneyOnePollMetaRef.current = { attempts: 0 };
                 moneyOnePollRef.current = window.setInterval(() => {
+                    if (moneyOnePollingConsentRef.current !== consentHandle) return;
                     pollMoneyoneSession(consentHandle);
                 }, MONEYONE_POLL_INTERVAL_MS);
                 pollMoneyoneSession(consentHandle);
@@ -961,6 +1021,10 @@ function LoanApplication() {
     };
 
     const stopCameraStream = () => {
+        if (cameraRetryTimeoutRef.current) {
+            window.clearTimeout(cameraRetryTimeoutRef.current);
+            cameraRetryTimeoutRef.current = null;
+        }
         const stream = videoRef.current?.srcObject;
         if (stream && typeof stream.getTracks === 'function') {
             stream.getTracks().forEach(track => track.stop());
@@ -974,7 +1038,14 @@ function LoanApplication() {
     // Camera Access
     useEffect(() => {
         const startCamera = async () => {
-            if (!videoRef.current) return;
+            if (!videoRef.current) {
+                cameraRetryTimeoutRef.current = window.setTimeout(() => {
+                    if (step === 4 && !livePhoto) {
+                        startCamera();
+                    }
+                }, 200);
+                return;
+            }
             if (!window.isSecureContext) {
                 showPopup("Camera requires HTTPS (or localhost). Please open the app in a secure context.", "error");
                 return;
@@ -1233,14 +1304,14 @@ function LoanApplication() {
 
             // IMPORTANT: Append fields BEFORE the file so Multer-S3 can use them for the S3 key
             formData.append('mobile', mobile);
-            formData.append('documentType', 'LIVE_PHOTO');
+            formData.append('documentType', 'SELFIE_TEMP');
             formData.append('userId', user.id || '');
             formData.append('applicationId', location.state?.applicationId || 'null'); // might be null in some flows
 
             formData.append('document', blob, `selfie_${Date.now()}.png`);
 
             const baseUrl = getApiBaseUrl();
-            const response = await fetch(`${baseUrl}/api/upload-document`, {
+            const response = await fetch(`${baseUrl}/api/upload-temp-selfie`, {
                 method: 'POST',
                 body: formData
             });
@@ -1259,35 +1330,13 @@ function LoanApplication() {
             }
 
             if (result.success) {
-                const faceMatchResponse = await fetch(`${baseUrl}/api/face-match/selfie-vs-aadhaar`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        userId: user.id || null,
-                        mobile,
-                        email: fetchedData?.email || verificationData?.officialEmail || user.email || '',
-                        aadhaarRequestId: verificationData?.aadhaarRequestId || loanJourney?.aadhaarRequestId || '',
-                        selfieUrl: result.url
-                    })
-                });
-
-                const faceMatchPayload = await faceMatchResponse.json().catch(() => ({}));
-                if (!faceMatchResponse.ok || !faceMatchPayload?.matched) {
-                    throw new Error(faceMatchPayload?.message || "Selfie does not match Aadhaar photo");
-                }
-
-                // Keep profile picture stable once set; update local cache only when backend updates it.
-                if (result.profilePicUpdated) {
-                    const updatedUser = { ...user, profile_pic_url: result.url };
-                    localStorage.setItem('user', JSON.stringify(updatedUser));
-                }
-
-                showPopup(
-                    result.profilePicUpdated
-                        ? "Selfie matched with Aadhaar and updated as profile picture!"
-                        : "Selfie matched with Aadhaar successfully!",
-                    "success"
-                );
+                    setVerificationData((prev) => ({
+                        ...prev,
+                        selfieTempUrl: result.url || '',
+                        faceMatchDone: false,
+                        faceMatchSimilarity: null
+                }));
+                showPopup("Selfie captured successfully. Face match will run after Aadhaar data is available.", "success");
                 setStep(5);
             } else {
 
@@ -1369,7 +1418,16 @@ function LoanApplication() {
             saveDigilockerSession({ requestId, url });
 
             clearDigilockerPendingState();
-            setDigilockerModal({ open: true, url });
+            const digilockerWindow = window.open(
+                url,
+                'digilockerVerification',
+                buildCenteredPopupFeatures({ width: 672, height: 672 })
+            );
+            if (!digilockerWindow) {
+                showPopup("Digilocker was blocked by the browser popup settings. Please allow popups and try again.", "error");
+                return;
+            }
+            showPopup("Digilocker opened in a popup window. Complete the authorization there, then return here.", "info");
         } catch (error) {
             console.error("Digilocker URL creation failed:", error);
             clearStoredDigilockerSession();
@@ -1411,6 +1469,35 @@ function LoanApplication() {
                     return;
                 }
                 const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+                const selfieUrl = String(verificationData.selfieTempUrl || '').trim();
+                if (!selfieUrl) {
+                    showPopup("Please capture your selfie before continuing.", "error");
+                    return;
+                }
+                if (!verificationData.faceMatchDone) {
+                    const faceMatchResponse = await fetch(`${baseUrl}/api/face-match/selfie-vs-aadhaar`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            userId: storedUser.id || null,
+                            mobile: storedUser.mobile_number || fetchedData?.mobile || '',
+                            email: verificationData?.officialEmail || storedUser.email || '',
+                            aadhaarRequestId: verificationData?.aadhaarRequestId || loanJourney?.aadhaarRequestId || '',
+                            selfieUrl
+                        })
+                    });
+                    const faceMatchPayload = await faceMatchResponse.json().catch(() => ({}));
+                    if (!faceMatchResponse.ok || !faceMatchPayload?.matched) {
+                        showPopup(faceMatchPayload?.message || "Selfie does not match Aadhaar photo.", "error");
+                        return;
+                    }
+                    setVerificationData((prev) => ({
+                        ...prev,
+                        faceMatchDone: true,
+                        faceMatchSimilarity: faceMatchPayload?.similarity ?? null,
+                        selfieTempUrl: faceMatchPayload?.selfieUrl || selfieUrl
+                    }));
+                }
                 const selectedAmount = Number(String(selectedOffer?.amount || '').replace(/[^\d.-]/g, '')) || 0;
                 const requestAmount = Number(selectedAmount || requestedAmount || 0);
                 const customerNameForLoan = String(
@@ -1733,47 +1820,6 @@ function LoanApplication() {
                                     type="button"
                                     className="secondary-btn"
                                     onClick={closeMoneyOneModal}
-                                >
-                                    Done
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-                )}
-                {digilockerModal.open && (
-                    <div className="moneyone-modal-overlay">
-                        <div className="moneyone-modal">
-                            <div className="moneyone-modal__header">
-                                <div>
-                                    <h3>Aadhaar Verification</h3>
-                                    <p>Complete the Digilocker authorization here and then return to the form.</p>
-                                </div>
-                                <button
-                                    type="button"
-                                    className="moneyone-modal__close"
-                                    onClick={closeDigilockerModal}
-                                    aria-label="Close Aadhaar verification"
-                                >
-                                    ×
-                                </button>
-                            </div>
-                            <div className="moneyone-modal__body">
-                                {digilockerModal.url ? (
-                                    <iframe
-                                        title="Aadhaar verification"
-                                        src={digilockerModal.url}
-                                        className="moneyone-modal__iframe"
-                                        allow="camera; microphone; clipboard-read; clipboard-write"
-                                    />
-                                ) : (
-                                    <div className="moneyone-modal__empty">Unable to open the Aadhaar verification journey.</div>
-                                )}
-                            </div>
-                            <div className="moneyone-modal__footer">
-                                <button
-                                    type="button"
-                                    className="secondary-btn"
-                                    onClick={closeDigilockerModal}
                                 >
                                     Done
                                 </button>

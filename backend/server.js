@@ -43,10 +43,15 @@ function extractProviderErrorMessage(payload, fallbackMessage) {
         visited.add(current);
 
         if (typeof current.message === 'string' && current.message.trim()) return current.message.trim();
+        if (typeof current.Message === 'string' && current.Message.trim()) return current.Message.trim();
         if (typeof current.error === 'string' && current.error.trim()) return current.error.trim();
         if (typeof current.reason === 'string' && current.reason.trim()) return current.reason.trim();
+        if (typeof current.code === 'string' && current.code.trim()) return current.code.trim();
+        if (typeof current.Code === 'string' && current.Code.trim()) return current.Code.trim();
+        if (typeof current.__type === 'string' && current.__type.trim()) return current.__type.trim();
 
         if (current.message && typeof current.message === 'object') queue.push(current.message);
+        if (current.Message && typeof current.Message === 'object') queue.push(current.Message);
         if (current.error && typeof current.error === 'object') queue.push(current.error);
         if (current.reason && typeof current.reason === 'object') queue.push(current.reason);
         if (current.result && typeof current.result === 'object') queue.push(current.result);
@@ -5275,7 +5280,8 @@ async function callAwsRekognitionCompareFaces({ sourceBytes, targetBytes, simila
     });
     const responsePayload = await parseJsonOrText(response);
     if (!response.ok) {
-        const message = extractProviderErrorMessage(responsePayload, `AWS Rekognition CompareFaces failed with status ${response.status}`);
+        const providerMessage = extractProviderErrorMessage(responsePayload, '');
+        const message = providerMessage || `AWS Rekognition CompareFaces failed with status ${response.status}`;
         const error = new Error(message);
         error.statusCode = response.status;
         error.payload = responsePayload;
@@ -5298,7 +5304,8 @@ function resolveInternalImageUrlParts(inputUrl = '') {
             return key ? { type: 's3', key } : null;
         }
         if (pathname.startsWith('/api/uploads/')) {
-            return { type: 'local', filename: path.basename(decodeURIComponent(pathname.replace('/api/uploads/', ''))) };
+            const relativePath = decodeURIComponent(pathname.replace('/api/uploads/', '')).replace(/^\/+/, '');
+            return relativePath ? { type: 'local', relativePath } : null;
         }
     } catch (_error) {
         return null;
@@ -5326,7 +5333,11 @@ async function loadImageBufferFromStoredUrl(inputUrl = '') {
     }
 
     if (internal?.type === 'local') {
-        const fullPath = path.join(uploadDir, internal.filename);
+        const fullPath = path.resolve(uploadDir, internal.relativePath || '');
+        const safeRoot = path.resolve(uploadDir);
+        if (!fullPath.startsWith(safeRoot)) {
+            throw new Error('Invalid local image path');
+        }
         return fs.promises.readFile(fullPath);
     }
 
@@ -5339,6 +5350,65 @@ async function loadImageBufferFromStoredUrl(inputUrl = '') {
     }
 
     throw new Error('Unsupported image URL format');
+}
+
+function buildStoredFileUrl(file, baseUrl = '') {
+    const localRelativePath = file?.path
+        ? path.relative(uploadDir, file.path).split(path.sep).join('/')
+        : file?.filename;
+    return file?.key
+        ? `${baseUrl}/api/view-image?key=${encodeURIComponent(file.key)}`
+        : `${baseUrl}/api/uploads/${encodeURIComponent(localRelativePath || '')}`;
+}
+
+function inferContentTypeFromUrl(fileUrl = '', fallback = 'image/png') {
+    const normalized = String(fileUrl || '').trim().toLowerCase();
+    if (normalized.endsWith('.jpg') || normalized.endsWith('.jpeg')) return 'image/jpeg';
+    if (normalized.endsWith('.webp')) return 'image/webp';
+    if (normalized.endsWith('.heic')) return 'image/heic';
+    return fallback;
+}
+
+async function promoteSelfieToPermanentStorage({ selfieUrl = '', mobile = '', userId = null } = {}) {
+    const normalizedSelfieUrl = String(selfieUrl || '').trim();
+    if (!normalizedSelfieUrl) {
+        return { finalUrl: '', promoted: false };
+    }
+
+    const internal = resolveInternalImageUrlParts(normalizedSelfieUrl);
+    if (!internal || internal.type !== 'local' || !s3Enabled || !s3) {
+        return { finalUrl: normalizedSelfieUrl, promoted: false };
+    }
+
+    const selfieBytes = await loadImageBufferFromStoredUrl(normalizedSelfieUrl);
+    const mobileSegment = sanitizeUploadPathSegment(mobile || 'anonymous', 'anonymous');
+    const sourceExtension = path.extname(internal.relativePath || '').toLowerCase() || '.png';
+    const promotedKey = path.posix.join(
+        'users',
+        mobileSegment,
+        'LIVE_PHOTO',
+        `${Date.now()}-matched-selfie${sourceExtension}`
+    );
+    const contentType = inferContentTypeFromUrl(internal.relativePath, 'image/png');
+    await s3.send(new PutObjectCommand({
+        Bucket: process.env.AWS_S3_BUCKET,
+        Key: promotedKey,
+        Body: selfieBytes,
+        ContentType: contentType
+    }));
+
+    const baseUrl = process.env.VERCEL ? '' : `http://localhost:${port}`;
+    const promotedUrl = `${baseUrl}/api/view-image?key=${encodeURIComponent(promotedKey)}`;
+
+    if (userId) {
+        const existingUser = await db.query('SELECT profile_pic_url FROM users WHERE id = ? LIMIT 1', [userId]);
+        const hasProfilePic = Boolean(existingUser?.[0]?.profile_pic_url);
+        if (!hasProfilePic) {
+            await db.execute('UPDATE users SET profile_pic_url = ? WHERE id = ?', [promotedUrl, userId]);
+        }
+    }
+
+    return { finalUrl: promotedUrl, promoted: true };
 }
 
 async function findLatestEAadhaarVerification({ requestId = '', userId = null, mobile = '', email = '' } = {}) {
@@ -7837,7 +7907,7 @@ app.get('/api/health', async (req, res) => {
     }
 });
 
-const { S3Client, GetObjectCommand } = require('@aws-sdk/client-s3');
+const { S3Client, GetObjectCommand, PutObjectCommand } = require('@aws-sdk/client-s3');
 const multerS3 = require('multer-s3');
 
 const isVercelRuntime = Boolean(process.env.VERCEL);
@@ -7846,6 +7916,24 @@ const hasStaticAwsCreds = Boolean(process.env.AWS_ACCESS_KEY_ID && process.env.A
 // Vercel serverless does not provide instance-role credentials, so static keys are required there.
 const s3Enabled = hasS3Bucket && (hasStaticAwsCreds || !isVercelRuntime);
 let s3 = null;
+
+function sanitizeUploadPathSegment(value, fallback = 'unknown') {
+    const normalized = String(value || '').trim().replace(/[^a-zA-Z0-9._-]/g, '_');
+    return normalized || fallback;
+}
+
+function buildUploadRelativePath(req, file) {
+    const mobile = sanitizeUploadPathSegment(req.body.mobile, 'anonymous');
+    const docType = sanitizeUploadPathSegment(req.body.documentType, 'general');
+    const safeOriginalName = sanitizeUploadPathSegment(file.originalname || 'upload.png', 'upload.png');
+    const fileName = `${Date.now()}-${safeOriginalName}`;
+
+    if (docType === 'SELFIE_TEMP') {
+        return path.posix.join('temp', mobile, fileName);
+    }
+
+    return path.posix.join('users', mobile, docType, fileName);
+}
 
 if (s3Enabled) {
     const s3Config = {
@@ -7868,10 +7956,20 @@ if (s3Enabled) {
 
 // Configure Multer for S3 uploads
 const localStorage = multer.diskStorage({
-    destination: (_req, _file, cb) => cb(null, uploadDir),
-    filename: (_req, file, cb) => {
-        const safeName = (file.originalname || 'upload.png').replace(/[^a-zA-Z0-9._-]/g, '_');
-        cb(null, `${Date.now()}-${safeName}`);
+    destination: async (req, file, cb) => {
+        try {
+            const relativePath = buildUploadRelativePath(req, file);
+            const relativeDir = path.dirname(relativePath);
+            const targetDir = path.join(uploadDir, relativeDir);
+            await fs.promises.mkdir(targetDir, { recursive: true });
+            cb(null, targetDir);
+        } catch (error) {
+            cb(error);
+        }
+    },
+    filename: (req, file, cb) => {
+        const relativePath = buildUploadRelativePath(req, file);
+        cb(null, path.basename(relativePath));
     }
 });
 
@@ -7882,16 +7980,16 @@ const uploadStorage = s3Enabled ? multerS3({
         cb(null, { fieldName: file.fieldname });
     },
     key: function (req, file, cb) {
-        // NOTE: Frontend must append mobile and documentType BEFORE the file in FormData
-        const mobile = req.body.mobile || 'anonymous';
-        const docType = req.body.documentType || 'general';
-        const fileName = `${Date.now()}-${file.originalname || 'upload.png'}`;
-        cb(null, `users/${mobile}/${docType}/${fileName}`);
+        cb(null, buildUploadRelativePath(req, file));
     }
 }) : localStorage;
 
 const upload = multer({
     storage: uploadStorage
+});
+
+const localUpload = multer({
+    storage: localStorage
 });
 
 
@@ -11432,10 +11530,15 @@ app.get('/api/view-image', async (req, res) => {
 });
 
 // Local upload file proxy (works with /api rewrite on Vercel).
-app.get('/api/uploads/:filename', (req, res) => {
-    const safeName = path.basename(req.params.filename || '');
-    if (!safeName) return res.status(400).send('Filename is required');
-    res.sendFile(path.join(uploadDir, safeName), (err) => {
+app.get(/^\/api\/uploads\/(.+)$/, (req, res) => {
+    const requestedPath = decodeURIComponent(req.params[0] || '').replace(/^\/+/, '');
+    if (!requestedPath) return res.status(400).send('Filename is required');
+    const fullPath = path.resolve(uploadDir, requestedPath);
+    const safeRoot = path.resolve(uploadDir);
+    if (!fullPath.startsWith(safeRoot)) {
+        return res.status(400).send('Invalid file path');
+    }
+    res.sendFile(fullPath, (err) => {
         if (err) {
             console.error('Local Upload Read Error:', err.message);
             if (!res.headersSent) res.status(404).send('File not found');
@@ -11514,13 +11617,21 @@ app.post('/api/face-match/selfie-vs-aadhaar', async (req, res) => {
             ? 'Face match successful'
             : 'Selfie does not match the Aadhaar photo. Please capture a clear selfie of the same person.';
 
+        const promotionResult = matched
+            ? await promoteSelfieToPermanentStorage({
+                selfieUrl,
+                mobile: mobile || eAadhaarRow.mobile_number || '',
+                userId
+            })
+            : { finalUrl: selfieUrl, promoted: false };
+
         const insertResult = await insertFaceMatchLog({
             userId,
             mobile,
             email,
             aadhaarRequestId: eAadhaarRow.request_id || aadhaarRequestId,
             aadhaarImageUrl,
-            selfieImageUrl: selfieUrl,
+            selfieImageUrl: promotionResult.finalUrl || selfieUrl,
             similarityScore: similarity,
             thresholdScore: FACE_MATCH_SIMILARITY_THRESHOLD,
             matchStatus: matched ? 'MATCHED' : 'MISMATCH',
@@ -11537,11 +11648,12 @@ app.post('/api/face-match/selfie-vs-aadhaar', async (req, res) => {
             faceMatchLogId: insertResult?.insertId || null,
             aadhaarRequestId: eAadhaarRow.request_id || aadhaarRequestId || null,
             aadhaarImageUrl,
-            selfieUrl,
+            selfieUrl: promotionResult.finalUrl || selfieUrl,
+            promotedSelfieUrl: promotionResult.promoted ? promotionResult.finalUrl : null,
             message
         });
     } catch (error) {
-        console.error('Face Match Error:', error.message);
+        console.error('Face Match Error:', error.message, error.payload || null);
         try {
             await insertFaceMatchLog({
                 userId,
@@ -11557,11 +11669,38 @@ app.post('/api/face-match/selfie-vs-aadhaar', async (req, res) => {
         } catch (logError) {
             console.error('Face Match Log Error:', logError.message);
         }
-        return res.status(500).json({ success: false, matched: false, message: `Face match failed: ${error.message}` });
+        const statusCode = Number(error.statusCode || 500);
+        const clientStatus = statusCode >= 400 && statusCode < 500 ? 422 : 500;
+        return res.status(clientStatus).json({
+            success: false,
+            matched: false,
+            message: `Face match failed: ${error.message}`,
+            error: error.payload || null
+        });
     }
 });
 
 // 7. Upload Document Route (Salary Slips, Photos)
+app.post('/api/upload-temp-selfie', localUpload.single('document'), async (req, res) => {
+    const userId = req.body?.userId ? Number(req.body.userId) : null;
+    try {
+        if (!req.file) throw new Error('No file uploaded');
+        const baseUrl = process.env.VERCEL ? '' : `http://localhost:${port}`;
+        const filePath = buildStoredFileUrl(req.file, baseUrl);
+
+        res.status(201).json({
+            success: true,
+            message: 'Selfie stored in temporary local storage',
+            url: filePath,
+            storage: 'local-temp',
+            userId: Number.isFinite(userId) ? userId : null
+        });
+    } catch (error) {
+        console.error('Temporary Selfie Upload Error:', error.message);
+        res.status(500).json({ success: false, error: error.message });
+    }
+});
+
 app.post('/api/upload-document', upload.single('document'), async (req, res) => {
     const { applicationId, documentType, userId } = req.body;
     try {
@@ -11569,9 +11708,7 @@ app.post('/api/upload-document', upload.single('document'), async (req, res) => 
 
         // Use the proxy URL instead of a direct S3 link to avoid 403 Forbidden
         const baseUrl = process.env.VERCEL ? '' : `http://localhost:${port}`;
-        const filePath = s3Enabled
-            ? `${baseUrl}/api/view-image?key=${encodeURIComponent(req.file.key)}`
-            : `${baseUrl}/api/uploads/${encodeURIComponent(req.file.filename)}`;
+        const filePath = buildStoredFileUrl(req.file, baseUrl);
 
         // 1. Record in documents table
         let documentId = null;

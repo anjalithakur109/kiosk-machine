@@ -4330,6 +4330,8 @@ async function ensureMoneyoneSessionsTable() {
             INDEX idx_moneyone_sessions_loan (loan_id),
             INDEX idx_moneyone_sessions_user (user_id),
             INDEX idx_moneyone_sessions_mobile (mobile_number),
+            INDEX idx_moneyone_sessions_mobile_status_updated (mobile_number, status, updated_at, id),
+            INDEX idx_moneyone_sessions_mobile_updated (mobile_number, updated_at, id),
             INDEX idx_moneyone_sessions_consent_handle (consent_handle),
             INDEX idx_moneyone_sessions_consent_id (consent_id),
             INDEX idx_moneyone_sessions_session_id (session_id),
@@ -4337,6 +4339,22 @@ async function ensureMoneyoneSessionsTable() {
         )
     `;
     await db.execute(sql);
+
+    try {
+        await db.execute(
+            'ALTER TABLE moneyone_sessions ADD INDEX idx_moneyone_sessions_mobile_status_updated (mobile_number, status, updated_at, id)'
+        );
+    } catch (error) {
+        if (error?.code !== 'ER_DUP_KEYNAME') throw error;
+    }
+
+    try {
+        await db.execute(
+            'ALTER TABLE moneyone_sessions ADD INDEX idx_moneyone_sessions_mobile_updated (mobile_number, updated_at, id)'
+        );
+    } catch (error) {
+        if (error?.code !== 'ER_DUP_KEYNAME') throw error;
+    }
 }
 
 async function ensureGeneralWebhookLogsTable() {
@@ -4716,7 +4734,7 @@ async function findMoneyoneSessionForWebhook(details = {}) {
         mobileNumber
             ? {
                 sql: `SELECT *
-                      FROM moneyone_sessions
+                      FROM moneyone_sessions FORCE INDEX (idx_moneyone_sessions_mobile_status_updated)
                       WHERE mobile_number = ?
                         AND status IN (${reusableStatuses.map(() => '?').join(', ')})
                       ORDER BY updated_at DESC, id DESC
@@ -4727,7 +4745,7 @@ async function findMoneyoneSessionForWebhook(details = {}) {
         mobileNumber
             ? {
                 sql: `SELECT *
-                      FROM moneyone_sessions
+                      FROM moneyone_sessions FORCE INDEX (idx_moneyone_sessions_mobile_updated)
                       WHERE mobile_number = ?
                       ORDER BY updated_at DESC, id DESC
                       LIMIT 1`,

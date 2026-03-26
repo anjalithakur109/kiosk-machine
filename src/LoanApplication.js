@@ -103,6 +103,103 @@ const getFirstSearchParam = (searchParams, keys = []) => {
     return '';
 };
 
+const buildPersistedLoanApplicationState = ({
+    userMobile,
+    step,
+    fetchedData,
+    verificationData,
+    aadhaarFetchState,
+    selectedOffer,
+    selectedAmount,
+    selectedTenure,
+    loanJourney,
+    bankDetails,
+    savedBankSuggestion,
+    moneyOneConfig,
+    moneyOneState
+}) => ({
+    userMobile,
+    step,
+    fetchedData: fetchedData
+        ? {
+            name: fetchedData.name || '',
+            pan: fetchedData.pan || '',
+            mobile: fetchedData.mobile || '',
+            dob: fetchedData.dob || '',
+            cibil: fetchedData.cibil ?? '--',
+            panAddress: fetchedData.panAddress || '',
+            aadhaarLast4: fetchedData.aadhaarLast4 || '',
+            camsProfile: fetchedData.camsProfile || null
+        }
+        : null,
+    verificationData: verificationData || null,
+    aadhaarFetchState: aadhaarFetchState
+        ? {
+            loading: Boolean(aadhaarFetchState.loading),
+            fetched: Boolean(aadhaarFetchState.fetched),
+            details: aadhaarFetchState.details || null
+        }
+        : null,
+    selectedOffer: selectedOffer || null,
+    selectedAmount,
+    selectedTenure,
+    loanJourney: loanJourney
+        ? {
+            loanId: loanJourney.loanId || '',
+            stage: loanJourney.stage || '',
+            customerName: loanJourney.customerName || '',
+            customerAddress: loanJourney.customerAddress || '',
+            dateOfBirth: loanJourney.dateOfBirth || '',
+            email: loanJourney.email || '',
+            mobile: loanJourney.mobile || '',
+            panNumber: loanJourney.panNumber || '',
+            aadhaarRequestId: loanJourney.aadhaarRequestId || '',
+            aadhaarLast4: loanJourney.aadhaarLast4 || '',
+            bankName: loanJourney.bankName || '',
+            ifscCode: loanJourney.ifscCode || '',
+            accountLast4: loanJourney.accountLast4 || '',
+            sanctionedAmount: loanJourney.sanctionedAmount ?? null,
+            processingFee: loanJourney.processingFee ?? null,
+            gstAmount: loanJourney.gstAmount ?? null,
+            finalDisbursement: loanJourney.finalDisbursement ?? null,
+            sanctionDate: loanJourney.sanctionDate || '',
+            repaymentDate: loanJourney.repaymentDate || '',
+            tenureDays: loanJourney.tenureDays ?? null,
+            totalInterestCharge: loanJourney.totalInterestCharge ?? null,
+            totalRepaymentAmount: loanJourney.totalRepaymentAmount ?? null
+        }
+        : null,
+    bankDetails: bankDetails || null,
+    savedBankSuggestion: savedBankSuggestion || null,
+    moneyOneConfig: moneyOneConfig || null,
+    moneyOneState: moneyOneState
+        ? {
+            connecting: Boolean(moneyOneState.connecting),
+            polling: Boolean(moneyOneState.polling),
+            fetchingData: Boolean(moneyOneState.fetchingData),
+            consentHandle: moneyOneState.consentHandle || '',
+            consentId: moneyOneState.consentId || '',
+            redirectUrl: moneyOneState.redirectUrl || '',
+            status: moneyOneState.status || '',
+            accounts: Array.isArray(moneyOneState.accounts) ? moneyOneState.accounts : [],
+            selectedLinkRefNumber: moneyOneState.selectedLinkRefNumber || '',
+            selectedAccount: moneyOneState.selectedAccount || null,
+            session: moneyOneState.session
+                ? {
+                    consent_id: moneyOneState.session.consent_id || '',
+                    session_id: moneyOneState.session.session_id || '',
+                    status: moneyOneState.session.status || '',
+                    last_event_status: moneyOneState.session.last_event_status || ''
+                }
+                : null
+        }
+        : null
+});
+
+const persistLoanApplicationState = (state) => {
+    localStorage.setItem('loan_application_saved_state', JSON.stringify(state));
+};
+
 const VisibilityIcon = ({ visible }) => (
     <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false">
         <path d="M2 12C4.4 7.8 8 5.7 12 5.7S19.6 7.8 22 12c-2.4 4.2-6 6.3-10 6.3S4.4 16.2 2 12Z" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
@@ -188,7 +285,7 @@ function LoanApplication() {
         // Only start auto-saving once step 1 data fetch resolves OR if we restored from a future step
         const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
         if (storedUser.mobile_number) {
-            const stateToSave = {
+            const stateToSave = buildPersistedLoanApplicationState({
                 userMobile: storedUser.mobile_number,
                 step,
                 fetchedData,
@@ -202,8 +299,12 @@ function LoanApplication() {
                 savedBankSuggestion,
                 moneyOneConfig,
                 moneyOneState
-            };
-            localStorage.setItem('loan_application_saved_state', JSON.stringify(stateToSave));
+            });
+            try {
+                persistLoanApplicationState(stateToSave);
+            } catch (error) {
+                console.error('Auto-save failed:', error);
+            }
         }
     }, [step, fetchedData, verificationData, aadhaarFetchState, selectedOffer, selectedAmount, selectedTenure, loanJourney, bankDetails, savedBankSuggestion, moneyOneConfig, moneyOneState]);
     const [pennyDropStatus, setPennyDropStatus] = useState({
@@ -224,26 +325,30 @@ function LoanApplication() {
         if (isSavingProgress) return;
         const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
         if (storedUser.mobile_number) {
-            localStorage.setItem('loan_application_saved_state', JSON.stringify({
-                userMobile: storedUser.mobile_number,
-                step,
-                fetchedData,
-                verificationData,
-                aadhaarFetchState,
-                selectedOffer,
-                selectedAmount,
-                selectedTenure,
-                loanJourney,
-                bankDetails,
-                savedBankSuggestion,
-                moneyOneConfig,
-                moneyOneState
-            }));
+            try {
+                persistLoanApplicationState(buildPersistedLoanApplicationState({
+                    userMobile: storedUser.mobile_number,
+                    step,
+                    fetchedData,
+                    verificationData,
+                    aadhaarFetchState,
+                    selectedOffer,
+                    selectedAmount,
+                    selectedTenure,
+                    loanJourney,
+                    bankDetails,
+                    savedBankSuggestion,
+                    moneyOneConfig,
+                    moneyOneState
+                }));
+            } catch (error) {
+                console.error('Manual save failed:', error);
+            }
         }
         setIsSavingProgress(true);
-        window.setTimeout(() => {
+        window.requestAnimationFrame(() => {
             navigate('/dashboard');
-        }, 1000);
+        });
     };
     const [isAccountFocused, setIsAccountFocused] = useState(false);
     const [isIfscFocused, setIsIfscFocused] = useState(false);

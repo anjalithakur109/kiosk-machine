@@ -4667,6 +4667,7 @@ async function findMoneyoneSessionForWebhook(details = {}) {
     const sessionId = String(details.sessionId || '').trim() || null;
     const clientTxnId = String(details.clienttxnid || details.clientTxnId || '').trim() || null;
     const mobileNumber = String(details.mobileNumber || '').trim() || null;
+    const reusableStatuses = ['PENDING', 'CONSENT_CREATED', 'CONSENT_APPROVED', 'ACTIVE', 'DATA_PUSH_RECEIVED'];
 
     const lookupQueries = [
         consentId
@@ -4717,12 +4718,18 @@ async function findMoneyoneSessionForWebhook(details = {}) {
                 sql: `SELECT *
                       FROM moneyone_sessions
                       WHERE mobile_number = ?
-                      ORDER BY CASE
-                                  WHEN status IN ('PENDING', 'CONSENT_CREATED', 'CONSENT_APPROVED', 'ACTIVE', 'DATA_PUSH_RECEIVED') THEN 0
-                                  ELSE 1
-                               END,
-                               updated_at DESC,
-                               id DESC
+                        AND status IN (${reusableStatuses.map(() => '?').join(', ')})
+                      ORDER BY updated_at DESC, id DESC
+                      LIMIT 1`,
+                params: [mobileNumber, ...reusableStatuses]
+            }
+            : null,
+        mobileNumber
+            ? {
+                sql: `SELECT *
+                      FROM moneyone_sessions
+                      WHERE mobile_number = ?
+                      ORDER BY updated_at DESC, id DESC
                       LIMIT 1`,
                 params: [mobileNumber]
             }

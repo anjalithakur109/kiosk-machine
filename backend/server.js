@@ -4687,6 +4687,15 @@ async function findMoneyoneSessionForWebhook(details = {}) {
     const mobileNumber = String(details.mobileNumber || '').trim() || null;
     const reusableStatuses = ['PENDING', 'CONSENT_CREATED', 'CONSENT_APPROVED', 'ACTIVE', 'DATA_PUSH_RECEIVED'];
 
+    const compareMoneyoneSessions = (left, right) => {
+        if (!left) return right || null;
+        if (!right) return left || null;
+        const leftUpdated = new Date(left.updated_at || left.created_at || 0).getTime() || 0;
+        const rightUpdated = new Date(right.updated_at || right.created_at || 0).getTime() || 0;
+        if (leftUpdated !== rightUpdated) return leftUpdated > rightUpdated ? left : right;
+        return Number(left.id || 0) >= Number(right.id || 0) ? left : right;
+    };
+
     const lookupQueries = [
         consentId
             ? {
@@ -4734,17 +4743,6 @@ async function findMoneyoneSessionForWebhook(details = {}) {
         mobileNumber
             ? {
                 sql: `SELECT *
-                      FROM moneyone_sessions FORCE INDEX (idx_moneyone_sessions_mobile_status_updated)
-                      WHERE mobile_number = ?
-                        AND status IN (${reusableStatuses.map(() => '?').join(', ')})
-                      ORDER BY updated_at DESC, id DESC
-                      LIMIT 1`,
-                params: [mobileNumber, ...reusableStatuses]
-            }
-            : null,
-        mobileNumber
-            ? {
-                sql: `SELECT *
                       FROM moneyone_sessions FORCE INDEX (idx_moneyone_sessions_mobile_updated)
                       WHERE mobile_number = ?
                       ORDER BY updated_at DESC, id DESC
@@ -4758,6 +4756,27 @@ async function findMoneyoneSessionForWebhook(details = {}) {
         const rows = await db.query(lookup.sql, lookup.params);
         if (rows.length) {
             return rows[0];
+        }
+    }
+
+    if (mobileNumber) {
+        let bestReusableSession = null;
+        for (const status of reusableStatuses) {
+            const rows = await db.query(
+                `SELECT *
+                 FROM moneyone_sessions FORCE INDEX (idx_moneyone_sessions_mobile_status_updated)
+                 WHERE mobile_number = ?
+                   AND status = ?
+                 ORDER BY updated_at DESC, id DESC
+                 LIMIT 1`,
+                [mobileNumber, status]
+            );
+            if (rows.length) {
+                bestReusableSession = compareMoneyoneSessions(bestReusableSession, rows[0]);
+            }
+        }
+        if (bestReusableSession) {
+            return bestReusableSession;
         }
     }
 

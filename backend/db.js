@@ -9,6 +9,28 @@ const poolsByDatabase = new Map();
 let lastLoggedDbErrorKey = '';
 let lastLoggedDbErrorAt = 0;
 
+function parsePositiveInt(value, fallback = 0) {
+    const parsed = Number.parseInt(String(value || '').trim(), 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+const SESSION_SORT_BUFFER_SIZE = parsePositiveInt(
+    process.env.MYSQL_SESSION_SORT_BUFFER_SIZE,
+    process.env.NODE_ENV === 'production' ? 4 * 1024 * 1024 : 0
+);
+const SESSION_READ_RND_BUFFER_SIZE = parsePositiveInt(
+    process.env.MYSQL_SESSION_READ_RND_BUFFER_SIZE,
+    process.env.NODE_ENV === 'production' ? 1 * 1024 * 1024 : 0
+);
+const SESSION_TMP_TABLE_SIZE = parsePositiveInt(
+    process.env.MYSQL_SESSION_TMP_TABLE_SIZE,
+    process.env.NODE_ENV === 'production' ? 64 * 1024 * 1024 : 0
+);
+const SESSION_MAX_HEAP_TABLE_SIZE = parsePositiveInt(
+    process.env.MYSQL_SESSION_MAX_HEAP_TABLE_SIZE,
+    process.env.NODE_ENV === 'production' ? 64 * 1024 * 1024 : 0
+);
+
 function formatDbError(error) {
     if (!error) return 'Unknown database error';
 
@@ -22,7 +44,7 @@ function formatDbError(error) {
     return meta.length > 0 ? `${message} (${meta.join(', ')})` : message;
 }
 
-function logDbError(op, error) {
+function logDbError(op, error, sql = '') {
     const formatted = formatDbError(error);
     const key = `${op}:${formatted}`;
     const now = Date.now();
@@ -31,14 +53,50 @@ function logDbError(op, error) {
     if (isDuplicate) return;
 
     console.error(`Database ${op} Error: ${formatted}`);
+    if (sql) {
+        const compactSql = String(sql).replace(/\s+/g, ' ').trim();
+        console.error(`Database ${op} SQL: ${compactSql.slice(0, 1000)}`);
+    }
     if (error && error.code === 'ER_ACCESS_DENIED_ERROR') {
         console.error('Database hint: check DB_USER/DB_PASSWORD values in your .env file.');
     } else if (error && error.code === 'ER_BAD_DB_ERROR') {
         console.error('Database hint: DB_NAME does not exist; create it or update DB_NAME in .env.');
+    } else if ((error && error.code === 'ER_OUT_OF_SORTMEMORY') || /out of sort memory/i.test(formatted)) {
+        console.error('Database hint: session sort/tmp buffers are too small for this query or the query needs better indexes.');
     }
 
     lastLoggedDbErrorKey = key;
     lastLoggedDbErrorAt = now;
+}
+
+async function ensureSessionSettings(connection) {
+    if (!connection || connection.__sessionSettingsApplied) return;
+
+    const assignments = [];
+    if (SESSION_SORT_BUFFER_SIZE > 0) assignments.push(`SESSION sort_buffer_size = ${SESSION_SORT_BUFFER_SIZE}`);
+    if (SESSION_READ_RND_BUFFER_SIZE > 0) assignments.push(`SESSION read_rnd_buffer_size = ${SESSION_READ_RND_BUFFER_SIZE}`);
+    if (SESSION_TMP_TABLE_SIZE > 0) assignments.push(`SESSION tmp_table_size = ${SESSION_TMP_TABLE_SIZE}`);
+    if (SESSION_MAX_HEAP_TABLE_SIZE > 0) assignments.push(`SESSION max_heap_table_size = ${SESSION_MAX_HEAP_TABLE_SIZE}`);
+
+    if (assignments.length) {
+        await connection.query(`SET ${assignments.join(', ')}`);
+    }
+    connection.__sessionSettingsApplied = true;
+}
+
+async function runWithConnection(databaseName, operation, sql, params) {
+    const connection = await getPoolForDatabase(databaseName).getConnection();
+    try {
+        await ensureSessionSettings(connection);
+        if (operation === 'execute') {
+            const [results] = await connection.execute(sql, params);
+            return results;
+        }
+        const [results] = await connection.query(sql, params);
+        return results;
+    } finally {
+        connection.release();
+    }
 }
 
 function createPoolForDatabase(databaseName) {
@@ -101,37 +159,33 @@ function getPool() {
 module.exports = {
     execute: async (sql, params) => {
         try {
-            const [results] = await getPool().execute(sql, params);
-            return results;
+            return await runWithConnection(process.env.DB_NAME, 'execute', sql, params);
         } catch (error) {
-            logDbError('Execute', error);
+            logDbError('Execute', error, sql);
             throw error;
         }
     },
     query: async (sql, params) => {
         try {
-            const [results] = await getPool().query(sql, params);
-            return results;
+            return await runWithConnection(process.env.DB_NAME, 'query', sql, params);
         } catch (error) {
-            logDbError('Query', error);
+            logDbError('Query', error, sql);
             throw error;
         }
     },
     executeOnDatabase: async (databaseName, sql, params) => {
         try {
-            const [results] = await getPoolForDatabase(databaseName).execute(sql, params);
-            return results;
+            return await runWithConnection(databaseName, 'execute', sql, params);
         } catch (error) {
-            logDbError(`Execute:${databaseName}`, error);
+            logDbError(`Execute:${databaseName}`, error, sql);
             throw error;
         }
     },
     queryOnDatabase: async (databaseName, sql, params) => {
         try {
-            const [results] = await getPoolForDatabase(databaseName).query(sql, params);
-            return results;
+            return await runWithConnection(databaseName, 'query', sql, params);
         } catch (error) {
-            logDbError(`Query:${databaseName}`, error);
+            logDbError(`Query:${databaseName}`, error, sql);
             throw error;
         }
     },

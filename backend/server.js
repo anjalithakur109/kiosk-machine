@@ -3161,7 +3161,17 @@ async function ingestCamsProcessedData(payload = {}, normalized = {}, refs = {})
 
         return batchId;
     } catch (error) {
-        console.error('CAMS Processed Data Ingest Error:', error.message);
+        console.error('CAMS Processed Data Ingest Error:', {
+            message: error.message,
+            generalWebhookLogId: refs.generalWebhookLogId || null,
+            camsWebhookEventId: refs.camsWebhookEventId || null,
+            source: refs.source || null,
+            purpose: normalized?.purpose || null,
+            consentId: normalized?.consentId || null,
+            consentHandle: normalized?.consentHandle || null,
+            customerId: normalized?.customerId || null,
+            txnid: normalized?.txnid || null
+        });
         return null;
     }
 }
@@ -9744,11 +9754,23 @@ app.post('/api/webhooks/general-ingest', async (req, res) => {
         });
 
         await syncMoneyoneSessionFromCamsWebhook(normalizedCams, payload, headersJson);
-        await ingestCamsProcessedData(payload, normalizedCams, {
+        const batchId = await ingestCamsProcessedData(payload, normalizedCams, {
             generalWebhookLogId,
             camsWebhookEventId,
             source: 'general-ingest'
         });
+        if (!batchId && normalizedCams.purpose === 'Processed_Data') {
+            console.error('CAMS general-ingest processing failed after raw log insert', {
+                generalWebhookLogId,
+                camsWebhookEventId,
+                source,
+                referenceId,
+                customerId: normalizedCams.customerId || null,
+                consentId: normalizedCams.consentId || null,
+                consentHandle: normalizedCams.consentHandle || null,
+                mobileNumber: normalizedCams.mobileNumber || null
+            });
+        }
     }
 
     return res.json({
@@ -9856,11 +9878,20 @@ app.post('/api/webhooks/cams', async (req, res) => {
         responsePayload: { acknowledged: true, purpose: normalized.purpose }
     });
 
-    await ingestCamsProcessedData(payload, normalized, {
+    const batchId = await ingestCamsProcessedData(payload, normalized, {
         generalWebhookLogId: null,
         camsWebhookEventId,
         source: 'cams-webhook'
     });
+    if (!batchId && normalized.purpose === 'Processed_Data') {
+        console.error('CAMS direct webhook processing failed after event log insert', {
+            camsWebhookEventId,
+            customerId: normalized.customerId || null,
+            consentId: normalized.consentId || null,
+            consentHandle: normalized.consentHandle || null,
+            mobileNumber: normalized.mobileNumber || null
+        });
+    }
 
     return res.json({
         clienttxnid: normalized.clienttxnid || null,
@@ -9989,6 +10020,11 @@ app.get('/api/moneyone/session-status', async (req, res) => {
     const fiRequestId = String(req.query?.fiRequestId || '').trim();
     const mobile = String(req.query?.mobile || '').trim();
     const userId = req.query?.userId ? Number(req.query.userId) : null;
+
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.set('Pragma', 'no-cache');
+    res.set('Expires', '0');
+    res.set('Surrogate-Control', 'no-store');
 
     const conditions = [];
     const params = [];

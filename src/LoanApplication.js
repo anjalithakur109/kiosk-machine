@@ -633,7 +633,16 @@ function LoanApplication() {
 
         try {
             const baseUrl = getApiBaseUrl();
-            const response = await fetch(`${baseUrl}/api/moneyone/session-status?consentHandle=${encodeURIComponent(consentHandle)}`);
+            const response = await fetch(
+                `${baseUrl}/api/moneyone/session-status?consentHandle=${encodeURIComponent(consentHandle)}&_ts=${Date.now()}`,
+                {
+                    method: 'GET',
+                    cache: 'no-store',
+                    headers: {
+                        'Cache-Control': 'no-cache'
+                    }
+                }
+            );
             const data = await response.json();
 
             if (!response.ok || !data.success || !data.session) {
@@ -1815,25 +1824,24 @@ function LoanApplication() {
                                                 : moneyOneState.consentId && !moneyOneState.accounts.length
                                                     ? 'Consent is complete. Fetch the salary account to continue.'
                                                     : 'Use account aggregator data to identify the salary account before penny drop.';
+                                    const showRetryActions = !moneyOneState.connecting && (moneyOneState.status === 'WAITING_FOR_CONSENT' || moneyOneState.status === 'PENDING');
+                                    const primaryButtonLabel = moneyOneState.connecting
+                                        ? 'Opening...'
+                                        : moneyOneState.fetchingData
+                                            ? 'Fetching...'
+                                            : moneyOneState.consentId
+                                                ? 'Fetch Salary Account'
+                                                : 'Start Validation';
                                     return (
                                         <div className="moneyone-panel__header">
-                                            <div className="moneyone-panel__intro">
-                                                <div className="moneyone-panel__eyebrow">Account Aggregator Check</div>
-                                                <h3>Validate Salary Account</h3>
-                                                <p>Connect your salary account to verify salary inflow. Your full account number and IFSC will still be used below for penny drop and disbursement.</p>
-                                            </div>
-                                            <div className={`moneyone-status-chip moneyone-status-chip--${statusTone}`}>
-                                                <span className="moneyone-status-chip__dot"></span>
-                                                {statusLabel}
-                                            </div>
-                                            <div className="moneyone-grid">
-                                                <div className="moneyone-info-card">
-                                                    <span className="moneyone-info-card__label">Current Step</span>
-                                                    <strong>{moneyOneState.accounts.length ? 'Salary account ready' : 'Consent and fetch required'}</strong>
+                                            <div className="moneyone-panel__topline">
+                                                <div className="moneyone-panel__intro">
+                                                    <h3>Validate Salary Account</h3>
+                                                    <p>Verify salary inflow from your bank before disbursement.</p>
                                                 </div>
-                                                <div className="moneyone-info-card">
-                                                    <span className="moneyone-info-card__label">What happens here</span>
-                                                    <strong>Salary inflow is checked before bank validation</strong>
+                                                <div className={`moneyone-status-chip moneyone-status-chip--${statusTone}`}>
+                                                    <span className="moneyone-status-chip__dot"></span>
+                                                    {statusLabel}
                                                 </div>
                                             </div>
                                             {(moneyOneState.status || moneyOneState.consentId || moneyOneState.connecting) && (
@@ -1843,21 +1851,14 @@ function LoanApplication() {
                                                             {statusTone === 'success' ? '✓' : statusTone === 'error' ? '!' : 'i'}
                                                         </span>
                                                         <div>
-                                                            <strong>{statusLabel}</strong>
                                                             <span>{helperMessage}</span>
                                                         </div>
                                                     </div>
-                                                    {!moneyOneState.connecting && moneyOneState.status === 'WAITING_FOR_CONSENT' && (
-                                                        <span className="moneyone-meta__subtext">Waiting for consent completion.</span>
-                                                    )}
-                                                    {!moneyOneState.connecting && moneyOneState.consentId && !moneyOneState.accounts.length && (
-                                                        <span className="moneyone-meta__subtext">Consent completed. Click the button again to fetch the salary account.</span>
-                                                    )}
-                                                    {!moneyOneState.connecting && (moneyOneState.status === 'WAITING_FOR_CONSENT' || moneyOneState.status === 'PENDING') && (
+                                                    {showRetryActions && (
                                                         <div className="moneyone-meta__actions">
                                                             <button
                                                                 type="button"
-                                                                className="secondary-btn"
+                                                                className="secondary-btn moneyone-secondary-btn"
                                                                 onClick={() => pollMoneyoneSession(moneyOneState.consentHandle)}
                                                                 disabled={!moneyOneState.consentHandle || loading}
                                                             >
@@ -1865,7 +1866,7 @@ function LoanApplication() {
                                                             </button>
                                                             <button
                                                                 type="button"
-                                                                className="secondary-btn"
+                                                                className="secondary-btn moneyone-secondary-btn"
                                                                 onClick={reopenMoneyoneConsent}
                                                                 disabled={!moneyOneState.redirectUrl || loading}
                                                             >
@@ -1875,25 +1876,21 @@ function LoanApplication() {
                                                     )}
                                                 </div>
                                             )}
+                                            {!showRetryActions && (
+                                                <div className="moneyone-actions">
+                                                    <button
+                                                        type="button"
+                                                        className="action-btn moneyone-primary-btn"
+                                                        onClick={moneyOneState.consentId ? handleMoneyoneFetchAccounts : handleMoneyoneConsent}
+                                                        disabled={moneyOneState.connecting || loading}
+                                                    >
+                                                        {primaryButtonLabel}
+                                                    </button>
+                                                </div>
+                                            )}
                                         </div>
                                     );
                                 })()}
-                                <div className="moneyone-actions">
-                                    <button
-                                        type="button"
-                                        className="action-btn"
-                                        onClick={moneyOneState.consentId ? handleMoneyoneFetchAccounts : handleMoneyoneConsent}
-                                        disabled={moneyOneState.connecting || loading}
-                                    >
-                                        {moneyOneState.connecting
-                                            ? 'Opening...'
-                                            : moneyOneState.fetchingData
-                                                ? 'Fetching...'
-                                                : moneyOneState.consentId
-                                                    ? 'Fetch Salary Account'
-                                                    : 'Validate Salary Account'}
-                                    </button>
-                                </div>
                                 {moneyOneState.accounts.length > 0 && (
                                     <div className="moneyone-accounts">
                                         {moneyOneState.accounts.map((account) => {

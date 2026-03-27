@@ -11,6 +11,7 @@ const ADMIN_PASSWORD_SHA256 = String(process.env.KIOSK_ADMIN_PASSWORD_SHA256 || 
 let mainWindow = null;
 let adminExitWindow = null;
 let payuWindow = null;
+let externalJourneyWindow = null;
 let allowMainWindowClose = false;
 const INJECTED_KEYBOARD_SCRIPT = fs.readFileSync(path.join(__dirname, 'injectedKeyboard.js'), 'utf8');
 
@@ -302,6 +303,51 @@ function openPayuWindow(params) {
     return { ok: true };
 }
 
+function openExternalJourneyWindow(params = {}) {
+    const url = String(params.url || '').trim();
+    if (!url) {
+        return { ok: false, reason: 'missing-url' };
+    }
+
+    const title = String(params.title || 'Verification').trim() || 'Verification';
+    const width = Math.min(Math.max(Number(params.width) || 520, 420), 1200);
+    const height = Math.min(Math.max(Number(params.height) || 760, 420), 1000);
+
+    if (externalJourneyWindow && !externalJourneyWindow.isDestroyed()) {
+        externalJourneyWindow.close();
+    }
+
+    externalJourneyWindow = new BrowserWindow({
+        parent: mainWindow || undefined,
+        modal: true,
+        width,
+        height,
+        show: false,
+        autoHideMenuBar: true,
+        backgroundColor: '#ffffff',
+        title,
+        webPreferences: {
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+            preload: path.join(__dirname, 'externalJourneyPreload.js')
+        }
+    });
+
+    externalJourneyWindow.once('ready-to-show', () => {
+        if (externalJourneyWindow && !externalJourneyWindow.isDestroyed()) {
+            externalJourneyWindow.show();
+        }
+    });
+
+    externalJourneyWindow.on('closed', () => {
+        externalJourneyWindow = null;
+    });
+
+    externalJourneyWindow.loadURL(url);
+    return { ok: true };
+}
+
 ipcMain.handle('kiosk:get-config', async () => ({
     isElectron: true,
     kioskId: KIOSK_ID,
@@ -335,6 +381,7 @@ ipcMain.handle('kiosk:cancel-admin-exit', async () => {
 });
 
 ipcMain.handle('kiosk:launch-payu-checkout', async (_event, params) => openPayuWindow(params));
+ipcMain.handle('kiosk:launch-external-journey', async (_event, params) => openExternalJourneyWindow(params));
 
 app.whenReady().then(() => {
     createMainWindow();

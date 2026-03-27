@@ -81,3 +81,19 @@ export function launchPayuInKioskWrapper(params) {
 export function isKioskWrapperPayuEnabled() {
     return isKioskPayuEnabled();
 }
+
+export async function launchExternalJourneyInKioskWrapper(params) {
+    const bridge = resolveKioskBridge();
+    if (!bridge || typeof bridge.launchExternalJourney !== 'function') {
+        return { ok: false, reason: 'bridge-unavailable' };
+    }
+
+    try {
+        return await bridge.launchExternalJourney(params);
+    } catch (error) {
+        return {
+            ok: false,
+            reason: error?.message || 'request-failed'
+        };
+    }
+}

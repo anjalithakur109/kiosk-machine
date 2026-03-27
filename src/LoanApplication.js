@@ -5,6 +5,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
 import { useLanguage } from './languageContext';
 import { getLocalizedName } from './nameLocalization';
+import { launchExternalJourneyInKioskWrapper } from './kioskBridge';
 
 const PROCESSING_FEE_RATE = 0.10;
 const GST_ON_FEE_RATE = 0.18;
@@ -898,7 +899,15 @@ function LoanApplication() {
             }
 
             if (redirectUrl) {
-                setMoneyOneModal({ open: true, url: redirectUrl });
+                const launchedInKiosk = await launchExternalJourneyInKioskWrapper({
+                    url: redirectUrl,
+                    title: 'Validate Salary Account',
+                    width: 520,
+                    height: 760
+                });
+                if (!launchedInKiosk?.ok) {
+                    setMoneyOneModal({ open: true, url: redirectUrl });
+                }
             }
 
             if (consentHandle) {

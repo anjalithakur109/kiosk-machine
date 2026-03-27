@@ -103,29 +103,6 @@ const getFirstSearchParam = (searchParams, keys = []) => {
     return '';
 };
 
-const buildCenteredPopupFeatures = ({ width = 672, height = 672 } = {}) => {
-    const dualScreenLeft = window.screenLeft ?? window.screenX ?? 0;
-    const dualScreenTop = window.screenTop ?? window.screenY ?? 0;
-    const viewportWidth = window.innerWidth || document.documentElement.clientWidth || window.screen.width || width;
-    const viewportHeight = window.innerHeight || document.documentElement.clientHeight || window.screen.height || height;
-    const left = Math.max(0, dualScreenLeft + Math.round((viewportWidth - width) / 2));
-    const top = Math.max(0, dualScreenTop + Math.round((viewportHeight - height) / 2));
-
-    return [
-        'popup=yes',
-        'toolbar=no',
-        'menubar=no',
-        'location=yes',
-        'status=no',
-        'resizable=yes',
-        'scrollbars=yes',
-        `width=${width}`,
-        `height=${height}`,
-        `left=${left}`,
-        `top=${top}`
-    ].join(',');
-};
-
 const buildPersistedLoanApplicationState = ({
     userMobile,
     step,
@@ -1418,16 +1395,8 @@ function LoanApplication() {
             saveDigilockerSession({ requestId, url });
 
             clearDigilockerPendingState();
-            const digilockerWindow = window.open(
-                url,
-                'digilockerVerification',
-                buildCenteredPopupFeatures({ width: 672, height: 672 })
-            );
-            if (!digilockerWindow) {
-                showPopup("Digilocker was blocked by the browser popup settings. Please allow popups and try again.", "error");
-                return;
-            }
-            showPopup("Digilocker opened in a popup window. Complete the authorization there, then return here.", "info");
+            setDigilockerModal({ open: true, url });
+            showPopup("Digilocker opened in the in-app popup. Complete the authorization there.", "info");
         } catch (error) {
             console.error("Digilocker URL creation failed:", error);
             clearStoredDigilockerSession();
@@ -1822,6 +1791,47 @@ function LoanApplication() {
                                     onClick={closeMoneyOneModal}
                                 >
                                     Done
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )}
+                {digilockerModal.open && (
+                    <div className="moneyone-modal-overlay">
+                        <div className="moneyone-modal">
+                            <div className="moneyone-modal__header">
+                                <div>
+                                    <h3>Aadhaar Verification</h3>
+                                    <p>Complete the DigiLocker journey in this popup window.</p>
+                                </div>
+                                <button
+                                    type="button"
+                                    className="moneyone-modal__close"
+                                    onClick={closeDigilockerModal}
+                                    aria-label="Close Aadhaar verification"
+                                >
+                                    ×
+                                </button>
+                            </div>
+                            <div className="moneyone-modal__body">
+                                {digilockerModal.url ? (
+                                    <iframe
+                                        title="Aadhaar verification"
+                                        src={digilockerModal.url}
+                                        className="moneyone-modal__iframe"
+                                        allow="camera; microphone; clipboard-read; clipboard-write"
+                                    />
+                                ) : (
+                                    <div className="moneyone-modal__empty">Unable to open the Aadhaar verification journey.</div>
+                                )}
+                            </div>
+                            <div className="moneyone-modal__footer">
+                                <button
+                                    type="button"
+                                    className="secondary-btn"
+                                    onClick={closeDigilockerModal}
+                                >
+                                    Close
                                 </button>
                             </div>
                         </div>

@@ -1,6 +1,7 @@
+const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { app, BrowserWindow, ipcMain, shell, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, screen, webFrameMain } = require('electron');
 
 const DEFAULT_FRONTEND_URL = process.env.ELECTRON_START_URL || 'http://localhost:3000';
 const KIOSK_ID = process.env.REACT_APP_KIOSK_ID || process.env.KIOSK_ID || null;
@@ -11,6 +12,7 @@ let mainWindow = null;
 let adminExitWindow = null;
 let payuWindow = null;
 let allowMainWindowClose = false;
+const INJECTED_KEYBOARD_SCRIPT = fs.readFileSync(path.join(__dirname, 'injectedKeyboard.js'), 'utf8');
 
 function isAdminExitConfigured() {
     return Boolean(ADMIN_PASSWORD || ADMIN_PASSWORD_SHA256);
@@ -36,6 +38,40 @@ function getMainWindowTarget() {
         type: 'file',
         value: path.join(__dirname, '..', 'build', 'index.html')
     };
+}
+
+function isInternalAppUrl(url) {
+    const value = String(url || '').trim();
+    if (!value || value === 'about:blank') {
+        return true;
+    }
+
+    if (!app.isPackaged) {
+        return value.startsWith(DEFAULT_FRONTEND_URL);
+    }
+
+    const packagedIndexUrl = `file://${path.join(__dirname, '..', 'build', 'index.html')}`;
+    return value.startsWith(packagedIndexUrl);
+}
+
+function injectKeyboardIntoFrame(processId, routingId) {
+    try {
+        const frame = webFrameMain.fromId(processId, routingId);
+        if (!frame) {
+            return;
+        }
+
+        const frameUrl = String(frame.url || '').trim();
+        if (isInternalAppUrl(frameUrl)) {
+            return;
+        }
+
+        frame.executeJavaScript(INJECTED_KEYBOARD_SCRIPT).catch((error) => {
+            console.error('Keyboard injection failed:', error.message);
+        });
+    } catch (error) {
+        console.error('Unable to inject keyboard into frame:', error.message);
+    }
 }
 
 function emitSystemEvent(payload) {
@@ -102,6 +138,13 @@ function createMainWindow() {
         }
 
         event.preventDefault();
+    });
+
+    mainWindow.webContents.on('did-frame-finish-load', (_event, isMainFrame, processId, routingId) => {
+        if (isMainFrame) {
+            return;
+        }
+        injectKeyboardIntoFrame(processId, routingId);
     });
 
     const target = getMainWindowTarget();

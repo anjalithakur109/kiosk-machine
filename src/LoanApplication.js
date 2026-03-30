@@ -1437,8 +1437,20 @@ function LoanApplication() {
             saveDigilockerSession({ requestId, url });
 
             clearDigilockerPendingState();
-            setDigilockerModal({ open: true, url });
-            showPopup("Digilocker opened in the in-app popup. Complete the authorization there.", "info");
+            const launchedInKiosk = await launchExternalJourneyInKioskWrapper({
+                url,
+                title: 'Aadhaar Verification',
+                width: 520,
+                height: 760
+            });
+
+            if (!launchedInKiosk?.ok) {
+                setDigilockerModal({ open: true, url });
+                showPopup("Digilocker opened in the in-app popup. Complete the authorization there.", "info");
+            } else {
+                setDigilockerModal({ open: false, url: '' });
+                showPopup("Digilocker opened in the fixed verification window. Complete the authorization there.", "info");
+            }
         } catch (error) {
             console.error("Digilocker URL creation failed:", error);
             clearStoredDigilockerSession();

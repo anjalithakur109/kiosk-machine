@@ -15,6 +15,11 @@ const DIGILOCKER_POLL_INTERVAL_MS = 8000;
 const MONEYONE_POLL_INTERVAL_MS = 5000;
 const MONEYONE_MAX_POLL_ATTEMPTS = 12;
 const DEFAULT_MONEYONE_AA_HANDLE = 'onemoney';
+const SIMPLE_AA_STATUS = Object.freeze({
+    VERIFIED: 'VERIFIED',
+    PENDING: 'PENDING',
+    NOT_VERIFIED: 'NOT_VERIFIED'
+});
 const JOURNEY_STAGES = [
     { id: 1, title: 'Profile Verified' },
     { id: 2, title: 'Bank Details' },
@@ -117,6 +122,47 @@ const buildMoneyoneAccountFromCamsProfile = (camsProfile) => {
     };
 };
 
+const getAaStatusViewModel = ({ aaStatus, hasFreshAaProfile, moneyOneState }) => {
+    const backendStatus = String(aaStatus?.status || '').trim().toUpperCase();
+    const hasVerifiedAaData = hasFreshAaProfile || moneyOneState.accounts.length > 0 || backendStatus === SIMPLE_AA_STATUS.VERIFIED;
+    const hasPendingAaState = moneyOneState.connecting
+        || moneyOneState.fetchingData
+        || moneyOneState.status === 'PENDING'
+        || moneyOneState.status === 'WAITING_FOR_CONSENT'
+        || Boolean(moneyOneState.consentId)
+        || backendStatus === SIMPLE_AA_STATUS.PENDING;
+
+    if (hasVerifiedAaData) {
+        return {
+            tone: 'success',
+            label: 'Verified',
+            helperMessage: hasFreshAaProfile
+                ? 'Today\'s CAMS bank data is already available. Bank AA is verified.'
+                : 'CAMS bank data is available. Bank AA is verified.'
+        };
+    }
+
+    if (hasPendingAaState) {
+        return {
+            tone: 'pending',
+            label: 'Pending',
+            helperMessage: moneyOneState.connecting
+                ? 'We opened the CAMS validation journey in a separate window.'
+                : moneyOneState.status === 'WAITING_FOR_CONSENT'
+                    ? 'CAMS consent is still pending. Retry the status check or reopen the validation window.'
+                    : moneyOneState.consentId && !moneyOneState.accounts.length
+                        ? 'Consent is complete. Fetch the salary account to continue.'
+                        : 'CAMS verification is in progress.'
+        };
+    }
+
+    return {
+        tone: 'idle',
+        label: 'Not Verified',
+        helperMessage: 'Start CAMS bank verification to continue.'
+    };
+};
+
 const getFirstSearchParam = (searchParams, keys = []) => {
     for (const key of keys) {
         const value = String(searchParams.get(key) || '').trim();
@@ -153,7 +199,8 @@ const buildPersistedLoanApplicationState = ({
             cibil: fetchedData.cibil ?? '--',
             panAddress: fetchedData.panAddress || '',
             aadhaarLast4: fetchedData.aadhaarLast4 || '',
-            camsProfile: fetchedData.camsProfile || null
+            camsProfile: fetchedData.camsProfile || null,
+            aaStatus: fetchedData.aaStatus || null
         }
         : null,
     verificationData: verificationData || null,
@@ -609,6 +656,7 @@ function LoanApplication() {
                     const savedSuggestion = d.user.saved_bank_suggestion || null;
                     const savedAadhaar = d.user.aadhaar_verification || null;
                     const camsProfile = d.user.cams_profile || null;
+                    const aaStatus = d.user.aa_status || null;
                     setFetchedData({
                         name: d.user.full_name || storedUser.full_name || 'User',
                         pan: d.user.pan_number || storedUser.pan_number || '--',
@@ -618,7 +666,8 @@ function LoanApplication() {
                         panAddress: d.user.pan_address || '',
                         creditReport: d.user.credit_report || null,
                         aadhaarLast4: d.user.aadhaar_last4 || '',
-                        camsProfile
+                        camsProfile,
+                        aaStatus
                     });
                     setVerificationData((prev) => ({
                         ...prev,
@@ -668,7 +717,8 @@ function LoanApplication() {
                         panAddress: '',
                         cibil: '--',
                         aadhaarLast4: '',
-                        camsProfile: null
+                        camsProfile: null,
+                        aaStatus: null
                     });
                     setSavedBankSuggestion(null);
                 }
@@ -683,7 +733,8 @@ function LoanApplication() {
                     panAddress: '',
                     cibil: '--',
                     aadhaarLast4: '',
-                    camsProfile: null
+                    camsProfile: null,
+                    aaStatus: null
                 });
                 setSavedBankSuggestion(null);
             } finally {
@@ -2073,32 +2124,13 @@ function LoanApplication() {
                             <div className="moneyone-panel">
                                 {(() => {
                                     const aaVerifiedToday = hasFreshAaProfile;
-                                    const currentStatus = moneyOneState.connecting
-                                        ? 'OPENING'
-                                        : aaVerifiedToday
-                                            ? 'SUCCESS'
-                                        : (moneyOneState.status || (moneyOneState.accounts.length ? 'CONNECTED' : 'NOT_STARTED'));
-                                    const statusTone = currentStatus === 'SUCCESS' || currentStatus === 'CONNECTED'
-                                        ? 'success'
-                                        : currentStatus === 'PENDING' || currentStatus === 'WAITING_FOR_CONSENT' || currentStatus === 'OPENING'
-                                            ? 'pending'
-                                            : currentStatus === 'FAILED'
-                                                ? 'error'
-                                                : 'idle';
-                                    const statusLabel = currentStatus.replace(/_/g, ' ');
-                                    const helperMessage = moneyOneState.connecting
-                                        ? 'We opened the validation journey in a separate window.'
-                                        : aaVerifiedToday
-                                            ? 'Today\'s Account Aggregator data is already available. Bank AA is verified.'
-                                        : moneyOneState.status === 'PENDING'
-                                            ? 'Complete the consent journey in the opened window, then come back here.'
-                                            : moneyOneState.status === 'WAITING_FOR_CONSENT'
-                                                ? 'Consent is still pending. Retry the status check or reopen the validation window.'
-                                                : moneyOneState.consentId && !moneyOneState.accounts.length
-                                                    ? 'Consent is complete. Fetch the salary account to continue.'
-                                                    : 'Use account aggregator data to identify the salary account before penny drop.';
+                                    const aaStatusView = getAaStatusViewModel({
+                                        aaStatus: fetchedData?.aaStatus,
+                                        hasFreshAaProfile,
+                                        moneyOneState
+                                    });
                                     const showRetryActions = !aaVerifiedToday && !moneyOneState.connecting && (moneyOneState.status === 'WAITING_FOR_CONSENT' || moneyOneState.status === 'PENDING');
-                                    const primaryButtonLabel = aaVerifiedToday
+                                    const primaryButtonLabel = aaStatusView.label === 'Verified'
                                         ? 'Verified'
                                         : moneyOneState.connecting
                                         ? 'Opening...'
@@ -2114,19 +2146,19 @@ function LoanApplication() {
                                                     <h3>Validate Salary Account</h3>
                                                     <p>Verify salary inflow from your bank before disbursement.</p>
                                                 </div>
-                                                <div className={`moneyone-status-chip moneyone-status-chip--${statusTone}`}>
+                                                <div className={`moneyone-status-chip moneyone-status-chip--${aaStatusView.tone}`}>
                                                     <span className="moneyone-status-chip__dot"></span>
-                                                    {statusLabel}
+                                                    {aaStatusView.label}
                                                 </div>
                                             </div>
-                                            {(moneyOneState.status || moneyOneState.consentId || moneyOneState.connecting) && (
+                                            {(moneyOneState.status || moneyOneState.consentId || moneyOneState.connecting || fetchedData?.aaStatus?.status) && (
                                                 <div className="moneyone-meta">
                                                     <div className="moneyone-meta__message">
                                                         <span className="moneyone-meta__icon">
-                                                            {statusTone === 'success' ? '✓' : statusTone === 'error' ? '!' : 'i'}
+                                                            {aaStatusView.tone === 'success' ? '✓' : aaStatusView.tone === 'error' ? '!' : 'i'}
                                                         </span>
                                                         <div>
-                                                            <span>{helperMessage}</span>
+                                                            <span>{aaStatusView.helperMessage}</span>
                                                         </div>
                                                     </div>
                                                     {showRetryActions && (

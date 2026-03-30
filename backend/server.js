@@ -654,7 +654,7 @@ const SIGNZY_DIGILOCKER_SIGNUP = String(process.env.SIGNZY_DIGILOCKER_SIGNUP || 
 const SIGNZY_DIGILOCKER_CALLBACK_URL = String(process.env.SIGNZY_DIGILOCKER_CALLBACK_URL || '').trim();
 const SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_URL = String(process.env.SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_URL || '').trim();
 const SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_TIME = Number(process.env.SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_TIME || 5);
-const GENERAL_WEBHOOK_DB_NAME = String(process.env.GENERAL_WEBHOOK_DB_NAME || process.env.DB_NAME || '').trim();
+const GENERAL_WEBHOOK_DB_NAME = String(process.env.GENERAL_WEBHOOK_DB_NAME || 'general_webhook').trim();
 const GENERAL_WEBHOOK_SECRET = String(process.env.GENERAL_WEBHOOK_SECRET || '').trim();
 const SIGNZY_DIGILOCKER_FAILURE_REDIRECT_URL = String(process.env.SIGNZY_DIGILOCKER_FAILURE_REDIRECT_URL || '').trim();
 const SIGNZY_DIGILOCKER_FAILURE_REDIRECT_TIME = Number(process.env.SIGNZY_DIGILOCKER_FAILURE_REDIRECT_TIME || 5);
@@ -708,6 +708,67 @@ const FINDUIT_BASE_URL = String(process.env.FINDUIT_BASE_URL || 'https://service
 const FINDUIT_FIU_ID = String(process.env.FINDUIT_FIU_ID || '').trim();
 const FINDUIT_REDIRECTION_KEY = String(process.env.FINDUIT_REDIRECTION_KEY || '').trim();
 const FINDUIT_USER_ID = String(process.env.FINDUIT_USER_ID || '').trim();
+const SIMPLE_AA_STATUS = Object.freeze({
+    VERIFIED: 'VERIFIED',
+    PENDING: 'PENDING',
+    NOT_VERIFIED: 'NOT_VERIFIED'
+});
+const queryWebhookDb = (sql, params = []) => db.queryOnDatabase(GENERAL_WEBHOOK_DB_NAME, sql, params);
+const executeWebhookDb = (sql, params = []) => db.executeOnDatabase(GENERAL_WEBHOOK_DB_NAME, sql, params);
+
+const isWithinLast24Hours = (value) => {
+    if (!value) return false;
+    const parsed = new Date(value);
+    if (Number.isNaN(parsed.getTime())) return false;
+    return (Date.now() - parsed.getTime()) <= 24 * 60 * 60 * 1000;
+};
+
+const getSimpleAaStatus = ({ camsProfile, session } = {}) => {
+    if (camsProfile?.created_at && isWithinLast24Hours(camsProfile.created_at)) {
+        return SIMPLE_AA_STATUS.VERIFIED;
+    }
+
+    const status = String(session?.last_event_status || session?.status || '').trim().toUpperCase();
+    const hasSessionTrail = Boolean(
+        session?.consent_id ||
+        session?.consent_handle ||
+        session?.session_id ||
+        status
+    );
+    const terminalFailureStatuses = new Set([
+        'DATA_DENIED',
+        'SESSION_FAILED',
+        'SESSION_EXPIRED',
+        'CONSENT_REJECTED',
+        'CONSENT_REVOKED',
+        'CONSENT_EXPIRED',
+        'FAILED'
+    ]);
+    const pendingStatuses = new Set([
+        'PENDING',
+        'CONSENT',
+        'CONSENT_PENDING',
+        'WAITING_FOR_CONSENT',
+        'CONSENT_CREATED',
+        'CONSENT_APPROVED',
+        'CONSENT_CALLBACK_RECEIVED',
+        'FI_REQUESTED',
+        'FI_STATUS_POLLED',
+        'DATA_READY',
+        'FI_DATA_READY',
+        'WEBHOOK_RECEIVED'
+    ]);
+
+    if (status && terminalFailureStatuses.has(status)) {
+        return SIMPLE_AA_STATUS.NOT_VERIFIED;
+    }
+
+    if (hasSessionTrail && (!status || pendingStatuses.has(status))) {
+        return SIMPLE_AA_STATUS.PENDING;
+    }
+
+    return SIMPLE_AA_STATUS.NOT_VERIFIED;
+};
 const FINDUIT_USE_CASE_ID = String(process.env.FINDUIT_USE_CASE_ID || '').trim();
 const FINDUIT_FIP_ID = String(process.env.FINDUIT_FIP_ID || '').trim();
 const FINDUIT_BEARER_TOKEN = String(process.env.FINDUIT_BEARER_TOKEN || '').trim();
@@ -2222,8 +2283,7 @@ const getLatestCamsSalaryProfile = async ({ mobileNumber, panNumber } = {}) => {
             params.push(normalizedPan);
         }
 
-        const rows = await db.queryOnDatabase(
-            GENERAL_WEBHOOK_DB_NAME,
+        const rows = await queryWebhookDb(
             `SELECT *
              FROM cams_salary_profiles
              WHERE ${conditions.join(' OR ')}
@@ -2298,8 +2358,7 @@ async function getLatestCamsSalaryProfileFromWebhookLogs({ mobileNumber, panNumb
         if (!identityClauses.length) return null;
         conditions.push(`(${identityClauses.join(' OR ')})`);
 
-        const rows = await db.queryOnDatabase(
-            GENERAL_WEBHOOK_DB_NAME,
+        const rows = await queryWebhookDb(
             `SELECT id, source, payload, status, created_at
              FROM general_webhook_logs
              WHERE ${conditions.join(' AND ')}
@@ -2398,8 +2457,7 @@ const getStoredFinduitFiItems = async ({ mobileNumber, panNumber, consentId, ses
     if (!conditions.length) return [];
 
     try {
-        const rows = await db.queryOnDatabase(
-            GENERAL_WEBHOOK_DB_NAME,
+        const rows = await queryWebhookDb(
             `SELECT sp.*
              FROM cams_salary_profiles sp
              WHERE ${conditions.join(' OR ')}
@@ -2634,8 +2692,7 @@ const insertMoneyoneFiDataLog = async (req, details = {}) => {
 
 const insertGeneralWebhookLog = async (req, details = {}) => {
     try {
-        const result = await db.executeOnDatabase(
-            GENERAL_WEBHOOK_DB_NAME,
+        const result = await executeWebhookDb(
             `INSERT INTO general_webhook_logs
              (source, event_type, reference_id, signature, verified, payload, headers_json, ip_address, user_agent, status)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -2661,8 +2718,7 @@ const insertGeneralWebhookLog = async (req, details = {}) => {
 
 const insertCamsWebhookEventLog = async (req, details = {}) => {
     try {
-        const result = await db.executeOnDatabase(
-            GENERAL_WEBHOOK_DB_NAME,
+        const result = await executeWebhookDb(
             `INSERT INTO cams_webhook_events
              (source, purpose, version, timestamp_utc, txnid, clienttxnid, customer_id, notifier_type, notifier_id, fip_id, consent_id, consent_handle, consent_status, masked_account_number, acc_ref_number, data_requested, encryption_enabled, signature, verified, status, redirect_target, query_json, body_json, headers_json, ip_address, user_agent)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -3031,8 +3087,7 @@ async function ingestCamsProcessedData(payload = {}, normalized = {}, refs = {})
     if (!model) return null;
 
     try {
-        const batchResult = await db.executeOnDatabase(
-            GENERAL_WEBHOOK_DB_NAME,
+        const batchResult = await executeWebhookDb(
             `INSERT INTO cams_processed_data_batches
              (general_webhook_log_id, cams_webhook_event_id, source, purpose, consent_id, consent_handle, clienttxnid, txnid, customer_id, masked_account_number, acc_ref_number, fi_type, fip_id, fip_name, data_ref_no, pan, is_pfm_enabled, payload_timestamp_utc, batch_status, total_accounts, total_categories, total_transactions, raw_data_detail_json, txn_data_json, json_data_json, report_data_json)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -3072,8 +3127,7 @@ async function ingestCamsProcessedData(payload = {}, normalized = {}, refs = {})
         const insertedAccountIds = [];
 
         for (const account of model.accounts) {
-            const accountResult = await db.executeOnDatabase(
-                GENERAL_WEBHOOK_DB_NAME,
+            const accountResult = await executeWebhookDb(
                 `INSERT INTO cams_processed_accounts
                  (batch_id, entity_index, acc_type, account_number_masked, bank_name, current_balance, end_date)
                  VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -3095,8 +3149,7 @@ async function ingestCamsProcessedData(payload = {}, normalized = {}, refs = {})
             const categoryIdByName = new Map();
 
             for (const category of account.categories) {
-                const categoryResult = await db.executeOnDatabase(
-                    GENERAL_WEBHOOK_DB_NAME,
+                const categoryResult = await executeWebhookDb(
                     `INSERT INTO cams_processed_category_summaries
                      (account_id, category_index, category_name, total_amount, transaction_count)
                      VALUES (?, ?, ?, ?, ?)`,
@@ -3115,8 +3168,7 @@ async function ingestCamsProcessedData(payload = {}, normalized = {}, refs = {})
             }
 
             for (const txn of account.transactions) {
-                await db.executeOnDatabase(
-                    GENERAL_WEBHOOK_DB_NAME,
+                await executeWebhookDb(
                     `INSERT INTO cams_processed_transactions
                      (account_id, category_summary_id, category_name, txn_index, txn_id, transaction_timestamp, txn_type, amount, classification, counter_party, current_balance, instrument, txn_mode, narration, purpose, reference_id)
                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -3144,8 +3196,7 @@ async function ingestCamsProcessedData(payload = {}, normalized = {}, refs = {})
 
         const salaryProfile = buildCamsSalaryProfile(payload, normalized, model);
         if (salaryProfile) {
-            await db.executeOnDatabase(
-                GENERAL_WEBHOOK_DB_NAME,
+            await executeWebhookDb(
                 `INSERT INTO cams_salary_profiles
                  (batch_id, general_webhook_log_id, cams_webhook_event_id, source, consent_id, consent_handle, clienttxnid, txnid, customer_id, mobile_number, pan_number, aadhaar_last4, full_name, bank_name, account_type, account_number_masked, account_last4, ifsc_code, salary_amount, latest_salary_amount, latest_salary_date, latest_salary_narration, salary_credit_count)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -3198,8 +3249,7 @@ async function findCamsProcessedBatchByGeneralWebhookLogId(generalWebhookLogId) 
     const logId = Number(generalWebhookLogId || 0);
     if (!logId) return null;
 
-    const rows = await db.queryOnDatabase(
-        GENERAL_WEBHOOK_DB_NAME,
+    const rows = await queryWebhookDb(
         `SELECT *
          FROM cams_processed_data_batches
          WHERE general_webhook_log_id = ?
@@ -3215,8 +3265,7 @@ async function deleteCamsProcessedBatch(batchId) {
     const normalizedBatchId = Number(batchId || 0);
     if (!normalizedBatchId) return;
 
-    const accountRows = await db.queryOnDatabase(
-        GENERAL_WEBHOOK_DB_NAME,
+    const accountRows = await queryWebhookDb(
         `SELECT id
          FROM cams_processed_accounts
          WHERE batch_id = ?`,
@@ -3228,28 +3277,24 @@ async function deleteCamsProcessedBatch(batchId) {
 
     if (accountIds.length) {
         const placeholders = accountIds.map(() => '?').join(', ');
-        await db.executeOnDatabase(
-            GENERAL_WEBHOOK_DB_NAME,
+        await executeWebhookDb(
             `DELETE FROM cams_processed_transactions
              WHERE account_id IN (${placeholders})`,
             accountIds
         );
-        await db.executeOnDatabase(
-            GENERAL_WEBHOOK_DB_NAME,
+        await executeWebhookDb(
             `DELETE FROM cams_processed_category_summaries
              WHERE account_id IN (${placeholders})`,
             accountIds
         );
     }
 
-    await db.executeOnDatabase(
-        GENERAL_WEBHOOK_DB_NAME,
+    await executeWebhookDb(
         `DELETE FROM cams_processed_accounts
          WHERE batch_id = ?`,
         [normalizedBatchId]
     );
-    await db.executeOnDatabase(
-        GENERAL_WEBHOOK_DB_NAME,
+    await executeWebhookDb(
         `DELETE FROM cams_processed_data_batches
          WHERE id = ?`,
         [normalizedBatchId]
@@ -3276,8 +3321,7 @@ async function reprocessGeneralWebhookLogIntoCamsProcessedData(generalWebhookLog
         await deleteCamsProcessedBatch(existingBatch.id);
     }
 
-    const rows = await db.queryOnDatabase(
-        GENERAL_WEBHOOK_DB_NAME,
+    const rows = await queryWebhookDb(
         `SELECT id, source, payload
          FROM general_webhook_logs
          WHERE id = ?
@@ -3335,8 +3379,7 @@ async function reprocessAllGeneralWebhookLogsIntoCamsProcessedData(options = {})
 
     params.push(limit);
 
-    const rows = await db.queryOnDatabase(
-        GENERAL_WEBHOOK_DB_NAME,
+    const rows = await queryWebhookDb(
         `SELECT id
          FROM general_webhook_logs
          WHERE ${whereClauses.join(' AND ')}
@@ -4420,7 +4463,7 @@ async function ensureGeneralWebhookLogsTable() {
             INDEX idx_general_webhook_created_at (created_at)
         )
     `;
-    await db.executeOnDatabase(GENERAL_WEBHOOK_DB_NAME, sql);
+    await executeWebhookDb(sql);
 }
 
 async function ensureCamsWebhookEventsTable() {
@@ -4463,12 +4506,11 @@ async function ensureCamsWebhookEventsTable() {
             INDEX idx_cams_webhook_created (created_at)
         )
     `;
-    await db.executeOnDatabase(GENERAL_WEBHOOK_DB_NAME, sql);
+    await executeWebhookDb(sql);
 }
 
 async function ensureCamsProcessedDataTables() {
-    await db.executeOnDatabase(
-        GENERAL_WEBHOOK_DB_NAME,
+    await executeWebhookDb(
         `CREATE TABLE IF NOT EXISTS cams_processed_data_batches (
             id INT AUTO_INCREMENT PRIMARY KEY,
             general_webhook_log_id INT NULL,
@@ -4507,8 +4549,7 @@ async function ensureCamsProcessedDataTables() {
         )`
     );
 
-    await db.executeOnDatabase(
-        GENERAL_WEBHOOK_DB_NAME,
+    await executeWebhookDb(
         `CREATE TABLE IF NOT EXISTS cams_processed_accounts (
             id INT AUTO_INCREMENT PRIMARY KEY,
             batch_id INT NOT NULL,
@@ -4524,8 +4565,7 @@ async function ensureCamsProcessedDataTables() {
         )`
     );
 
-    await db.executeOnDatabase(
-        GENERAL_WEBHOOK_DB_NAME,
+    await executeWebhookDb(
         `CREATE TABLE IF NOT EXISTS cams_processed_category_summaries (
             id INT AUTO_INCREMENT PRIMARY KEY,
             account_id INT NOT NULL,
@@ -4539,8 +4579,7 @@ async function ensureCamsProcessedDataTables() {
         )`
     );
 
-    await db.executeOnDatabase(
-        GENERAL_WEBHOOK_DB_NAME,
+    await executeWebhookDb(
         `CREATE TABLE IF NOT EXISTS cams_processed_transactions (
             id BIGINT AUTO_INCREMENT PRIMARY KEY,
             account_id INT NOT NULL,
@@ -4567,8 +4606,7 @@ async function ensureCamsProcessedDataTables() {
         )`
     );
 
-    await db.executeOnDatabase(
-        GENERAL_WEBHOOK_DB_NAME,
+    await executeWebhookDb(
         `CREATE TABLE IF NOT EXISTS cams_salary_profiles (
             id INT AUTO_INCREMENT PRIMARY KEY,
             batch_id INT NOT NULL,
@@ -8361,6 +8399,14 @@ app.get('/api/user-data', async (req, res) => {
                  LIMIT 1`,
                 [mobile]
             );
+            const moneyoneSessionRows = await db.query(
+                `SELECT consent_handle, consent_id, session_id, status, last_event_status, updated_at
+                 FROM moneyone_sessions
+                 WHERE user_id = ? OR mobile_number = ?
+                 ORDER BY updated_at DESC, id DESC
+                 LIMIT 1`,
+                [user.id, mobile]
+            );
             const aadhaarVerificationRows = await db.query(
                 `SELECT request_id, name, masked_uid, aadhaar_last4, dob, gender, address, district, city, state, pincode, country,
                         photo_url, aadhaar_pdf_url, aadhaar_jpeg_url, x509_subject_name, valid_aadhaar_dsc, updated_at
@@ -8430,6 +8476,11 @@ app.get('/api/user-data', async (req, res) => {
                 }
             }
             const resolvedAadhaarLast4 = aadhaarLast4 || latestCamsProfile?.aadhaar_last4 || null;
+            const latestMoneyoneSession = moneyoneSessionRows[0] || null;
+            const aaStatus = getSimpleAaStatus({
+                camsProfile: latestCamsProfile,
+                session: latestMoneyoneSession
+            });
 
             res.json({
                 success: true,
@@ -8444,6 +8495,11 @@ app.get('/api/user-data', async (req, res) => {
                     credit_report: creditBureauRows[0] || null,
                     aadhaar_verification: aadhaarVerificationRows[0] ? mapEAadhaarRowToResponse(aadhaarVerificationRows[0]) : null,
                     saved_bank_suggestion: savedBankSuggestion,
+                    aa_status: {
+                        status: aaStatus,
+                        sourceDb: GENERAL_WEBHOOK_DB_NAME,
+                        updatedAt: latestCamsProfile?.created_at || latestMoneyoneSession?.updated_at || null
+                    },
                     cams_profile: latestCamsProfile ? {
                         mobileNumber: latestCamsProfile.mobile_number || null,
                         panNumber: latestCamsProfile.pan_number || null,
@@ -8459,7 +8515,8 @@ app.get('/api/user-data', async (req, res) => {
                         latestSalaryDate: latestCamsProfile.latest_salary_date || null,
                         latestSalaryNarration: latestCamsProfile.latest_salary_narration || null,
                         salaryCreditCount: Number(latestCamsProfile.salary_credit_count || 0),
-                        createdAt: latestCamsProfile.created_at || null
+                        createdAt: latestCamsProfile.created_at || null,
+                        isFresh: isWithinLast24Hours(latestCamsProfile.created_at)
                     } : null
                 }
             });
@@ -9948,6 +10005,22 @@ app.post('/api/webhooks/general-ingest', async (req, res) => {
     const payload = req.body && typeof req.body === 'object' ? { ...req.body } : {};
     const normalizedCams = normalizeCamsWebhookPayload(payload);
 
+    console.log('[GENERAL_WEBHOOK_INGEST_RECEIVED]', {
+        path: req.originalUrl || req.url,
+        ip: req.ip || null,
+        source,
+        eventType,
+        referenceId,
+        signaturePresent: Boolean(signature),
+        signatureRequired: verification.signatureRequired,
+        purpose: normalizedCams.purpose || null,
+        consentHandle: normalizedCams.consentHandle || null,
+        consentId: normalizedCams.consentId || null,
+        customerId: normalizedCams.customerId || null,
+        mobileNumber: normalizedCams.mobileNumber || null,
+        pan: String(payload?.pan || '').trim().toUpperCase() || null
+    });
+
     const generalWebhookLogId = await insertGeneralWebhookLog(req, {
         source,
         eventType,
@@ -9957,6 +10030,16 @@ app.post('/api/webhooks/general-ingest', async (req, res) => {
         payload,
         headersJson,
         status
+    });
+
+    console.log('[GENERAL_WEBHOOK_INGEST_VERIFICATION]', {
+        generalWebhookLogId,
+        verified: verification.verified,
+        reason: verification.reason,
+        signatureRequired: verification.signatureRequired,
+        source,
+        eventType,
+        referenceId
     });
 
     if (!verification.verified) {
@@ -10071,6 +10154,19 @@ app.post('/api/webhooks/cams', async (req, res) => {
     );
     const normalized = normalizeCamsWebhookPayload(payload);
 
+    console.log('[CAMS_WEBHOOK_RECEIVED]', {
+        path: req.originalUrl || req.url,
+        ip: req.ip || null,
+        signaturePresent: Boolean(signature),
+        signatureRequired: verification.signatureRequired,
+        purpose: normalized.purpose || null,
+        consentHandle: normalized.consentHandle || null,
+        consentId: normalized.consentId || null,
+        customerId: normalized.customerId || null,
+        mobileNumber: normalized.mobileNumber || null,
+        pan: String(payload?.pan || '').trim().toUpperCase() || null
+    });
+
     const camsWebhookEventId = await insertCamsWebhookEventLog(req, {
         source: 'cams-webhook',
         ...normalized,
@@ -10079,6 +10175,17 @@ app.post('/api/webhooks/cams', async (req, res) => {
         query: req.query || {},
         body: payload,
         headersJson
+    });
+
+    console.log('[CAMS_WEBHOOK_VERIFICATION]', {
+        camsWebhookEventId,
+        verified: verification.verified,
+        reason: verification.reason,
+        signatureRequired: verification.signatureRequired,
+        purpose: normalized.purpose || null,
+        consentHandle: normalized.consentHandle || null,
+        consentId: normalized.consentId || null,
+        customerId: normalized.customerId || null
     });
 
     if (!verification.verified) {

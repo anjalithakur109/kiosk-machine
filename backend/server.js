@@ -366,7 +366,7 @@ function normalizeMoneyoneEventPayload(payload = {}) {
         timestamp: String(payload.timestamp || '').trim() || null,
         consentHandle: String(payload.consentHandle || '').trim() || null,
         eventType: String(payload.eventType || '').trim() || null,
-        eventStatus: String(payload.eventStatus || '').trim() || null,
+        eventStatus: String(payload.eventStatus || payload.consentStatus || '').trim() || null,
         consentId: String(payload.consentId || '').trim() || null,
         vua: String(payload.vua || '').trim() || null,
         eventMessage: String(payload.eventMessage || '').trim() || null,
@@ -375,7 +375,8 @@ function normalizeMoneyoneEventPayload(payload = {}) {
         fetchType: String(payload.fetchType || '').trim() || null,
         consentExpiry: String(payload.consentExpiry || '').trim() || null,
         dataExpiry: String(payload.dataExpiry || '').trim() || null,
-        sessionId: String(payload.sessionId || '').trim() || null
+        sessionId: String(payload.sessionId || '').trim() || null,
+        clientTxnId: String(payload.clienttxnid || payload.clientTxnId || '').trim() || null
     };
 }
 
@@ -2169,6 +2170,74 @@ const getClientIp = (req) => {
     const xForwardedFor = req.headers['x-forwarded-for'];
     if (xForwardedFor) return String(xForwardedFor).split(',')[0].trim();
     return req.ip || req.connection?.remoteAddress || null;
+};
+
+const getRequestOrigin = (req) => {
+    const explicit = String(process.env.PUBLIC_APP_BASE_URL || process.env.REACT_APP_API_BASE_URL || '').trim();
+    if (explicit) {
+        try {
+            return new URL(explicit).origin;
+        } catch (_error) {
+            // Ignore malformed explicit origin and fall back to request headers.
+        }
+    }
+
+    const protoHeader = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+    const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    const protocol = protoHeader || req.protocol || 'https';
+    if (!hostHeader) return null;
+    return `${protocol}://${hostHeader}`;
+};
+
+const buildCamsConsentCallbackUrl = (req, redirectTarget) => {
+    const origin = getRequestOrigin(req);
+    if (!origin) return String(redirectTarget || '').trim() || null;
+
+    const callbackUrl = new URL('/api/webhooks/cams-consent-callback', origin);
+    const normalizedRedirectTarget = String(redirectTarget || '').trim();
+    if (normalizedRedirectTarget) {
+        callbackUrl.searchParams.set('redirectTarget', normalizedRedirectTarget);
+    }
+    return callbackUrl.toString();
+};
+
+const hasStoredConsentHandleMatch = (session, value) => {
+    const needle = String(value || '').trim();
+    if (!needle) return false;
+
+    const rawConsentHandles = session?.response_payload?.consentHandle
+        || session?.response_payload?.consent_handle
+        || session?.analysis_payload?.providerConsentHandles
+        || null;
+
+    if (Array.isArray(rawConsentHandles)) {
+        return rawConsentHandles.some((entry) => String(entry || '').trim() === needle);
+    }
+
+    return String(rawConsentHandles || '')
+        .split(',')
+        .map((entry) => entry.trim())
+        .filter(Boolean)
+        .includes(needle);
+};
+
+const shouldReuseFinduitSession = (session) => {
+    if (!session?.id) return false;
+    if (!isReusableFinduitConsentStatus(session.last_event_status || session.status)) return false;
+
+    const redirectUrl = String(session.redirect_url || '').trim();
+    if (!redirectUrl) return false;
+
+    const status = String(session.last_event_status || session.status || '').trim().toUpperCase();
+    const hasConsentId = Boolean(String(session.consent_id || '').trim());
+    const hasCallbackRedirect = redirectUrl.includes('/api/webhooks/cams-consent-callback');
+    const isPreConsentState = !hasConsentId && (!status || ['PENDING', 'CONSENT', 'CONSENT_PENDING', 'CONSENT_CREATED'].includes(status));
+
+    if (isPreConsentState && !hasCallbackRedirect) {
+        return false;
+    }
+
+    return true;
 };
 
 const maskMobile = (mobile) => {
@@ -4791,9 +4860,10 @@ async function findMoneyoneSessionForWebhook(details = {}) {
                       FROM moneyone_sessions
                       WHERE consent_handle = ?
                          OR session_id = ?
+                         OR JSON_UNQUOTE(JSON_EXTRACT(response_payload, '$.consentHandle')) LIKE ?
                       ORDER BY updated_at DESC, id DESC
                       LIMIT 1`,
-                params: [consentHandle, consentHandle]
+                params: [consentHandle, consentHandle, `%${consentHandle}%`]
             }
             : null,
         sessionId
@@ -9354,9 +9424,7 @@ app.post('/api/moneyone/consent', async (req, res) => {
             });
 
             if (
-                reusableSession?.id &&
-                isReusableFinduitConsentStatus(reusableSession.last_event_status || reusableSession.status) &&
-                String(reusableSession.redirect_url || '').trim() &&
+                shouldReuseFinduitSession(reusableSession) &&
                 String(reusableSession.consent_handle || reusableSession.session_id || '').trim()
             ) {
                 return res.json({
@@ -9377,6 +9445,8 @@ app.post('/api/moneyone/consent', async (req, res) => {
             const aaHandleId = String(providerPayload.vua || '').trim();
             const generatedSessionId = crypto.randomUUID();
             const clientTransactionId = crypto.randomUUID();
+            const requestedRedirectUrl = String(providerPayload.redirectUrl || '').trim() || null;
+            const callbackRedirectUrl = buildCamsConsentCallbackUrl(req, requestedRedirectUrl);
             const token = await authenticateFinduit();
 
             const finduitPayload = {
@@ -9387,6 +9457,12 @@ app.post('/api/moneyone/consent', async (req, res) => {
                 aaCustomerMobile: aaMobile,
                 sessionId: generatedSessionId,
                 useCaseid: FINDUIT_USE_CASE_ID,
+                redirectUrl: callbackRedirectUrl,
+                redirectURL: callbackRedirectUrl,
+                redirectionUrl: callbackRedirectUrl,
+                redirect_url: callbackRedirectUrl,
+                callbackUrl: callbackRedirectUrl,
+                callbackURL: callbackRedirectUrl,
                 fipid: Array.isArray(providerPayload.fipID)
                     ? providerPayload.fipID.join(',')
                     : String(providerPayload.fipid || FINDUIT_FIP_ID || '').trim()
@@ -9938,6 +10014,16 @@ const handleMoneyoneWebhook = async (req, res) => {
     // Finish persistence after acknowledging the webhook to reduce timeout risk.
     Promise.resolve()
         .then(async () => {
+            const existingSession = await findMoneyoneSessionForWebhook({
+                consentId: normalized.consentId,
+                consentHandle: normalized.consentHandle,
+                sessionId: normalized.sessionId,
+                clienttxnid: normalized.clientTxnId,
+                mobileNumber: normalized.vua && String(normalized.vua).includes('@')
+                    ? String(normalized.vua).split('@')[0].trim()
+                    : null
+            });
+
             await insertMoneyoneWebhookLog(req, {
                 ...normalized,
                 signature,
@@ -9959,7 +10045,7 @@ const handleMoneyoneWebhook = async (req, res) => {
                 });
             }
 
-            await upsertMoneyoneSession({
+            const sessionPayload = {
                 consentHandle: normalized.consentHandle,
                 consentId: normalized.consentId,
                 sessionId: normalized.sessionId,
@@ -9973,7 +10059,13 @@ const handleMoneyoneWebhook = async (req, res) => {
                 source: 'WEBHOOK',
                 requestPayload: req.body || {},
                 responsePayload: { acknowledged: true, verified: verification.verified }
-            });
+            };
+
+            if (existingSession?.id) {
+                await updateMoneyoneSessionById(existingSession.id, sessionPayload);
+            } else {
+                await upsertMoneyoneSession(sessionPayload);
+            }
         })
         .catch((error) => {
             console.error('Moneyone Webhook Persistence Error:', error.message);

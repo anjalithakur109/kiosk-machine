@@ -15,6 +15,7 @@ const DIGILOCKER_POLL_INTERVAL_MS = 8000;
 const MONEYONE_POLL_INTERVAL_MS = 5000;
 const MONEYONE_MAX_POLL_ATTEMPTS = 12;
 const DEFAULT_MONEYONE_AA_HANDLE = 'onemoney';
+const MONEYONE_POPUP_NAME = 'finncube-moneyone-consent';
 const SIMPLE_AA_STATUS = Object.freeze({
     VERIFIED: 'VERIFIED',
     PENDING: 'PENDING',
@@ -478,6 +479,8 @@ function LoanApplication() {
     const digilockerStatusRequestRef = useRef({ inFlight: false, requestId: '' });
     const digilockerTerminalRequestRef = useRef('');
     const moneyOnePollRef = useRef(null);
+    const moneyOnePopupRef = useRef(null);
+    const moneyOnePopupMonitorRef = useRef(null);
     const moneyOnePollingConsentRef = useRef('');
     const moneyOneStatusRequestRef = useRef({ inFlight: false, consentHandle: '' });
     const moneyOnePollMetaRef = useRef({ attempts: 0 });
@@ -545,42 +548,79 @@ function LoanApplication() {
         moneyOnePollMetaRef.current = { attempts: 0 };
         setMoneyOneState((prev) => ({ ...prev, polling: false }));
     };
-    useEffect(() => {
-        const searchParams = new URLSearchParams(location.search || '');
+    const closeMoneyonePopupWindow = useEffectEvent(() => {
+        if (moneyOnePopupMonitorRef.current) {
+            window.clearInterval(moneyOnePopupMonitorRef.current);
+            moneyOnePopupMonitorRef.current = null;
+        }
+        if (moneyOnePopupRef.current && !moneyOnePopupRef.current.closed) {
+            moneyOnePopupRef.current.close();
+        }
+        moneyOnePopupRef.current = null;
+    });
+    const persistMoneyoneJourneyCallback = useEffectEvent(async ({
+        consentId = '',
+        sessionId = '',
+        requestId = '',
+        consentStatus = '',
+        currentUrl = '',
+        queryObject = null
+    } = {}) => {
+        const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+        const callbackSearch = queryObject ? new URLSearchParams(queryObject).toString() : '';
+        const callbackKey = `${CAMS_CALLBACK_STORAGE_PREFIX}${callbackSearch ? `?${callbackSearch}` : currentUrl}`;
+
+        if (sessionStorage.getItem(callbackKey)) {
+            return;
+        }
+
+        const baseUrl = getApiBaseUrl();
+        await fetch(`${baseUrl}/api/webhooks/cams-consent-callback`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                source: 'frontend-return',
+                consentHandle: sessionId || requestId || moneyOneState.consentHandle || '',
+                consentId,
+                sessionId: sessionId || requestId || '',
+                status: consentStatus || '',
+                userId: storedUser.id || null,
+                mobile: storedUser.mobile_number || fetchedData?.mobile || '',
+                redirectTarget: `${window.location.origin}${location.pathname}`,
+                query: queryObject || {},
+                currentUrl
+            })
+        }).catch((error) => {
+            console.error('CAMS callback persistence failed:', error);
+        });
+
+        sessionStorage.setItem(callbackKey, '1');
+    });
+    const applyMoneyoneJourneyReturn = useEffectEvent(async ({
+        search = '',
+        currentUrl = '',
+        popupWindow = null,
+        replaceHistory = false
+    } = {}) => {
+        const searchParams = new URLSearchParams(search || '');
         const consentId = getFirstSearchParam(searchParams, ['consentId', 'consent_id', 'ConsentID']);
         const sessionId = getFirstSearchParam(searchParams, ['sessionId', 'session_id', 'SessionID']);
         const requestId = getFirstSearchParam(searchParams, ['requestId', 'request_id']);
         const consentStatus = getFirstSearchParam(searchParams, ['status', 'eventStatus', 'consentStatus']);
 
         if (!consentId && !sessionId && !requestId && !consentStatus) {
-            return;
+            return false;
         }
 
-        const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
-        const callbackKey = `${CAMS_CALLBACK_STORAGE_PREFIX}${location.search}`;
-        if (!sessionStorage.getItem(callbackKey)) {
-            const baseUrl = getApiBaseUrl();
-            const queryObject = Object.fromEntries(searchParams.entries());
-            fetch(`${baseUrl}/api/webhooks/cams-consent-callback`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    source: 'frontend-return',
-                    consentHandle: sessionId || requestId || moneyOneState.consentHandle || '',
-                    consentId,
-                    sessionId: sessionId || requestId || '',
-                    status: consentStatus || '',
-                    userId: storedUser.id || null,
-                    mobile: storedUser.mobile_number || fetchedData?.mobile || '',
-                    redirectTarget: `${window.location.origin}${location.pathname}`,
-                    query: queryObject,
-                    currentUrl: window.location.href
-                })
-            }).catch((error) => {
-                console.error('CAMS callback persistence failed:', error);
-            });
-            sessionStorage.setItem(callbackKey, '1');
-        }
+        const queryObject = Object.fromEntries(searchParams.entries());
+        await persistMoneyoneJourneyCallback({
+            consentId,
+            sessionId,
+            requestId,
+            consentStatus,
+            currentUrl,
+            queryObject
+        });
 
         stopMoneyonePolling();
         moneyOnePollMetaRef.current = { attempts: 0 };
@@ -598,14 +638,99 @@ function LoanApplication() {
             }
         }));
 
+        closeMoneyonePopupWindow();
+
         if (consentId) {
             showPopup('Consent captured successfully. You can fetch accounts now.', 'success');
         } else if (sessionId || requestId) {
             showPopup('Consent session resumed. Complete the Account Aggregator flow, then refresh status.', 'info');
         }
 
-        window.history.replaceState({}, document.title, location.pathname);
-    }, [fetchedData?.mobile, location.pathname, location.search, moneyOneState.consentHandle]);
+        if (popupWindow && !popupWindow.closed) {
+            popupWindow.close();
+        }
+
+        if (replaceHistory) {
+            window.history.replaceState({}, document.title, location.pathname);
+        }
+
+        return true;
+    });
+    const openMoneyoneJourneyPopup = useEffectEvent((url) => {
+        const popupWidth = 520;
+        const popupHeight = 760;
+        const left = Math.max(0, Math.round((window.screen.width - popupWidth) / 2));
+        const top = Math.max(0, Math.round((window.screen.height - popupHeight) / 2));
+        const popupFeatures = `popup=yes,width=${popupWidth},height=${popupHeight},left=${left},top=${top},resizable=yes,scrollbars=yes`;
+
+        let popupWindow = moneyOnePopupRef.current;
+        if (!popupWindow || popupWindow.closed) {
+            popupWindow = window.open('', MONEYONE_POPUP_NAME, popupFeatures);
+            moneyOnePopupRef.current = popupWindow;
+        } else {
+            popupWindow.focus();
+        }
+
+        if (!popupWindow) {
+            return { ok: false, reason: 'popup-blocked' };
+        }
+
+        try {
+            popupWindow.document.title = 'Validate Salary Account';
+            popupWindow.document.body.innerHTML = '<div style="font-family:Inter,sans-serif;padding:24px;text-align:center;color:#0f172a;">Redirecting to CAMS account aggregator...</div>';
+        } catch (_error) {
+            // Ignore same-origin initialization errors before navigation.
+        }
+
+        popupWindow.location.replace(url);
+        popupWindow.focus();
+
+        if (moneyOnePopupMonitorRef.current) {
+            window.clearInterval(moneyOnePopupMonitorRef.current);
+        }
+
+        moneyOnePopupMonitorRef.current = window.setInterval(() => {
+            if (!moneyOnePopupRef.current || moneyOnePopupRef.current.closed) {
+                closeMoneyonePopupWindow();
+                return;
+            }
+
+            try {
+                const popupUrl = new URL(moneyOnePopupRef.current.location.href);
+                if (popupUrl.origin !== window.location.origin) {
+                    return;
+                }
+
+                if (!popupUrl.search) {
+                    return;
+                }
+
+                applyMoneyoneJourneyReturn({
+                    search: popupUrl.search,
+                    currentUrl: popupUrl.toString(),
+                    popupWindow: moneyOnePopupRef.current
+                }).catch((error) => {
+                    console.error('Moneyone popup callback handling failed:', error);
+                });
+            } catch (_error) {
+                // Cross-origin until the popup returns to our app; keep polling.
+            }
+        }, 1000);
+
+        return { ok: true };
+    });
+    useEffect(() => {
+        applyMoneyoneJourneyReturn({
+            search: location.search || '',
+            currentUrl: window.location.href,
+            replaceHistory: true
+        }).catch((error) => {
+            console.error('Moneyone callback handling failed:', error);
+        });
+    }, [applyMoneyoneJourneyReturn, location.search]);
+    useEffect(() => () => {
+        closeMoneyonePopupWindow();
+    }, [closeMoneyonePopupWindow]);
     const applyFetchedAadhaarDetails = (details) => {
         if (!details) return;
         setAadhaarFetchState({
@@ -1032,14 +1157,19 @@ function LoanApplication() {
             }
 
             if (redirectUrl) {
-                const launchedInKiosk = await launchExternalJourneyInKioskWrapper({
-                    url: redirectUrl,
-                    title: 'Validate Salary Account',
-                    width: 520,
-                    height: 760
-                });
-                if (!launchedInKiosk?.ok) {
-                    setMoneyOneModal({ open: true, url: redirectUrl });
+                const popupLaunch = openMoneyoneJourneyPopup(redirectUrl);
+                if (!popupLaunch?.ok) {
+                    const launchedInKiosk = await launchExternalJourneyInKioskWrapper({
+                        url: redirectUrl,
+                        title: 'Validate Salary Account',
+                        width: 520,
+                        height: 760
+                    });
+                    if (!launchedInKiosk?.ok) {
+                        setMoneyOneModal({ open: true, url: redirectUrl });
+                    } else {
+                        showPopup("CAMS validation opened in a separate window. Complete it there, then refresh status if needed.", "info");
+                    }
                 }
             }
 

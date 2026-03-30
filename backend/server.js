@@ -2172,6 +2172,124 @@ const getClientIp = (req) => {
     return req.ip || req.connection?.remoteAddress || null;
 };
 
+const normalizeAuditPan = (value) => {
+    const normalized = normalizePan(value || '');
+    return normalized || null;
+};
+
+async function insertUserPanAuditLog(req, details = {}) {
+    try {
+        await db.execute(
+            `INSERT INTO user_pan_audit_logs
+             (user_id, mobile_number, route_path, action, old_pan_number, new_pan_number, attempted_pan_number, reason, request_payload, ip_address, user_agent)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+                details.userId || null,
+                details.mobileNumber || null,
+                details.routePath || req?.originalUrl || req?.path || null,
+                details.action || null,
+                normalizeAuditPan(details.oldPanNumber),
+                normalizeAuditPan(details.newPanNumber),
+                normalizeAuditPan(details.attemptedPanNumber),
+                details.reason || null,
+                details.requestPayload == null ? null : JSON.stringify(details.requestPayload),
+                details.ipAddress || (req ? getClientIp(req) : null),
+                String(details.userAgent || req?.headers?.['user-agent'] || '').slice(0, 500)
+            ]
+        );
+    } catch (error) {
+        console.error('User PAN Audit Log Error:', error.message);
+    }
+}
+
+async function updateUserRecordSafely(userId, fieldMap = {}, { req = null, reason = '', requestPayload = null } = {}) {
+    if (!userId || !fieldMap || typeof fieldMap !== 'object') {
+        return { updated: false, blockedPanOverwrite: false };
+    }
+
+    const existingRows = await db.query(
+        `SELECT id, mobile_number, pan_number
+         FROM users
+         WHERE id = ?
+         LIMIT 1`,
+        [userId]
+    );
+    const existingUser = existingRows[0] || null;
+    if (!existingUser) {
+        return { updated: false, blockedPanOverwrite: false };
+    }
+
+    const setClauses = [];
+    const values = [];
+    let blockedPanOverwrite = false;
+    let nextPanNumber = normalizeAuditPan(existingUser.pan_number);
+    const attemptedPanNumber = Object.prototype.hasOwnProperty.call(fieldMap, 'pan_number')
+        ? normalizeAuditPan(fieldMap.pan_number)
+        : null;
+
+    for (const [field, rawValue] of Object.entries(fieldMap)) {
+        if (typeof rawValue === 'undefined') continue;
+
+        if (field === 'pan_number') {
+            const existingPanNumber = normalizeAuditPan(existingUser.pan_number);
+            const normalizedIncomingPan = normalizeAuditPan(rawValue);
+
+            if (!normalizedIncomingPan) {
+                if (existingPanNumber) {
+                    blockedPanOverwrite = true;
+                    await insertUserPanAuditLog(req, {
+                        userId,
+                        mobileNumber: existingUser.mobile_number,
+                        action: 'BLOCKED_CLEAR',
+                        oldPanNumber: existingPanNumber,
+                        newPanNumber: existingPanNumber,
+                        attemptedPanNumber: rawValue,
+                        reason: reason || 'Attempted to overwrite an existing PAN with an empty value',
+                        requestPayload
+                    });
+                }
+                continue;
+            }
+
+            nextPanNumber = normalizedIncomingPan;
+            setClauses.push(`${field} = ?`);
+            values.push(normalizedIncomingPan);
+            continue;
+        }
+
+        setClauses.push(`${field} = ?`);
+        values.push(rawValue);
+    }
+
+    if (!setClauses.length) {
+        return { updated: false, blockedPanOverwrite };
+    }
+
+    values.push(userId);
+    await db.execute(
+        `UPDATE users
+         SET ${setClauses.join(', ')}
+         WHERE id = ?`,
+        values
+    );
+
+    const previousPanNumber = normalizeAuditPan(existingUser.pan_number);
+    if (attemptedPanNumber || previousPanNumber !== nextPanNumber) {
+        await insertUserPanAuditLog(req, {
+            userId,
+            mobileNumber: existingUser.mobile_number,
+            action: previousPanNumber === nextPanNumber ? 'NO_CHANGE' : 'UPDATED',
+            oldPanNumber: previousPanNumber,
+            newPanNumber: nextPanNumber,
+            attemptedPanNumber,
+            reason: reason || 'User record updated',
+            requestPayload
+        });
+    }
+
+    return { updated: true, blockedPanOverwrite };
+}
+
 const getRequestOrigin = (req) => {
     const explicit = String(process.env.PUBLIC_APP_BASE_URL || process.env.REACT_APP_API_BASE_URL || '').trim();
     if (explicit) {
@@ -4075,6 +4193,31 @@ async function ensurePanDetailsTable() {
             verified_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             INDEX idx_pan_details_mobile (mobile_number),
             INDEX idx_pan_details_pan (pan)
+        )
+    `;
+    await db.execute(sql);
+}
+
+async function ensureUserPanAuditLogsTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS user_pan_audit_logs (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            user_id INT NULL,
+            mobile_number VARCHAR(15) NULL,
+            route_path VARCHAR(255) NULL,
+            action VARCHAR(40) NOT NULL,
+            old_pan_number VARCHAR(10) NULL,
+            new_pan_number VARCHAR(10) NULL,
+            attempted_pan_number VARCHAR(10) NULL,
+            reason VARCHAR(255) NULL,
+            request_payload JSON NULL,
+            ip_address VARCHAR(100) NULL,
+            user_agent VARCHAR(500) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_user_pan_audit_user (user_id),
+            INDEX idx_user_pan_audit_mobile (mobile_number),
+            INDEX idx_user_pan_audit_action (action),
+            INDEX idx_user_pan_audit_created (created_at)
         )
     `;
     await db.execute(sql);
@@ -6990,6 +7133,9 @@ function getPaginationQuery(req) {
 
 ensurePanDetailsTable().catch((err) => {
     console.error('PAN Details Table Init Error:', err.message);
+});
+ensureUserPanAuditLogsTable().catch((err) => {
+    console.error('User PAN Audit Logs Table Init Error:', err.message);
 });
 ensureEmailOtpTable().catch((err) => {
     console.error('Email OTP Table Init Error:', err.message);
@@ -11534,8 +11680,21 @@ app.post('/api/login', async (req, res) => {
             if (verifiedName) { updateFields.push('full_name = ?'); updateValues.push(verifiedName); }
 
             if (updateFields.length > 0) {
-                updateValues.push(targetUser.id);
-                await db.execute(`UPDATE users SET ${updateFields.join(', ')} WHERE id = ?`, updateValues);
+                const fieldMap = {};
+                updateFields.forEach((field, index) => {
+                    const normalizedField = String(field || '').split('=')[0].trim();
+                    fieldMap[normalizedField] = updateValues[index];
+                });
+                await updateUserRecordSafely(targetUser.id, fieldMap, {
+                    req,
+                    reason: 'OTP login existing-user update',
+                    requestPayload: {
+                        mobile,
+                        hasPanNumber: Boolean(panNumber),
+                        location,
+                        verifiedName
+                    }
+                });
             }
 
             if (panVerification && !panVerification.fromCache) {

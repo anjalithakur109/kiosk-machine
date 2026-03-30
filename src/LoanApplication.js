@@ -94,6 +94,32 @@ const getLast4FromMaskedAccount = (value) => {
     return tail ? tail[1] : '';
 };
 
+const isDateToday = (value) => {
+    if (!value) return false;
+    const parsed = new Date(value);
+    if (Number.isNaN(parsed.getTime())) return false;
+    const now = new Date();
+    return parsed.getFullYear() === now.getFullYear()
+        && parsed.getMonth() === now.getMonth()
+        && parsed.getDate() === now.getDate();
+};
+
+const buildMoneyoneAccountFromCamsProfile = (camsProfile) => {
+    if (!camsProfile?.accountNumberMasked) return null;
+    const accountLast4 = String(camsProfile.accountLast4 || '').trim() || getLast4FromMaskedAccount(camsProfile.accountNumberMasked);
+    return {
+        id: `cams-profile-${accountLast4 || 'account'}`,
+        linkRefNumber: `cams-profile-${accountLast4 || 'account'}`,
+        maskedAccountNumber: camsProfile.accountNumberMasked,
+        bank: camsProfile.bankName || '',
+        fiType: 'DEPOSIT',
+        accountType: camsProfile.accountType || '',
+        ifscCode: camsProfile.ifscCode || '',
+        holderName: camsProfile.fullName || '',
+        source: 'CAMS_PROFILE'
+    };
+};
+
 const getFirstSearchParam = (searchParams, keys = []) => {
     for (const key of keys) {
         const value = String(searchParams.get(key) || '').trim();
@@ -368,6 +394,27 @@ function LoanApplication() {
     };
     const [isAccountFocused, setIsAccountFocused] = useState(false);
     const [isIfscFocused, setIsIfscFocused] = useState(false);
+    const hasFreshAaProfile = isDateToday(fetchedData?.camsProfile?.createdAt);
+
+    useEffect(() => {
+        const camsAccount = buildMoneyoneAccountFromCamsProfile(fetchedData?.camsProfile);
+        if (!camsAccount || !hasFreshAaProfile) return;
+
+        setMoneyOneState((prev) => ({
+            ...prev,
+            status: 'SUCCESS',
+            accounts: prev.accounts.length ? prev.accounts : [camsAccount],
+            selectedLinkRefNumber: prev.selectedLinkRefNumber || camsAccount.linkRefNumber,
+            selectedAccount: prev.selectedAccount || camsAccount
+        }));
+
+        if (camsAccount.ifscCode) {
+            setBankDetails((prev) => ({
+                ...prev,
+                ifscCode: prev.ifscCode || camsAccount.ifscCode
+            }));
+        }
+    }, [fetchedData?.camsProfile, hasFreshAaProfile]);
 
     const toggleFieldVisibility = (fieldName) => {
         setShowSensitiveFields((prev) => ({
@@ -858,6 +905,11 @@ function LoanApplication() {
         const mobileNumber = String(storedUser.mobile_number || fetchedData?.mobile || '').trim();
         const panNumber = String(storedUser.pan_number || fetchedData?.pan || '').trim().toUpperCase();
         const aaHandle = String(moneyOneConfig.aaHandle || DEFAULT_MONEYONE_AA_HANDLE).trim() || DEFAULT_MONEYONE_AA_HANDLE;
+
+        if (hasFreshAaProfile) {
+            showPopup("Today's Account Aggregator details are already available. Bank AA is verified.", "success");
+            return;
+        }
 
         if (!/^\d{10}$/.test(mobileNumber)) {
             showPopup("A valid mobile number is required for salary account consent.", "error");
@@ -2023,8 +2075,11 @@ function LoanApplication() {
                         <form className="bank-form" onSubmit={handleBankDetailsSubmit}>
                             <div className="moneyone-panel">
                                 {(() => {
+                                    const aaVerifiedToday = hasFreshAaProfile;
                                     const currentStatus = moneyOneState.connecting
                                         ? 'OPENING'
+                                        : aaVerifiedToday
+                                            ? 'SUCCESS'
                                         : (moneyOneState.status || (moneyOneState.accounts.length ? 'CONNECTED' : 'NOT_STARTED'));
                                     const statusTone = currentStatus === 'SUCCESS' || currentStatus === 'CONNECTED'
                                         ? 'success'
@@ -2036,6 +2091,8 @@ function LoanApplication() {
                                     const statusLabel = currentStatus.replace(/_/g, ' ');
                                     const helperMessage = moneyOneState.connecting
                                         ? 'We opened the validation journey in a separate window.'
+                                        : aaVerifiedToday
+                                            ? 'Today\'s Account Aggregator data is already available. Bank AA is verified.'
                                         : moneyOneState.status === 'PENDING'
                                             ? 'Complete the consent journey in the opened window, then come back here.'
                                             : moneyOneState.status === 'WAITING_FOR_CONSENT'
@@ -2043,8 +2100,10 @@ function LoanApplication() {
                                                 : moneyOneState.consentId && !moneyOneState.accounts.length
                                                     ? 'Consent is complete. Fetch the salary account to continue.'
                                                     : 'Use account aggregator data to identify the salary account before penny drop.';
-                                    const showRetryActions = !moneyOneState.connecting && (moneyOneState.status === 'WAITING_FOR_CONSENT' || moneyOneState.status === 'PENDING');
-                                    const primaryButtonLabel = moneyOneState.connecting
+                                    const showRetryActions = !aaVerifiedToday && !moneyOneState.connecting && (moneyOneState.status === 'WAITING_FOR_CONSENT' || moneyOneState.status === 'PENDING');
+                                    const primaryButtonLabel = aaVerifiedToday
+                                        ? 'Verified'
+                                        : moneyOneState.connecting
                                         ? 'Opening...'
                                         : moneyOneState.fetchingData
                                             ? 'Fetching...'
@@ -2095,7 +2154,7 @@ function LoanApplication() {
                                                     )}
                                                 </div>
                                             )}
-                                            {!showRetryActions && (
+                                            {!showRetryActions && !aaVerifiedToday && (
                                                 <div className="moneyone-actions">
                                                     <button
                                                         type="button"

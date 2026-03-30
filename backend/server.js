@@ -8445,7 +8445,8 @@ app.get('/api/user-data', async (req, res) => {
                         latestSalaryAmount: latestCamsProfile.latest_salary_amount == null ? null : Number(latestCamsProfile.latest_salary_amount),
                         latestSalaryDate: latestCamsProfile.latest_salary_date || null,
                         latestSalaryNarration: latestCamsProfile.latest_salary_narration || null,
-                        salaryCreditCount: Number(latestCamsProfile.salary_credit_count || 0)
+                        salaryCreditCount: Number(latestCamsProfile.salary_credit_count || 0),
+                        createdAt: latestCamsProfile.created_at || null
                     } : null
                 }
             });

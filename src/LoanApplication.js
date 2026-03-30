@@ -867,7 +867,7 @@ function LoanApplication() {
             }
         };
         loadDetails();
-    }, [step]);
+    }, [navigate, step]);
 
     useEffect(() => () => {
         clearDigilockerPendingState();
@@ -998,7 +998,7 @@ function LoanApplication() {
             }
             digilockerPollingRequestRef.current = '';
         };
-    }, [verificationData.aadhaarRequestId, aadhaarFetchState.fetched]);
+    }, [verificationData.aadhaarRequestId, aadhaarFetchState.fetched, pollDigilockerStatus]);
 
     useEffect(() => {
         if (step === 4) {

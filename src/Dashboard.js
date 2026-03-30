@@ -161,7 +161,7 @@ function Dashboard() {
             }
         };
         fetchUserData();
-    }, [user.mobile]);
+    }, [navigate, user.mobile]);
 
     const [activeTab, setActiveTab] = useState('dashboard');
     const [showCongrats, setShowCongrats] = useState(true);

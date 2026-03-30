@@ -262,6 +262,7 @@ CREATE TABLE IF NOT EXISTS loan_journeys (
     sanction_letter_sent_at DATETIME NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
     INDEX idx_loan_journeys_user_id (user_id),
     INDEX idx_loan_journeys_mobile (mobile_number),
     INDEX idx_loan_journeys_email (email),

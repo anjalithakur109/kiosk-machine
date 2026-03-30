@@ -4021,7 +4021,9 @@ async function ensureLoanJourneysTable() {
             INDEX idx_loan_journeys_user_id (user_id),
             INDEX idx_loan_journeys_mobile (mobile_number),
             INDEX idx_loan_journeys_email (email),
-            INDEX idx_loan_journeys_stage (stage)
+            INDEX idx_loan_journeys_stage (stage),
+            CONSTRAINT fk_loan_journeys_user
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
         )
     `;
     await db.execute(sql);
@@ -4034,6 +4036,31 @@ async function ensureLoanJourneysTable() {
     await ensureTableColumn('loan_journeys', 'total_interest_charge', 'DECIMAL(15, 2) NOT NULL DEFAULT 0');
     await ensureTableColumn('loan_journeys', 'total_repayment_amount', 'DECIMAL(15, 2) NOT NULL DEFAULT 0');
     await ensureTableColumn('loan_journeys', 'repayment_date', 'VARCHAR(32) NULL');
+
+    await db.execute(
+        `DELETE lj
+         FROM loan_journeys lj
+         LEFT JOIN users u ON u.id = lj.user_id
+         WHERE lj.user_id IS NOT NULL
+           AND u.id IS NULL`
+    );
+
+    const loanJourneyUserFk = await db.query(
+        `SELECT CONSTRAINT_NAME
+         FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE
+         WHERE TABLE_SCHEMA = DATABASE()
+           AND TABLE_NAME = 'loan_journeys'
+           AND COLUMN_NAME = 'user_id'
+           AND REFERENCED_TABLE_NAME = 'users'
+         LIMIT 1`
+    );
+    if (!loanJourneyUserFk.length) {
+        await db.execute(
+            `ALTER TABLE loan_journeys
+             ADD CONSTRAINT fk_loan_journeys_user
+             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE`
+        );
+    }
 }
 
 async function ensureEAadhaarVerificationsTable() {

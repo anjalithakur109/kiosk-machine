@@ -128,6 +128,14 @@ function Dashboard() {
             try {
                 const baseUrl = getApiBaseUrl();
                 const response = await fetch(`${baseUrl}/api/user-data?mobile=${user.mobile}`);
+                if (response.status === 404) {
+                    localStorage.removeItem('user');
+                    localStorage.removeItem('token');
+                    localStorage.removeItem('loan_application_saved_state');
+                    sessionStorage.clear();
+                    navigate('/login', { replace: true });
+                    return;
+                }
                 if (response.ok) {
                     const data = await response.json();
                     if (data.user) {

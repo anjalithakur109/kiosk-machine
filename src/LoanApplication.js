@@ -201,6 +201,17 @@ const persistLoanApplicationState = (state) => {
     localStorage.setItem('loan_application_saved_state', JSON.stringify(state));
 };
 
+const clearPersistedLoanApplicationState = () => {
+    localStorage.removeItem('loan_application_saved_state');
+    sessionStorage.removeItem(DIGILOCKER_SESSION_STORAGE_KEY);
+
+    Object.keys(sessionStorage).forEach((key) => {
+        if (key.startsWith(CAMS_CALLBACK_STORAGE_PREFIX)) {
+            sessionStorage.removeItem(key);
+        }
+    });
+};
+
 const VisibilityIcon = ({ visible }) => (
     <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false">
         <path d="M2 12C4.4 7.8 8 5.7 12 5.7S19.6 7.8 22 12c-2.4 4.2-6 6.3-10 6.3S4.4 16.2 2 12Z" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
@@ -225,6 +236,7 @@ function LoanApplication() {
                 if (parsed.userMobile === storedUser.mobile_number) {
                     return parsed;
                 }
+                clearPersistedLoanApplicationState();
             }
         } catch (e) { }
         return null;
@@ -540,6 +552,14 @@ function LoanApplication() {
                 }
                 const baseUrl = getApiBaseUrl();
                 const r = await fetch(`${baseUrl}/api/user-data?mobile=${encodeURIComponent(mobile)}`);
+                if (r.status === 404) {
+                    clearPersistedLoanApplicationState();
+                    localStorage.removeItem('user');
+                    localStorage.removeItem('token');
+                    sessionStorage.clear();
+                    navigate('/login', { replace: true });
+                    return;
+                }
                 const d = await r.json();
                 if (d.success && d.user) {
                     const savedSuggestion = d.user.saved_bank_suggestion || null;

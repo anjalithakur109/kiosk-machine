@@ -5803,6 +5803,8 @@ function normalizeMobileForComparison(value) {
     return digits.length > 10 ? digits.slice(-10) : digits;
 }
 
+const PAN_MOBILE_MISMATCH_MESSAGE = 'This mobile number is not associated with the PAN number given.';
+
 function extractPanLinkedMobile(panVerification) {
     const candidates = [
         panVerification?.responseJson?.result?.mobile,
@@ -6401,12 +6403,6 @@ function collectPhoneNumbersFromCrifNode(node, path = [], collector = new Set())
 
     for (const [key, value] of Object.entries(node)) {
         const nextPath = [...path, key];
-        const pathKey = nextPath.join('.').toUpperCase();
-
-        if (pathKey.includes('REQUEST-DATA')) {
-            continue;
-        }
-
         const keyText = String(key || '').toUpperCase();
         const looksLikePhoneField = (
             keyText.includes('PHONE') ||
@@ -6432,6 +6428,13 @@ function collectPhoneNumbersFromCrifNode(node, path = [], collector = new Set())
     }
 
     return collector;
+}
+
+function extractBureauMobilesFromCrifResponse(cirReport = {}) {
+    const collector = new Set();
+    collectPhoneNumbersFromCrifNode(cirReport?.['REQUEST-DATA'] || {}, ['REQUEST-DATA'], collector);
+    collectPhoneNumbersFromCrifNode(cirReport?.['REPORT-DATA'] || {}, ['REPORT-DATA'], collector);
+    return Array.from(collector);
 }
 
 function parseCrifResponseSummary(responseJson, rawText, fallbackInquiryRefNo) {
@@ -6474,7 +6477,7 @@ function parseCrifResponseSummary(responseJson, rawText, fallbackInquiryRefNo) {
     const inquiryHistory = Array.isArray(standardData?.['INQUIRY-HISTORY']) ? standardData['INQUIRY-HISTORY'] : [];
     const accountSummary = cirReport?.['REPORT-DATA']?.['ACCOUNTS-SUMMARY'] || null;
     const signals = computeCrifSignals(tradelines, accountSummary);
-    const bureauMobiles = Array.from(collectPhoneNumbersFromCrifNode(cirReport?.['REPORT-DATA'] || {}));
+    const bureauMobiles = extractBureauMobilesFromCrifResponse(cirReport);
 
     return {
         creditScore: Number.isFinite(creditScore) ? creditScore : null,
@@ -11227,7 +11230,7 @@ app.post('/api/login', async (req, res) => {
             if (panUser && normalizeMobileForComparison(panUser.mobile_number) !== normalizedLoginMobile) {
                 return res.status(400).json({
                     success: false,
-                    message: 'Please provide the same contact number from which this PAN number is linked.'
+                    message: PAN_MOBILE_MISMATCH_MESSAGE
                 });
             }
 
@@ -11241,7 +11244,7 @@ app.post('/api/login', async (req, res) => {
             if (panUser && mobileUser && panUser.id !== mobileUser.id) {
                 return res.status(400).json({
                     success: false,
-                    message: 'Please provide the same contact number from which this PAN number is linked.'
+                    message: PAN_MOBILE_MISMATCH_MESSAGE
                 });
             }
 
@@ -11272,7 +11275,7 @@ app.post('/api/login', async (req, res) => {
             if (panLinkedMobile && panLinkedMobile !== normalizedLoginMobile) {
                 return res.status(400).json({
                     success: false,
-                    message: 'Please provide the same contact number from which this PAN number is linked.'
+                    message: PAN_MOBILE_MISMATCH_MESSAGE
                 });
             }
         }
@@ -11339,7 +11342,7 @@ app.post('/api/login', async (req, res) => {
             if (creditReport?.bureauMobiles?.length && !creditReport.bureauMobiles.includes(normalizedLoginMobile)) {
                 return res.status(400).json({
                     success: false,
-                    message: 'Please provide the same contact number from which this PAN number is linked.'
+                    message: PAN_MOBILE_MISMATCH_MESSAGE
                 });
             }
             const breConfig = await getBreRuleConfigFromDb();
@@ -11375,7 +11378,27 @@ app.post('/api/login', async (req, res) => {
                 isNewUser: false
             });
         } else {
-            // New User: Create them instantly so they have an ID
+            let creditReport = null;
+            if (panVerification && panNumber) {
+                try {
+                    creditReport = await fetchAndStoreCrifCreditReport({
+                        userId: null,
+                        mobile,
+                        panNumber,
+                        panData: panVerification.responseJson.result || {}
+                    });
+                } catch (creditError) {
+                    console.error('CRIF bureau fetch failed for new user:', creditError.message);
+                }
+            }
+            if (creditReport?.bureauMobiles?.length && !creditReport.bureauMobiles.includes(normalizedLoginMobile)) {
+                return res.status(400).json({
+                    success: false,
+                    message: PAN_MOBILE_MISMATCH_MESSAGE
+                });
+            }
+
+            // New User: Create them only after PAN/mobile checks pass
             const leadResults = await db.query(`SELECT * FROM leads WHERE mobile_number = ?`, [mobile]);
             const fullName = verifiedName || ((leadResults.length > 0 && leadResults[0].full_name) ? leadResults[0].full_name : 'New User');
 
@@ -11411,20 +11434,6 @@ app.post('/api/login', async (req, res) => {
                         JSON.stringify(panVerification.responseJson)
                     ]
                 );
-            }
-
-            let creditReport = null;
-            if (panVerification && panNumber) {
-                try {
-                    creditReport = await fetchAndStoreCrifCreditReport({
-                        userId: insertResult.insertId,
-                        mobile,
-                        panNumber,
-                        panData: panVerification.responseJson.result || {}
-                    });
-                } catch (creditError) {
-                    console.error('CRIF bureau fetch failed for new user:', creditError.message);
-                }
             }
             const breConfig = await getBreRuleConfigFromDb();
             const breInput = {
@@ -11541,9 +11550,48 @@ app.post('/api/check-eligibility', async (req, res) => {
 app.post('/api/apply-loan', async (req, res) => {
     const { userId, kioskId, amount, interest, tenure, bankName } = req.body;
     try {
+        const normalizedUserId = Number(userId);
+        if (!Number.isFinite(normalizedUserId)) {
+            return res.status(400).json({ success: false, message: 'Valid userId is required' });
+        }
+
+        const activeLoans = await db.query(
+            `SELECT lj.loan_id, lj.repayment_date,
+                    COALESCE(lj.total_repayment_amount, lj.sanctioned_amount, 0) AS total_repayment_amount,
+                    COALESCE(payments.total_paid, 0) AS total_paid
+             FROM loan_journeys lj
+             LEFT JOIN (
+                 SELECT loan_id, SUM(CASE WHEN status = 'SUCCESS' THEN amount ELSE 0 END) AS total_paid
+                 FROM payment_transactions
+                 GROUP BY loan_id
+             ) payments ON payments.loan_id = lj.loan_id
+             WHERE lj.user_id = ?
+               AND lj.stage IN ('SUMMARY_CONFIRMED', 'DISBURSEMENT_READY', 'DISBURSED')
+               AND COALESCE(lj.total_repayment_amount, lj.sanctioned_amount, 0) > COALESCE(payments.total_paid, 0)
+             ORDER BY lj.created_at DESC, lj.id DESC
+             LIMIT 1`,
+            [normalizedUserId]
+        );
+
+        if (activeLoans.length) {
+            const activeLoan = activeLoans[0];
+            return res.status(409).json({
+                success: false,
+                message: 'You already have a running loan. Please clear your current loan first before applying for a new one.',
+                activeLoan: {
+                    loanId: activeLoan.loan_id,
+                    repaymentDate: activeLoan.repayment_date || null,
+                    pendingAmount: Math.max(
+                        0,
+                        Number(activeLoan.total_repayment_amount || 0) - Number(activeLoan.total_paid || 0)
+                    )
+                }
+            });
+        }
+
         const resolvedKioskId = await resolveKioskId(kioskId);
         const sql = `INSERT INTO loan_applications (user_id, initiated_at_kiosk_id, loan_amount, interest_rate, tenure_months, bank_name) VALUES (?, ?, ?, ?, ?, ?)`;
-        const result = await db.execute(sql, [userId, resolvedKioskId, amount, interest, tenure, bankName]);
+        const result = await db.execute(sql, [normalizedUserId, resolvedKioskId, amount, interest, tenure, bankName]);
         res.status(201).json({ success: true, message: 'Loan application submitted', applicationId: result.insertId });
     } catch (error) {
         res.status(500).json({ success: false, error: error.message });

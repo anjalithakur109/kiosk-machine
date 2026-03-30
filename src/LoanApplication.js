@@ -697,6 +697,19 @@ function LoanApplication() {
             const data = await response.json();
 
             if (!response.ok) {
+                if (response.status === 404) {
+                    digilockerTerminalRequestRef.current = requestId;
+                    setVerificationData((prev) => ({
+                        ...prev,
+                        aadhaarRequestId: prev.aadhaarRequestId === requestId ? '' : prev.aadhaarRequestId
+                    }));
+                    stopDigilockerPolling({ closePopup: true, clearSession: true });
+                    setDigilockerState((prev) => ({ ...prev, requestId: '', url: '', polling: false }));
+                    if (!silent) {
+                        showPopup('Digilocker session was reset. Please start Aadhaar verification again.', 'info');
+                    }
+                    return false;
+                }
                 const isCreditsExhausted = response.status === 403 && /no remaining api credits/i.test(String(data.message || ''));
                 if (isCreditsExhausted) {
                     digilockerTerminalRequestRef.current = requestId;

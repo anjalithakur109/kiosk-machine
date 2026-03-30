@@ -94,14 +94,11 @@ const getLast4FromMaskedAccount = (value) => {
     return tail ? tail[1] : '';
 };
 
-const isDateToday = (value) => {
+const isWithinLast24Hours = (value) => {
     if (!value) return false;
     const parsed = new Date(value);
     if (Number.isNaN(parsed.getTime())) return false;
-    const now = new Date();
-    return parsed.getFullYear() === now.getFullYear()
-        && parsed.getMonth() === now.getMonth()
-        && parsed.getDate() === now.getDate();
+    return (Date.now() - parsed.getTime()) <= 24 * 60 * 60 * 1000;
 };
 
 const buildMoneyoneAccountFromCamsProfile = (camsProfile) => {
@@ -394,7 +391,7 @@ function LoanApplication() {
     };
     const [isAccountFocused, setIsAccountFocused] = useState(false);
     const [isIfscFocused, setIsIfscFocused] = useState(false);
-    const hasFreshAaProfile = isDateToday(fetchedData?.camsProfile?.createdAt);
+    const hasFreshAaProfile = isWithinLast24Hours(fetchedData?.camsProfile?.createdAt);
 
     useEffect(() => {
         const camsAccount = buildMoneyoneAccountFromCamsProfile(fetchedData?.camsProfile);

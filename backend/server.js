@@ -2426,7 +2426,7 @@ const getStoredFinduitFiItems = async ({ mobileNumber, panNumber, consentId, ses
     }
 };
 
-const validateAccountAgainstCamsProfile = async ({ accountNumber, mobileNumber, panNumber } = {}) => {
+const validateAccountAgainstCamsProfile = async ({ accountNumber, ifscCode, mobileNumber, panNumber } = {}) => {
     const enteredLast4 = getLast4Digits(accountNumber);
     if (!enteredLast4) {
         return { valid: false, reason: 'Entered account number is invalid.' };
@@ -2437,11 +2437,24 @@ const validateAccountAgainstCamsProfile = async ({ accountNumber, mobileNumber, 
         return { valid: true, profile: null };
     }
 
-    if (String(profile.account_last4).trim() !== enteredLast4) {
+    const expectedLast4 = String(profile.account_last4 || '').trim();
+    const expectedIfsc = String(profile.ifsc_code || '').trim().toUpperCase();
+    const normalizedIfsc = String(ifscCode || '').trim().toUpperCase();
+    const mismatchReasons = [];
+
+    if (expectedLast4 && expectedLast4 !== enteredLast4) {
+        mismatchReasons.push(`account number ending with ${expectedLast4}`);
+    }
+
+    if (expectedIfsc && normalizedIfsc && expectedIfsc !== normalizedIfsc) {
+        mismatchReasons.push(`IFSC ${expectedIfsc}`);
+    }
+
+    if (mismatchReasons.length) {
         return {
             valid: false,
             profile,
-            reason: `Entered account number does not match the salary account received from CAMS. Please enter the account ending with ${profile.account_last4}.`
+            reason: `Entered bank details do not match the salary account received from CAMS. Please check the ${mismatchReasons.join(' and ')}.`
         };
     }
 
@@ -10537,6 +10550,7 @@ app.post('/api/verify-bank-account', async (req, res) => {
 
     const camsAccountValidation = await validateAccountAgainstCamsProfile({
         accountNumber: beneficiaryAccount,
+        ifscCode: beneficiaryIFSC,
         mobileNumber: beneficiaryMobile,
         panNumber
     });
@@ -10836,6 +10850,7 @@ app.post('/api/penny-drop', async (req, res) => {
 
     const camsAccountValidation = await validateAccountAgainstCamsProfile({
         accountNumber: beneficiaryAccount,
+        ifscCode: beneficiaryIFSC,
         mobileNumber: beneficiaryMobile,
         panNumber
     });

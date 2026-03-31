@@ -218,6 +218,13 @@ function getHubbleWebhookAllowlist() {
         .filter(Boolean);
 }
 
+function parseIpAllowlist(value) {
+    return String(value || '')
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean);
+}
+
 function isRequestFromAllowedIp(req, allowlist = []) {
     if (!allowlist.length) return true;
     const clientIp = String(getClientIp(req) || '').trim();
@@ -920,6 +927,7 @@ const HUBBLE_CLIENT_ID = String(process.env.HUBBLE_CLIENT_ID || '').trim();
 const HUBBLE_CLIENT_SECRET = String(process.env.HUBBLE_CLIENT_SECRET || '').trim();
 const HUBBLE_WEBHOOK_SECRET = String(process.env.HUBBLE_WEBHOOK_SECRET || '').trim();
 const HUBBLE_WEBHOOK_IP_ALLOWLIST = String(process.env.HUBBLE_WEBHOOK_IP_ALLOWLIST || '').trim();
+const CAMS_GENERAL_INGEST_IP_ALLOWLIST = String(process.env.CAMS_GENERAL_INGEST_IP_ALLOWLIST || '3.109.145.80').trim();
 const HUBBLE_ORDER_STATUS_POLL_MS = Math.max(30 * 1000, Number(process.env.HUBBLE_ORDER_STATUS_POLL_MS || 60 * 1000));
 const HUBBLE_ORDER_MAX_POLL_ATTEMPTS = Math.max(1, Math.min(10, Number(process.env.HUBBLE_ORDER_MAX_POLL_ATTEMPTS || 5)));
 const HUBBLE_ORDER_MAX_AGE_MINUTES = Math.max(5, Number(process.env.HUBBLE_ORDER_MAX_AGE_MINUTES || 15));
@@ -1507,6 +1515,23 @@ function logWebhookAttempt(req, details = {}) {
         identifiers: summarizeForSystemLog(details.identifiers || {}),
         headers: maskedHeaders
     });
+}
+
+function isLikelyCamsWebhookPayload(payload = {}, headers = {}) {
+    if (!payload || typeof payload !== 'object') return false;
+    const normalized = normalizeCamsWebhookPayload(payload);
+    const sourceHeader = String(headers['x-webhook-source'] || headers['x-source'] || '').trim().toLowerCase();
+
+    return Boolean(
+        sourceHeader.includes('cams') ||
+        normalized.purpose ||
+        normalized.consentHandle ||
+        normalized.consentId ||
+        normalized.customerId ||
+        normalized.clienttxnid ||
+        normalized.txnid ||
+        normalized.mobileNumber
+    );
 }
 
 // Serve uploaded files
@@ -11155,33 +11180,10 @@ app.post('/api/moneyone/webhook', handleMoneyoneWebhook);
 app.post('/api/webhooks/general-ingest', async (req, res) => {
     try {
         const receivedSecret = String(req.headers['x-webhook-secret'] || '').trim();
-        logWebhookAttempt(req, {
-            provider: 'general-ingest',
-            endpoint: req.originalUrl || req.url,
-            outcome: 'RECEIVED',
-            verified: null,
-            identifiers: {
-                source: String(req.body?.source || req.headers['x-webhook-source'] || req.headers['x-source'] || 'unknown').trim() || 'unknown',
-                referenceId: String(req.body?.referenceId || req.body?.reference_id || req.body?.id || req.body?.eventId || '').trim() || null
-            }
-        });
-        if (WEBHOOK_SECRET && (!receivedSecret || receivedSecret !== WEBHOOK_SECRET)) {
-            logWebhookAttempt(req, {
-                provider: 'general-ingest',
-                endpoint: req.originalUrl || req.url,
-                outcome: 'REJECTED',
-                verified: false,
-                reason: 'invalid_webhook_secret',
-                identifiers: {
-                    source: String(req.body?.source || req.headers['x-webhook-source'] || req.headers['x-source'] || 'unknown').trim() || 'unknown'
-                }
-            });
-            return res.status(401).json({
-                success: false,
-                message: 'Unauthorized webhook'
-            });
-        }
-
+        const payload = req.body && typeof req.body === 'object' ? { ...req.body } : {};
+        const headersJson = Object.fromEntries(
+            Object.entries(req.headers || {}).map(([key, value]) => [key, Array.isArray(value) ? value.join(', ') : String(value || '')])
+        );
         const signature = String(
             req.headers['x-webhook-signature'] ||
             req.headers['x-signature'] ||
@@ -11191,17 +11193,56 @@ app.post('/api/webhooks/general-ingest', async (req, res) => {
         const rawBody = typeof req.rawBody === 'string' && req.rawBody.trim()
             ? req.rawBody
             : JSON.stringify(req.body || {});
-        const verification = getGeneralWebhookVerification(rawBody, signature);
-        const source = String(req.body?.source || req.headers['x-webhook-source'] || req.headers['x-source'] || 'unknown').trim() || 'unknown';
-        const eventType = String(req.body?.eventType || req.body?.event_type || req.headers['x-event-type'] || 'GENERIC').trim() || 'GENERIC';
-        const referenceId = String(req.body?.referenceId || req.body?.reference_id || req.body?.id || req.body?.eventId || '').trim() || null;
-        const status = verification.verified ? 'RECEIVED' : 'REJECTED';
-
-        const headersJson = Object.fromEntries(
-            Object.entries(req.headers || {}).map(([key, value]) => [key, Array.isArray(value) ? value.join(', ') : String(value || '')])
-        );
-        const payload = req.body && typeof req.body === 'object' ? { ...req.body } : {};
         const normalizedCams = normalizeCamsWebhookPayload(payload);
+        const source = String(payload?.source || req.headers['x-webhook-source'] || req.headers['x-source'] || 'unknown').trim() || 'unknown';
+        const eventType = String(payload?.eventType || payload?.event_type || req.headers['x-event-type'] || 'GENERIC').trim() || 'GENERIC';
+        const referenceId = String(payload?.referenceId || payload?.reference_id || payload?.id || payload?.eventId || '').trim() || null;
+        const camsAllowlistedIp = isRequestFromAllowedIp(req, parseIpAllowlist(CAMS_GENERAL_INGEST_IP_ALLOWLIST));
+        const camsPayloadDetected = isLikelyCamsWebhookPayload(payload, req.headers || {});
+        const camsSignatureVerification = getCamsWebhookVerification(rawBody, signature);
+        const generalVerification = getGeneralWebhookVerification(rawBody, signature);
+        const isTrustedCamsIngest = camsAllowlistedIp && (camsPayloadDetected || !payload || !Object.keys(payload).length);
+        const verification = isTrustedCamsIngest
+            ? {
+                signatureRequired: false,
+                verified: true,
+                reason: camsSignatureVerification.verified ? 'cams_signature_verified' : 'cams_ip_allowlisted'
+            }
+            : generalVerification;
+
+        logWebhookAttempt(req, {
+            provider: 'general-ingest',
+            endpoint: req.originalUrl || req.url,
+            outcome: 'RECEIVED',
+            verified: null,
+            identifiers: {
+                source,
+                referenceId,
+                camsPayloadDetected,
+                camsAllowlistedIp
+            }
+        });
+        if (WEBHOOK_SECRET && (!receivedSecret || receivedSecret !== WEBHOOK_SECRET)) {
+            if (!isTrustedCamsIngest) {
+            logWebhookAttempt(req, {
+                provider: 'general-ingest',
+                endpoint: req.originalUrl || req.url,
+                outcome: 'REJECTED',
+                verified: false,
+                reason: 'invalid_webhook_secret',
+                identifiers: {
+                    source,
+                    camsPayloadDetected,
+                    camsAllowlistedIp
+                }
+            });
+            return res.status(401).json({
+                success: false,
+                message: 'Unauthorized webhook'
+            });
+            }
+        }
+        const status = verification.verified ? 'RECEIVED' : 'REJECTED';
 
         console.log('[GENERAL_WEBHOOK_INGEST_RECEIVED]', {
             path: req.originalUrl || req.url,
@@ -11210,9 +11251,11 @@ app.post('/api/webhooks/general-ingest', async (req, res) => {
             eventType,
             referenceId,
             webhookSecretPresent: Boolean(receivedSecret),
-            webhookSecretRequired: Boolean(WEBHOOK_SECRET),
+            webhookSecretRequired: Boolean(WEBHOOK_SECRET) && !isTrustedCamsIngest,
             signaturePresent: Boolean(signature),
             signatureRequired: verification.signatureRequired,
+            camsPayloadDetected,
+            camsAllowlistedIp,
             purpose: normalizedCams.purpose || null,
             consentHandle: normalizedCams.consentHandle || null,
             consentId: normalizedCams.consentId || null,
@@ -11252,7 +11295,9 @@ app.post('/api/webhooks/general-ingest', async (req, res) => {
                 identifiers: {
                     source,
                     eventType,
-                    referenceId
+                    referenceId,
+                    camsPayloadDetected,
+                    camsAllowlistedIp
                 }
             });
             return res.status(401).json({
@@ -11270,7 +11315,10 @@ app.post('/api/webhooks/general-ingest', async (req, res) => {
             identifiers: {
                 source,
                 eventType,
-                referenceId
+                referenceId,
+                camsPayloadDetected,
+                camsAllowlistedIp,
+                verificationReason: verification.reason
             }
         });
 

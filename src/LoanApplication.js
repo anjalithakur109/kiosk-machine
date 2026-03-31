@@ -628,14 +628,6 @@ function LoanApplication() {
         if (!session?.requestId) return;
         sessionStorage.setItem(DIGILOCKER_SESSION_STORAGE_KEY, JSON.stringify(session));
     };
-    const loadDigilockerSession = () => {
-        try {
-            const raw = sessionStorage.getItem(DIGILOCKER_SESSION_STORAGE_KEY);
-            return raw ? JSON.parse(raw) : null;
-        } catch (_error) {
-            return null;
-        }
-    };
     const clearStoredDigilockerSession = () => {
         sessionStorage.removeItem(DIGILOCKER_SESSION_STORAGE_KEY);
     };
@@ -943,7 +935,17 @@ function LoanApplication() {
                         });
                     }
                     if (savedAadhaar?.aadhaarLast4) {
-                        applyFetchedAadhaarDetails(savedAadhaar);
+                        setAadhaarFetchState({
+                            loading: false,
+                            fetched: true,
+                            details: savedAadhaar
+                        });
+                        setFetchedData((prev) => ({
+                            ...prev,
+                            name: savedAadhaar.name || prev?.name || '',
+                            dob: savedAadhaar.dob || prev?.dob || '',
+                            panAddress: savedAadhaar.address || prev?.panAddress || ''
+                        }));
                     }
                     setSavedBankSuggestion(savedSuggestion);
                 } else {
@@ -987,8 +989,24 @@ function LoanApplication() {
     }, [navigate, step]);
 
     useEffect(() => () => {
-        clearDigilockerPendingState();
-        stopMoneyonePolling();
+        if (digilockerPollRef.current) {
+            window.clearInterval(digilockerPollRef.current);
+            digilockerPollRef.current = null;
+        }
+        digilockerPollingRequestRef.current = '';
+        if (digilockerPopupRef.current && !digilockerPopupRef.current.closed) {
+            digilockerPopupRef.current.close();
+        }
+        digilockerPopupRef.current = null;
+        setDigilockerModal({ open: false, url: '' });
+
+        if (moneyOnePollRef.current) {
+            window.clearInterval(moneyOnePollRef.current);
+            moneyOnePollRef.current = null;
+        }
+        moneyOnePollingConsentRef.current = '';
+        moneyOneStatusRequestRef.current = { inFlight: false, consentHandle: '' };
+        moneyOnePollMetaRef.current = { attempts: 0 };
     }, []);
 
     useEffect(() => {

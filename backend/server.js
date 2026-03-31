@@ -657,6 +657,7 @@ const SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_URL = String(process.env.SIGNZY_DIGILOC
 const SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_TIME = Number(process.env.SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_TIME || 5);
 const GENERAL_WEBHOOK_DB_NAME = String(process.env.GENERAL_WEBHOOK_DB_NAME || 'general_webhook').trim();
 const GENERAL_WEBHOOK_SECRET = String(process.env.GENERAL_WEBHOOK_SECRET || '').trim();
+const WEBHOOK_SECRET = String(process.env.WEBHOOK_SECRET || process.env.GENERAL_WEBHOOK_SECRET || '').trim();
 const SIGNZY_DIGILOCKER_FAILURE_REDIRECT_URL = String(process.env.SIGNZY_DIGILOCKER_FAILURE_REDIRECT_URL || '').trim();
 const SIGNZY_DIGILOCKER_FAILURE_REDIRECT_TIME = Number(process.env.SIGNZY_DIGILOCKER_FAILURE_REDIRECT_TIME || 5);
 const SIGNZY_DIGILOCKER_LOGO_VISIBLE = String(process.env.SIGNZY_DIGILOCKER_LOGO_VISIBLE || 'true').trim().toLowerCase() !== 'false';
@@ -945,7 +946,7 @@ if (!fs.existsSync(uploadDir)) {
     }
 }
 const app = express();
-const port = 5001;
+const port = Number(process.env.PORT || 5001);
 app.set('trust proxy', 1);
 
 const parseAllowedOrigins = () => {
@@ -10222,111 +10223,131 @@ app.post('/api/moneyone/account-aggregators', handleMoneyoneWebhook);
 app.post('/api/moneyone/webhook', handleMoneyoneWebhook);
 
 app.post('/api/webhooks/general-ingest', async (req, res) => {
-    const signature = String(
-        req.headers['x-webhook-signature'] ||
-        req.headers['x-signature'] ||
-        req.headers['x-hook-signature'] ||
-        ''
-    ).trim();
-    const rawBody = typeof req.rawBody === 'string' && req.rawBody.trim()
-        ? req.rawBody
-        : JSON.stringify(req.body || {});
-    const verification = getGeneralWebhookVerification(rawBody, signature);
-    const source = String(req.body?.source || req.headers['x-webhook-source'] || req.headers['x-source'] || 'unknown').trim() || 'unknown';
-    const eventType = String(req.body?.eventType || req.body?.event_type || req.headers['x-event-type'] || 'GENERIC').trim() || 'GENERIC';
-    const referenceId = String(req.body?.referenceId || req.body?.reference_id || req.body?.id || req.body?.eventId || '').trim() || null;
-    const status = verification.verified ? 'RECEIVED' : 'REJECTED';
-
-    const headersJson = Object.fromEntries(
-        Object.entries(req.headers || {}).map(([key, value]) => [key, Array.isArray(value) ? value.join(', ') : String(value || '')])
-    );
-    const payload = req.body && typeof req.body === 'object' ? { ...req.body } : {};
-    const normalizedCams = normalizeCamsWebhookPayload(payload);
-
-    console.log('[GENERAL_WEBHOOK_INGEST_RECEIVED]', {
-        path: req.originalUrl || req.url,
-        ip: req.ip || null,
-        source,
-        eventType,
-        referenceId,
-        signaturePresent: Boolean(signature),
-        signatureRequired: verification.signatureRequired,
-        purpose: normalizedCams.purpose || null,
-        consentHandle: normalizedCams.consentHandle || null,
-        consentId: normalizedCams.consentId || null,
-        customerId: normalizedCams.customerId || null,
-        mobileNumber: normalizedCams.mobileNumber || null,
-        pan: String(payload?.pan || '').trim().toUpperCase() || null
-    });
-
-    const generalWebhookLogId = await insertGeneralWebhookLog(req, {
-        source,
-        eventType,
-        referenceId,
-        signature,
-        verified: verification.verified,
-        payload,
-        headersJson,
-        status
-    });
-
-    console.log('[GENERAL_WEBHOOK_INGEST_VERIFICATION]', {
-        generalWebhookLogId,
-        verified: verification.verified,
-        reason: verification.reason,
-        signatureRequired: verification.signatureRequired,
-        source,
-        eventType,
-        referenceId
-    });
-
-    if (!verification.verified) {
-        return res.status(401).json({
-            success: false,
-            message: verification.reason === 'missing_signature' ? 'Missing webhook signature' : 'Invalid webhook signature',
-            signatureRequired: verification.signatureRequired
-        });
-    }
-
-    if (normalizedCams.purpose || normalizedCams.consentId || normalizedCams.consentHandle || normalizedCams.mobileNumber) {
-        const camsWebhookEventId = await insertCamsWebhookEventLog(req, {
-            source: 'general-ingest',
-            ...normalizedCams,
-            signature,
-            verified: verification.verified,
-            query: req.query || {},
-            body: payload,
-            headersJson
-        });
-
-        await syncMoneyoneSessionFromCamsWebhook(normalizedCams, payload, headersJson);
-        const batchId = await ingestCamsProcessedData(payload, normalizedCams, {
-            generalWebhookLogId,
-            camsWebhookEventId,
-            source: 'general-ingest'
-        });
-        if (!batchId && normalizedCams.purpose === 'Processed_Data') {
-            console.error('CAMS general-ingest processing failed after raw log insert', {
-                generalWebhookLogId,
-                camsWebhookEventId,
-                source,
-                referenceId,
-                customerId: normalizedCams.customerId || null,
-                consentId: normalizedCams.consentId || null,
-                consentHandle: normalizedCams.consentHandle || null,
-                mobileNumber: normalizedCams.mobileNumber || null
+    try {
+        const receivedSecret = String(req.headers['x-webhook-secret'] || '').trim();
+        if (WEBHOOK_SECRET && (!receivedSecret || receivedSecret !== WEBHOOK_SECRET)) {
+            return res.status(401).json({
+                success: false,
+                message: 'Unauthorized webhook'
             });
         }
-    }
 
-    return res.json({
-        success: true,
-        message: 'General webhook received successfully',
-        signatureRequired: verification.signatureRequired,
-        source,
-        eventType,
-        referenceId
-    });
+        const signature = String(
+            req.headers['x-webhook-signature'] ||
+            req.headers['x-signature'] ||
+            req.headers['x-hook-signature'] ||
+            ''
+        ).trim();
+        const rawBody = typeof req.rawBody === 'string' && req.rawBody.trim()
+            ? req.rawBody
+            : JSON.stringify(req.body || {});
+        const verification = getGeneralWebhookVerification(rawBody, signature);
+        const source = String(req.body?.source || req.headers['x-webhook-source'] || req.headers['x-source'] || 'unknown').trim() || 'unknown';
+        const eventType = String(req.body?.eventType || req.body?.event_type || req.headers['x-event-type'] || 'GENERIC').trim() || 'GENERIC';
+        const referenceId = String(req.body?.referenceId || req.body?.reference_id || req.body?.id || req.body?.eventId || '').trim() || null;
+        const status = verification.verified ? 'RECEIVED' : 'REJECTED';
+
+        const headersJson = Object.fromEntries(
+            Object.entries(req.headers || {}).map(([key, value]) => [key, Array.isArray(value) ? value.join(', ') : String(value || '')])
+        );
+        const payload = req.body && typeof req.body === 'object' ? { ...req.body } : {};
+        const normalizedCams = normalizeCamsWebhookPayload(payload);
+
+        console.log('[GENERAL_WEBHOOK_INGEST_RECEIVED]', {
+            path: req.originalUrl || req.url,
+            ip: req.ip || null,
+            source,
+            eventType,
+            referenceId,
+            webhookSecretPresent: Boolean(receivedSecret),
+            webhookSecretRequired: Boolean(WEBHOOK_SECRET),
+            signaturePresent: Boolean(signature),
+            signatureRequired: verification.signatureRequired,
+            purpose: normalizedCams.purpose || null,
+            consentHandle: normalizedCams.consentHandle || null,
+            consentId: normalizedCams.consentId || null,
+            customerId: normalizedCams.customerId || null,
+            mobileNumber: normalizedCams.mobileNumber || null,
+            pan: String(payload?.pan || '').trim().toUpperCase() || null
+        });
+
+        const generalWebhookLogId = await insertGeneralWebhookLog(req, {
+            source,
+            eventType,
+            referenceId,
+            signature,
+            verified: verification.verified,
+            payload,
+            headersJson,
+            status
+        });
+
+        console.log('[GENERAL_WEBHOOK_INGEST_VERIFICATION]', {
+            generalWebhookLogId,
+            verified: verification.verified,
+            reason: verification.reason,
+            signatureRequired: verification.signatureRequired,
+            source,
+            eventType,
+            referenceId
+        });
+
+        if (!verification.verified) {
+            return res.status(401).json({
+                success: false,
+                message: verification.reason === 'missing_signature' ? 'Missing webhook signature' : 'Invalid webhook signature',
+                signatureRequired: verification.signatureRequired
+            });
+        }
+
+        console.log('Webhook received:', req.body);
+
+        if (normalizedCams.purpose || normalizedCams.consentId || normalizedCams.consentHandle || normalizedCams.mobileNumber) {
+            const camsWebhookEventId = await insertCamsWebhookEventLog(req, {
+                source: 'general-ingest',
+                ...normalizedCams,
+                signature,
+                verified: verification.verified,
+                query: req.query || {},
+                body: payload,
+                headersJson
+            });
+
+            await syncMoneyoneSessionFromCamsWebhook(normalizedCams, payload, headersJson);
+            const batchId = await ingestCamsProcessedData(payload, normalizedCams, {
+                generalWebhookLogId,
+                camsWebhookEventId,
+                source: 'general-ingest'
+            });
+            if (!batchId && normalizedCams.purpose === 'Processed_Data') {
+                console.error('CAMS general-ingest processing failed after raw log insert', {
+                    generalWebhookLogId,
+                    camsWebhookEventId,
+                    source,
+                    referenceId,
+                    customerId: normalizedCams.customerId || null,
+                    consentId: normalizedCams.consentId || null,
+                    consentHandle: normalizedCams.consentHandle || null,
+                    mobileNumber: normalizedCams.mobileNumber || null
+                });
+            }
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: 'General webhook received successfully',
+            signatureRequired: verification.signatureRequired,
+            source,
+            eventType,
+            referenceId
+        });
+    } catch (error) {
+        console.error('general-ingest webhook error:', error);
+        return res.status(500).json({
+            success: false,
+            message: 'Internal server error'
+        });
+    }
 });
 
 app.post('/api/webhooks/general-ingest/reprocess/:logId', async (req, res) => {

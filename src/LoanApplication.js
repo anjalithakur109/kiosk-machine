@@ -164,6 +164,11 @@ const getAaStatusViewModel = ({ aaStatus, hasFreshAaProfile, moneyOneState }) =>
     };
 };
 
+const isAaVerified = ({ aaStatus, hasFreshAaProfile, moneyOneState }) => {
+    const backendStatus = String(aaStatus?.status || '').trim().toUpperCase();
+    return hasFreshAaProfile || moneyOneState.accounts.length > 0 || backendStatus === SIMPLE_AA_STATUS.VERIFIED;
+};
+
 const getFirstSearchParam = (searchParams, keys = []) => {
     for (const key of keys) {
         const value = String(searchParams.get(key) || '').trim();
@@ -440,10 +445,15 @@ function LoanApplication() {
     const [isAccountFocused, setIsAccountFocused] = useState(false);
     const [isIfscFocused, setIsIfscFocused] = useState(false);
     const hasFreshAaProfile = isWithinLast24Hours(fetchedData?.camsProfile?.createdAt);
+    const hasVerifiedAaData = isAaVerified({
+        aaStatus: fetchedData?.aaStatus,
+        hasFreshAaProfile,
+        moneyOneState
+    });
 
     useEffect(() => {
         const camsAccount = buildMoneyoneAccountFromCamsProfile(fetchedData?.camsProfile);
-        if (!camsAccount || !hasFreshAaProfile) return;
+        if (!camsAccount || !hasVerifiedAaData) return;
 
         setMoneyOneState((prev) => ({
             ...prev,
@@ -459,7 +469,7 @@ function LoanApplication() {
                 ifscCode: prev.ifscCode || camsAccount.ifscCode
             }));
         }
-    }, [fetchedData?.camsProfile, hasFreshAaProfile]);
+    }, [fetchedData?.camsProfile, hasVerifiedAaData]);
 
     const toggleFieldVisibility = (fieldName) => {
         setShowSensitiveFields((prev) => ({
@@ -2309,7 +2319,7 @@ function LoanApplication() {
                         <form className="bank-form" onSubmit={handleBankDetailsSubmit}>
                             <div className="moneyone-panel">
                                 {(() => {
-                                    const aaVerifiedToday = hasFreshAaProfile;
+                                    const aaVerifiedToday = hasVerifiedAaData;
                                     const aaStatusView = getAaStatusViewModel({
                                         aaStatus: fetchedData?.aaStatus,
                                         hasFreshAaProfile,

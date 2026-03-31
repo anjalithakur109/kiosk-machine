@@ -851,8 +851,17 @@ const isWithinLast24Hours = (value) => {
     return (Date.now() - parsed.getTime()) <= 24 * 60 * 60 * 1000;
 };
 
-const getSimpleAaStatus = ({ camsProfile, session } = {}) => {
+const hasCamsPdfData = (pushDataRecord = {}) => {
+    const pdfBase64 = normalizePdfBase64Value(pushDataRecord?.pdf_base64 || pushDataRecord?.pdfBase64);
+    const pdfBinary = normalizePdfBase64Value(pushDataRecord?.pdf_binary || pushDataRecord?.pdfBinary);
+    return Boolean(pdfBase64 || pdfBinary);
+};
+
+const getSimpleAaStatus = ({ camsProfile, pushDataRecord, session } = {}) => {
     if (camsProfile?.created_at && isWithinLast24Hours(camsProfile.created_at)) {
+        return SIMPLE_AA_STATUS.VERIFIED;
+    }
+    if (pushDataRecord?.created_at && isWithinLast24Hours(pushDataRecord.created_at) && hasCamsPdfData(pushDataRecord)) {
         return SIMPLE_AA_STATUS.VERIFIED;
     }
 
@@ -3326,6 +3335,42 @@ const getLatestCamsSalaryProfile = async ({ mobileNumber, panNumber } = {}) => {
             mobileNumber: normalizedMobile,
             panNumber: normalizedPan
         });
+    }
+};
+
+const getLatestCamsPushDataRecord = async ({ mobileNumber, panNumber } = {}) => {
+    const normalizedMobile = String(mobileNumber || '').trim();
+    const normalizedPan = String(panNumber || '').trim().toUpperCase();
+    if (!normalizedMobile && !normalizedPan) return null;
+
+    try {
+        const conditions = [];
+        const params = [];
+
+        if (normalizedMobile) {
+            conditions.push(`mobile_number = ?`);
+            params.push(normalizedMobile);
+            conditions.push(`customer_id LIKE ?`);
+            params.push(`${normalizedMobile}@%`);
+        }
+        if (normalizedPan) {
+            conditions.push(`pan = ?`);
+            params.push(normalizedPan);
+        }
+
+        const rows = await queryWebhookDb(
+            `SELECT *
+             FROM cams_push_data_records
+             WHERE ${conditions.join(' OR ')}
+             ORDER BY created_at DESC, id DESC
+             LIMIT 1`,
+            params
+        );
+
+        return rows[0] || null;
+    } catch (error) {
+        console.error('CAMS Push Data Lookup Error:', error.message);
+        return null;
     }
 };
 
@@ -9783,10 +9828,15 @@ app.get('/api/user-data', async (req, res) => {
                     };
                 }
             }
+            const latestCamsPushDataRecord = await getLatestCamsPushDataRecord({
+                mobileNumber: user.mobile_number,
+                panNumber: user.pan_number
+            });
             const resolvedAadhaarLast4 = aadhaarLast4 || latestCamsProfile?.aadhaar_last4 || null;
             const latestMoneyoneSession = moneyoneSessionRows[0] || null;
             const aaStatus = getSimpleAaStatus({
                 camsProfile: latestCamsProfile,
+                pushDataRecord: latestCamsPushDataRecord,
                 session: latestMoneyoneSession
             });
 
@@ -9806,7 +9856,7 @@ app.get('/api/user-data', async (req, res) => {
                     aa_status: {
                         status: aaStatus,
                         sourceDb: GENERAL_WEBHOOK_DB_NAME,
-                        updatedAt: latestCamsProfile?.created_at || latestMoneyoneSession?.updated_at || null
+                        updatedAt: latestCamsProfile?.created_at || latestCamsPushDataRecord?.created_at || latestMoneyoneSession?.updated_at || null
                     },
                     cams_profile: latestCamsProfile ? {
                         mobileNumber: latestCamsProfile.mobile_number || null,

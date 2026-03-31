@@ -340,6 +340,13 @@ function openExternalJourneyWindow(params = {}) {
         }
     });
 
+    externalJourneyWindow.webContents.on('did-frame-finish-load', (_event, isMainFrame, processId, routingId) => {
+        if (isMainFrame) {
+            return;
+        }
+        injectKeyboardIntoFrame(processId, routingId);
+    });
+
     externalJourneyWindow.on('closed', () => {
         externalJourneyWindow = null;
     });

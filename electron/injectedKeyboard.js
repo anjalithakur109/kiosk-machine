@@ -152,6 +152,9 @@
         const inputMode = String(element.getAttribute('inputmode') || '').toLowerCase();
         const name = String(element.getAttribute('name') || '').toLowerCase();
         const id = String(element.getAttribute('id') || '').toLowerCase();
+        const placeholder = String(element.getAttribute('placeholder') || '').toLowerCase();
+        const autocomplete = String(element.getAttribute('autocomplete') || '').toLowerCase();
+        const ariaLabel = String(element.getAttribute('aria-label') || '').toLowerCase();
 
         if (type === 'email' || name.includes('email') || id.includes('email')) {
             return 'email';
@@ -163,13 +166,21 @@
             type === 'number' ||
             type === 'tel' ||
             name.includes('otp') ||
+            name.includes('pin') ||
             name.includes('mobile') ||
             name.includes('aadhaar') ||
             name.includes('account') ||
             id.includes('otp') ||
+            id.includes('pin') ||
             id.includes('mobile') ||
             id.includes('aadhaar') ||
-            id.includes('account')
+            id.includes('account') ||
+            placeholder.includes('otp') ||
+            placeholder.includes('one time') ||
+            placeholder.includes('pin') ||
+            autocomplete === 'one-time-code' ||
+            ariaLabel.includes('otp') ||
+            ariaLabel.includes('pin')
         ) {
             return 'numeric';
         }

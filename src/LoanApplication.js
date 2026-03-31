@@ -10,8 +10,11 @@ import { isKioskBridgeAvailable, launchExternalJourneyInKioskWrapper } from './k
 const PROCESSING_FEE_RATE = 0.10;
 const GST_ON_FEE_RATE = 0.18;
 const DIGILOCKER_SESSION_STORAGE_KEY = 'pendingDigilockerSession';
+const DIGILOCKER_POLL_LOCK_PREFIX = 'digilockerPollLock:';
 const CAMS_CALLBACK_STORAGE_PREFIX = 'camsConsentCallbackLogged:';
 const DIGILOCKER_POLL_INTERVAL_MS = 8000;
+const DIGILOCKER_MIN_POLL_GAP_MS = 6000;
+const DIGILOCKER_POPUP_NAME = 'finncube-digilocker-verification';
 const MONEYONE_POLL_INTERVAL_MS = 5000;
 const MONEYONE_MAX_POLL_ATTEMPTS = 12;
 const DEFAULT_MONEYONE_AA_HANDLE = 'onemoney';
@@ -288,6 +291,36 @@ const clearPersistedLoanApplicationState = () => {
     });
 };
 
+const getDigilockerPollLockKey = (requestId) => `${DIGILOCKER_POLL_LOCK_PREFIX}${String(requestId || '').trim()}`;
+
+const readDigilockerPollLock = (requestId) => {
+    const key = getDigilockerPollLockKey(requestId);
+    if (!key) return 0;
+    try {
+        return Number(localStorage.getItem(key) || 0);
+    } catch (_error) {
+        return 0;
+    }
+};
+
+const writeDigilockerPollLock = (requestId) => {
+    const key = getDigilockerPollLockKey(requestId);
+    if (!key) return;
+    try {
+        localStorage.setItem(key, String(Date.now()));
+    } catch (_error) {
+    }
+};
+
+const clearDigilockerPollLock = (requestId) => {
+    const key = getDigilockerPollLockKey(requestId);
+    if (!key) return;
+    try {
+        localStorage.removeItem(key);
+    } catch (_error) {
+    }
+};
+
 const VisibilityIcon = ({ visible }) => (
     <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false">
         <path d="M2 12C4.4 7.8 8 5.7 12 5.7S19.6 7.8 22 12c-2.4 4.2-6 6.3-10 6.3S4.4 16.2 2 12Z" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
@@ -485,6 +518,7 @@ function LoanApplication() {
     const videoRef = useRef(null);
     const cameraRetryTimeoutRef = useRef(null);
     const digilockerPollRef = useRef(null);
+    const digilockerPopupRef = useRef(null);
     const digilockerPollingRequestRef = useRef('');
     const digilockerStatusRequestRef = useRef({ inFlight: false, requestId: '' });
     const digilockerTerminalRequestRef = useRef('');
@@ -510,21 +544,78 @@ function LoanApplication() {
     const closePopup = () => setPopup(p => ({ ...p, show: false }));
     const closeMoneyOneModal = () => setMoneyOneModal({ open: false, url: '' });
     const closeDigilockerModal = () => setDigilockerModal({ open: false, url: '' });
+    const closeDigilockerPopupWindow = () => {
+        if (digilockerPopupRef.current && !digilockerPopupRef.current.closed) {
+            digilockerPopupRef.current.close();
+        }
+        digilockerPopupRef.current = null;
+    };
+    const primeDigilockerPopup = () => {
+        const popupWidth = 600;
+        const popupHeight = 960;
+        const left = Math.max(0, Math.round((window.screen.width - popupWidth) / 2));
+        const top = Math.max(0, Math.round((window.screen.height - popupHeight) / 2));
+        const popupFeatures = `popup=yes,width=${popupWidth},height=${popupHeight},left=${left},top=${top},resizable=yes,scrollbars=yes`;
+
+        let popupWindow = digilockerPopupRef.current;
+        if (!popupWindow || popupWindow.closed) {
+            popupWindow = window.open('', DIGILOCKER_POPUP_NAME, popupFeatures);
+            digilockerPopupRef.current = popupWindow;
+        } else {
+            popupWindow.focus();
+        }
+
+        if (!popupWindow) {
+            return null;
+        }
+
+        try {
+            popupWindow.document.title = 'Aadhaar Verification';
+            popupWindow.document.body.innerHTML = '<div style="font-family:Inter,sans-serif;padding:24px;text-align:center;color:#0f172a;">Preparing DigiLocker verification...</div>';
+        } catch (_error) {
+            // Ignore same-origin initialization errors before navigation.
+        }
+
+        return popupWindow;
+    };
+    const openDigilockerPopup = (url) => {
+        const popupWindow = primeDigilockerPopup();
+
+        if (!popupWindow) {
+            return { ok: false, reason: 'popup-blocked' };
+        }
+
+        try {
+            popupWindow.document.title = 'Aadhaar Verification';
+            popupWindow.document.body.innerHTML = '<div style="font-family:Inter,sans-serif;padding:24px;text-align:center;color:#0f172a;">Redirecting to DigiLocker...</div>';
+        } catch (_error) {
+            // Ignore same-origin initialization errors before navigation.
+        }
+
+        popupWindow.location.replace(url);
+        popupWindow.focus();
+        return { ok: true };
+    };
     const clearDigilockerPendingState = () => {
         if (digilockerPollRef.current) {
             window.clearInterval(digilockerPollRef.current);
             digilockerPollRef.current = null;
         }
         digilockerPollingRequestRef.current = '';
+        closeDigilockerPopupWindow();
         setDigilockerModal({ open: false, url: '' });
     };
     const stopDigilockerPolling = ({ closePopup = false, clearSession = false } = {}) => {
+        const activeRequestId = String(digilockerPollingRequestRef.current || digilockerState.requestId || verificationData.aadhaarRequestId || '').trim();
         if (digilockerPollRef.current) {
             window.clearInterval(digilockerPollRef.current);
             digilockerPollRef.current = null;
         }
         digilockerPollingRequestRef.current = '';
         digilockerStatusRequestRef.current = { inFlight: false, requestId: '' };
+        if (activeRequestId) {
+            clearDigilockerPollLock(activeRequestId);
+        }
         if (closePopup) {
             setDigilockerModal({ open: false, url: '' });
         }
@@ -918,6 +1009,10 @@ function LoanApplication() {
     const pollDigilockerStatus = useEffectEvent(async (requestId, { silent = false } = {}) => {
         if (!requestId) return false;
         if (digilockerTerminalRequestRef.current === requestId) return false;
+        const lastPollAt = readDigilockerPollLock(requestId);
+        if (lastPollAt && (Date.now() - lastPollAt) < DIGILOCKER_MIN_POLL_GAP_MS) {
+            return false;
+        }
         if (
             digilockerStatusRequestRef.current.inFlight &&
             digilockerStatusRequestRef.current.requestId === requestId
@@ -925,6 +1020,7 @@ function LoanApplication() {
             return false;
         }
 
+        writeDigilockerPollLock(requestId);
         digilockerStatusRequestRef.current = { inFlight: true, requestId };
 
         try {
@@ -977,6 +1073,7 @@ function LoanApplication() {
                 digilockerTerminalRequestRef.current = requestId;
                 clearDigilockerPendingState();
                 clearStoredDigilockerSession();
+                clearDigilockerPollLock(requestId);
                 applyFetchedAadhaarDetails(data.aadhaar);
                 setDigilockerState((prev) => ({ ...prev, polling: false, requestId, url: prev.url || '' }));
                 showPopup(`e-Aadhaar fetched for ${getLocalizedName(data.aadhaar.name || 'customer', language) || data.aadhaar.name || 'customer'}`, "success");
@@ -1696,6 +1793,8 @@ function LoanApplication() {
     };
 
     const handleCreateDigilockerUrl = async () => {
+        const useKioskJourneyWindow = isKioskBridgeAvailable();
+        const preparedPopup = useKioskJourneyWindow ? null : primeDigilockerPopup();
         setDigilockerState((prev) => ({ ...prev, creating: true }));
         try {
             const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
@@ -1715,6 +1814,9 @@ function LoanApplication() {
             const requestId = data?.digilocker?.requestId || '';
 
             if (!response.ok || !data.success || !url || !requestId) {
+                if (preparedPopup && !preparedPopup.closed) {
+                    preparedPopup.close();
+                }
                 setDigilockerState({ creating: false, url: '', requestId: '', polling: false });
                 showPopup(data.message || "Failed to create Digilocker URL.", "error");
                 return;
@@ -1727,27 +1829,45 @@ function LoanApplication() {
                 requestId,
                 polling: true
             });
+            clearDigilockerPollLock(requestId);
             digilockerTerminalRequestRef.current = '';
             digilockerStatusRequestRef.current = { inFlight: false, requestId: '' };
             setAadhaarFetchState({ loading: false, fetched: false, details: null });
             saveDigilockerSession({ requestId, url });
 
             clearDigilockerPendingState();
-            const launchedInKiosk = await launchExternalJourneyInKioskWrapper({
-                url,
-                title: 'Aadhaar Verification',
-                width: 520,
-                height: 760
-            });
-
-            if (!launchedInKiosk?.ok) {
-                setDigilockerModal({ open: true, url });
-                showPopup("Digilocker opened in the in-app popup. Complete the authorization there.", "info");
+            if (useKioskJourneyWindow) {
+                const launchedInKiosk = await launchExternalJourneyInKioskWrapper({
+                    url,
+                    title: 'Aadhaar Verification',
+                    width: 600,
+                    height: 960
+                });
+                if (!launchedInKiosk?.ok) {
+                    const popupLaunch = openDigilockerPopup(url);
+                    if (!popupLaunch?.ok) {
+                        showPopup("Unable to open the Aadhaar verification window. Please allow popups and try again.", "error");
+                    } else {
+                        showPopup("Digilocker opened in a separate verification window. Complete the authorization there.", "info");
+                    }
+                } else {
+                    showPopup("Digilocker opened in the fixed verification window. Complete the authorization there.", "info");
+                }
             } else {
-                setDigilockerModal({ open: false, url: '' });
-                showPopup("Digilocker opened in the fixed verification window. Complete the authorization there.", "info");
+                const popupLaunch = openDigilockerPopup(url);
+                if (!popupLaunch?.ok) {
+                    if (preparedPopup && !preparedPopup.closed) {
+                        preparedPopup.close();
+                    }
+                    showPopup("Unable to open the Aadhaar verification window. Please allow popups and try again.", "error");
+                } else {
+                    showPopup("Digilocker opened in a separate verification window. Complete the authorization there.", "info");
+                }
             }
         } catch (error) {
+            if (preparedPopup && !preparedPopup.closed) {
+                preparedPopup.close();
+            }
             console.error("Digilocker URL creation failed:", error);
             clearStoredDigilockerSession();
             setDigilockerState({ creating: false, url: '', requestId: '', polling: false });
@@ -2786,7 +2906,7 @@ function LoanApplication() {
                                         <div className="digilocker-panel-header">
                                             <div>
                                                 <h4>Aadhaar verification</h4>
-                                                <p>Click the button below to continue Aadhaar verification in the in-app popup.</p>
+                                                <p>Click the button below to continue Aadhaar verification in a separate verification window.</p>
                                             </div>
                                             <div className={`digilocker-status-circle ${aadhaarFetchState.fetched ? 'success' : digilockerState.polling ? 'pending' : 'idle'}`}>
                                                 {aadhaarFetchState.fetched ? '✓' : ''}

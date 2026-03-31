@@ -4106,6 +4106,49 @@ function buildCamsProcessedDataModel(payload = {}, normalized = {}) {
     };
 }
 
+function normalizePdfBase64Value(value) {
+    const raw = String(value || '').trim();
+    if (!raw) return null;
+    const withoutWrappedQuotes = raw.startsWith('"') && raw.endsWith('"')
+        ? raw.slice(1, -1)
+        : raw;
+    return withoutWrappedQuotes.replace(/\s+/g, '') || null;
+}
+
+function buildCamsPushDataRecord(payload = {}, normalized = {}) {
+    if (String(normalized?.purpose || '').trim() !== 'Push_Data') return null;
+
+    const dataDetail = payload?.dataDetail && typeof payload.dataDetail === 'object'
+        ? payload.dataDetail
+        : {};
+    const jsonData = parseJsonObject(dataDetail.jsonData);
+    const pdfBase64 = normalizePdfBase64Value(dataDetail.pdfbase64);
+    const pdfBinary = normalizePdfBase64Value(dataDetail.pdfbinary);
+
+    return {
+        purpose: normalized.purpose,
+        consentId: normalized.consentId,
+        consentHandle: normalized.consentHandle,
+        clienttxnid: normalized.clienttxnid,
+        txnid: normalized.txnid,
+        customerId: normalized.customerId,
+        mobileNumber: normalized.mobileNumber,
+        pan: String(payload?.pan || '').trim().toUpperCase() || null,
+        fipId: String(payload?.fipid || payload?.fipId || '').trim() || null,
+        fipName: String(payload?.fipname || payload?.fipName || '').trim() || null,
+        accRefNumber: normalized.accRefNumber,
+        maskedAccountNumber: normalized.maskedAccountNumber,
+        payloadTimestampUtc: normalized.timestampUtc,
+        status: normalized.status || 'DATA_PUSH_RECEIVED',
+        errorMessage: String(payload?.ErrorMessage || payload?.errorMessage || '').trim() || null,
+        dataRequested: String(payload?.datarequested || '').trim() || null,
+        jsonData,
+        pdfBase64,
+        pdfBinary,
+        rawDataDetailJson: dataDetail
+    };
+}
+
 async function ingestCamsProcessedData(payload = {}, normalized = {}, refs = {}) {
     const model = buildCamsProcessedDataModel(payload, normalized);
     if (!model) return null;
@@ -4264,6 +4307,58 @@ async function ingestCamsProcessedData(payload = {}, normalized = {}, refs = {})
             consentHandle: normalized?.consentHandle || null,
             customerId: normalized?.customerId || null,
             txnid: normalized?.txnid || null
+        });
+        return null;
+    }
+}
+
+async function ingestCamsPushData(payload = {}, normalized = {}, refs = {}) {
+    const record = buildCamsPushDataRecord(payload, normalized);
+    if (!record) return null;
+
+    try {
+        const result = await executeWebhookDb(
+            `INSERT INTO cams_push_data_records
+             (general_webhook_log_id, cams_webhook_event_id, source, purpose, consent_id, consent_handle, clienttxnid, txnid, customer_id, mobile_number, pan, fip_id, fip_name, acc_ref_number, masked_account_number, payload_timestamp_utc, status, error_message, data_requested, json_data_json, pdf_base64, pdf_binary, raw_data_detail_json)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+                refs.generalWebhookLogId || null,
+                refs.camsWebhookEventId || null,
+                String(refs.source || '').trim() || null,
+                record.purpose,
+                record.consentId,
+                record.consentHandle,
+                record.clienttxnid,
+                record.txnid,
+                record.customerId,
+                record.mobileNumber,
+                record.pan,
+                record.fipId,
+                record.fipName,
+                record.accRefNumber,
+                record.maskedAccountNumber,
+                record.payloadTimestampUtc,
+                record.status,
+                record.errorMessage,
+                record.dataRequested,
+                JSON.stringify(record.jsonData || {}),
+                record.pdfBase64,
+                record.pdfBinary,
+                JSON.stringify(record.rawDataDetailJson || {})
+            ]
+        );
+
+        return Number(result?.insertId || 0) || null;
+    } catch (error) {
+        console.error('CAMS Push Data Ingest Error:', {
+            message: error.message,
+            generalWebhookLogId: refs.generalWebhookLogId || null,
+            camsWebhookEventId: refs.camsWebhookEventId || null,
+            source: refs.source || null,
+            purpose: normalized?.purpose || null,
+            consentId: normalized?.consentId || null,
+            consentHandle: normalized?.consentHandle || null,
+            customerId: normalized?.customerId || null
         });
         return null;
     }
@@ -5795,6 +5890,42 @@ async function ensureCamsProcessedDataTables() {
             INDEX idx_cams_salary_profiles_pan (pan_number),
             INDEX idx_cams_salary_profiles_customer_id (customer_id),
             INDEX idx_cams_salary_profiles_account_last4 (account_last4)
+        )`
+    );
+
+    await executeWebhookDb(
+        `CREATE TABLE IF NOT EXISTS cams_push_data_records (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            general_webhook_log_id INT NULL,
+            cams_webhook_event_id INT NULL,
+            source VARCHAR(80) NULL,
+            purpose VARCHAR(120) NULL,
+            consent_id VARCHAR(160) NULL,
+            consent_handle VARCHAR(160) NULL,
+            clienttxnid VARCHAR(160) NULL,
+            txnid VARCHAR(160) NULL,
+            customer_id VARCHAR(160) NULL,
+            mobile_number VARCHAR(20) NULL,
+            pan VARCHAR(20) NULL,
+            fip_id VARCHAR(160) NULL,
+            fip_name VARCHAR(255) NULL,
+            acc_ref_number VARCHAR(160) NULL,
+            masked_account_number VARCHAR(80) NULL,
+            payload_timestamp_utc VARCHAR(64) NULL,
+            status VARCHAR(80) NULL,
+            error_message TEXT NULL,
+            data_requested VARCHAR(255) NULL,
+            json_data_json LONGTEXT NULL,
+            pdf_base64 LONGTEXT NULL,
+            pdf_binary LONGTEXT NULL,
+            raw_data_detail_json LONGTEXT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_cams_push_data_general_log (general_webhook_log_id),
+            INDEX idx_cams_push_data_event_log (cams_webhook_event_id),
+            INDEX idx_cams_push_data_consent_id (consent_id),
+            INDEX idx_cams_push_data_customer_id (customer_id),
+            INDEX idx_cams_push_data_mobile (mobile_number),
+            INDEX idx_cams_push_data_created_at (created_at)
         )`
     );
 }
@@ -11406,6 +11537,11 @@ app.post('/api/webhooks/general-ingest', async (req, res) => {
             });
 
             await syncMoneyoneSessionFromCamsWebhook(normalizedCams, payload, headersJson);
+            await ingestCamsPushData(payload, normalizedCams, {
+                generalWebhookLogId,
+                camsWebhookEventId,
+                source: 'general-ingest'
+            });
             const batchId = await ingestCamsProcessedData(payload, normalizedCams, {
                 generalWebhookLogId,
                 camsWebhookEventId,
@@ -11601,6 +11737,11 @@ app.post('/api/webhooks/cams', async (req, res) => {
         responsePayload: { acknowledged: true, purpose: normalized.purpose }
     });
 
+    await ingestCamsPushData(payload, normalized, {
+        generalWebhookLogId: null,
+        camsWebhookEventId,
+        source: 'cams-webhook'
+    });
     const batchId = await ingestCamsProcessedData(payload, normalized, {
         generalWebhookLogId: null,
         camsWebhookEventId,

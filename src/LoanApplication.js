@@ -1327,10 +1327,7 @@ function LoanApplication() {
                         height: 760
                     });
                     if (!launchedInKiosk?.ok) {
-                        const popupLaunch = openMoneyoneJourneyPopup(redirectUrl);
-                        if (!popupLaunch?.ok) {
-                            setMoneyOneModal({ open: true, url: redirectUrl });
-                        }
+                        showPopup("CAMS validation could not open in kiosk mode. Please restart the kiosk app and try again.", "error");
                     } else {
                         showPopup("CAMS validation opened in a separate window. Complete it there, then refresh status if needed.", "info");
                     }
@@ -1347,7 +1344,7 @@ function LoanApplication() {
                             height: 760
                         });
                         if (!launchedInKiosk?.ok) {
-                            setMoneyOneModal({ open: true, url: redirectUrl });
+                            showPopup("Unable to open the CAMS validation window. Please allow popups and try again.", "error");
                         } else {
                             showPopup("CAMS validation opened in a separate window. Complete it there, then refresh status if needed.", "info");
                         }
@@ -1868,12 +1865,7 @@ function LoanApplication() {
                     height: 960
                 });
                 if (!launchedInKiosk?.ok) {
-                    const popupLaunch = openDigilockerPopup(url);
-                    if (!popupLaunch?.ok) {
-                        showPopup("Unable to open the Aadhaar verification window. Please allow popups and try again.", "error");
-                    } else {
-                        showPopup("Digilocker opened in a separate verification window. Complete the authorization there.", "info");
-                    }
+                    showPopup("Aadhaar verification could not open in kiosk mode. Please restart the kiosk app and try again.", "error");
                 } else {
                     showPopup("Digilocker opened in the fixed verification window. Complete the authorization there.", "info");
                 }

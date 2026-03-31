@@ -1110,6 +1110,10 @@ function LoanApplication() {
                 partyIdentifierValue: mobileNumber,
                 accountID: `USER-${storedUser.id || mobileNumber}`,
                 pan: panNumber || undefined,
+                fetchType: 'PERIODIC',
+                months: 6,
+                frequencyUnit: 'MONTH',
+                frequencyValue: 1,
                 redirectUrl: `${window.location.origin}/apply-loan`
             });
 

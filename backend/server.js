@@ -682,6 +682,22 @@ function formatPayuAmount(amount) {
     return Number.isFinite(numeric) ? numeric.toFixed(2) : '0.00';
 }
 
+function addMonthsPreservingIso(date, monthsToAdd) {
+    const value = new Date(date);
+    if (Number.isNaN(value.getTime())) return null;
+    value.setUTCMonth(value.getUTCMonth() + Math.max(0, Number(monthsToAdd || 0)));
+    return value;
+}
+
+function buildDefaultFinduitConsentWindow(months = 6) {
+    const start = new Date();
+    const end = addMonthsPreservingIso(start, months);
+    return {
+        consentStartDate: start.toISOString(),
+        consentEndDate: end ? end.toISOString() : null
+    };
+}
+
 function buildPayuHash({
     key,
     txnid,
@@ -889,6 +905,10 @@ const FINDUIT_REDIRECT_AA_PATH = String(process.env.FINDUIT_REDIRECT_AA_PATH || 
 const FINDUIT_GET_CONSENT_DATA_PATH = String(process.env.FINDUIT_GET_CONSENT_DATA_PATH || '/api/fidata/GetConsentData').trim();
 const FINDUIT_FETCH_PERIODIC_DATA_PATH = String(process.env.FINDUIT_FETCH_PERIODIC_DATA_PATH || '/api/FIData/v2/FetchPeriodicData').trim();
 const CAMS_WEBHOOK_SECRET = String(process.env.CAMS_WEBHOOK_SECRET || process.env.GENERAL_WEBHOOK_SECRET || '').trim();
+const FINDUIT_CONSENT_DEFAULT_MONTHS = Math.max(1, Number(process.env.FINDUIT_CONSENT_DEFAULT_MONTHS || 6));
+const FINDUIT_CONSENT_DEFAULT_FETCH_TYPE = String(process.env.FINDUIT_CONSENT_DEFAULT_FETCH_TYPE || 'PERIODIC').trim().toUpperCase();
+const FINDUIT_CONSENT_DEFAULT_FREQUENCY_UNIT = String(process.env.FINDUIT_CONSENT_DEFAULT_FREQUENCY_UNIT || 'MONTH').trim().toUpperCase();
+const FINDUIT_CONSENT_DEFAULT_FREQUENCY_VALUE = Math.max(1, Number(process.env.FINDUIT_CONSENT_DEFAULT_FREQUENCY_VALUE || 1));
 const PAYU_KEY = String(process.env.PAYU_KEY || '').trim();
 const PAYU_SALT = String(process.env.PAYU_SALT || '').trim();
 const PAYU_PAYMENT_URL = String(process.env.PAYU_PAYMENT_URL || 'https://test.payu.in/_payment').trim();
@@ -10503,6 +10523,46 @@ app.post('/api/moneyone/consent', async (req, res) => {
         let normalized;
 
         if (isFinduitProviderActive()) {
+            const requestedFetchType = String(
+                providerPayload.fetchType ||
+                providerPayload.Fetchtype ||
+                FINDUIT_CONSENT_DEFAULT_FETCH_TYPE
+            ).trim().toUpperCase() || 'PERIODIC';
+            const requestedMonths = Math.max(
+                1,
+                Number(
+                    providerPayload.months ||
+                    providerPayload.consentMonths ||
+                    providerPayload.lookbackMonths ||
+                    FINDUIT_CONSENT_DEFAULT_MONTHS
+                ) || FINDUIT_CONSENT_DEFAULT_MONTHS
+            );
+            const defaultConsentWindow = buildDefaultFinduitConsentWindow(requestedMonths);
+            const consentStartDate = String(
+                providerPayload.consentStartDate ||
+                providerPayload.fromDate ||
+                defaultConsentWindow.consentStartDate ||
+                ''
+            ).trim() || null;
+            const consentEndDate = String(
+                providerPayload.consentEndDate ||
+                providerPayload.toDate ||
+                defaultConsentWindow.consentEndDate ||
+                ''
+            ).trim() || null;
+            const requestedFrequencyUnit = String(
+                providerPayload.frequencyUnit ||
+                providerPayload.FrequencyUnit ||
+                FINDUIT_CONSENT_DEFAULT_FREQUENCY_UNIT
+            ).trim().toUpperCase() || 'MONTH';
+            const requestedFrequencyValue = Math.max(
+                1,
+                Number(
+                    providerPayload.frequencyValue ||
+                    providerPayload.FrequencyValue ||
+                    FINDUIT_CONSENT_DEFAULT_FREQUENCY_VALUE
+                ) || FINDUIT_CONSENT_DEFAULT_FREQUENCY_VALUE
+            );
             const reusableSession = await findMoneyoneSessionForWebhook({
                 consentId: String(providerPayload.consentId || '').trim() || null,
                 consentHandle: String(providerPayload.consentHandle || '').trim() || null,
@@ -10544,6 +10604,16 @@ app.post('/api/moneyone/consent', async (req, res) => {
                 aaCustomerMobile: aaMobile,
                 sessionId: generatedSessionId,
                 useCaseid: FINDUIT_USE_CASE_ID,
+                fetchType: requestedFetchType,
+                Fetchtype: requestedFetchType,
+                consentStartDate,
+                consentEndDate,
+                fromDate: consentStartDate,
+                toDate: consentEndDate,
+                months: requestedMonths,
+                frequencyUnit: requestedFrequencyUnit,
+                frequencyValue: requestedFrequencyValue,
+                Frequency: `${requestedFrequencyValue} times a ${requestedFrequencyUnit}`,
                 redirectUrl: callbackRedirectUrl,
                 redirectURL: callbackRedirectUrl,
                 redirectionUrl: callbackRedirectUrl,
@@ -10577,7 +10647,7 @@ app.post('/api/moneyone/consent', async (req, res) => {
                 eventMessage: extractProviderErrorMessage(payload, eventStatus),
                 productId: FINDUIT_USE_CASE_ID || null,
                 accountId: String(providerPayload.accountID || '').trim() || null,
-                fetchType: 'ONETIME',
+                fetchType: requestedFetchType,
                 consentExpiry: null,
                 dataExpiry: null,
                 sessionId

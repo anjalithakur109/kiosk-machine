@@ -200,6 +200,106 @@ async function callFinduitApi({ endpointPath, method = 'POST', body, token = '',
     return payload;
 }
 
+function buildHubbleUrl(endpointPath) {
+    if (!HUBBLE_BASE_URL) {
+        throw new Error('Hubble base URL is not configured');
+    }
+    return new URL(endpointPath.startsWith('/') ? endpointPath : `/${endpointPath}`, HUBBLE_BASE_URL).toString();
+}
+
+function createRequestTrackingId(prefix = 'req') {
+    return `${prefix}_${Date.now()}_${crypto.randomUUID()}`;
+}
+
+function getHubbleWebhookAllowlist() {
+    return HUBBLE_WEBHOOK_IP_ALLOWLIST
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean);
+}
+
+function isRequestFromAllowedIp(req, allowlist = []) {
+    if (!allowlist.length) return true;
+    const clientIp = String(getClientIp(req) || '').trim();
+    if (!clientIp) return false;
+    return allowlist.some((allowedIp) => clientIp === allowedIp || clientIp.endsWith(`:${allowedIp}`));
+}
+
+async function authenticateHubble() {
+    if (!HUBBLE_CLIENT_ID || !HUBBLE_CLIENT_SECRET) {
+        throw new Error('Hubble credentials are not configured');
+    }
+
+    const nowEpoch = Math.floor(Date.now() / 1000);
+    if (hubbleAuthCache.token && hubbleAuthCache.expiresAtEpoch > nowEpoch + 60) {
+        return hubbleAuthCache.token;
+    }
+
+    const requestId = createRequestTrackingId('hubble_auth');
+    const response = await fetch(buildHubbleUrl('/v1/partners/auth/login'), {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'X-REQUEST-ID': requestId
+        },
+        body: JSON.stringify({
+            clientId: HUBBLE_CLIENT_ID,
+            clientSecret: HUBBLE_CLIENT_SECRET
+        })
+    });
+
+    const payload = await parseJsonOrText(response);
+    if (!response.ok) {
+        const message = extractProviderErrorMessage(payload, `Hubble auth failed with status ${response.status}`);
+        const error = new Error(message);
+        error.statusCode = response.status;
+        error.payload = payload;
+        throw error;
+    }
+
+    const token = String(payload?.token || '').trim();
+    const expiresInSecs = Math.max(60, Number(payload?.expiresInSecs || 0) || 0);
+    if (!token) {
+        throw new Error('Hubble auth did not return a token');
+    }
+
+    hubbleAuthCache = {
+        token,
+        expiresAtEpoch: nowEpoch + expiresInSecs
+    };
+    return token;
+}
+
+async function callHubbleApi({ endpointPath, method = 'GET', body, requestId, headers = {} } = {}) {
+    const token = await authenticateHubble();
+    const resolvedRequestId = String(requestId || createRequestTrackingId('hubble')).trim();
+    const response = await fetch(buildHubbleUrl(endpointPath), {
+        method,
+        headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+            'X-REQUEST-ID': resolvedRequestId,
+            ...headers
+        },
+        body: body == null ? undefined : JSON.stringify(body)
+    });
+
+    const payload = await parseJsonOrText(response);
+    if (!response.ok) {
+        const message = extractProviderErrorMessage(payload, `Hubble request failed with status ${response.status}`);
+        const error = new Error(message);
+        error.statusCode = response.status;
+        error.payload = payload;
+        error.requestId = resolvedRequestId;
+        throw error;
+    }
+
+    return {
+        payload,
+        requestId: resolvedRequestId
+    };
+}
+
 function extractFinduitToken(payload = {}) {
     const directCandidates = [
         payload?.token,
@@ -656,6 +756,7 @@ const SIGNZY_DIGILOCKER_CALLBACK_URL = String(process.env.SIGNZY_DIGILOCKER_CALL
 const SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_URL = String(process.env.SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_URL || '').trim();
 const SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_TIME = Number(process.env.SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_TIME || 5);
 const GENERAL_WEBHOOK_DB_NAME = String(process.env.GENERAL_WEBHOOK_DB_NAME || 'general_webhook').trim();
+const HUBBLE_WEBHOOK_DB_NAME = String(process.env.HUBBLE_WEBHOOK_DB_NAME || 'hubble_webhook').trim();
 const GENERAL_WEBHOOK_SECRET = String(process.env.GENERAL_WEBHOOK_SECRET || '').trim();
 const WEBHOOK_SECRET = String(process.env.WEBHOOK_SECRET || process.env.GENERAL_WEBHOOK_SECRET || '').trim();
 const SIGNZY_DIGILOCKER_FAILURE_REDIRECT_URL = String(process.env.SIGNZY_DIGILOCKER_FAILURE_REDIRECT_URL || '').trim();
@@ -717,6 +818,8 @@ const SIMPLE_AA_STATUS = Object.freeze({
 });
 const queryWebhookDb = (sql, params = []) => db.queryOnDatabase(GENERAL_WEBHOOK_DB_NAME, sql, params);
 const executeWebhookDb = (sql, params = []) => db.executeOnDatabase(GENERAL_WEBHOOK_DB_NAME, sql, params);
+const queryHubbleDb = (sql, params = []) => db.queryOnDatabase(HUBBLE_WEBHOOK_DB_NAME, sql, params);
+const executeHubbleDb = (sql, params = []) => db.executeOnDatabase(HUBBLE_WEBHOOK_DB_NAME, sql, params);
 
 const isWithinLast24Hours = (value) => {
     if (!value) return false;
@@ -812,8 +915,21 @@ const CRIF_FALLBACK_COUNTRY = String(process.env.CRIF_FALLBACK_COUNTRY || 'INDIA
 const SANCTION_EMAIL_RETRY_MAX_ATTEMPTS = Math.max(1, Number(process.env.SANCTION_EMAIL_RETRY_MAX_ATTEMPTS || 5));
 const SANCTION_EMAIL_RETRY_BASE_MINUTES = Math.max(1, Number(process.env.SANCTION_EMAIL_RETRY_BASE_MINUTES || 5));
 const SANCTION_EMAIL_RETRY_POLL_MS = Math.max(30000, Number(process.env.SANCTION_EMAIL_RETRY_POLL_MS || 120000));
+const HUBBLE_BASE_URL = String(process.env.HUBBLE_BASE_URL || 'https://api.dev.myhubble.money').trim();
+const HUBBLE_CLIENT_ID = String(process.env.HUBBLE_CLIENT_ID || '').trim();
+const HUBBLE_CLIENT_SECRET = String(process.env.HUBBLE_CLIENT_SECRET || '').trim();
+const HUBBLE_WEBHOOK_SECRET = String(process.env.HUBBLE_WEBHOOK_SECRET || '').trim();
+const HUBBLE_WEBHOOK_IP_ALLOWLIST = String(process.env.HUBBLE_WEBHOOK_IP_ALLOWLIST || '').trim();
+const HUBBLE_ORDER_STATUS_POLL_MS = Math.max(30 * 1000, Number(process.env.HUBBLE_ORDER_STATUS_POLL_MS || 60 * 1000));
+const HUBBLE_ORDER_MAX_POLL_ATTEMPTS = Math.max(1, Math.min(10, Number(process.env.HUBBLE_ORDER_MAX_POLL_ATTEMPTS || 5)));
+const HUBBLE_ORDER_MAX_AGE_MINUTES = Math.max(5, Number(process.env.HUBBLE_ORDER_MAX_AGE_MINUTES || 15));
+const HUBBLE_EMAIL_FROM_NAME = String(process.env.HUBBLE_EMAIL_FROM_NAME || process.env.SENDCLEAN_FROM_NAME || 'Finncube').trim();
 const logDir = process.env.VERCEL ? '/tmp/backend-logs' : path.join(__dirname, 'logs');
 let finduitAuthCache = {
+    token: '',
+    expiresAtEpoch: 0
+};
+let hubbleAuthCache = {
     token: '',
     expiresAtEpoch: 0
 };
@@ -1369,6 +1485,30 @@ app.use((req, res, next) => {
     next();
 });
 
+function logWebhookAttempt(req, details = {}) {
+    const headers = req.headers && typeof req.headers === 'object' ? req.headers : {};
+    const maskedHeaders = {
+        'user-agent': String(headers['user-agent'] || '').trim() || null,
+        'x-forwarded-for': String(headers['x-forwarded-for'] || '').trim() || null,
+        'x-webhook-source': String(headers['x-webhook-source'] || headers['x-source'] || '').trim() || null,
+        'x-request-id': String(headers['x-request-id'] || '').trim() || null,
+        'x-webhook-signature-present': Boolean(headers['x-webhook-signature'] || headers['x-signature'] || headers['x-hook-signature']),
+        'x-webhook-secret-present': Boolean(headers['x-webhook-secret'])
+    };
+
+    console.log('[WEBHOOK_ATTEMPT]', {
+        provider: details.provider || 'unknown',
+        endpoint: details.endpoint || (req.originalUrl || req.url),
+        method: req.method,
+        ip: getClientIp(req) || 'unknown',
+        outcome: details.outcome || 'RECEIVED',
+        verified: typeof details.verified === 'boolean' ? details.verified : null,
+        reason: details.reason || null,
+        identifiers: summarizeForSystemLog(details.identifiers || {}),
+        headers: maskedHeaders
+    });
+}
+
 // Serve uploaded files
 app.use('/uploads', express.static(uploadDir));
 // 1. Root and Health Checks
@@ -1660,6 +1800,122 @@ async function sendSanctionEmail(email, loanId, letterContent) {
     } finally {
         await cleanupTemporaryFiles([generatedPdf?.tempDir, generatedDocx?.tempDir]);
     }
+}
+
+function buildVoucherEmailHtml({ customerName, loanId, orderId, vouchers = [], brandTitle, amount, requestId }) {
+    const safeCustomerName = escapeHtml(customerName || 'Customer');
+    const safeLoanId = escapeHtml(loanId || '--');
+    const safeOrderId = escapeHtml(orderId || '--');
+    const safeBrandTitle = escapeHtml(brandTitle || 'Gift Voucher');
+    const safeRequestId = escapeHtml(requestId || '--');
+    const totalAmount = toCurrency(amount || vouchers.reduce((sum, voucher) => sum + Number(voucher?.amount || 0), 0));
+    const vouchersHtml = vouchers.map((voucher, index) => `
+        <tr>
+            <td style="padding:10px;border:1px solid #e2e8f0;">${index + 1}</td>
+            <td style="padding:10px;border:1px solid #e2e8f0;">${escapeHtml(voucher.cardType || '--')}</td>
+            <td style="padding:10px;border:1px solid #e2e8f0;">${escapeHtml(voucher.cardNumber || '--')}</td>
+            <td style="padding:10px;border:1px solid #e2e8f0;">${escapeHtml(voucher.cardPin || '--')}</td>
+            <td style="padding:10px;border:1px solid #e2e8f0;">${escapeHtml(voucher.validTill || '--')}</td>
+            <td style="padding:10px;border:1px solid #e2e8f0;text-align:right;">${toCurrency(voucher.amount || 0)}</td>
+        </tr>
+    `).join('');
+
+    return `
+        <div style="margin:0;padding:24px;background:#f8fafc;font-family:Arial,sans-serif;color:#0f172a;">
+            <div style="max-width:760px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:18px;overflow:hidden;">
+                <div style="padding:24px 28px;background:linear-gradient(135deg,#0f766e,#0f172a);color:#ffffff;">
+                    <div style="font-size:12px;letter-spacing:1.6px;text-transform:uppercase;opacity:.8;">Voucher Delivery</div>
+                    <h2 style="margin:10px 0 6px;font-size:26px;line-height:1.2;">Your ${safeBrandTitle} voucher is ready</h2>
+                    <p style="margin:0;font-size:14px;line-height:1.6;opacity:.92;">Loan ID ${safeLoanId} | Order ID ${safeOrderId}</p>
+                </div>
+                <div style="padding:28px;">
+                    <p style="margin:0 0 16px;font-size:15px;line-height:1.7;">Hi ${safeCustomerName},</p>
+                    <p style="margin:0 0 18px;font-size:15px;line-height:1.7;">Your loan-linked voucher order has been completed successfully. Please find the voucher details below and keep them secure.</p>
+                    <div style="margin:0 0 18px;padding:16px;border-radius:14px;background:#f8fafc;border:1px solid #e2e8f0;">
+                        <div style="font-size:13px;color:#475569;">Brand</div>
+                        <div style="font-size:18px;font-weight:700;margin:4px 0 10px;">${safeBrandTitle}</div>
+                        <div style="font-size:13px;color:#475569;">Total Voucher Value</div>
+                        <div style="font-size:22px;font-weight:700;color:#0f766e;margin-top:4px;">${totalAmount}</div>
+                    </div>
+                    <table style="width:100%;border-collapse:collapse;font-size:14px;">
+                        <thead>
+                            <tr style="background:#f8fafc;">
+                                <th style="padding:10px;border:1px solid #e2e8f0;text-align:left;">#</th>
+                                <th style="padding:10px;border:1px solid #e2e8f0;text-align:left;">Type</th>
+                                <th style="padding:10px;border:1px solid #e2e8f0;text-align:left;">Card Number</th>
+                                <th style="padding:10px;border:1px solid #e2e8f0;text-align:left;">PIN</th>
+                                <th style="padding:10px;border:1px solid #e2e8f0;text-align:left;">Valid Till</th>
+                                <th style="padding:10px;border:1px solid #e2e8f0;text-align:right;">Amount</th>
+                            </tr>
+                        </thead>
+                        <tbody>${vouchersHtml}</tbody>
+                    </table>
+                    <p style="margin:18px 0 0;font-size:12px;line-height:1.6;color:#64748b;">Tracking Request ID: ${safeRequestId}</p>
+                </div>
+            </div>
+        </div>
+    `;
+}
+
+function buildVoucherEmailText({ customerName, loanId, orderId, vouchers = [], brandTitle, amount, requestId }) {
+    const lines = [
+        `Hi ${customerName || 'Customer'},`,
+        '',
+        `Your ${brandTitle || 'gift voucher'} order has been completed successfully.`,
+        `Loan ID: ${loanId || '--'}`,
+        `Order ID: ${orderId || '--'}`,
+        `Total Voucher Value: ${toCurrency(amount || vouchers.reduce((sum, voucher) => sum + Number(voucher?.amount || 0), 0))}`,
+        '',
+        'Voucher details:'
+    ];
+
+    vouchers.forEach((voucher, index) => {
+        lines.push(
+            `${index + 1}. Amount: ${toCurrency(voucher.amount || 0)}, Card Number: ${voucher.cardNumber || '--'}, PIN: ${voucher.cardPin || '--'}, Valid Till: ${voucher.validTill || '--'}`
+        );
+    });
+
+    lines.push('', `Tracking Request ID: ${requestId || '--'}`);
+    return lines.join('\n');
+}
+
+async function sendVoucherEmail({ email, customerName, loanId, orderId, vouchers = [], brandTitle, amount, requestId }) {
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    if (!EMAIL_REGEX.test(normalizedEmail)) {
+        throw new Error(`Invalid voucher email address for loan ${loanId}`);
+    }
+
+    const smtpHost = String(process.env.SMTP_HOST || '').trim();
+    const smtpPort = Number(process.env.SMTP_PORT || 587);
+    const smtpPass = String(process.env.SMTP_PASS || '').trim();
+    const smtpUserName = String(process.env.SENDCLEAN_SMTP_USER_NAME || process.env.SMTP_USER || '').trim();
+    const fromEmail = String(process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || '').trim();
+    const fromName = HUBBLE_EMAIL_FROM_NAME;
+
+    if (!smtpHost || !smtpPort || !smtpUserName || !smtpPass || !fromEmail) {
+        throw new Error('SMTP is not configured for voucher delivery');
+    }
+
+    const subject = `${brandTitle || 'Gift Voucher'} details for loan ${loanId}`;
+    const html = buildVoucherEmailHtml({ customerName, loanId, orderId, vouchers, brandTitle, amount, requestId });
+    const text = buildVoucherEmailText({ customerName, loanId, orderId, vouchers, brandTitle, amount, requestId });
+    const transport = nodemailer.createTransport({
+        host: smtpHost,
+        port: smtpPort,
+        secure: smtpPort === 465,
+        auth: {
+            user: smtpUserName,
+            pass: smtpPass
+        }
+    });
+
+    await transport.sendMail({
+        from: `"${fromName}" <${fromEmail}>`,
+        to: normalizedEmail,
+        subject,
+        text,
+        html
+    });
 }
 
 function isSignzyDocSignerEnabled() {
@@ -2162,6 +2418,541 @@ async function processSanctionEmailRetryJobs() {
         console.error('[SANCTION_EMAIL_RETRY] Worker error', error.message);
     } finally {
         sanctionRetryWorkerRunning = false;
+    }
+}
+
+function normalizeVoucherOrderStatus(status) {
+    const normalized = String(status || '').trim().toUpperCase();
+    if (!normalized) return 'PENDING';
+    if (normalized === 'SUCCESS') return 'SUCCESS';
+    if (normalized === 'FAILED') return 'FAILED';
+    if (normalized === 'PROCESSING') return 'PROCESSING';
+    if (normalized === 'REVERSED') return 'REVERSED';
+    if (normalized === 'CANCELLED') return 'CANCELLED';
+    return normalized;
+}
+
+async function getVoucherOrderByLoanId(loanId) {
+    const rows = await queryHubbleDb(
+        `SELECT *
+         FROM voucher_orders
+         WHERE loan_id = ?
+         ORDER BY created_at DESC, id DESC
+         LIMIT 1`,
+        [loanId]
+    );
+    return rows[0] || null;
+}
+
+async function getVoucherOrderByReferenceId(referenceId) {
+    const rows = await queryHubbleDb(
+        `SELECT *
+         FROM voucher_orders
+         WHERE reference_id = ?
+         LIMIT 1`,
+        [referenceId]
+    );
+    return rows[0] || null;
+}
+
+async function getVoucherOrderByHubbleOrderId(orderId) {
+    const rows = await queryHubbleDb(
+        `SELECT *
+         FROM voucher_orders
+         WHERE hubble_order_id = ?
+         ORDER BY created_at DESC, id DESC
+         LIMIT 1`,
+        [orderId]
+    );
+    return rows[0] || null;
+}
+
+async function updateVoucherOrderState(referenceId, details = {}) {
+    const vouchers = Array.isArray(details.vouchers) ? details.vouchers : [];
+    const normalizedStatus = normalizeVoucherOrderStatus(details.status);
+    await executeHubbleDb(
+        `UPDATE voucher_orders
+         SET hubble_order_id = COALESCE(?, hubble_order_id),
+             request_id = COALESCE(?, request_id),
+             product_title = COALESCE(?, product_title),
+             status = ?,
+             voucher_count = ?,
+             vouchers_json = ?,
+             response_payload = ?,
+             next_poll_at = ?,
+             last_polled_at = ?,
+             poll_attempt_count = COALESCE(?, poll_attempt_count),
+             terminal_at = ?,
+             updated_at = NOW()
+         WHERE reference_id = ?`,
+        [
+            details.hubbleOrderId || null,
+            details.requestId || null,
+            details.productTitle || null,
+            normalizedStatus,
+            vouchers.length,
+            JSON.stringify(vouchers),
+            JSON.stringify(details.responsePayload || null),
+            details.nextPollAt || null,
+            details.lastPolledAt || null,
+            Number.isFinite(details.pollAttemptCount) ? details.pollAttemptCount : null,
+            ['SUCCESS', 'FAILED', 'REVERSED', 'CANCELLED'].includes(normalizedStatus) ? new Date() : null,
+            referenceId
+        ]
+    );
+}
+
+async function markVoucherEmailResult(referenceId, { sent = false, errorMessage = null } = {}) {
+    await executeHubbleDb(
+        `UPDATE voucher_orders
+         SET email_sent_at = ?,
+             email_error = ?
+         WHERE reference_id = ?`,
+        [
+            sent ? new Date() : null,
+            sent ? null : String(errorMessage || '').slice(0, 4000) || null,
+            referenceId
+        ]
+    );
+}
+
+async function insertHubbleWebhookLog(req, details = {}) {
+    try {
+        await executeHubbleDb(
+            `INSERT INTO hubble_webhook_logs
+             (event_type, hubble_order_id, reference_id, request_id, signature, verified, payload, headers_json, ip_address, user_agent, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+                details.eventType || 'ORDER_REACHED_TERMINAL_STATE',
+                details.hubbleOrderId || null,
+                details.referenceId || null,
+                details.requestId || null,
+                details.signature || null,
+                details.verified ? 1 : 0,
+                JSON.stringify(details.payload || {}),
+                JSON.stringify(details.headers || {}),
+                getClientIp(req) || null,
+                String(req.headers['user-agent'] || '').trim() || null,
+                details.status || null
+            ]
+        );
+    } catch (error) {
+        console.error('[HUBBLE_VOUCHER] webhook log insert failed', error.message);
+    }
+}
+
+async function upsertHubbleBrandUpdate(payload = {}) {
+    const productId = String(payload?.id || '').trim();
+    if (!productId) {
+        throw new Error('Brand update payload is missing id');
+    }
+
+    await executeHubbleDb(
+        `INSERT INTO hubble_brand_updates
+         (product_id, product_status, denomination_type, denominations_json, amount_restrictions_json, payload)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+            product_status = VALUES(product_status),
+            denomination_type = VALUES(denomination_type),
+            denominations_json = VALUES(denominations_json),
+            amount_restrictions_json = VALUES(amount_restrictions_json),
+            payload = VALUES(payload),
+            updated_at = CURRENT_TIMESTAMP`,
+        [
+            productId,
+            String(payload?.status || '').trim() || null,
+            String(payload?.denominationType || '').trim() || null,
+            JSON.stringify(Array.isArray(payload?.denominations) ? payload.denominations : []),
+            JSON.stringify(payload?.amountRestrictions || null),
+            JSON.stringify(payload || {})
+        ]
+    );
+}
+
+async function insertHubbleWalletAlert(payload = {}) {
+    await executeHubbleDb(
+        `INSERT INTO hubble_wallet_alerts
+         (balance, threshold_amount, payload)
+         VALUES (?, ?, ?)`,
+        [
+            payload?.balance == null ? null : Number(payload.balance),
+            payload?.threshold == null ? null : Number(payload.threshold),
+            JSON.stringify(payload || {})
+        ]
+    );
+}
+
+async function verifyAndLogHubbleWebhook(req, { eventType, status, hubbleOrderId = null, referenceId = null } = {}) {
+    const allowlist = getHubbleWebhookAllowlist();
+    const receivedSecret = String(req.headers['x-webhook-secret'] || '').trim();
+    const verifiedIp = !allowlist.length || isRequestFromAllowedIp(req, allowlist);
+    const verifiedSecret = !HUBBLE_WEBHOOK_SECRET || receivedSecret === HUBBLE_WEBHOOK_SECRET;
+    const requestId = String(req.headers['x-request-id'] || '').trim() || null;
+
+    logWebhookAttempt(req, {
+        provider: 'hubble',
+        endpoint: req.originalUrl || req.url,
+        outcome: 'RECEIVED',
+        verified: verifiedIp && verifiedSecret,
+        reason: !verifiedIp ? 'ip_not_allowed' : (!verifiedSecret ? 'invalid_webhook_secret' : null),
+        identifiers: {
+            eventType,
+            status,
+            hubbleOrderId,
+            referenceId,
+            requestId
+        }
+    });
+
+    if (!verifiedIp) {
+        await insertHubbleWebhookLog(req, {
+            eventType,
+            hubbleOrderId,
+            referenceId,
+            requestId,
+            signature: receivedSecret || null,
+            verified: false,
+            payload: req.body || {},
+            headers: req.headers || {},
+            status: status || 'REJECTED_IP'
+        });
+        logWebhookAttempt(req, {
+            provider: 'hubble',
+            endpoint: req.originalUrl || req.url,
+            outcome: 'REJECTED',
+            verified: false,
+            reason: 'ip_not_allowed',
+            identifiers: {
+                eventType,
+                status,
+                hubbleOrderId,
+                referenceId,
+                requestId
+            }
+        });
+        return { ok: false, httpStatus: 403, message: 'Webhook IP not allowed' };
+    }
+
+    if (!verifiedSecret) {
+        await insertHubbleWebhookLog(req, {
+            eventType,
+            hubbleOrderId,
+            referenceId,
+            requestId,
+            signature: receivedSecret || null,
+            verified: false,
+            payload: req.body || {},
+            headers: req.headers || {},
+            status: status || 'REJECTED_SECRET'
+        });
+        logWebhookAttempt(req, {
+            provider: 'hubble',
+            endpoint: req.originalUrl || req.url,
+            outcome: 'REJECTED',
+            verified: false,
+            reason: 'invalid_webhook_secret',
+            identifiers: {
+                eventType,
+                status,
+                hubbleOrderId,
+                referenceId,
+                requestId
+            }
+        });
+        return { ok: false, httpStatus: 401, message: 'Unauthorized webhook' };
+    }
+
+    await insertHubbleWebhookLog(req, {
+        eventType,
+        hubbleOrderId,
+        referenceId,
+        requestId,
+        signature: receivedSecret || null,
+        verified: true,
+        payload: req.body || {},
+        headers: req.headers || {},
+        status
+    });
+
+    logWebhookAttempt(req, {
+        provider: 'hubble',
+        endpoint: req.originalUrl || req.url,
+        outcome: 'ACCEPTED',
+        verified: true,
+        identifiers: {
+            eventType,
+            status,
+            hubbleOrderId,
+            referenceId,
+            requestId
+        }
+    });
+
+    return { ok: true, requestId };
+}
+
+async function deliverVoucherEmailForOrder(orderRow) {
+    const vouchers = Array.isArray(orderRow?.vouchers_json)
+        ? orderRow.vouchers_json
+        : (() => {
+            try {
+                return JSON.parse(orderRow?.vouchers_json || '[]');
+            } catch (_error) {
+                return [];
+            }
+        })();
+    const customerDetails = orderRow?.customer_details_json && typeof orderRow.customer_details_json === 'object'
+        ? orderRow.customer_details_json
+        : (() => {
+            try {
+                return JSON.parse(orderRow?.customer_details_json || '{}');
+            } catch (_error) {
+                return {};
+            }
+        })();
+
+    if (!vouchers.length) {
+        throw new Error('Voucher data is not available for email delivery');
+    }
+
+    await sendVoucherEmail({
+        email: orderRow.email,
+        customerName: customerDetails.name || null,
+        loanId: orderRow.loan_id,
+        orderId: orderRow.hubble_order_id,
+        vouchers,
+        brandTitle: orderRow.product_title,
+        amount: orderRow.amount,
+        requestId: orderRow.request_id
+    });
+}
+
+async function fetchHubbleOrderByReference(referenceId) {
+    const { payload, requestId } = await callHubbleApi({
+        endpointPath: `/v1/partners/orders/by-reference/${encodeURIComponent(referenceId)}`,
+        method: 'GET'
+    });
+    return { payload, requestId };
+}
+
+async function fetchHubbleProducts(query = {}) {
+    const params = new URLSearchParams();
+    ['q', 'category', 'pageNo', 'limit'].forEach((key) => {
+        const value = query[key];
+        if (value != null && value !== '') params.set(key, String(value));
+    });
+    const suffix = params.toString() ? `?${params.toString()}` : '';
+    const { payload, requestId } = await callHubbleApi({
+        endpointPath: `/v1/partners/products${suffix}`,
+        method: 'GET'
+    });
+    return { payload, requestId };
+}
+
+async function fetchHubbleProductById(productId) {
+    const { payload, requestId } = await callHubbleApi({
+        endpointPath: `/v1/partners/products/${encodeURIComponent(productId)}`,
+        method: 'GET'
+    });
+    return { payload, requestId };
+}
+
+async function fetchHubbleWalletBalance() {
+    const { payload, requestId } = await callHubbleApi({
+        endpointPath: '/v1/partners/wallet/balance',
+        method: 'POST'
+    });
+    return { payload, requestId };
+}
+
+async function syncVoucherOrderFromHubble({ voucherOrder, payload, requestId, productTitle } = {}) {
+    const normalizedStatus = normalizeVoucherOrderStatus(payload?.status);
+    const isTerminal = ['SUCCESS', 'FAILED', 'REVERSED', 'CANCELLED'].includes(normalizedStatus);
+    const pollAttempts = Number(voucherOrder?.poll_attempt_count || 0);
+    const nextPollAt = normalizedStatus === 'PROCESSING' && !isTerminal
+        ? new Date(Date.now() + HUBBLE_ORDER_STATUS_POLL_MS)
+        : null;
+
+    await updateVoucherOrderState(voucherOrder.reference_id, {
+        hubbleOrderId: String(payload?.id || voucherOrder?.hubble_order_id || '').trim() || null,
+        requestId: requestId || voucherOrder?.request_id || null,
+        productTitle: productTitle || voucherOrder?.product_title || null,
+        status: normalizedStatus,
+        vouchers: Array.isArray(payload?.vouchers) ? payload.vouchers : [],
+        responsePayload: payload,
+        nextPollAt,
+        lastPolledAt: new Date(),
+        pollAttemptCount: pollAttempts,
+        terminalAt: isTerminal ? new Date() : null
+    });
+
+    const refreshed = await getVoucherOrderByReferenceId(voucherOrder.reference_id);
+    if (normalizedStatus === 'SUCCESS' && refreshed && !refreshed.email_sent_at) {
+        try {
+            await deliverVoucherEmailForOrder(refreshed);
+            await markVoucherEmailResult(voucherOrder.reference_id, { sent: true });
+        } catch (emailError) {
+            await markVoucherEmailResult(voucherOrder.reference_id, { sent: false, errorMessage: emailError.message });
+            console.error('[HUBBLE_VOUCHER] email delivery failed', {
+                loanId: refreshed.loan_id,
+                referenceId: refreshed.reference_id,
+                error: emailError.message
+            });
+        }
+    }
+
+    return refreshed;
+}
+
+async function placeHubbleVoucherOrder({
+    loan,
+    productId,
+    productTitle = null,
+    amount,
+    denominationDetails = [],
+    recipientDetails = null,
+    customerDetails = null,
+    referenceId = null
+} = {}) {
+    const resolvedReferenceId = String(referenceId || `voucher_${loan.loan_id}_${Date.now()}`).trim();
+    const requestPayload = {
+        productId,
+        referenceId: resolvedReferenceId,
+        amount,
+        denominationDetails,
+        customerDetails: customerDetails || {
+            name: loan.customer_name || 'Customer',
+            phoneNumber: String(loan.mobile_number || '').trim(),
+            email: String(loan.email || '').trim().toLowerCase()
+        }
+    };
+
+    if (recipientDetails && Object.keys(recipientDetails).length) {
+        requestPayload.recipientDetails = recipientDetails;
+    }
+
+    await executeHubbleDb(
+        `INSERT INTO voucher_orders
+         (loan_id, user_id, email, product_id, product_title, reference_id, amount, status, customer_details_json, recipient_details_json, denomination_details_json, request_payload)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?)`,
+        [
+            loan.loan_id,
+            Number.isFinite(Number(loan.user_id)) ? Number(loan.user_id) : null,
+            String(loan.email || '').trim().toLowerCase() || null,
+            productId,
+            productTitle || null,
+            resolvedReferenceId,
+            Number(amount || 0),
+            JSON.stringify(requestPayload.customerDetails || null),
+            JSON.stringify(requestPayload.recipientDetails || null),
+            JSON.stringify(denominationDetails || []),
+            JSON.stringify(requestPayload)
+        ]
+    );
+
+    try {
+        const { payload, requestId } = await callHubbleApi({
+            endpointPath: '/v1/partners/orders',
+            method: 'POST',
+            body: requestPayload
+        });
+        const synced = await syncVoucherOrderFromHubble({
+            voucherOrder: {
+                reference_id: resolvedReferenceId,
+                poll_attempt_count: 0,
+                product_title: productTitle || null
+            },
+            payload,
+            requestId
+        });
+        return synced;
+    } catch (error) {
+        await updateVoucherOrderState(resolvedReferenceId, {
+            requestId: error.requestId || null,
+            status: 'FAILED',
+            vouchers: [],
+            responsePayload: error.payload || { message: error.message }
+        });
+        throw error;
+    }
+}
+
+let voucherPollingWorkerRunning = false;
+async function processVoucherOrderPollingJobs() {
+    if (voucherPollingWorkerRunning) return;
+    voucherPollingWorkerRunning = true;
+    try {
+        const jobs = await queryHubbleDb(
+            `SELECT *
+             FROM voucher_orders
+             WHERE status = 'PROCESSING'
+               AND next_poll_at IS NOT NULL
+               AND next_poll_at <= NOW()
+               AND poll_attempt_count < ?
+             ORDER BY next_poll_at ASC
+             LIMIT 10`,
+            [HUBBLE_ORDER_MAX_POLL_ATTEMPTS]
+        );
+
+        for (const job of jobs) {
+            const createdAt = new Date(job.created_at);
+            const ageMinutes = Number.isFinite(createdAt.getTime())
+                ? (Date.now() - createdAt.getTime()) / (60 * 1000)
+                : 0;
+
+            if (ageMinutes >= HUBBLE_ORDER_MAX_AGE_MINUTES) {
+                await updateVoucherOrderState(job.reference_id, {
+                    hubbleOrderId: job.hubble_order_id,
+                    requestId: job.request_id,
+                    productTitle: job.product_title,
+                    status: 'FAILED',
+                    vouchers: [],
+                    responsePayload: {
+                        message: 'Marked failed locally after max processing window elapsed'
+                    },
+                    nextPollAt: null,
+                    lastPolledAt: new Date(),
+                    pollAttemptCount: Number(job.poll_attempt_count || 0)
+                });
+                continue;
+            }
+
+            try {
+                const nextPollAttemptCount = Number(job.poll_attempt_count || 0) + 1;
+                const { payload, requestId } = await fetchHubbleOrderByReference(job.reference_id);
+                await updateVoucherOrderState(job.reference_id, {
+                    hubbleOrderId: String(payload?.id || job.hubble_order_id || '').trim() || null,
+                    requestId,
+                    productTitle: job.product_title,
+                    status: normalizeVoucherOrderStatus(payload?.status),
+                    vouchers: Array.isArray(payload?.vouchers) ? payload.vouchers : [],
+                    responsePayload: payload,
+                    nextPollAt: normalizeVoucherOrderStatus(payload?.status) === 'PROCESSING'
+                        ? new Date(Date.now() + HUBBLE_ORDER_STATUS_POLL_MS)
+                        : null,
+                    lastPolledAt: new Date(),
+                    pollAttemptCount: nextPollAttemptCount
+                });
+                const refreshed = await getVoucherOrderByReferenceId(job.reference_id);
+                if (normalizeVoucherOrderStatus(payload?.status) === 'SUCCESS' && refreshed && !refreshed.email_sent_at) {
+                    try {
+                        await deliverVoucherEmailForOrder(refreshed);
+                        await markVoucherEmailResult(job.reference_id, { sent: true });
+                    } catch (emailError) {
+                        await markVoucherEmailResult(job.reference_id, { sent: false, errorMessage: emailError.message });
+                    }
+                }
+            } catch (error) {
+                console.error('[HUBBLE_VOUCHER] polling failed', {
+                    referenceId: job.reference_id,
+                    error: error.message
+                });
+            }
+        }
+    } catch (error) {
+        console.error('[HUBBLE_VOUCHER] polling worker error', error.message);
+    } finally {
+        voucherPollingWorkerRunning = false;
     }
 }
 
@@ -4380,6 +5171,14 @@ async function ensureTableColumn(tableName, columnName, definitionSql) {
     await db.execute(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definitionSql}`);
 }
 
+async function ensureDatabaseExists(databaseName) {
+    const normalized = String(databaseName || '').trim();
+    if (!normalized) {
+        throw new Error('Database name is required');
+    }
+    await db.execute(`CREATE DATABASE IF NOT EXISTS \`${normalized}\``);
+}
+
 async function ensureSanctionEmailRetryJobsTable() {
     const sql = `
         CREATE TABLE IF NOT EXISTS sanction_email_retry_jobs (
@@ -4397,6 +5196,106 @@ async function ensureSanctionEmailRetryJobsTable() {
         )
     `;
     await db.execute(sql);
+}
+
+async function ensureVoucherOrdersTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS voucher_orders (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            loan_id VARCHAR(32) NOT NULL,
+            user_id INT NULL,
+            email VARCHAR(255) NULL,
+            product_id VARCHAR(120) NOT NULL,
+            product_title VARCHAR(255) NULL,
+            reference_id VARCHAR(120) NOT NULL UNIQUE,
+            hubble_order_id VARCHAR(120) NULL,
+            request_id VARCHAR(120) NULL,
+            amount DECIMAL(15, 2) NOT NULL DEFAULT 0,
+            currency VARCHAR(10) NOT NULL DEFAULT 'INR',
+            status VARCHAR(32) NOT NULL DEFAULT 'PENDING',
+            voucher_count INT NOT NULL DEFAULT 0,
+            vouchers_json JSON NULL,
+            customer_details_json JSON NULL,
+            recipient_details_json JSON NULL,
+            denomination_details_json JSON NULL,
+            request_payload JSON NULL,
+            response_payload JSON NULL,
+            email_sent_at DATETIME NULL,
+            email_error TEXT NULL,
+            poll_attempt_count INT NOT NULL DEFAULT 0,
+            next_poll_at DATETIME NULL,
+            last_polled_at DATETIME NULL,
+            terminal_at DATETIME NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_voucher_orders_loan (loan_id),
+            INDEX idx_voucher_orders_status (status),
+            INDEX idx_voucher_orders_hubble_order (hubble_order_id),
+            INDEX idx_voucher_orders_next_poll (status, next_poll_at)
+        )
+    `;
+    await executeHubbleDb(sql);
+}
+
+async function ensureHubbleWebhookLogsTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS hubble_webhook_logs (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            event_type VARCHAR(120) NULL,
+            hubble_order_id VARCHAR(120) NULL,
+            reference_id VARCHAR(120) NULL,
+            request_id VARCHAR(120) NULL,
+            signature VARCHAR(255) NULL,
+            verified BOOLEAN DEFAULT FALSE,
+            payload JSON NULL,
+            headers_json JSON NULL,
+            ip_address VARCHAR(100) NULL,
+            user_agent VARCHAR(500) NULL,
+            status VARCHAR(80) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_hubble_webhook_order (hubble_order_id),
+            INDEX idx_hubble_webhook_reference (reference_id),
+            INDEX idx_hubble_webhook_status (status),
+            INDEX idx_hubble_webhook_created_at (created_at)
+        )
+    `;
+    await executeHubbleDb(sql);
+}
+
+async function ensureHubbleBrandUpdatesTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS hubble_brand_updates (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            product_id VARCHAR(120) NOT NULL,
+            product_status VARCHAR(32) NULL,
+            denomination_type VARCHAR(32) NULL,
+            denominations_json JSON NULL,
+            amount_restrictions_json JSON NULL,
+            payload JSON NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY uniq_hubble_brand_product (product_id),
+            INDEX idx_hubble_brand_status (product_status),
+            INDEX idx_hubble_brand_updated_at (updated_at)
+        )
+    `;
+    await executeHubbleDb(sql);
+}
+
+async function ensureHubbleWalletAlertsTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS hubble_wallet_alerts (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            balance DECIMAL(15, 2) NULL,
+            threshold_amount DECIMAL(15, 2) NULL,
+            payload JSON NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_hubble_wallet_alert_created_at (created_at),
+            INDEX idx_hubble_wallet_alert_threshold (threshold_amount)
+        )
+    `;
+    await executeHubbleDb(sql);
 }
 
 async function ensureBankVerificationLogsTable() {
@@ -7153,6 +8052,14 @@ ensureEAadhaarVerificationsTable().catch((err) => {
 ensureSanctionEmailRetryJobsTable().catch((err) => {
     console.error('Sanction Email Retry Jobs Table Init Error:', err.message);
 });
+ensureDatabaseExists(HUBBLE_WEBHOOK_DB_NAME)
+    .then(() => ensureVoucherOrdersTable())
+    .then(() => ensureHubbleWebhookLogsTable())
+    .then(() => ensureHubbleBrandUpdatesTable())
+    .then(() => ensureHubbleWalletAlertsTable())
+    .catch((err) => {
+        console.error('Hubble Webhook DB Init Error:', err.message);
+    });
 ensureBankVerificationLogsTable().catch((err) => {
     console.error('Bank Verification Logs Table Init Error:', err.message);
 });
@@ -7221,6 +8128,14 @@ setInterval(() => {
 }, SANCTION_EMAIL_RETRY_POLL_MS);
 processSanctionEmailRetryJobs().catch((error) => {
     console.error('[SANCTION_EMAIL_RETRY] Initial run error', error.message);
+});
+setInterval(() => {
+    processVoucherOrderPollingJobs().catch((error) => {
+        console.error('[HUBBLE_VOUCHER] Unhandled polling interval error', error.message);
+    });
+}, HUBBLE_ORDER_STATUS_POLL_MS);
+processVoucherOrderPollingJobs().catch((error) => {
+    console.error('[HUBBLE_VOUCHER] Initial polling error', error.message);
 });
 
 const UNUSED_API_BLOCKLIST = new Set([
@@ -10135,6 +11050,21 @@ const handleMoneyoneWebhook = async (req, res) => {
     const verification = getMoneyoneWebhookVerification(rawBody, signature);
     const normalized = normalizeMoneyoneEventPayload(req.body || {});
 
+    logWebhookAttempt(req, {
+        provider: 'moneyone',
+        endpoint: req.originalUrl || req.url,
+        outcome: 'RECEIVED',
+        verified: verification.verified,
+        reason: verification.reason,
+        identifiers: {
+            consentHandle: normalized.consentHandle || null,
+            consentId: normalized.consentId || null,
+            sessionId: normalized.sessionId || null,
+            eventType: normalized.eventType || null,
+            eventStatus: normalized.eventStatus || null
+        }
+    });
+
     if (!verification.verified) {
         await insertMoneyoneWebhookLog(req, {
             ...normalized,
@@ -10225,7 +11155,27 @@ app.post('/api/moneyone/webhook', handleMoneyoneWebhook);
 app.post('/api/webhooks/general-ingest', async (req, res) => {
     try {
         const receivedSecret = String(req.headers['x-webhook-secret'] || '').trim();
+        logWebhookAttempt(req, {
+            provider: 'general-ingest',
+            endpoint: req.originalUrl || req.url,
+            outcome: 'RECEIVED',
+            verified: null,
+            identifiers: {
+                source: String(req.body?.source || req.headers['x-webhook-source'] || req.headers['x-source'] || 'unknown').trim() || 'unknown',
+                referenceId: String(req.body?.referenceId || req.body?.reference_id || req.body?.id || req.body?.eventId || '').trim() || null
+            }
+        });
         if (WEBHOOK_SECRET && (!receivedSecret || receivedSecret !== WEBHOOK_SECRET)) {
+            logWebhookAttempt(req, {
+                provider: 'general-ingest',
+                endpoint: req.originalUrl || req.url,
+                outcome: 'REJECTED',
+                verified: false,
+                reason: 'invalid_webhook_secret',
+                identifiers: {
+                    source: String(req.body?.source || req.headers['x-webhook-source'] || req.headers['x-source'] || 'unknown').trim() || 'unknown'
+                }
+            });
             return res.status(401).json({
                 success: false,
                 message: 'Unauthorized webhook'
@@ -10293,12 +11243,36 @@ app.post('/api/webhooks/general-ingest', async (req, res) => {
         });
 
         if (!verification.verified) {
+            logWebhookAttempt(req, {
+                provider: 'general-ingest',
+                endpoint: req.originalUrl || req.url,
+                outcome: 'REJECTED',
+                verified: false,
+                reason: verification.reason,
+                identifiers: {
+                    source,
+                    eventType,
+                    referenceId
+                }
+            });
             return res.status(401).json({
                 success: false,
                 message: verification.reason === 'missing_signature' ? 'Missing webhook signature' : 'Invalid webhook signature',
                 signatureRequired: verification.signatureRequired
             });
         }
+
+        logWebhookAttempt(req, {
+            provider: 'general-ingest',
+            endpoint: req.originalUrl || req.url,
+            outcome: 'ACCEPTED',
+            verified: true,
+            identifiers: {
+                source,
+                eventType,
+                referenceId
+            }
+        });
 
         console.log('Webhook received:', req.body);
 
@@ -10413,6 +11387,20 @@ app.post('/api/webhooks/cams', async (req, res) => {
     );
     const normalized = normalizeCamsWebhookPayload(payload);
 
+    logWebhookAttempt(req, {
+        provider: 'cams',
+        endpoint: req.originalUrl || req.url,
+        outcome: 'RECEIVED',
+        verified: verification.verified,
+        reason: verification.reason,
+        identifiers: {
+            consentHandle: normalized.consentHandle || null,
+            consentId: normalized.consentId || null,
+            customerId: normalized.customerId || null,
+            purpose: normalized.purpose || null
+        }
+    });
+
     console.log('[CAMS_WEBHOOK_RECEIVED]', {
         path: req.originalUrl || req.url,
         ip: req.ip || null,
@@ -10448,6 +11436,19 @@ app.post('/api/webhooks/cams', async (req, res) => {
     });
 
     if (!verification.verified) {
+        logWebhookAttempt(req, {
+            provider: 'cams',
+            endpoint: req.originalUrl || req.url,
+            outcome: 'REJECTED',
+            verified: false,
+            reason: verification.reason,
+            identifiers: {
+                consentHandle: normalized.consentHandle || null,
+                consentId: normalized.consentId || null,
+                customerId: normalized.customerId || null,
+                purpose: normalized.purpose || null
+            }
+        });
         return res.status(401).json({
             clienttxnid: normalized.clienttxnid || null,
             timestamp: new Date().toISOString(),
@@ -10455,6 +11456,19 @@ app.post('/api/webhooks/cams', async (req, res) => {
             message: verification.reason === 'missing_signature' ? 'Missing webhook signature' : 'Invalid webhook signature'
         });
     }
+
+    logWebhookAttempt(req, {
+        provider: 'cams',
+        endpoint: req.originalUrl || req.url,
+        outcome: 'ACCEPTED',
+        verified: true,
+        identifiers: {
+            consentHandle: normalized.consentHandle || null,
+            consentId: normalized.consentId || null,
+            customerId: normalized.customerId || null,
+            purpose: normalized.purpose || null
+        }
+    });
 
     await upsertMoneyoneSession({
         consentHandle: normalized.consentHandle,
@@ -10524,6 +11538,17 @@ app.all('/api/webhooks/cams-consent-callback', async (req, res) => {
         query.session_id ||
         ''
     ).trim() || null;
+    logWebhookAttempt(req, {
+        provider: 'cams-consent-callback',
+        endpoint: req.originalUrl || req.url,
+        outcome: 'RECEIVED',
+        verified: true,
+        identifiers: {
+            consentHandle,
+            consentId,
+            sessionId
+        }
+    });
     const status = String(
         body.status ||
         body.eventStatus ||
@@ -11529,6 +12554,66 @@ app.post('/api/esign', async (req, res) => {
     }
 });
 
+app.get('/api/vouchers/hubble/products', async (req, res) => {
+    try {
+        const { payload, requestId } = await fetchHubbleProducts({
+            q: req.query?.q,
+            category: req.query?.category,
+            pageNo: req.query?.pageNo,
+            limit: req.query?.limit
+        });
+        return res.json({
+            success: true,
+            requestId,
+            data: Array.isArray(payload?.data) ? payload.data : [],
+            nextCursor: payload?.nextCursor || null
+        });
+    } catch (error) {
+        return res.status(error.statusCode || 500).json({
+            success: false,
+            message: 'Failed to fetch Hubble products',
+            error: error.message,
+            requestId: error.requestId || null,
+            details: error.payload || null
+        });
+    }
+});
+
+app.get('/api/vouchers/hubble/products/:productId', async (req, res) => {
+    const productId = String(req.params?.productId || '').trim();
+    if (!productId) {
+        return res.status(400).json({ success: false, message: 'productId is required' });
+    }
+
+    try {
+        const { payload, requestId } = await fetchHubbleProductById(productId);
+        return res.json({ success: true, requestId, product: payload });
+    } catch (error) {
+        return res.status(error.statusCode || 500).json({
+            success: false,
+            message: 'Failed to fetch Hubble product',
+            error: error.message,
+            requestId: error.requestId || null,
+            details: error.payload || null
+        });
+    }
+});
+
+app.post('/api/vouchers/hubble/wallet-balance', async (_req, res) => {
+    try {
+        const { payload, requestId } = await fetchHubbleWalletBalance();
+        return res.json({ success: true, requestId, balance: Number(payload?.balance || 0) });
+    } catch (error) {
+        return res.status(error.statusCode || 500).json({
+            success: false,
+            message: 'Failed to fetch Hubble wallet balance',
+            error: error.message,
+            requestId: error.requestId || null,
+            details: error.payload || null
+        });
+    }
+});
+
 app.post('/api/loan-journey/send-sanction-email', async (req, res) => {
     const loanId = String(req.body?.loanId || '').trim();
     if (!loanId) {
@@ -11571,6 +12656,242 @@ app.post('/api/loan-journey/send-sanction-email', async (req, res) => {
             retryStatus: schedule.status,
             nextRetryInMinutes: schedule.delayMins,
             retryAttempt: schedule.nextAttemptCount
+        });
+    }
+});
+
+app.post('/api/loan-journey/send-voucher', async (req, res) => {
+    const loanId = String(req.body?.loanId || '').trim();
+    const productId = String(req.body?.productId || '').trim();
+    const amount = Number(req.body?.amount || 0);
+    const denominationDetails = Array.isArray(req.body?.denominationDetails) ? req.body.denominationDetails : [];
+    const referenceId = String(req.body?.referenceId || '').trim() || null;
+    const markAsDisbursed = req.body?.markAsDisbursed === true;
+    const customerDetailsInput = req.body?.customerDetails && typeof req.body.customerDetails === 'object'
+        ? req.body.customerDetails
+        : null;
+    const recipientDetailsInput = req.body?.recipientDetails && typeof req.body.recipientDetails === 'object'
+        ? req.body.recipientDetails
+        : null;
+
+    if (!loanId || !productId) {
+        return res.status(400).json({ success: false, message: 'loanId and productId are required' });
+    }
+    if (!amount || amount <= 0) {
+        return res.status(400).json({ success: false, message: 'Valid amount is required' });
+    }
+    if (!denominationDetails.length) {
+        return res.status(400).json({ success: false, message: 'At least one denomination detail is required' });
+    }
+
+    try {
+        const existingVoucherOrder = await getVoucherOrderByLoanId(loanId);
+        if (existingVoucherOrder && ['PENDING', 'PROCESSING', 'SUCCESS'].includes(normalizeVoucherOrderStatus(existingVoucherOrder.status))) {
+            return res.status(409).json({
+                success: false,
+                message: 'Voucher order already exists for this loan',
+                voucherOrder: existingVoucherOrder
+            });
+        }
+
+        const loanRows = await db.query(
+            `SELECT loan_id, user_id, mobile_number, email, customer_name, stage
+             FROM loan_journeys
+             WHERE loan_id = ?
+             LIMIT 1`,
+            [loanId]
+        );
+        if (!loanRows.length) {
+            return res.status(404).json({ success: false, message: 'Loan not found' });
+        }
+
+        const loan = loanRows[0];
+        if (!EMAIL_REGEX.test(String(loan.email || '').trim().toLowerCase())) {
+            return res.status(400).json({ success: false, message: 'Loan email is missing or invalid' });
+        }
+
+        const customerDetails = {
+            name: String(customerDetailsInput?.name || loan.customer_name || 'Customer').trim(),
+            phoneNumber: String(customerDetailsInput?.phoneNumber || loan.mobile_number || '').trim(),
+            email: String(customerDetailsInput?.email || loan.email || '').trim().toLowerCase()
+        };
+        let productTitle = null;
+        try {
+            const productResponse = await fetchHubbleProductById(productId);
+            productTitle = String(productResponse?.payload?.title || '').trim() || null;
+        } catch (productError) {
+            console.warn('[HUBBLE_VOUCHER] Product lookup failed, continuing with productId only', {
+                productId,
+                error: productError.message
+            });
+        }
+        const recipientDetails = recipientDetailsInput ? {
+            name: String(recipientDetailsInput.name || customerDetails.name || '').trim(),
+            phoneNumber: String(recipientDetailsInput.phoneNumber || customerDetails.phoneNumber || '').trim()
+        } : null;
+
+        const voucherOrder = await placeHubbleVoucherOrder({
+            loan,
+            productId,
+            productTitle,
+            amount,
+            denominationDetails,
+            recipientDetails,
+            customerDetails,
+            referenceId
+        });
+
+        if (markAsDisbursed) {
+            await db.execute(
+                `UPDATE loan_journeys
+                 SET stage = 'DISBURSED'
+                 WHERE loan_id = ?`,
+                [loanId]
+            );
+        }
+
+        return res.json({
+            success: true,
+            message: normalizeVoucherOrderStatus(voucherOrder?.status) === 'SUCCESS'
+                ? 'Voucher generated and emailed successfully'
+                : 'Voucher order placed successfully',
+            voucherOrder
+        });
+    } catch (error) {
+        return res.status(error.statusCode || 500).json({
+            success: false,
+            message: 'Failed to place Hubble voucher order',
+            error: error.message,
+            requestId: error.requestId || null,
+            details: error.payload || null
+        });
+    }
+});
+
+app.get('/api/loan-journey/voucher-order/:loanId', async (req, res) => {
+    const loanId = String(req.params?.loanId || '').trim();
+    if (!loanId) {
+        return res.status(400).json({ success: false, message: 'loanId is required' });
+    }
+
+    try {
+        const voucherOrder = await getVoucherOrderByLoanId(loanId);
+        if (!voucherOrder) {
+            return res.status(404).json({ success: false, message: 'Voucher order not found' });
+        }
+        return res.json({ success: true, voucherOrder });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: 'Failed to fetch voucher order', error: error.message });
+    }
+});
+
+app.post('/api/webhooks/hubble/order-status', async (req, res) => {
+    const orderId = String(req.body?.id || '').trim();
+    const status = normalizeVoucherOrderStatus(req.body?.status);
+    if (!orderId) {
+        return res.status(400).json({ success: false, message: 'order id is required' });
+    }
+
+    try {
+        const voucherOrder = await getVoucherOrderByHubbleOrderId(orderId);
+        const verification = await verifyAndLogHubbleWebhook(req, {
+            eventType: 'ORDER_REACHED_TERMINAL_STATE',
+            hubbleOrderId: orderId,
+            referenceId: voucherOrder?.reference_id || null,
+            status
+        });
+        if (!verification.ok) {
+            return res.status(verification.httpStatus).json({ success: false, message: verification.message });
+        }
+        if (!voucherOrder) {
+            return res.status(404).json({ success: false, message: 'Voucher order not found' });
+        }
+
+        if (status === 'SUCCESS') {
+            const { payload, requestId } = await fetchHubbleOrderByReference(voucherOrder.reference_id);
+            await syncVoucherOrderFromHubble({
+                voucherOrder,
+                payload,
+                requestId,
+                productTitle: voucherOrder.product_title
+            });
+        } else {
+            await updateVoucherOrderState(voucherOrder.reference_id, {
+                hubbleOrderId: orderId,
+                requestId: createRequestTrackingId('hubble_webhook'),
+                productTitle: voucherOrder.product_title,
+                status,
+                vouchers: [],
+                responsePayload: req.body || {},
+                nextPollAt: null,
+                lastPolledAt: new Date(),
+                pollAttemptCount: Number(voucherOrder.poll_attempt_count || 0)
+            });
+        }
+
+        return res.json({ success: true, message: 'Webhook processed' });
+    } catch (error) {
+        return res.status(error.statusCode || 500).json({
+            success: false,
+            message: 'Failed to process Hubble webhook',
+            error: error.message
+        });
+    }
+});
+
+app.post('/api/webhooks/hubble/brand-updated', async (req, res) => {
+    const productId = String(req.body?.id || '').trim();
+    const status = String(req.body?.status || '').trim() || 'RECEIVED';
+    if (!productId) {
+        return res.status(400).json({ success: false, message: 'product id is required' });
+    }
+
+    try {
+        const verification = await verifyAndLogHubbleWebhook(req, {
+            eventType: 'BRAND_UPDATED',
+            referenceId: productId,
+            status
+        });
+        if (!verification.ok) {
+            return res.status(verification.httpStatus).json({ success: false, message: verification.message });
+        }
+
+        await upsertHubbleBrandUpdate(req.body || {});
+        return res.json({ success: true, message: 'Brand update webhook processed' });
+    } catch (error) {
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to process Hubble brand update webhook',
+            error: error.message
+        });
+    }
+});
+
+app.post('/api/webhooks/hubble/wallet-low-balance', async (req, res) => {
+    const balance = req.body?.balance;
+    const threshold = req.body?.threshold;
+
+    try {
+        const verification = await verifyAndLogHubbleWebhook(req, {
+            eventType: 'WALLET_LOW_BALANCE',
+            status: 'RECEIVED'
+        });
+        if (!verification.ok) {
+            return res.status(verification.httpStatus).json({ success: false, message: verification.message });
+        }
+
+        await insertHubbleWalletAlert(req.body || {});
+        return res.json({
+            success: true,
+            message: 'Wallet low balance webhook processed',
+            balance: balance == null ? null : Number(balance),
+            threshold: threshold == null ? null : Number(threshold)
+        });
+    } catch (error) {
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to process Hubble wallet low balance webhook',
+            error: error.message
         });
     }
 });

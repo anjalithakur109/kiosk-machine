@@ -1862,7 +1862,8 @@ function LoanApplication() {
                     url,
                     title: 'Aadhaar Verification',
                     width: 600,
-                    height: 960
+                    height: 960,
+                    nativeKeyboard: true
                 });
                 if (!launchedInKiosk?.ok) {
                     showPopup("Aadhaar verification could not open in kiosk mode. Please restart the kiosk app and try again.", "error");

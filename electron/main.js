@@ -312,6 +312,7 @@ function openExternalJourneyWindow(params = {}) {
     const title = String(params.title || 'Verification').trim() || 'Verification';
     const width = Math.min(Math.max(Number(params.width) || 520, 420), 1200);
     const height = Math.min(Math.max(Number(params.height) || 760, 420), 1000);
+    const useNativeTouchKeyboard = Boolean(params.nativeKeyboard);
 
     if (externalJourneyWindow && !externalJourneyWindow.isDestroyed()) {
         externalJourneyWindow.close();
@@ -330,7 +331,8 @@ function openExternalJourneyWindow(params = {}) {
             contextIsolation: true,
             nodeIntegration: false,
             sandbox: true,
-            preload: path.join(__dirname, 'externalJourneyPreload.js')
+            preload: path.join(__dirname, 'externalJourneyPreload.js'),
+            additionalArguments: useNativeTouchKeyboard ? ['--finncube-native-touch-keyboard=1'] : []
         }
     });
 
@@ -341,6 +343,9 @@ function openExternalJourneyWindow(params = {}) {
     });
 
     externalJourneyWindow.webContents.on('did-frame-finish-load', (_event, isMainFrame, processId, routingId) => {
+        if (useNativeTouchKeyboard) {
+            return;
+        }
         if (isMainFrame) {
             return;
         }

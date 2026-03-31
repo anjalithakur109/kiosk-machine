@@ -596,7 +596,7 @@ function LoanApplication() {
         popupWindow.focus();
         return { ok: true };
     };
-    const clearDigilockerPendingState = () => {
+    const clearDigilockerPendingState = useEffectEvent(() => {
         if (digilockerPollRef.current) {
             window.clearInterval(digilockerPollRef.current);
             digilockerPollRef.current = null;
@@ -604,7 +604,7 @@ function LoanApplication() {
         digilockerPollingRequestRef.current = '';
         closeDigilockerPopupWindow();
         setDigilockerModal({ open: false, url: '' });
-    };
+    });
     const stopDigilockerPolling = ({ closePopup = false, clearSession = false } = {}) => {
         const activeRequestId = String(digilockerPollingRequestRef.current || digilockerState.requestId || verificationData.aadhaarRequestId || '').trim();
         if (digilockerPollRef.current) {
@@ -639,7 +639,7 @@ function LoanApplication() {
     const clearStoredDigilockerSession = () => {
         sessionStorage.removeItem(DIGILOCKER_SESSION_STORAGE_KEY);
     };
-    const stopMoneyonePolling = () => {
+    const stopMoneyonePolling = useEffectEvent(() => {
         if (moneyOnePollRef.current) {
             window.clearInterval(moneyOnePollRef.current);
             moneyOnePollRef.current = null;
@@ -648,7 +648,7 @@ function LoanApplication() {
         moneyOneStatusRequestRef.current = { inFlight: false, consentHandle: '' };
         moneyOnePollMetaRef.current = { attempts: 0 };
         setMoneyOneState((prev) => ({ ...prev, polling: false }));
-    };
+    });
     const closeMoneyonePopupWindow = useEffectEvent(() => {
         if (moneyOnePopupMonitorRef.current) {
             window.clearInterval(moneyOnePopupMonitorRef.current);
@@ -848,7 +848,7 @@ function LoanApplication() {
     useEffect(() => () => {
         closeMoneyonePopupWindow();
     }, [closeMoneyonePopupWindow]);
-    const applyFetchedAadhaarDetails = (details) => {
+    const applyFetchedAadhaarDetails = useEffectEvent((details) => {
         if (!details) return;
         setAadhaarFetchState({
             loading: false,
@@ -861,7 +861,7 @@ function LoanApplication() {
             dob: details.dob || prev?.dob || '',
             panAddress: details.address || prev?.panAddress || ''
         }));
-    };
+    });
     // Step-1 data fetch from backend (user + PAN details + latest eligibility)
     useEffect(() => {
         if (step !== 1) return;
@@ -992,7 +992,13 @@ function LoanApplication() {
     }, []);
 
     useEffect(() => {
-        const session = loadDigilockerSession();
+        let session = null;
+        try {
+            const raw = sessionStorage.getItem(DIGILOCKER_SESSION_STORAGE_KEY);
+            session = raw ? JSON.parse(raw) : null;
+        } catch (_error) {
+            session = null;
+        }
         if (!session?.requestId) return;
 
         setVerificationData((prev) => ({

@@ -52,6 +52,37 @@ function normalizePanNumber(value) {
   return normalized || null
 }
 
+const STALE_AA_PRE_CONSENT_SESSION_MS = 30 * 60 * 1000
+
+function getDateValueMs(value) {
+  if (!value) return 0
+  const parsed = new Date(value)
+  const epoch = parsed.getTime()
+  return Number.isFinite(epoch) ? epoch : 0
+}
+
+function isStaleAaPreConsentSession(session) {
+  if (!session || typeof session !== 'object') return false
+
+  const status = String(session.last_event_status || session.status || '').trim().toUpperCase()
+  const consentId = String(session.consent_id || '').trim()
+  const updatedAtMs = getDateValueMs(session.updated_at || session.created_at)
+  if (!updatedAtMs) return false
+
+  const preConsentStatuses = new Set([
+    'PENDING',
+    'CONSENT',
+    'CONSENT_PENDING',
+    'WAITING_FOR_CONSENT',
+    'CONSENT_CREATED',
+    'CONSENT_CALLBACK_RECEIVED'
+  ])
+
+  return !consentId
+    && preConsentStatuses.has(status)
+    && (Date.now() - updatedAtMs) > STALE_AA_PRE_CONSENT_SESSION_MS
+}
+
 function mapLoanProgressResponse(progressRow) {
   if (!progressRow) return null
 
@@ -107,6 +138,9 @@ async function buildAaStatusPayload({
     [user.id, mobile]
   )
   const latestMoneyoneSession = moneyoneSessionRows[0] || null
+  const effectiveMoneyoneSession = isStaleAaPreConsentSession(latestMoneyoneSession)
+    ? null
+    : latestMoneyoneSession
 
   const latestFiDataRows = await db.query(
     `SELECT status, response_payload, analysis_payload, created_at
@@ -117,9 +151,9 @@ async function buildAaStatusPayload({
     [
       user.id,
       mobile,
-      latestMoneyoneSession?.consent_id || null,
-      latestMoneyoneSession?.consent_handle || null,
-      latestMoneyoneSession?.session_id || null
+      effectiveMoneyoneSession?.consent_id || null,
+      effectiveMoneyoneSession?.consent_handle || null,
+      effectiveMoneyoneSession?.session_id || null
     ]
   )
   const latestFiDataLog = latestFiDataRows[0] || null
@@ -127,12 +161,12 @@ async function buildAaStatusPayload({
   const simpleStatus = getSimpleAaStatus({
     camsProfile: latestCamsProfile,
     pushDataRecord: latestCamsPushDataRecord,
-    session: latestMoneyoneSession,
+    session: effectiveMoneyoneSession,
     simpleAaStatus: SIMPLE_AA_STATUS
   })
 
   const mappedCamsProfile = mapCamsProfileResponse(latestCamsProfile, isWithinLast24Hours)
-  const sessionStatus = String(latestMoneyoneSession?.last_event_status || latestMoneyoneSession?.status || '').trim().toUpperCase()
+  const sessionStatus = String(effectiveMoneyoneSession?.last_event_status || effectiveMoneyoneSession?.status || '').trim().toUpperCase()
   const fiAnalysis = parseJsonObjectSafely(latestFiDataLog?.analysis_payload) || {}
   const fiResponse = parseJsonObjectSafely(latestFiDataLog?.response_payload) || {}
   const hasFreshProfile = Boolean(mappedCamsProfile?.isFresh)
@@ -158,7 +192,7 @@ async function buildAaStatusPayload({
     helperMessage = fiAttempted
       ? 'Consent is active. Waiting for usable CAMS financial data to arrive.'
       : 'Consent is active. CAMS financial data should appear shortly.'
-  } else if (simpleStatus === SIMPLE_AA_STATUS.PENDING || latestMoneyoneSession?.consent_id || latestMoneyoneSession?.consent_handle || latestMoneyoneSession?.session_id) {
+  } else if (simpleStatus === SIMPLE_AA_STATUS.PENDING || effectiveMoneyoneSession?.consent_id || effectiveMoneyoneSession?.consent_handle || effectiveMoneyoneSession?.session_id) {
     phase = 'PENDING'
     label = 'Pending'
     tone = 'pending'
@@ -173,8 +207,8 @@ async function buildAaStatusPayload({
     helperMessage,
     sourceDb: GENERAL_WEBHOOK_DB_NAME,
     consentStatus: sessionStatus || null,
-    consentId: latestMoneyoneSession?.consent_id || null,
-    consentHandle: latestMoneyoneSession?.consent_handle || latestMoneyoneSession?.session_id || null,
+    consentId: effectiveMoneyoneSession?.consent_id || null,
+    consentHandle: effectiveMoneyoneSession?.consent_handle || effectiveMoneyoneSession?.session_id || null,
     hasFreshProfile,
     hasPushData,
     fiData: {
@@ -187,7 +221,7 @@ async function buildAaStatusPayload({
       rawMessage: fiResponse?.message || fiResponse?.statusMessage || null,
       updatedAt: latestFiDataLog?.created_at || null
     },
-    updatedAt: mappedCamsProfile?.createdAt || latestCamsPushDataRecord?.created_at || latestFiDataLog?.created_at || latestMoneyoneSession?.updated_at || null,
+    updatedAt: mappedCamsProfile?.createdAt || latestCamsPushDataRecord?.created_at || latestFiDataLog?.created_at || effectiveMoneyoneSession?.updated_at || null,
     camsProfile: mappedCamsProfile
   }
 }

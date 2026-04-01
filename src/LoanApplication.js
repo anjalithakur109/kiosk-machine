@@ -230,6 +230,23 @@ const isAaVerified = ({ aaStatus, hasFreshAaProfile, moneyOneState }) => {
     return hasFreshAaProfile || moneyOneState.accounts.length > 0;
 };
 
+const shouldResetStaleAaSession = ({ aaStatus = null, camsProfile = null, moneyOneState = null }) => {
+    const consentStatus = String(
+        moneyOneState?.status ||
+        aaStatus?.consentStatus ||
+        aaStatus?.status ||
+        ''
+    ).trim().toUpperCase();
+    const consentId = String(moneyOneState?.consentId || aaStatus?.consentId || '').trim();
+    const hasAccounts = Array.isArray(moneyOneState?.accounts) && moneyOneState.accounts.length > 0;
+    const hasFreshProfile = isWithinLast24Hours(camsProfile?.createdAt);
+
+    return !hasFreshProfile
+        && !hasAccounts
+        && !consentId
+        && consentStatus === 'PENDING';
+};
+
 const getFirstSearchParam = (searchParams, keys = []) => {
     for (const key of keys) {
         const value = String(searchParams.get(key) || '').trim();
@@ -509,12 +526,25 @@ function LoanApplication() {
                 setLoanJourney(savedState.loanJourney || null);
                 setBankDetails(savedState.bankDetails || DEFAULT_BANK_DETAILS);
                 setSavedBankSuggestion(savedState.savedBankSuggestion || null);
-                setMoneyOneState({
+                const hydratedMoneyOneState = {
                     ...DEFAULT_MONEYONE_STATE,
                     ...(savedState.moneyOneState || {}),
                     connecting: false,
                     polling: false,
                     fetchingData: false
+                };
+                const resetStaleAaSession = shouldResetStaleAaSession({
+                    aaStatus: savedState.fetchedData?.aaStatus || null,
+                    camsProfile: savedState.fetchedData?.camsProfile || null,
+                    moneyOneState: hydratedMoneyOneState
+                });
+                setMoneyOneState({
+                    ...hydratedMoneyOneState,
+                    consentHandle: resetStaleAaSession ? '' : hydratedMoneyOneState.consentHandle,
+                    consentId: resetStaleAaSession ? '' : hydratedMoneyOneState.consentId,
+                    redirectUrl: resetStaleAaSession ? '' : hydratedMoneyOneState.redirectUrl,
+                    status: resetStaleAaSession ? '' : hydratedMoneyOneState.status,
+                    session: resetStaleAaSession ? null : hydratedMoneyOneState.session
                 });
                 lastAutoSavedSnapshotRef.current = JSON.stringify(savedState);
             } catch (error) {
@@ -1223,11 +1253,22 @@ function LoanApplication() {
                 camsProfile: data.camsProfile || prev?.camsProfile || null
             }));
 
+            const resetStaleAaSession = shouldResetStaleAaSession({
+                aaStatus: data.aaStatus || null,
+                camsProfile: data.camsProfile || null,
+                moneyOneState: {
+                    ...moneyOneState,
+                    consentId: data.aaStatus?.consentId || moneyOneState.consentId,
+                    status: data.aaStatus?.consentStatus || data.aaStatus?.status || moneyOneState.status
+                }
+            });
             setMoneyOneState((prev) => ({
                 ...prev,
-                consentId: data.aaStatus?.consentId || prev.consentId,
-                consentHandle: data.aaStatus?.consentHandle || prev.consentHandle,
-                status: data.aaStatus?.consentStatus || prev.status
+                consentId: resetStaleAaSession ? '' : (data.aaStatus?.consentId || prev.consentId),
+                consentHandle: resetStaleAaSession ? '' : (data.aaStatus?.consentHandle || prev.consentHandle),
+                redirectUrl: resetStaleAaSession ? '' : prev.redirectUrl,
+                status: resetStaleAaSession ? '' : (data.aaStatus?.consentStatus || prev.status),
+                session: resetStaleAaSession ? null : prev.session
             }));
 
             return data;
@@ -2866,16 +2907,19 @@ function LoanApplication() {
                                     });
                                     const aaPhase = String(fetchedData?.aaStatus?.phase || '').trim().toUpperCase();
                                     const isAaDataPending = aaPhase === 'DATA_PENDING';
+                                    const hasReusableConsentLink = Boolean(moneyOneState.redirectUrl);
+                                    const hasPendingConsentSession = Boolean(moneyOneState.consentHandle || moneyOneState.consentId);
                                     const isAaJourneyLocked = Boolean(
                                         moneyOneState.connecting ||
                                         moneyOneState.polling ||
                                         moneyOneState.fetchingData ||
-                                        ((moneyOneState.consentHandle || moneyOneState.consentId) && !aaVerifiedToday && !moneyOneState.accounts.length)
+                                        (hasPendingConsentSession && hasReusableConsentLink && !aaVerifiedToday && !moneyOneState.accounts.length)
                                     );
                                     const showRetryActions = !aaVerifiedToday
                                         && !moneyOneState.connecting
                                         && (moneyOneState.status === 'WAITING_FOR_CONSENT' || moneyOneState.status === 'PENDING')
-                                        && Boolean(moneyOneState.consentHandle || moneyOneState.redirectUrl);
+                                        && hasReusableConsentLink;
+                                    const shouldFetchAccounts = Boolean(moneyOneState.consentId && (moneyOneState.accounts.length > 0 || hasReusableConsentLink));
                                     const primaryButtonLabel = aaStatusView.label === 'Verified'
                                         ? 'Verified'
                                         : moneyOneState.connecting
@@ -2886,7 +2930,7 @@ function LoanApplication() {
                                             ? 'Fetching...'
                                             : isAaDataPending
                                                 ? 'Waiting for Data...'
-                                            : moneyOneState.consentId
+                                            : shouldFetchAccounts
                                                 ? 'Fetch Salary Account'
                                                 : 'Start Validation';
                                     return (
@@ -2938,7 +2982,7 @@ function LoanApplication() {
                                                     <button
                                                         type="button"
                                                         className="action-btn moneyone-primary-btn"
-                                                        onClick={moneyOneState.consentId ? handleMoneyoneFetchAccounts : handleMoneyoneConsent}
+                                                        onClick={shouldFetchAccounts ? handleMoneyoneFetchAccounts : handleMoneyoneConsent}
                                                         disabled={loading || isAaDataPending || isAaJourneyLocked}
                                                     >
                                                         {primaryButtonLabel}

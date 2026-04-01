@@ -841,8 +841,10 @@ function LoanApplication() {
 
         return true;
     });
-    const openMoneyoneJourneyPopup = useEffectEvent((url) => {
-        const popupWindow = primeMoneyoneJourneyPopup();
+    const openMoneyoneJourneyPopup = useEffectEvent((url, existingPopup = null) => {
+        const popupWindow = existingPopup && !existingPopup.closed
+            ? existingPopup
+            : primeMoneyoneJourneyPopup();
 
         if (!popupWindow) {
             return { ok: false, reason: 'popup-blocked' };
@@ -1560,7 +1562,7 @@ function LoanApplication() {
                         showPopup("CAMS validation opened in a separate window. Complete it there, then refresh status if needed.", "info");
                     }
                 } else {
-                    const popupLaunch = openMoneyoneJourneyPopup(redirectUrl);
+                    const popupLaunch = openMoneyoneJourneyPopup(redirectUrl, preparedPopup);
                     if (!popupLaunch?.ok) {
                         if (preparedPopup && !preparedPopup.closed) {
                             preparedPopup.close();
@@ -1668,7 +1670,10 @@ function LoanApplication() {
             showPopup("Consent link is not available right now. Please start the validation again.", "error");
             return;
         }
-        setMoneyOneModal({ open: true, url: moneyOneState.redirectUrl });
+        const popupLaunch = openMoneyoneJourneyPopup(moneyOneState.redirectUrl);
+        if (!popupLaunch?.ok) {
+            setMoneyOneModal({ open: true, url: moneyOneState.redirectUrl });
+        }
     };
 
     const handleMoneyoneAccountSelect = (account) => {

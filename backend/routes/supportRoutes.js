@@ -16,6 +16,14 @@ function parseJsonObjectSafely(value) {
   }
 }
 
+function hasAaVerificationArtifact(record) {
+  if (!record || typeof record !== 'object') return false
+  const pdfBase64 = String(record.pdf_base64 || record.pdfBase64 || '').trim()
+  const pdfBinary = String(record.pdf_binary || record.pdfBinary || '').trim()
+  const reportData = record.report_data_json || record.reportDataJson || record.raw_data_detail_json?.reportData || null
+  return Boolean(pdfBase64 || pdfBinary || reportData)
+}
+
 function mapCamsProfileResponse(profile, isWithinLast24Hours) {
   if (!profile) return null
 
@@ -107,7 +115,7 @@ async function buildAaStatusPayload({
   const fiAnalysis = parseJsonObjectSafely(latestFiDataLog?.analysis_payload) || {}
   const fiResponse = parseJsonObjectSafely(latestFiDataLog?.response_payload) || {}
   const hasFreshProfile = Boolean(mappedCamsProfile?.isFresh)
-  const hasPushData = Boolean(latestCamsPushDataRecord?.created_at)
+  const hasPushData = Boolean(latestCamsPushDataRecord?.created_at && hasAaVerificationArtifact(latestCamsPushDataRecord))
   const fiAttempted = Boolean(latestFiDataLog)
 
   let phase = 'NOT_VERIFIED'

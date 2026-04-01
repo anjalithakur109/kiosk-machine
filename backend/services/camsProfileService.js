@@ -23,6 +23,16 @@ function normalizePdfBase64Value(value) {
   return raw || null
 }
 
+function parseJsonObjectSafely(value) {
+  if (!value) return null
+  if (typeof value === 'object') return value
+  try {
+    return JSON.parse(value)
+  } catch (_error) {
+    return null
+  }
+}
+
 function isWithinLast24Hours(value) {
   if (!value) return false
   const parsed = new Date(value)
@@ -33,7 +43,8 @@ function isWithinLast24Hours(value) {
 function hasCamsPdfData(pushDataRecord = {}) {
   const pdfBase64 = normalizePdfBase64Value(pushDataRecord?.pdf_base64 || pushDataRecord?.pdfBase64)
   const pdfBinary = normalizePdfBase64Value(pushDataRecord?.pdf_binary || pushDataRecord?.pdfBinary)
-  return Boolean(pdfBase64 || pdfBinary)
+  const reportData = pushDataRecord?.report_data_json || pushDataRecord?.reportDataJson || pushDataRecord?.raw_data_detail_json?.reportData || null
+  return Boolean(pdfBase64 || pdfBinary || reportData)
 }
 
 function getSimpleAaStatus({ camsProfile, pushDataRecord, session, simpleAaStatus }) {
@@ -302,7 +313,61 @@ async function getLatestCamsPushDataRecord({ mobileNumber, panNumber, queryWebho
       params
     )
 
-    return rows[0] || null
+    if (rows[0]) return rows[0]
+
+    const fallbackConditions = [`JSON_UNQUOTE(JSON_EXTRACT(payload, '$.purpose')) IN ('Push_Data', 'Processed_Data')`]
+    const fallbackParams = []
+    const identityClauses = []
+
+    if (normalizedMobile) {
+      identityClauses.push(`JSON_UNQUOTE(JSON_EXTRACT(payload, '$.customerId')) LIKE ?`)
+      fallbackParams.push(`${normalizedMobile}@%`)
+    }
+    if (normalizedPan) {
+      identityClauses.push(`UPPER(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.pan'))) = ?`)
+      fallbackParams.push(normalizedPan)
+    }
+
+    if (!identityClauses.length) return null
+    fallbackConditions.push(`(${identityClauses.join(' OR ')})`)
+
+    const webhookRows = await queryWebhookDb(
+      `SELECT id, source, payload, created_at
+       FROM general_webhook_logs
+       WHERE ${fallbackConditions.join(' AND ')}
+       ORDER BY created_at DESC, id DESC
+       LIMIT 10`,
+      fallbackParams
+    )
+
+    for (const row of webhookRows) {
+      const payload = parseJsonObjectSafely(row.payload)
+      const dataDetail = payload?.dataDetail && typeof payload.dataDetail === 'object'
+        ? payload.dataDetail
+        : {}
+      const pdfBase64 = normalizePdfBase64Value(dataDetail.pdfbase64 || dataDetail.pdfBase64)
+      const pdfBinary = normalizePdfBase64Value(dataDetail.pdfbinary || dataDetail.pdfBinary)
+      const reportData = dataDetail.reportData || null
+
+      if (!pdfBase64 && !pdfBinary && !reportData) {
+        continue
+      }
+
+      return {
+        id: null,
+        source: row.source || null,
+        purpose: String(payload?.purpose || '').trim() || null,
+        customer_id: String(payload?.customerId || '').trim() || null,
+        mobile_number: normalizedMobile || null,
+        pan: String(payload?.pan || '').trim().toUpperCase() || null,
+        pdf_base64: pdfBase64,
+        pdf_binary: pdfBinary,
+        raw_data_detail_json: dataDetail,
+        created_at: row.created_at || null
+      }
+    }
+
+    return null
   } catch (error) {
     console.error('CAMS Push Data Lookup Error:', error.message)
     return null

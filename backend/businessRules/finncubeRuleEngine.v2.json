@@ -1,0 +1,358 @@
+{
+  "metadata": {
+    "documentTitle": "Finncube Banking Rule Engine - Backend Ready Version",
+    "engineVersion": "finncube_v2",
+    "schemaVersion": "2026-04-01",
+    "currency": "INR",
+    "strategy": "Risk-segmented instant loan decisioning using four score bands"
+  },
+  "globalPolicies": {
+    "currency": "INR",
+    "gstApplicableOnProcessingFee": true,
+    "roundingPolicy": {
+      "mode": "ROUND_DOWN",
+      "nearest": 1000
+    },
+    "defaultMissingDataBehavior": "INSUFFICIENT_DATA",
+    "maxTenureDays": 45
+  },
+  "inputContract": {
+    "requiredForSegmentation": [
+      "cibilScore"
+    ],
+    "optionalFields": [
+      "monthlySalary",
+      "totalSalary",
+      "salarySource",
+      "settlementLast3Months",
+      "defaultLast3Months",
+      "overdueAmountLast3Months",
+      "recentPersonalLoanAmountLast3Months",
+      "totalBorrowingLast24Months",
+      "overdueAmountLast6Months",
+      "maxDpdLast3Months",
+      "writeOffLast3Months",
+      "aaBounceCountLast1Month",
+      "aaBounceCountLast3Months",
+      "estimatedSalaryFromBureau",
+      "averageEligibleAaCreditsLast6Months",
+      "netSurplusIncomeEstimateAmount",
+      "activeLoansCount",
+      "settlementLast3Years"
+    ]
+  },
+  "responseSchema": {
+    "approved": "boolean",
+    "decisionStatus": "APPROVED|DECLINED|INSUFFICIENT_DATA",
+    "segmentCode": "string|null",
+    "productCode": "string|null",
+    "loanAmount": "number|null",
+    "maxTenureDays": "number|null",
+    "pricing": {
+      "interestType": "PER_DAY",
+      "interestPerDay": "number|null",
+      "processingFeePercent": "number|null",
+      "gstApplicable": "boolean"
+    },
+    "reasons": [
+      {
+        "code": "string",
+        "message": "string",
+        "field": "string|null",
+        "category": "MATCH|RULE_FAIL|INSUFFICIENT_DATA|METHOD_SKIP|FALLBACK"
+      }
+    ]
+  },
+  "segments": [
+    {
+      "segmentCode": "NTC_10K",
+      "segmentName": "No Score / New to Credit",
+      "scoreBand": {
+        "type": "NO_HIT_OR_NEW_TO_CREDIT"
+      },
+      "productCode": "INSTANT_NEW_TO_CREDIT_10K",
+      "pricing": {
+        "interestPerDay": 0.01,
+        "processingFeePercent": 10,
+        "gstApplicable": true
+      },
+      "approvalPolicy": {
+        "type": "FIXED_AMOUNT",
+        "loanAmount": 10000,
+        "maxTenureDays": 45
+      },
+      "mandatoryRules": [
+        {
+          "code": "NTC_001",
+          "field": "monthlySalary",
+          "operator": ">=",
+          "value": 25000,
+          "missingDataBehavior": "INSUFFICIENT_DATA",
+          "description": "Salary must be at least INR 25,000."
+        }
+      ]
+    },
+    {
+      "segmentCode": "CIBIL_510_599",
+      "segmentName": "510-599 CIBIL",
+      "scoreBand": {
+        "type": "CIBIL_RANGE",
+        "min": 510,
+        "max": 599
+      },
+      "productCode": "INSTANT_SUBPRIME_SALARY_LINKED",
+      "pricing": {
+        "interestPerDay": 0.0125,
+        "processingFeePercent": 12,
+        "gstApplicable": true
+      },
+      "approvalPolicy": {
+        "type": "SALARY_LINKED_CAPPED",
+        "salaryField": "monthlySalary",
+        "multiplier": 0.4,
+        "maxLoanAmount": 20000,
+        "maxTenureDays": 45
+      },
+      "mandatoryRules": [
+        {
+          "code": "SB_001",
+          "field": "monthlySalary",
+          "operator": ">=",
+          "value": 25000,
+          "missingDataBehavior": "INSUFFICIENT_DATA",
+          "description": "Salary must be at least INR 25,000."
+        },
+        {
+          "code": "SB_002",
+          "field": "settlementLast3Months",
+          "operator": "==",
+          "value": 0,
+          "missingDataBehavior": "INSUFFICIENT_DATA",
+          "description": "No settlement in last 3 months."
+        },
+        {
+          "code": "SB_003",
+          "field": "defaultLast3Months",
+          "operator": "==",
+          "value": 0,
+          "missingDataBehavior": "INSUFFICIENT_DATA",
+          "description": "No default in last 3 months."
+        },
+        {
+          "code": "SB_004",
+          "field": "overdueAmountLast3Months",
+          "operator": "<=",
+          "value": 5000,
+          "missingDataBehavior": "INSUFFICIENT_DATA",
+          "description": "No overdue above INR 5,000 in last 3 months."
+        }
+      ]
+    },
+    {
+      "segmentCode": "CIBIL_600_750",
+      "segmentName": "600-750 CIBIL",
+      "scoreBand": {
+        "type": "CIBIL_RANGE",
+        "min": 600,
+        "max": 750
+      },
+      "productCode": "INSTANT_PRIME_DYNAMIC_50K",
+      "pricing": {
+        "interestPerDay": 0.01,
+        "processingFeePercent": 10,
+        "gstApplicable": true
+      },
+      "approvalPolicy": {
+        "type": "MULTI_METHOD_DYNAMIC",
+        "selection": "LOWEST_POSITIVE_ELIGIBLE_AMOUNT",
+        "maxLoanAmount": 50000,
+        "maxTenureDays": 45
+      },
+      "mandatoryRules": [
+        {
+          "code": "PR_001",
+          "field": "recentPersonalLoanAmountLast3Months",
+          "operator": ">=",
+          "value": 20000,
+          "missingDataBehavior": "INSUFFICIENT_DATA",
+          "description": "Personal loan live or closed of at least INR 20,000 in last 3 months."
+        },
+        {
+          "code": "PR_002",
+          "field": "totalBorrowingLast24Months",
+          "operator": ">=",
+          "value": 50000,
+          "missingDataBehavior": "INSUFFICIENT_DATA",
+          "description": "Total borrowing at least INR 50,000 in last 24 months including credit cards."
+        },
+        {
+          "code": "PR_003",
+          "field": "cibilScore",
+          "operator": ">=",
+          "value": 600,
+          "missingDataBehavior": "INSUFFICIENT_DATA",
+          "description": "CIBIL score must be at least 600."
+        },
+        {
+          "code": "PR_004",
+          "field": "overdueAmountLast6Months",
+          "operator": "<=",
+          "value": 5000,
+          "missingDataBehavior": "INSUFFICIENT_DATA",
+          "description": "Overdue in last 6 months must be INR 5,000 or less."
+        },
+        {
+          "code": "PR_005",
+          "field": "maxDpdLast3Months",
+          "operator": "<=",
+          "value": 5,
+          "missingDataBehavior": "INSUFFICIENT_DATA",
+          "description": "Maximum DPD in last 3 months must be 5 or less."
+        },
+        {
+          "code": "PR_006A",
+          "field": "writeOffLast3Months",
+          "operator": "==",
+          "value": 0,
+          "missingDataBehavior": "INSUFFICIENT_DATA",
+          "description": "No write-off in last 3 months."
+        },
+        {
+          "code": "PR_006B",
+          "field": "defaultLast3Months",
+          "operator": "==",
+          "value": 0,
+          "missingDataBehavior": "INSUFFICIENT_DATA",
+          "description": "No default in last 3 months."
+        },
+        {
+          "code": "PR_006C",
+          "field": "settlementLast3Months",
+          "operator": "==",
+          "value": 0,
+          "missingDataBehavior": "INSUFFICIENT_DATA",
+          "description": "No settlement in last 3 months."
+        },
+        {
+          "code": "PR_007A",
+          "field": "aaBounceCountLast1Month",
+          "operator": "==",
+          "value": 0,
+          "missingDataBehavior": "INSUFFICIENT_DATA",
+          "description": "No bounce in 1 month from Account Aggregator."
+        },
+        {
+          "code": "PR_007B",
+          "field": "aaBounceCountLast3Months",
+          "operator": "<",
+          "value": 6,
+          "missingDataBehavior": "INSUFFICIENT_DATA",
+          "description": "Fewer than 6 bounces in 3 months from Account Aggregator."
+        }
+      ],
+      "amountMethods": [
+        {
+          "code": "AM_AA_SALARY_40",
+          "type": "PERCENT_OF_FIELD",
+          "field": "totalSalary",
+          "multiplier": 0.4,
+          "minFieldValue": 20000,
+          "cap": 50000,
+          "missingDataBehavior": "SKIP_METHOD",
+          "eligibilityRules": [
+            {
+              "code": "AM_AA_SALARY_SOURCE",
+              "field": "salarySource",
+              "operator": "IN",
+              "value": [
+                "ACCOUNT_AGGREGATOR"
+              ],
+              "missingDataBehavior": "SKIP_METHOD"
+            }
+          ]
+        },
+        {
+          "code": "AM_BUREAU_SALARY_40",
+          "type": "PERCENT_OF_FIELD",
+          "field": "estimatedSalaryFromBureau",
+          "multiplier": 0.4,
+          "minFieldValue": 25000,
+          "cap": 50000,
+          "missingDataBehavior": "SKIP_METHOD"
+        },
+        {
+          "code": "AM_AA_SMALL_CREDITS_AVG",
+          "type": "FIELD_VALUE",
+          "field": "averageEligibleAaCreditsLast6Months",
+          "cap": 50000,
+          "missingDataBehavior": "SKIP_METHOD"
+        },
+        {
+          "code": "AM_ACTIVE_LOAN_SURPLUS",
+          "type": "FIELD_VALUE",
+          "field": "netSurplusIncomeEstimateAmount",
+          "cap": 50000,
+          "missingDataBehavior": "SKIP_METHOD"
+        }
+      ]
+    },
+    {
+      "segmentCode": "CIBIL_GT_750",
+      "segmentName": "Above 750 CIBIL",
+      "scoreBand": {
+        "type": "CIBIL_GT",
+        "minExclusive": 750
+      },
+      "productCode": "INSTANT_SUPER_PRIME_80K",
+      "pricing": {
+        "interestPerDay": null,
+        "processingFeePercent": null,
+        "gstApplicable": true
+      },
+      "approvalPolicy": {
+        "type": "FIXED_AMOUNT",
+        "loanAmount": 80000,
+        "maxTenureDays": 45
+      },
+      "mandatoryRules": [
+        {
+          "code": "SP_001",
+          "field": "monthlySalary",
+          "operator": ">=",
+          "value": 150000,
+          "missingDataBehavior": "INSUFFICIENT_DATA",
+          "description": "Minimum salary must be INR 1.5 lakh."
+        },
+        {
+          "code": "SP_002",
+          "field": "activeLoansCount",
+          "operator": "==",
+          "value": 0,
+          "missingDataBehavior": "INSUFFICIENT_DATA",
+          "description": "No active loans."
+        },
+        {
+          "code": "SP_003",
+          "field": "settlementLast3Years",
+          "operator": "==",
+          "value": 0,
+          "missingDataBehavior": "INSUFFICIENT_DATA",
+          "description": "No settlement in last 3 years."
+        },
+        {
+          "code": "SP_004",
+          "field": "salarySource",
+          "operator": "IN",
+          "value": [
+            "ACCOUNT_AGGREGATOR"
+          ],
+          "missingDataBehavior": "INSUFFICIENT_DATA",
+          "description": "Salary must be validated through Account Aggregator."
+        }
+      ],
+      "notes": [
+        "Pricing for this band remains intentionally null until business finalizes commercial terms."
+      ]
+    }
+  ]
+}

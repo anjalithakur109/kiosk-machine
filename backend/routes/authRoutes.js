@@ -1,0 +1,604 @@
+/**
+ * Auth and OTP routes.
+ *
+ * Purpose:
+ * - handle signup, mobile OTP, email OTP, and OTP-based login
+ * - keep rate limiting and account-linking behavior unchanged
+ * - move the auth journey out of `server.js`
+ */
+
+function registerAuthRoutes(app, deps) {
+  const {
+    db,
+    fetchImpl,
+    resolveKioskId,
+    getClientIp,
+    logOtpEvent,
+    hitRateLimit,
+    getConfiguredRateLimitNumber,
+    buildSmsProviderConfig,
+    getOtpSmsConfig,
+    dispatchSms,
+    isSmsSuccess,
+    ALLOW_MOCK_OTP,
+    normalizePan,
+    EMAIL_REGEX,
+    PAN_REGEX,
+    sendEmailOtp,
+    getLockState,
+    noteAuthFailure,
+    clearAuthFailures,
+    normalizeMobileForComparison,
+    PAN_MOBILE_MISMATCH_MESSAGE,
+    getSavedPanVerification,
+    extractPanLinkedMobile,
+    verifyPanWithDigitap,
+    buildVerifiedFullName,
+    updateUserRecordSafely,
+    fetchAndStoreCrifCreditReportService,
+    CRIF_API_URL,
+    CRIF_CUSTOMER_ID,
+    CRIF_PRODUCT_TYPE,
+    CRIF_PRODUCT_VER,
+    CRIF_PASSWORD,
+    CRIF_USER_ID,
+    CRIF_CACHE_HOURS,
+    buildCrifRequestPayload,
+    sanitizeCrifResponsePayloadForStorage,
+    detectAndDecodeEmbeddedReport,
+    findFirstNumericByKey,
+    parseNumberLike,
+    getBreRuleConfigFromDb,
+    evaluateOfferFromCreditReport,
+    PRE_APPROVED_LOAN_AMOUNT
+  } = deps
+
+  app.post('/api/signup', async (req, res) => {
+    const { name, mobile, email, panNumber, kioskId, location } = req.body
+    try {
+      const resolvedKioskId = await resolveKioskId(kioskId)
+      const sql = `INSERT INTO users (full_name, mobile_number, email, pan_number, registered_at_kiosk_id, registration_location) VALUES (?, ?, ?, ?, ?, ?)`
+      const result = await db.execute(sql, [name, mobile, email, panNumber, resolvedKioskId, location])
+      res.status(201).json({ message: 'User registered successfully', userId: result.insertId })
+    } catch (err) {
+      res.status(500).json({ error: err.message })
+    }
+  })
+
+  app.post('/api/send-otp', async (req, res) => {
+    const { mobile, purpose } = req.body
+    const ip = getClientIp(req) || 'unknown'
+    logOtpEvent('sms', 'triggered', { mobile, ip, purpose })
+    if (!mobile || mobile.length !== 10) {
+      logOtpEvent('sms', 'rejected', { mobile, ip, purpose, reason: 'invalid_mobile' })
+      return res.status(400).json({ message: 'Invalid mobile number' })
+    }
+
+    const sendOtpRateKey = `send-otp:${ip}:${mobile}`
+    const sendOtpRate = hitRateLimit(
+      sendOtpRateKey,
+      getConfiguredRateLimitNumber('smsOtpRequestMax'),
+      getConfiguredRateLimitNumber('smsOtpRequestWindowMs')
+    )
+    if (sendOtpRate.blocked) {
+      logOtpEvent('sms', 'rate_limited', { mobile, ip, purpose, reason: `retry_${sendOtpRate.retryAfterSec}s` })
+      return res.status(429).json({ success: false, message: `Too many OTP requests. Retry in ${sendOtpRate.retryAfterSec}s.` })
+    }
+
+    const otp = Math.floor(1000 + Math.random() * 9000).toString()
+
+    try {
+      await db.execute(
+        `UPDATE otps
+         SET is_used = TRUE, expires_at = NOW()
+         WHERE mobile_number = ? AND is_used = FALSE AND expires_at > NOW()`,
+        [mobile]
+      )
+
+      const otpExpiryMinutes = getConfiguredRateLimitNumber('otpExpiryMinutes')
+      const sqlInsert = `INSERT INTO otps (mobile_number, otp_code, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL ${otpExpiryMinutes} MINUTE))`
+      await db.execute(sqlInsert, [mobile, otp])
+
+      const smsConfig = buildSmsProviderConfig()
+      const otpSmsConfig = getOtpSmsConfig(purpose, otp)
+      const response = await dispatchSms(smsConfig, mobile, otpSmsConfig.message, otpSmsConfig.templateId)
+
+      if (isSmsSuccess(response)) {
+        logOtpEvent('sms', 'sent', { mobile, ip, purpose })
+        return res.json({ success: true, message: 'OTP sent successfully' })
+      }
+
+      throw new Error(`SMS Request Failed: ${response.body || `HTTP ${response.statusCode}`}`)
+    } catch (error) {
+      console.error('OTP Send Error:', error.message)
+      logOtpEvent('sms', 'failed', { mobile, ip, purpose, reason: 'provider_error' })
+      if (ALLOW_MOCK_OTP) {
+        return res.status(503).json({ success: false, message: 'SMS service unavailable. Please retry shortly.' })
+      }
+      res.status(500).json({ success: false, message: 'Failed to send OTP', error: error.message })
+    }
+  })
+
+  app.post('/api/trouble-login', async (req, res) => {
+    const email = String(req.body?.email || '').trim()
+    const contactNo = String(req.body?.contactNo || '').trim()
+    const panNumber = normalizePan(req.body?.panNumber || '')
+    const issueDescription = String(req.body?.issueDescription || '').trim()
+    const kioskId = String(req.body?.kioskId || process.env.REACT_APP_KIOSK_ID || '').trim() || null
+
+    if (!EMAIL_REGEX.test(email)) {
+      return res.status(400).json({ success: false, message: 'Please provide a valid email address.' })
+    }
+    if (!/^[6-9]\d{9}$/.test(contactNo)) {
+      return res.status(400).json({ success: false, message: 'Please provide a valid mobile number.' })
+    }
+    if (!PAN_REGEX.test(panNumber)) {
+      return res.status(400).json({ success: false, message: 'Please enter a valid PAN number.' })
+    }
+    if (!issueDescription) {
+      return res.status(400).json({ success: false, message: 'Please describe the issue.' })
+    }
+
+    try {
+      await db.execute(
+        `INSERT INTO trouble_login_requests
+         (contact_number, email, pan_number, issue_description, kiosk_id)
+         VALUES (?, ?, ?, ?, ?)`,
+        [contactNo, email, panNumber, issueDescription, kioskId]
+      )
+
+      return res.json({
+        success: true,
+        message: 'Your complaint has been registered. Our team will contact you soon.'
+      })
+    } catch (error) {
+      console.error('Trouble login request save failed:', error.message)
+      return res.status(500).json({ success: false, message: 'Unable to register complaint right now.' })
+    }
+  })
+
+  app.post('/api/send-email-otp', async (req, res) => {
+    const email = String(req.body?.email || '').trim().toLowerCase()
+    const ip = getClientIp(req) || 'unknown'
+    logOtpEvent('email', 'triggered', { email, ip })
+    if (!EMAIL_REGEX.test(email)) {
+      logOtpEvent('email', 'rejected', { email, ip, reason: 'invalid_email' })
+      return res.status(400).json({ success: false, message: 'Invalid email address' })
+    }
+
+    const sendEmailOtpRateKey = `send-email-otp:${ip}:${email}`
+    const sendEmailOtpRate = hitRateLimit(
+      sendEmailOtpRateKey,
+      getConfiguredRateLimitNumber('emailOtpRequestMax'),
+      getConfiguredRateLimitNumber('emailOtpRequestWindowMs')
+    )
+    if (sendEmailOtpRate.blocked) {
+      logOtpEvent('email', 'rate_limited', { email, ip, reason: `retry_${sendEmailOtpRate.retryAfterSec}s` })
+      return res.status(429).json({ success: false, message: `Too many email OTP requests. Retry in ${sendEmailOtpRate.retryAfterSec}s.` })
+    }
+
+    const otp = String(Math.floor(1000 + Math.random() * 9000))
+    try {
+      await db.execute(
+        `INSERT INTO email_otps (email, otp_code, expires_at)
+         VALUES (?, ?, DATE_ADD(NOW(), INTERVAL ${getConfiguredRateLimitNumber('otpExpiryMinutes')} MINUTE))`,
+        [email, otp]
+      )
+      await sendEmailOtp(email, otp)
+      logOtpEvent('email', 'sent', { email, ip })
+      return res.json({ success: true, message: 'Email OTP sent successfully' })
+    } catch (error) {
+      console.error('Email OTP Send Error:', error.message)
+      logOtpEvent('email', 'failed', { email, ip, reason: 'provider_error' })
+      if (ALLOW_MOCK_OTP) {
+        return res.status(503).json({ success: false, message: 'Email service unavailable. Please retry shortly.' })
+      }
+      return res.status(500).json({ success: false, message: 'Failed to send email OTP', error: error.message })
+    }
+  })
+
+  app.post('/api/verify-email-otp', async (req, res) => {
+    const email = String(req.body?.email || '').trim().toLowerCase()
+    const otp = String(req.body?.otp || '').trim()
+    if (!EMAIL_REGEX.test(email) || !otp) {
+      return res.status(400).json({ success: false, message: 'Email and OTP are required' })
+    }
+    const ip = getClientIp(req) || 'unknown'
+    const verifyEmailRateKey = `verify-email-rate:${ip}:${email}`
+    const verifyEmailRate = hitRateLimit(
+      verifyEmailRateKey,
+      getConfiguredRateLimitNumber('emailOtpVerifyMax'),
+      getConfiguredRateLimitNumber('emailOtpVerifyWindowMs')
+    )
+    if (verifyEmailRate.blocked) {
+      return res.status(429).json({ success: false, message: `Too many verification attempts. Retry in ${verifyEmailRate.retryAfterSec}s.` })
+    }
+    const verifyEmailLockKey = `verify-email-lock:${ip}:${email}`
+    const verifyEmailLock = getLockState(verifyEmailLockKey)
+    if (verifyEmailLock.locked) {
+      return res.status(429).json({ success: false, message: `Email OTP temporarily locked. Retry in ${verifyEmailLock.retryAfterSec}s.` })
+    }
+    try {
+      const rows = await db.query(
+        `SELECT id FROM email_otps
+         WHERE email = ? AND otp_code = ? AND is_used = FALSE AND expires_at > NOW()
+         ORDER BY created_at DESC LIMIT 1`,
+        [email, otp]
+      )
+      if (!rows.length) {
+        noteAuthFailure(
+          verifyEmailLockKey,
+          getConfiguredRateLimitNumber('authLockMaxFailures'),
+          getConfiguredRateLimitNumber('authLockWindowMs')
+        )
+        const lock = getLockState(verifyEmailLockKey)
+        if (lock.locked) {
+          return res.status(429).json({ success: false, message: `Email OTP temporarily locked. Retry in ${lock.retryAfterSec}s.` })
+        }
+        return res.status(401).json({ success: false, message: 'Invalid or expired email OTP' })
+      }
+      await db.execute('UPDATE email_otps SET is_used = TRUE WHERE id = ?', [rows[0].id])
+      clearAuthFailures(verifyEmailLockKey)
+      return res.json({ success: true, message: 'Email verified successfully' })
+    } catch (error) {
+      console.error('Email OTP Verify Error:', error.message)
+      return res.status(500).json({ success: false, message: 'Email verification failed', error: error.message })
+    }
+  })
+
+  app.post('/api/login', async (req, res) => {
+    const { mobile, otp } = req.body
+    if (!mobile || !otp) return res.status(400).json({ message: 'Mobile and OTP are required' })
+    const normalizedLoginMobile = normalizeMobileForComparison(mobile)
+    const ip = getClientIp(req) || 'unknown'
+    const loginRateKey = `login-rate:${ip}:${mobile}`
+    const loginRate = hitRateLimit(
+      loginRateKey,
+      getConfiguredRateLimitNumber('loginAttemptMax'),
+      getConfiguredRateLimitNumber('loginAttemptWindowMs')
+    )
+    if (loginRate.blocked) {
+      return res.status(429).json({ success: false, message: `Too many login attempts. Retry in ${loginRate.retryAfterSec}s.` })
+    }
+    const loginLockKey = `login-lock:${ip}:${mobile}`
+    const loginLock = getLockState(loginLockKey)
+    if (loginLock.locked) {
+      return res.status(429).json({ success: false, message: `OTP login temporarily locked. Retry in ${loginLock.retryAfterSec}s.` })
+    }
+
+    try {
+      const sqlSearch = `SELECT * FROM otps WHERE mobile_number = ? AND otp_code = ? AND is_used = FALSE AND expires_at > NOW() ORDER BY created_at DESC LIMIT 1`
+      const results = await db.query(sqlSearch, [mobile, otp])
+
+      if (results.length === 0) {
+        noteAuthFailure(
+          loginLockKey,
+          getConfiguredRateLimitNumber('authLockMaxFailures'),
+          getConfiguredRateLimitNumber('authLockWindowMs')
+        )
+        const lock = getLockState(loginLockKey)
+        if (lock.locked) {
+          return res.status(429).json({ success: false, message: `OTP login temporarily locked. Retry in ${lock.retryAfterSec}s.` })
+        }
+        return res.status(401).json({ success: false, message: 'Invalid or expired OTP' })
+      }
+
+      await db.execute('UPDATE otps SET is_used = TRUE WHERE id = ?', [results[0].id])
+      clearAuthFailures(loginLockKey)
+
+      const panNumber = req.body.pan ? normalizePan(req.body.pan) : null
+      const location = req.body.location || null
+      let panVerification = null
+      let panUser = null
+      let mobileUser = null
+
+      if (panNumber) {
+        const panUserRows = await db.query(`SELECT * FROM users WHERE pan_number = ? ORDER BY id ASC LIMIT 1`, [panNumber])
+        panUser = panUserRows[0] || null
+      }
+
+      const mobileUserRows = await db.query(`SELECT * FROM users WHERE mobile_number = ? ORDER BY id ASC LIMIT 1`, [mobile])
+      mobileUser = mobileUserRows[0] || null
+
+      if (panNumber) {
+        if (!PAN_REGEX.test(panNumber)) {
+          return res.status(400).json({ success: false, message: 'Invalid PAN format' })
+        }
+
+        if (panUser && normalizeMobileForComparison(panUser.mobile_number) !== normalizedLoginMobile) {
+          return res.status(400).json({
+            success: false,
+            message: PAN_MOBILE_MISMATCH_MESSAGE
+          })
+        }
+
+        if (mobileUser && mobileUser.pan_number && normalizePan(mobileUser.pan_number) !== panNumber) {
+          return res.status(400).json({
+            success: false,
+            message: 'This mobile number is already linked with another PAN. Please provide the same contact number from which this PAN number is linked.'
+          })
+        }
+
+        if (panUser && mobileUser && panUser.id !== mobileUser.id) {
+          return res.status(400).json({
+            success: false,
+            message: PAN_MOBILE_MISMATCH_MESSAGE
+          })
+        }
+
+        panVerification = await getSavedPanVerification(
+          panNumber,
+          panUser?.id || mobileUser?.id || null,
+          mobile
+        )
+        if (!panVerification) {
+          const cachedPanVerification = await getSavedPanVerification(panNumber)
+          const cachedPanMobile = extractPanLinkedMobile(cachedPanVerification)
+          if (!cachedPanMobile || cachedPanMobile === normalizedLoginMobile) {
+            panVerification = cachedPanVerification
+          }
+        }
+        if (!panVerification) {
+          panVerification = await verifyPanWithDigitap(panNumber, mobile)
+        }
+        if (!panVerification.isValid) {
+          return res.status(400).json({
+            success: false,
+            message: 'PAN verification failed. Please enter a valid PAN.',
+            panCheck: panVerification.responseJson || null
+          })
+        }
+
+        const panLinkedMobile = extractPanLinkedMobile(panVerification)
+        if (panLinkedMobile && panLinkedMobile !== normalizedLoginMobile) {
+          return res.status(400).json({
+            success: false,
+            message: PAN_MOBILE_MISMATCH_MESSAGE
+          })
+        }
+      }
+
+      const verifiedName = buildVerifiedFullName(panVerification?.responseJson?.result)
+      const targetUser = panUser || mobileUser || null
+
+      if (targetUser) {
+        const updateFields = []
+        const updateValues = []
+        if (panNumber) { updateFields.push('pan_number = ?'); updateValues.push(panNumber) }
+        if (location) { updateFields.push('registration_location = ?'); updateValues.push(location) }
+        if (verifiedName) { updateFields.push('full_name = ?'); updateValues.push(verifiedName) }
+
+        if (updateFields.length > 0) {
+          const fieldMap = {}
+          updateFields.forEach((field, index) => {
+            const normalizedField = String(field || '').split('=')[0].trim()
+            fieldMap[normalizedField] = updateValues[index]
+          })
+          await updateUserRecordSafely(targetUser.id, fieldMap, {
+            req,
+            reason: 'OTP login existing-user update',
+            requestPayload: {
+              mobile,
+              hasPanNumber: Boolean(panNumber),
+              location,
+              verifiedName
+            }
+          })
+        }
+
+        if (panVerification && !panVerification.fromCache) {
+          const panResult = panVerification.responseJson.result || {}
+          await db.execute(
+            `INSERT INTO pan_details 
+            (user_id, mobile_number, pan, pan_type, fullname, first_name, middle_name, last_name, gender, aadhaar_number, aadhaar_linked, dob, mobile, email, address_json, api_result_code, request_id, client_ref_num, response_payload)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              targetUser.id,
+              mobile,
+              panNumber,
+              panResult.pan_type || null,
+              panResult.fullname || null,
+              panResult.first_name || null,
+              panResult.middle_name || null,
+              panResult.last_name || null,
+              panResult.gender || null,
+              panResult.aadhaar_number || null,
+              typeof panResult.aadhaar_linked === 'boolean' ? panResult.aadhaar_linked : null,
+              panResult.dob || null,
+              panResult.mobile || null,
+              panResult.email || null,
+              JSON.stringify(panResult.address || {}),
+              panVerification.responseJson.result_code || null,
+              panVerification.responseJson.request_id || null,
+              panVerification.responseJson.client_ref_num || panVerification.clientRefNum,
+              JSON.stringify(panVerification.responseJson)
+            ]
+          )
+        }
+
+        let creditReport = null
+        if (panVerification && panNumber) {
+          try {
+            creditReport = await fetchAndStoreCrifCreditReportService({
+              userId: targetUser.id,
+              mobile,
+              panNumber,
+              panData: panVerification.responseJson.result || {},
+              db,
+              fetchImpl,
+              crifConfig: {
+                apiUrl: CRIF_API_URL,
+                customerId: CRIF_CUSTOMER_ID,
+                productType: CRIF_PRODUCT_TYPE,
+                productVer: CRIF_PRODUCT_VER,
+                password: CRIF_PASSWORD,
+                userId: CRIF_USER_ID,
+                cacheHours: CRIF_CACHE_HOURS
+              },
+              buildCrifRequestPayload,
+              sanitizeCrifResponsePayloadForStorage,
+              detectAndDecodeEmbeddedReport,
+              findFirstNumericByKey,
+              normalizeMobileForComparison,
+              parseNumberLike
+            })
+          } catch (creditError) {
+            console.error('CRIF bureau fetch failed for existing user:', creditError.message)
+          }
+        }
+        if (creditReport?.bureauMobiles?.length && !creditReport.bureauMobiles.includes(normalizedLoginMobile)) {
+          return res.status(400).json({
+            success: false,
+            message: PAN_MOBILE_MISMATCH_MESSAGE
+          })
+        }
+        const breConfig = await getBreRuleConfigFromDb()
+        const breInput = {
+          ...(creditReport || {}),
+          dateOfBirth: panVerification?.dob || panVerification?.responseJson?.result?.dob || null
+        }
+        const offerDecision = evaluateOfferFromCreditReport(breInput, breConfig)
+        if (offerDecision.ruleCode === 'AGE_ABOVE_LIMIT') {
+          return res.status(400).json({
+            success: false,
+            message: 'Your age is above the limit',
+            offerRule: offerDecision
+          })
+        }
+        const offeredAmount = Number(offerDecision.amount || PRE_APPROVED_LOAN_AMOUNT)
+
+        const updatedUser = {
+          ...targetUser,
+          full_name: verifiedName || targetUser.full_name,
+          pan_number: panNumber || targetUser.pan_number,
+          loan_target: offeredAmount,
+          cibil_score: creditReport?.creditScore ?? null,
+          credit_report: creditReport || null
+        }
+
+        res.json({
+          success: true,
+          message: `Congratulations ${updatedUser.full_name}, you are eligible for up to Rs.${offeredAmount.toLocaleString('en-IN')} pre-approved loan`,
+          user: updatedUser,
+          offeredAmount,
+          offerRule: offerDecision,
+          isNewUser: false
+        })
+      } else {
+        let creditReport = null
+        if (panVerification && panNumber) {
+          try {
+            creditReport = await fetchAndStoreCrifCreditReportService({
+              userId: null,
+              mobile,
+              panNumber,
+              panData: panVerification.responseJson.result || {},
+              db,
+              fetchImpl,
+              crifConfig: {
+                apiUrl: CRIF_API_URL,
+                customerId: CRIF_CUSTOMER_ID,
+                productType: CRIF_PRODUCT_TYPE,
+                productVer: CRIF_PRODUCT_VER,
+                password: CRIF_PASSWORD,
+                userId: CRIF_USER_ID,
+                cacheHours: CRIF_CACHE_HOURS
+              },
+              buildCrifRequestPayload,
+              sanitizeCrifResponsePayloadForStorage,
+              detectAndDecodeEmbeddedReport,
+              findFirstNumericByKey,
+              normalizeMobileForComparison,
+              parseNumberLike
+            })
+          } catch (creditError) {
+            console.error('CRIF bureau fetch failed for new user:', creditError.message)
+          }
+        }
+        if (creditReport?.bureauMobiles?.length && !creditReport.bureauMobiles.includes(normalizedLoginMobile)) {
+          return res.status(400).json({
+            success: false,
+            message: PAN_MOBILE_MISMATCH_MESSAGE
+          })
+        }
+
+        const leadResults = await db.query(`SELECT * FROM leads WHERE mobile_number = ?`, [mobile])
+        const fullName = verifiedName || ((leadResults.length > 0 && leadResults[0].full_name) ? leadResults[0].full_name : 'New User')
+
+        const resolvedKioskId = await resolveKioskId(process.env.REACT_APP_KIOSK_ID || req.body.kioskId || null)
+        const insertSql = `INSERT INTO users (full_name, mobile_number, pan_number, registered_at_kiosk_id, registration_location) VALUES (?, ?, ?, ?, ?)`
+        const insertResult = await db.execute(insertSql, [fullName, mobile, panNumber, resolvedKioskId, location])
+
+        if (panVerification && !panVerification.fromCache) {
+          const panResult = panVerification.responseJson.result || {}
+          await db.execute(
+            `INSERT INTO pan_details 
+            (user_id, mobile_number, pan, pan_type, fullname, first_name, middle_name, last_name, gender, aadhaar_number, aadhaar_linked, dob, mobile, email, address_json, api_result_code, request_id, client_ref_num, response_payload)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              insertResult.insertId,
+              mobile,
+              panNumber,
+              panResult.pan_type || null,
+              panResult.fullname || null,
+              panResult.first_name || null,
+              panResult.middle_name || null,
+              panResult.last_name || null,
+              panResult.gender || null,
+              panResult.aadhaar_number || null,
+              typeof panResult.aadhaar_linked === 'boolean' ? panResult.aadhaar_linked : null,
+              panResult.dob || null,
+              panResult.mobile || null,
+              panResult.email || null,
+              JSON.stringify(panResult.address || {}),
+              panVerification.responseJson.result_code || null,
+              panVerification.responseJson.request_id || null,
+              panVerification.responseJson.client_ref_num || panVerification.clientRefNum,
+              JSON.stringify(panVerification.responseJson)
+            ]
+          )
+        }
+        const breConfig = await getBreRuleConfigFromDb()
+        const breInput = {
+          ...(creditReport || {}),
+          dateOfBirth: panVerification?.dob || panVerification?.responseJson?.result?.dob || null
+        }
+        const offerDecision = evaluateOfferFromCreditReport(breInput, breConfig)
+        if (offerDecision.ruleCode === 'AGE_ABOVE_LIMIT') {
+          return res.status(400).json({
+            success: false,
+            message: 'Your age is above the limit',
+            offerRule: offerDecision
+          })
+        }
+        const offeredAmount = Number(offerDecision.amount || PRE_APPROVED_LOAN_AMOUNT)
+
+        const newUser = {
+          id: insertResult.insertId,
+          full_name: fullName,
+          mobile_number: mobile,
+          profile_pic_url: null,
+          pan_number: panNumber,
+          loan_target: offeredAmount,
+          cibil_score: creditReport?.creditScore ?? null,
+          credit_report: creditReport || null
+        }
+
+        res.json({
+          success: true,
+          message: `Congratulations ${fullName}, you are eligible for up to Rs.${offeredAmount.toLocaleString('en-IN')} pre-approved loan`,
+          user: newUser,
+          offeredAmount,
+          offerRule: offerDecision,
+          isNewUser: true
+        })
+      }
+    } catch (error) {
+      res.status(500).json({ success: false, error: 'Database error', details: error.message })
+    }
+  })
+}
+
+module.exports = {
+  registerAuthRoutes
+}

@@ -1,0 +1,115 @@
+# Finncube Rule Engine V2
+
+## Purpose
+This document defines the backend integration contract for the versioned Finncube eligibility engine added for `/api/check-eligibility`.
+
+## Files
+- `backend/businessRules/finncubeRuleEngine.v2.json`
+- `backend/businessRules/eligibilityRuleEngine.js`
+
+## Active Engine Control
+- `BRE_ENGINE_VERSION=legacy_v1`
+  Default and rollback-safe mode.
+- `BRE_ENGINE_VERSION=finncube_v2`
+  Activates the new segmented engine for `/api/check-eligibility`.
+- `BRE_SHADOW_ENGINE_VERSION=finncube_v2`
+  Runs the new engine in non-blocking shadow mode while legacy remains active.
+- `BRE_V2_FALLBACK_TO_LEGACY=true`
+  If v2 returns `INSUFFICIENT_DATA`, legacy v1 remains the final decision.
+
+## Rollback
+Fast rollback requires no code change:
+
+```bash
+BRE_ENGINE_VERSION=legacy_v1
+BRE_SHADOW_ENGINE_VERSION=
+```
+
+If v2 is active and you want observation without impact:
+
+```bash
+BRE_ENGINE_VERSION=legacy_v1
+BRE_SHADOW_ENGINE_VERSION=finncube_v2
+BRE_V2_FALLBACK_TO_LEGACY=true
+```
+
+## Request Input Contract
+The existing request body remains valid:
+
+```json
+{
+  "userId": 123,
+  "aadhaar": "XXXXXXXXXXXX",
+  "pan": "ABCDE1234F",
+  "mobile": "9876543210"
+}
+```
+
+V2 can additionally consume optional underwriting inputs when available:
+
+```json
+{
+  "monthlySalary": 45000,
+  "totalSalary": 45000,
+  "salarySource": "ACCOUNT_AGGREGATOR",
+  "settlementLast3Months": 0,
+  "defaultLast3Months": 0,
+  "overdueAmountLast3Months": 0,
+  "recentPersonalLoanAmountLast3Months": 25000,
+  "totalBorrowingLast24Months": 120000,
+  "overdueAmountLast6Months": 0,
+  "maxDpdLast3Months": 0,
+  "writeOffLast3Months": 0,
+  "aaBounceCountLast1Month": 0,
+  "aaBounceCountLast3Months": 1,
+  "estimatedSalaryFromBureau": 42000,
+  "averageEligibleAaCreditsLast6Months": 38000,
+  "netSurplusIncomeEstimateAmount": 30000,
+  "activeLoansCount": 0,
+  "settlementLast3Years": 0
+}
+```
+
+## Response Contract
+`/api/check-eligibility` still returns the existing top-level fields:
+- `success`
+- `message`
+- `cibil`
+- `isEligible`
+- `offeredAmount`
+- `offerRule`
+- `inquiryRefNo`
+- `bureauStatus`
+- `applicantName`
+- `creditReport`
+
+New fields:
+- `shadowOfferRule` when shadow evaluation is enabled
+
+`offerRule` now supports the richer evaluator shape:
+
+```json
+{
+  "engineVersion": "finncube_v2",
+  "approved": true,
+  "decisionStatus": "APPROVED",
+  "amount": 16000,
+  "offeredAmount": 16000,
+  "ruleCode": "CIBIL_510_599",
+  "segmentCode": "CIBIL_510_599",
+  "productCode": "INSTANT_SUBPRIME_SALARY_LINKED",
+  "pricing": {
+    "interestType": "PER_DAY",
+    "interestPerDay": 0.0125,
+    "processingFeePercent": 12,
+    "gstApplicable": true
+  },
+  "maxTenureDays": 45,
+  "reasons": []
+}
+```
+
+## Notes
+- V2 is strict about missing underwriting fields and returns `INSUFFICIENT_DATA` rather than silently approving.
+- The super-prime `>750` segment intentionally keeps pricing unset until business finalizes it.
+- Current login and onboarding flows still use the legacy rule path; only `/api/check-eligibility` is version-switched in this change.

@@ -1,0 +1,462 @@
+/**
+ * CRIF service.
+ *
+ * Purpose:
+ * - fetch bureau reports from CRIF
+ * - read cached bureau checks when available
+ * - normalize CRIF response payloads into a compact backend contract
+ * - persist bureau summaries and eligibility snapshots
+ *
+ * This service is intentionally dependency-injected so route behavior can stay
+ * unchanged while `server.js` becomes smaller and easier to follow.
+ */
+
+function extractTradelineTypeText(tradeline) {
+  const candidates = [
+    tradeline?.['ACCOUNT-TYPE'],
+    tradeline?.['ACCOUNT-TYPE-DESC'],
+    tradeline?.['ACCT-TYPE'],
+    tradeline?.['LOAN-TYPE'],
+    tradeline?.TYPE,
+    tradeline?.['CREDIT-TYPE']
+  ]
+
+  const parts = []
+  for (const candidate of candidates) {
+    if (!candidate) continue
+    if (typeof candidate === 'string') {
+      parts.push(candidate)
+      continue
+    }
+    if (typeof candidate === 'object') {
+      for (const value of Object.values(candidate)) {
+        if (typeof value === 'string') parts.push(value)
+      }
+    }
+  }
+
+  return parts.join(' ').toLowerCase()
+}
+
+function extractTradelineAmount(tradeline, parseNumberLike) {
+  const amountCandidates = [
+    tradeline?.['HIGH-CREDIT'],
+    tradeline?.['DISBURSED-AMT'],
+    tradeline?.['DISBURSED-AMOUNT'],
+    tradeline?.['SANCTIONED-AMT'],
+    tradeline?.['CREDIT-LIMIT'],
+    tradeline?.['AMOUNT'],
+    tradeline?.['LOAN-AMT']
+  ]
+
+  for (const candidate of amountCandidates) {
+    const numeric = parseNumberLike(candidate)
+    if (numeric !== null) return numeric
+  }
+  return null
+}
+
+function computeCrifSignals(tradelines, accountSummary, parseNumberLike) {
+  const normalizedTradelines = Array.isArray(tradelines) ? tradelines : []
+  const loanKeywords = ['auto', 'car', 'vehicle', 'personal']
+  let maxAutoOrPersonalLoanAmount = null
+
+  for (const tradeline of normalizedTradelines) {
+    const typeText = extractTradelineTypeText(tradeline)
+    if (!loanKeywords.some((keyword) => typeText.includes(keyword))) continue
+    const amount = extractTradelineAmount(tradeline, parseNumberLike)
+    if (amount === null) continue
+    if (maxAutoOrPersonalLoanAmount === null || amount > maxAutoOrPersonalLoanAmount) {
+      maxAutoOrPersonalLoanAmount = amount
+    }
+  }
+
+  const primarySummary = accountSummary?.['PRIMARY-ACCOUNTS-SUMMARY'] || {}
+  const overdueAccounts = parseNumberLike(primarySummary?.['OVERDUE-ACCOUNTS'])
+  const totalAmountOverdue = parseNumberLike(primarySummary?.['TOTAL-AMT-OVERDUE'])
+  const noCurrentOverdue = (overdueAccounts === null || overdueAccounts <= 0)
+    && (totalAmountOverdue === null || totalAmountOverdue <= 0)
+
+  const performAttrs = Array.isArray(accountSummary?.['PERFORM-ATTRIBUTES']) ? accountSummary['PERFORM-ATTRIBUTES'] : []
+  const attrMap = {}
+  for (const item of performAttrs) {
+    const key = String(item?.['ATTR-NAME'] || '').trim().toUpperCase()
+    if (!key) continue
+    attrMap[key] = item?.['ATTR-VALUE']
+  }
+  const recentRepaymentIndicators = [
+    'NEW-DELINQ-ACCOUNT-IN-LAST-SIX-MONTHS',
+    'NUMBER-OF-LOANS-DELINQUENT-IN-LAST-12-MONTHS',
+    'MAX-DELINQ-INCREASE-12-MONTHS',
+    'TOTAL-DELINQ-INCREASE-12-MONTHS'
+  ]
+  let hasAnyIndicator = false
+  let hasRecentDelinquency = false
+  for (const key of recentRepaymentIndicators) {
+    const numeric = parseNumberLike(attrMap[key])
+    if (numeric === null) continue
+    hasAnyIndicator = true
+    if (numeric > 0) {
+      hasRecentDelinquency = true
+      break
+    }
+  }
+
+  return {
+    maxAutoOrPersonalLoanAmount,
+    hasLargeAutoOrPersonalLoan: maxAutoOrPersonalLoanAmount !== null && maxAutoOrPersonalLoanAmount >= 500000,
+    noCurrentOverdue,
+    goodRepaymentHistoryRecently: hasAnyIndicator && !hasRecentDelinquency
+  }
+}
+
+function collectPhoneNumbersFromCrifNode(node, normalizeMobileForComparison, collector = new Set()) {
+  if (!node || typeof node === 'undefined') return collector
+  if (Array.isArray(node)) {
+    node.forEach((item) => collectPhoneNumbersFromCrifNode(item, normalizeMobileForComparison, collector))
+    return collector
+  }
+  if (typeof node !== 'object') return collector
+
+  for (const [key, value] of Object.entries(node)) {
+    const keyText = String(key || '').toUpperCase()
+    const looksLikePhoneField = keyText.includes('PHONE') || keyText.includes('MOBILE') || keyText.includes('CONTACT') || keyText.includes('TEL')
+
+    if (looksLikePhoneField && value !== null && typeof value !== 'object') {
+      const normalized = normalizeMobileForComparison(value)
+      if (normalized.length === 10) collector.add(normalized)
+    } else if (looksLikePhoneField && value && typeof value === 'object') {
+      const nestedValues = Array.isArray(value) ? value : Object.values(value)
+      nestedValues.forEach((nestedValue) => {
+        const normalized = normalizeMobileForComparison(nestedValue)
+        if (normalized.length === 10) collector.add(normalized)
+      })
+    }
+
+    if (value && typeof value === 'object') {
+      collectPhoneNumbersFromCrifNode(value, normalizeMobileForComparison, collector)
+    }
+  }
+
+  return collector
+}
+
+function extractBureauMobilesFromCrifResponse(cirReport = {}, normalizeMobileForComparison) {
+  const collector = new Set()
+  collectPhoneNumbersFromCrifNode(cirReport?.['REQUEST-DATA'] || {}, normalizeMobileForComparison, collector)
+  collectPhoneNumbersFromCrifNode(cirReport?.['REPORT-DATA'] || {}, normalizeMobileForComparison, collector)
+  return Array.from(collector)
+}
+
+function parseCrifResponseSummary(responseJson, rawText, fallbackInquiryRefNo, deps) {
+  const { detectAndDecodeEmbeddedReport, findFirstNumericByKey, normalizeMobileForComparison, parseNumberLike } = deps
+  const cirReport = responseJson?.['CIR-REPORT-FILE'] || {}
+  const standardData = cirReport?.['REPORT-DATA']?.['STANDARD-DATA'] || {}
+  const decodedReport = detectAndDecodeEmbeddedReport(responseJson)
+  const scoreArray = Array.isArray(standardData?.SCORE) ? standardData.SCORE : []
+  const creditScoreFromArray = scoreArray.find((item) => {
+    const numeric = Number(String(item?.VALUE || item?.['SCORE-VALUE'] || '').replace(/[^\d.-]/g, ''))
+    return Number.isFinite(numeric) && numeric >= 300 && numeric <= 950
+  })
+  const creditScore = (creditScoreFromArray
+    ? Number(String(creditScoreFromArray.VALUE || creditScoreFromArray['SCORE-VALUE']).replace(/[^\d.-]/g, ''))
+    : null) || findFirstNumericByKey(responseJson, (key, value) => {
+    if (value === null || typeof value === 'object') return false
+    const keyText = String(key || '').toLowerCase()
+    const numeric = Number(String(value).replace(/[^\d.-]/g, ''))
+    return Number.isFinite(numeric) && numeric >= 300 && numeric <= 950 && (keyText.includes('score') || keyText.includes('cibil'))
+  }) || (() => {
+    const match = String(rawText || '').match(/\b(?:credit score|cibil score|score)\D{0,20}([3-9]\d{2})\b/i)
+    return match ? Number(match[1]) : null
+  })()
+
+  const reportHtml = decodedReport?.type === 'html' ? decodedReport.content.toString('utf8') : null
+  const applicantSegment = cirReport?.['REQUEST-DATA']?.['APPLICANT-SEGMENT'] || {}
+  const applicantName = [
+    applicantSegment['FIRST-NAME'],
+    applicantSegment['MIDDLE-NAME'],
+    applicantSegment['LAST-NAME']
+  ].map((x) => String(x || '').trim()).filter(Boolean).join(' ') || null
+
+  const providerReferenceId = cirReport?.['HEADER-SEGMENT']?.['REPORT-ID'] || null
+  const bureauStatus = cirReport?.['HEADER-SEGMENT']?.STATUS || cirReport?.ERRORS?.[0]?.['ERROR-CODE'] || null
+  const tradelines = Array.isArray(standardData?.TRADELINES) ? standardData.TRADELINES : []
+  const inquiryHistory = Array.isArray(standardData?.['INQUIRY-HISTORY']) ? standardData['INQUIRY-HISTORY'] : []
+  const accountSummary = cirReport?.['REPORT-DATA']?.['ACCOUNTS-SUMMARY'] || null
+  const signals = computeCrifSignals(tradelines, accountSummary, parseNumberLike)
+  const bureauMobiles = extractBureauMobilesFromCrifResponse(cirReport, normalizeMobileForComparison)
+
+  return {
+    creditScore: Number.isFinite(creditScore) ? creditScore : null,
+    applicantName: applicantName ? String(applicantName) : null,
+    providerReferenceId: providerReferenceId ? String(providerReferenceId) : null,
+    bureauStatus: bureauStatus ? String(bureauStatus) : null,
+    inquiryRefNo: fallbackInquiryRefNo || null,
+    reportHtml,
+    decodedReportType: decodedReport?.type || null,
+    decodedReportContent: decodedReport?.content || null,
+    tradelineCount: tradelines.length,
+    inquiryHistoryCount: inquiryHistory.length,
+    accountSummary,
+    maxAutoOrPersonalLoanAmount: signals.maxAutoOrPersonalLoanAmount,
+    hasLargeAutoOrPersonalLoan: signals.hasLargeAutoOrPersonalLoan,
+    noCurrentOverdue: signals.noCurrentOverdue,
+    goodRepaymentHistoryRecently: signals.goodRepaymentHistoryRecently,
+    bureauMobiles,
+    requestErrors: cirReport?.ERRORS || []
+  }
+}
+
+function extractApplicantAddressFromCrifPayload(payload) {
+  const raw = payload?.['REQUEST-FILE']?.INQUIRY?.['APPLICANT-SEGMENT']?.ADDRESSES?.[0] || null
+  if (!raw || typeof raw !== 'object') return null
+  return {
+    type: raw.TYPE || null,
+    addressText: raw['ADDRESS-TEXT'] || null,
+    city: raw.CITY || null,
+    state: raw.STATE || null,
+    pin: raw.PIN || null,
+    country: raw.COUNTRY || null
+  }
+}
+
+function buildCrifSummaryForStorage(summary, parseNumberLike) {
+  return {
+    creditScore: Number.isFinite(Number(summary?.creditScore)) ? Number(summary.creditScore) : null,
+    applicantName: summary?.applicantName || null,
+    providerReferenceId: summary?.providerReferenceId || null,
+    bureauStatus: summary?.bureauStatus || null,
+    inquiryRefNo: summary?.inquiryRefNo || null,
+    tradelineCount: Number.isFinite(Number(summary?.tradelineCount)) ? Number(summary.tradelineCount) : 0,
+    inquiryHistoryCount: Number.isFinite(Number(summary?.inquiryHistoryCount)) ? Number(summary.inquiryHistoryCount) : 0,
+    accountSummary: summary?.accountSummary || null,
+    maxAutoOrPersonalLoanAmount: parseNumberLike(summary?.maxAutoOrPersonalLoanAmount),
+    hasLargeAutoOrPersonalLoan: Boolean(summary?.hasLargeAutoOrPersonalLoan),
+    noCurrentOverdue: typeof summary?.noCurrentOverdue === 'boolean' ? summary.noCurrentOverdue : null,
+    goodRepaymentHistoryRecently: typeof summary?.goodRepaymentHistoryRecently === 'boolean' ? summary.goodRepaymentHistoryRecently : null,
+    bureauMobiles: Array.isArray(summary?.bureauMobiles) ? summary.bureauMobiles : [],
+    requestErrors: Array.isArray(summary?.requestErrors) ? summary.requestErrors : [],
+    decodedReportType: summary?.decodedReportType || null,
+    hasReportHtml: Boolean(summary?.reportHtml),
+    decodedReportSize: Buffer.isBuffer(summary?.decodedReportContent) ? summary.decodedReportContent.length : null
+  }
+}
+
+function buildCrifClientResult(summary, extra = {}, parseNumberLike) {
+  return {
+    fromCache: Boolean(extra.fromCache),
+    httpStatus: Number.isFinite(Number(extra.httpStatus)) ? Number(extra.httpStatus) : null,
+    creditScore: Number.isFinite(Number(summary?.creditScore)) ? Number(summary.creditScore) : null,
+    bureauStatus: summary?.bureauStatus || null,
+    inquiryRefNo: summary?.inquiryRefNo || null,
+    applicantName: summary?.applicantName || null,
+    providerReferenceId: summary?.providerReferenceId || null,
+    tradelineCount: Number.isFinite(Number(summary?.tradelineCount)) ? Number(summary.tradelineCount) : 0,
+    inquiryHistoryCount: Number.isFinite(Number(summary?.inquiryHistoryCount)) ? Number(summary.inquiryHistoryCount) : 0,
+    accountSummary: summary?.accountSummary || null,
+    maxAutoOrPersonalLoanAmount: parseNumberLike(summary?.maxAutoOrPersonalLoanAmount),
+    hasLargeAutoOrPersonalLoan: Boolean(summary?.hasLargeAutoOrPersonalLoan),
+    noCurrentOverdue: typeof summary?.noCurrentOverdue === 'boolean' ? summary.noCurrentOverdue : null,
+    goodRepaymentHistoryRecently: typeof summary?.goodRepaymentHistoryRecently === 'boolean' ? summary.goodRepaymentHistoryRecently : null,
+    bureauMobiles: Array.isArray(summary?.bureauMobiles) ? summary.bureauMobiles : [],
+    requestErrors: Array.isArray(summary?.requestErrors) ? summary.requestErrors : [],
+    reportHtml: summary?.reportHtml || null,
+    decodedReportType: summary?.decodedReportType || null,
+    decodedReportAvailable: Boolean(summary?.decodedReportType)
+  }
+}
+
+async function getLatestCreditBureauCheck(userId, panNumber, { db, cacheHours }) {
+  const cutoff = new Date(Date.now() - (cacheHours * 60 * 60 * 1000))
+  const sql = userId
+    ? `SELECT *
+       FROM credit_bureau_checks
+       WHERE (user_id = ? OR pan_number = ?)
+         AND credit_score IS NOT NULL
+         AND created_at >= ?
+       ORDER BY created_at DESC, id DESC
+       LIMIT 1`
+    : `SELECT *
+       FROM credit_bureau_checks
+       WHERE pan_number = ?
+         AND credit_score IS NOT NULL
+         AND created_at >= ?
+       ORDER BY created_at DESC, id DESC
+       LIMIT 1`
+  const params = userId ? [userId, panNumber, cutoff] : [panNumber, cutoff]
+  const rows = await db.query(sql, params)
+  return rows[0] || null
+}
+
+async function saveEligibilityCheck({ userId, aadhaar, panNumber, creditScore }, db) {
+  if (!panNumber || !Number.isFinite(creditScore)) return
+  await db.execute(
+    `INSERT INTO eligibility_checks (user_id, aadhaar_number, pan_number, cibil_score, is_eligible)
+     VALUES (?, ?, ?, ?, ?)`,
+    [userId || null, aadhaar || 'NA', panNumber, creditScore, creditScore > 700]
+  )
+}
+
+async function fetchAndStoreCrifCreditReport(params) {
+  const {
+    userId,
+    mobile,
+    panNumber,
+    panData = {},
+    aadhaar = null,
+    db,
+    fetchImpl,
+    crifConfig,
+    buildCrifRequestPayload,
+    sanitizeCrifResponsePayloadForStorage,
+    detectAndDecodeEmbeddedReport,
+    findFirstNumericByKey,
+    normalizeMobileForComparison,
+    parseNumberLike
+  } = params
+
+  if (!panNumber) throw new Error('PAN number is required for CRIF check')
+  if (!(crifConfig.apiUrl && crifConfig.customerId && crifConfig.password && crifConfig.userId)) {
+    throw new Error('CRIF credentials are not configured')
+  }
+
+  const panDetailRows = await db.query(
+    `SELECT *
+     FROM pan_details
+     WHERE (? IS NOT NULL AND user_id = ?) OR pan = ?
+     ORDER BY verified_at DESC, id DESC
+     LIMIT 1`,
+    [userId || null, userId || null, panNumber]
+  )
+  const mergedPanData = {
+    ...(panDetailRows[0] || {}),
+    ...panData
+  }
+
+  const cached = await getLatestCreditBureauCheck(userId, panNumber, {
+    db,
+    cacheHours: Number.isFinite(crifConfig.cacheHours) ? crifConfig.cacheHours : 168
+  })
+  if (cached) {
+    const cachedSummary = (() => {
+      try {
+        return cached.parsed_summary
+          ? (typeof cached.parsed_summary === 'string' ? JSON.parse(cached.parsed_summary) : cached.parsed_summary)
+          : {}
+      } catch (_error) {
+        return {}
+      }
+    })()
+
+    if (Number.isFinite(Number(cached.credit_score))) {
+      await saveEligibilityCheck({
+        userId,
+        aadhaar,
+        panNumber,
+        creditScore: Number(cached.credit_score)
+      }, db)
+    }
+
+    return buildCrifClientResult({
+      creditScore: Number.isFinite(Number(cached.credit_score)) ? Number(cached.credit_score) : null,
+      bureauStatus: cached.bureau_status || null,
+      inquiryRefNo: cached.inquiry_ref_no || null,
+      applicantName: cached.applicant_name || null,
+      providerReferenceId: cached.provider_reference_id || cachedSummary?.providerReferenceId || null,
+      tradelineCount: cachedSummary?.tradelineCount || 0,
+      inquiryHistoryCount: cachedSummary?.inquiryHistoryCount || 0,
+      accountSummary: cachedSummary?.accountSummary || null,
+      maxAutoOrPersonalLoanAmount: cachedSummary?.maxAutoOrPersonalLoanAmount || null,
+      hasLargeAutoOrPersonalLoan: Boolean(cachedSummary?.hasLargeAutoOrPersonalLoan),
+      noCurrentOverdue: typeof cachedSummary?.noCurrentOverdue === 'boolean' ? cachedSummary.noCurrentOverdue : null,
+      goodRepaymentHistoryRecently: typeof cachedSummary?.goodRepaymentHistoryRecently === 'boolean' ? cachedSummary.goodRepaymentHistoryRecently : null,
+      bureauMobiles: Array.isArray(cachedSummary?.bureauMobiles) ? cachedSummary.bureauMobiles : [],
+      requestErrors: cachedSummary?.requestErrors || [],
+      reportHtml: cached.report_html || null,
+      decodedReportType: cached.decoded_report_type || cachedSummary?.decodedReportType || null
+    }, { fromCache: true, httpStatus: null }, parseNumberLike)
+  }
+
+  const { inquiryRefNo, payload } = buildCrifRequestPayload({ panNumber, mobile, panData: mergedPanData })
+  const response = await fetchImpl(crifConfig.apiUrl, {
+    method: 'POST',
+    headers: {
+      'CUSTOMER-ID': crifConfig.customerId,
+      'PRODUCT-TYPE': crifConfig.productType,
+      'PRODUCT-VER': crifConfig.productVer,
+      'Content-Type': 'application/json',
+      password: crifConfig.password,
+      userId: crifConfig.userId
+    },
+    body: JSON.stringify(payload)
+  })
+
+  const rawText = await response.text()
+  let responseJson = {}
+  try {
+    responseJson = rawText ? JSON.parse(rawText) : {}
+  } catch (_error) {
+    responseJson = { raw: rawText }
+  }
+
+  const summary = parseCrifResponseSummary(responseJson, rawText, inquiryRefNo, {
+    detectAndDecodeEmbeddedReport,
+    findFirstNumericByKey,
+    normalizeMobileForComparison,
+    parseNumberLike
+  })
+  const summaryForStorage = buildCrifSummaryForStorage(summary, parseNumberLike)
+  const sanitizedResponsePayload = sanitizeCrifResponsePayloadForStorage(responseJson, rawText)
+  const insertResult = await db.execute(
+    `INSERT INTO credit_bureau_checks
+     (user_id, mobile_number, pan_number, provider_name, inquiry_ref_no, provider_reference_id, bureau_status, credit_score, applicant_name, report_generated_at, request_payload, parsed_summary, response_payload, report_html, decoded_report_type, decoded_report_content)
+     VALUES (?, ?, ?, 'CRIF_HIGH_MARK', ?, ?, ?, ?, ?, NOW(), ?, ?, ?, ?, ?, ?)`,
+    [
+      userId || null,
+      mobile || null,
+      panNumber,
+      inquiryRefNo,
+      summary.providerReferenceId,
+      summary.bureauStatus || `${response.status}`,
+      summary.creditScore,
+      summary.applicantName,
+      JSON.stringify(payload),
+      JSON.stringify(summaryForStorage),
+      sanitizedResponsePayload,
+      null,
+      summary.decodedReportType === 'pdf' ? summary.decodedReportType : null,
+      summary.decodedReportType === 'pdf' ? summary.decodedReportContent : null
+    ]
+  )
+
+  const insertedCheckId = Number(insertResult?.insertId || 0)
+  const reportHtmlContent = summary.reportHtml
+    || (summary.decodedReportType === 'html' && Buffer.isBuffer(summary.decodedReportContent)
+      ? summary.decodedReportContent.toString('utf8')
+      : null)
+  if (insertedCheckId > 0 && reportHtmlContent) {
+    await db.execute(
+      `INSERT INTO credit_bureau_reports
+       (credit_bureau_check_id, pan_number, applicant_name, applicant_address, report_type, report_content)
+       VALUES (?, ?, ?, ?, 'html', ?)`,
+      [
+        insertedCheckId,
+        panNumber,
+        summary.applicantName || null,
+        JSON.stringify(extractApplicantAddressFromCrifPayload(payload)),
+        reportHtmlContent
+      ]
+    )
+  }
+
+  if (Number.isFinite(summary.creditScore)) {
+    await saveEligibilityCheck({ userId, aadhaar, panNumber, creditScore: summary.creditScore }, db)
+  }
+
+  return buildCrifClientResult(summary, { fromCache: false, httpStatus: response.status }, parseNumberLike)
+}
+
+module.exports = {
+  extractApplicantAddressFromCrifPayload,
+  fetchAndStoreCrifCreditReport
+}

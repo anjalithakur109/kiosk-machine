@@ -1,0 +1,428 @@
+/**
+ * Support and user-data routes.
+ *
+ * Purpose:
+ * - serve health and lead-capture endpoints
+ * - expose the assembled user profile view used by the kiosk flow
+ */
+
+function parseJsonObjectSafely(value) {
+  if (!value) return null
+  if (typeof value === 'object') return value
+  try {
+    return JSON.parse(value)
+  } catch (_error) {
+    return null
+  }
+}
+
+function mapCamsProfileResponse(profile, isWithinLast24Hours) {
+  if (!profile) return null
+
+  return {
+    mobileNumber: profile.mobile_number || null,
+    panNumber: profile.pan_number || null,
+    aadhaarLast4: profile.aadhaar_last4 || null,
+    fullName: profile.full_name || null,
+    bankName: profile.bank_name || null,
+    accountType: profile.account_type || null,
+    accountNumberMasked: profile.account_number_masked || null,
+    accountLast4: profile.account_last4 || null,
+    ifscCode: profile.ifsc_code || null,
+    salaryAmount: profile.salary_amount == null ? null : Number(profile.salary_amount),
+    latestSalaryAmount: profile.latest_salary_amount == null ? null : Number(profile.latest_salary_amount),
+    latestSalaryDate: profile.latest_salary_date || null,
+    latestSalaryNarration: profile.latest_salary_narration || null,
+    salaryCreditCount: Number(profile.salary_credit_count || 0),
+    createdAt: profile.created_at || null,
+    isFresh: isWithinLast24Hours(profile.created_at)
+  }
+}
+
+async function buildAaStatusPayload({
+  db,
+  user,
+  mobile,
+  getLatestCamsSalaryProfile,
+  queryWebhookDb,
+  parseJsonObject,
+  buildCamsProcessedDataModel,
+  buildCamsSalaryProfile,
+  getLatestCamsPushDataRecord,
+  getSimpleAaStatus,
+  SIMPLE_AA_STATUS,
+  GENERAL_WEBHOOK_DB_NAME,
+  isWithinLast24Hours
+}) {
+  const latestCamsProfile = await getLatestCamsSalaryProfile({
+    mobileNumber: mobile,
+    panNumber: user.pan_number || '',
+    queryWebhookDb,
+    parseJsonObject,
+    buildCamsProcessedDataModel,
+    buildCamsSalaryProfile
+  })
+
+  const latestCamsPushDataRecord = await getLatestCamsPushDataRecord({
+    mobileNumber: user.mobile_number,
+    panNumber: user.pan_number,
+    queryWebhookDb
+  })
+
+  const moneyoneSessionRows = await db.query(
+    `SELECT consent_handle, consent_id, session_id, status, last_event_status, updated_at
+     FROM moneyone_sessions
+     WHERE user_id = ? OR mobile_number = ?
+     ORDER BY updated_at DESC, id DESC
+     LIMIT 1`,
+    [user.id, mobile]
+  )
+  const latestMoneyoneSession = moneyoneSessionRows[0] || null
+
+  const latestFiDataRows = await db.query(
+    `SELECT status, response_payload, analysis_payload, created_at
+     FROM moneyone_fi_data_logs
+     WHERE user_id = ? OR mobile_number = ? OR consent_id = ? OR consent_handle = ? OR session_id = ?
+     ORDER BY created_at DESC, id DESC
+     LIMIT 1`,
+    [
+      user.id,
+      mobile,
+      latestMoneyoneSession?.consent_id || null,
+      latestMoneyoneSession?.consent_handle || null,
+      latestMoneyoneSession?.session_id || null
+    ]
+  )
+  const latestFiDataLog = latestFiDataRows[0] || null
+
+  const simpleStatus = getSimpleAaStatus({
+    camsProfile: latestCamsProfile,
+    pushDataRecord: latestCamsPushDataRecord,
+    session: latestMoneyoneSession,
+    simpleAaStatus: SIMPLE_AA_STATUS
+  })
+
+  const mappedCamsProfile = mapCamsProfileResponse(latestCamsProfile, isWithinLast24Hours)
+  const sessionStatus = String(latestMoneyoneSession?.last_event_status || latestMoneyoneSession?.status || '').trim().toUpperCase()
+  const fiAnalysis = parseJsonObjectSafely(latestFiDataLog?.analysis_payload) || {}
+  const fiResponse = parseJsonObjectSafely(latestFiDataLog?.response_payload) || {}
+  const hasFreshProfile = Boolean(mappedCamsProfile?.isFresh)
+  const hasPushData = Boolean(latestCamsPushDataRecord?.created_at)
+  const fiAttempted = Boolean(latestFiDataLog)
+
+  let phase = 'NOT_VERIFIED'
+  let label = 'Not Verified'
+  let tone = 'idle'
+  let helperMessage = 'Start CAMS bank verification to continue.'
+
+  if (simpleStatus === SIMPLE_AA_STATUS.VERIFIED || hasFreshProfile || hasPushData) {
+    phase = 'VERIFIED'
+    label = 'Verified'
+    tone = 'success'
+    helperMessage = hasFreshProfile
+      ? 'Today\'s CAMS bank data is available. Bank AA is verified.'
+      : 'CAMS bank data is available. Bank AA is verified.'
+  } else if (sessionStatus === 'ACTIVE') {
+    phase = fiAttempted ? 'DATA_PENDING' : 'CONSENT_ACTIVE'
+    label = fiAttempted ? 'Data Pending' : 'Consent Active'
+    tone = 'pending'
+    helperMessage = fiAttempted
+      ? 'Consent is active. Waiting for usable CAMS financial data to arrive.'
+      : 'Consent is active. CAMS financial data should appear shortly.'
+  } else if (simpleStatus === SIMPLE_AA_STATUS.PENDING || latestMoneyoneSession?.consent_id || latestMoneyoneSession?.consent_handle || latestMoneyoneSession?.session_id) {
+    phase = 'PENDING'
+    label = 'Pending'
+    tone = 'pending'
+    helperMessage = 'CAMS verification is in progress.'
+  }
+
+  return {
+    status: simpleStatus,
+    phase,
+    label,
+    tone,
+    helperMessage,
+    sourceDb: GENERAL_WEBHOOK_DB_NAME,
+    consentStatus: sessionStatus || null,
+    consentId: latestMoneyoneSession?.consent_id || null,
+    consentHandle: latestMoneyoneSession?.consent_handle || latestMoneyoneSession?.session_id || null,
+    hasFreshProfile,
+    hasPushData,
+    fiData: {
+      attempted: fiAttempted,
+      status: String(latestFiDataLog?.status || '').trim().toUpperCase() || null,
+      accountsDetected: Number(fiAnalysis?.accountsDetected || 0),
+      transactionsDetected: Number(fiAnalysis?.transactionCount || 0),
+      salaryCreditCount: Number(fiAnalysis?.salaryCreditCount || 0),
+      rawStatusCode: fiResponse?.statusCode || null,
+      rawMessage: fiResponse?.message || fiResponse?.statusMessage || null,
+      updatedAt: latestFiDataLog?.created_at || null
+    },
+    updatedAt: mappedCamsProfile?.createdAt || latestCamsPushDataRecord?.created_at || latestFiDataLog?.created_at || latestMoneyoneSession?.updated_at || null,
+    camsProfile: mappedCamsProfile
+  }
+}
+
+function registerSupportRoutes(app, deps) {
+  const {
+    db,
+    getLatestCamsSalaryProfile,
+    queryWebhookDb,
+    parseJsonObject,
+    buildCamsProcessedDataModel,
+    buildCamsSalaryProfile,
+    getLatestCamsPushDataRecord,
+    getSimpleAaStatus,
+    SIMPLE_AA_STATUS,
+    GENERAL_WEBHOOK_DB_NAME,
+    mapEAadhaarRowToResponse,
+    isWithinLast24Hours
+  } = deps
+
+  app.get('/api/health', async (_req, res) => {
+    try {
+      await db.query('SELECT 1 AS ok')
+      res.json({ backend: 'ok', db: 'ok', status: 'ok', database: process.env.DB_NAME || null })
+    } catch (err) {
+      res.status(500).json({ backend: 'ok', db: 'error', status: 'error', error: err.message })
+    }
+  })
+
+  app.post('/api/record-lead', async (req, res) => {
+    const { mobile, pan, kioskId } = req.body
+    if (!mobile) return res.status(400).json({ error: 'Mobile is required' })
+
+    try {
+      const sql = `INSERT INTO leads (mobile_number, pan_number, kiosk_id) 
+                   VALUES (?, ?, ?) 
+                   ON DUPLICATE KEY UPDATE pan_number = VALUES(pan_number), updated_at = CURRENT_TIMESTAMP`
+      await db.execute(sql, [mobile, pan || null, kioskId || null])
+      res.json({ success: true, message: 'Lead recorded' })
+    } catch (err) {
+      console.error('Lead recording error:', err.message)
+      res.status(500).json({ error: err.message })
+    }
+  })
+
+  app.get('/api/user-data', async (req, res) => {
+    const { mobile } = req.query
+    if (!mobile) return res.status(400).json({ message: 'Mobile is required' })
+
+    try {
+      const results = await db.query(`SELECT * FROM users WHERE mobile_number = ?`, [mobile])
+      if (results.length > 0) {
+        const user = results[0]
+        const panRows = await db.query(
+          `SELECT aadhaar_number, address_json, pan, fullname, dob
+           FROM pan_details 
+           WHERE user_id = ? OR mobile_number = ? 
+           ORDER BY verified_at DESC, id DESC 
+           LIMIT 1`,
+          [user.id, mobile]
+        )
+        const eligibilityRows = await db.query(
+          `SELECT cibil_score
+           FROM eligibility_checks
+           WHERE user_id = ?
+           ORDER BY checked_at DESC, id DESC
+           LIMIT 1`,
+          [user.id]
+        )
+        const creditBureauRows = await db.query(
+          `SELECT provider_name, inquiry_ref_no, bureau_status, credit_score, applicant_name, report_generated_at, parsed_summary
+           FROM credit_bureau_checks
+           WHERE (user_id = ? OR pan_number = ?)
+             AND (
+                 credit_score IS NOT NULL
+                 OR bureau_status = 'SUCCESS'
+                 OR report_html IS NOT NULL
+                 OR decoded_report_type IS NOT NULL
+             )
+           ORDER BY created_at DESC, id DESC
+           LIMIT 1`,
+          [user.id, user.pan_number || '']
+        )
+        const bankVerificationRows = await db.query(
+          `SELECT beneficiary_name, ifsc_code, account_last4, request_payload, created_at
+           FROM bank_verification_logs
+           WHERE mobile_number = ? AND verification_status = 'SUCCESS'
+           ORDER BY created_at DESC, id DESC
+           LIMIT 1`,
+          [mobile]
+        )
+        const aadhaarVerificationRows = await db.query(
+          `SELECT request_id, name, masked_uid, aadhaar_last4, dob, gender, address, district, city, state, pincode, country,
+                  photo_url, aadhaar_pdf_url, aadhaar_jpeg_url, x509_subject_name, valid_aadhaar_dsc, updated_at
+           FROM e_aadhaar_verifications
+           WHERE user_id = ? OR mobile_number = ? OR email = ?
+           ORDER BY updated_at DESC, id DESC
+           LIMIT 1`,
+          [user.id, mobile, user.email || '']
+        )
+
+        let aadhaarLast4 = null
+        let panAddress = null
+        let panFromDetails = null
+        let fullNameFromPanDetails = null
+        let savedBankSuggestion = null
+        if (panRows.length > 0) {
+          const aadhaarNumber = String(panRows[0].aadhaar_number || '').replace(/\D/g, '')
+          aadhaarLast4 = aadhaarNumber.length >= 4 ? aadhaarNumber.slice(-4) : null
+          panFromDetails = String(panRows[0].pan || '').trim().toUpperCase() || null
+          fullNameFromPanDetails = String(panRows[0].fullname || '').trim() || null
+
+          let addressObj = {}
+          try {
+            if (panRows[0].address_json) {
+              addressObj = typeof panRows[0].address_json === 'string'
+                ? JSON.parse(panRows[0].address_json)
+                : panRows[0].address_json
+            }
+          } catch (_e) {
+            addressObj = {}
+          }
+          const addressParts = [
+            addressObj.building_name,
+            addressObj.locality,
+            addressObj.street_name,
+            addressObj.city,
+            addressObj.state,
+            addressObj.pincode,
+            addressObj.country
+          ].map((x) => String(x || '').trim()).filter(Boolean)
+          panAddress = addressParts.length ? addressParts.join(', ') : null
+        }
+        if (bankVerificationRows.length > 0) {
+          let requestPayload = {}
+          try {
+            requestPayload = typeof bankVerificationRows[0].request_payload === 'string'
+              ? JSON.parse(bankVerificationRows[0].request_payload)
+              : (bankVerificationRows[0].request_payload || {})
+          } catch (_error) {
+            requestPayload = {}
+          }
+
+          const beneficiaryAccount = String(requestPayload?.beneficiaryAccount || '').replace(/\D/g, '')
+          const beneficiaryIFSC = String(bankVerificationRows[0].ifsc_code || requestPayload?.beneficiaryIFSC || '').trim().toUpperCase()
+          if (beneficiaryAccount && beneficiaryIFSC) {
+            savedBankSuggestion = {
+              accountNumber: beneficiaryAccount,
+              accountLast4: beneficiaryAccount.slice(-4),
+              ifscCode: beneficiaryIFSC,
+              beneficiaryName: String(bankVerificationRows[0].beneficiary_name || '').trim() || null,
+              verifiedAt: bankVerificationRows[0].created_at || null
+            }
+          }
+        }
+        const aaStatusPayload = await buildAaStatusPayload({
+          db,
+          user,
+          mobile,
+          getLatestCamsSalaryProfile,
+          queryWebhookDb,
+          parseJsonObject,
+          buildCamsProcessedDataModel,
+          buildCamsSalaryProfile,
+          getLatestCamsPushDataRecord,
+          getSimpleAaStatus,
+          SIMPLE_AA_STATUS,
+          GENERAL_WEBHOOK_DB_NAME,
+          isWithinLast24Hours
+        })
+        const latestCamsProfile = aaStatusPayload.camsProfile
+        const resolvedAadhaarLast4 = aadhaarLast4 || latestCamsProfile?.aadhaarLast4 || null
+
+        res.json({
+          success: true,
+          user: {
+            ...user,
+            full_name: fullNameFromPanDetails || user.full_name,
+            pan_number: panFromDetails || user.pan_number,
+            dob: panRows[0]?.dob || null,
+            aadhaar_last4: resolvedAadhaarLast4,
+            pan_address: panAddress,
+            cibil_score: eligibilityRows[0]?.cibil_score ?? null,
+            credit_report: creditBureauRows[0] || null,
+            aadhaar_verification: aadhaarVerificationRows[0] ? mapEAadhaarRowToResponse(aadhaarVerificationRows[0]) : null,
+            saved_bank_suggestion: savedBankSuggestion,
+            aa_status: {
+              status: aaStatusPayload.status,
+              phase: aaStatusPayload.phase,
+              label: aaStatusPayload.label,
+              tone: aaStatusPayload.tone,
+              helperMessage: aaStatusPayload.helperMessage,
+              sourceDb: aaStatusPayload.sourceDb,
+              consentStatus: aaStatusPayload.consentStatus,
+              consentId: aaStatusPayload.consentId,
+              consentHandle: aaStatusPayload.consentHandle,
+              hasFreshProfile: aaStatusPayload.hasFreshProfile,
+              hasPushData: aaStatusPayload.hasPushData,
+              fiData: aaStatusPayload.fiData,
+              updatedAt: aaStatusPayload.updatedAt
+            },
+            cams_profile: latestCamsProfile
+          }
+        })
+      } else {
+        res.status(404).json({ success: false, message: 'User not found' })
+      }
+    } catch (error) {
+      res.status(500).json({ success: false, error: 'Database error', details: error.message })
+    }
+  })
+
+  app.get('/api/aa-status', async (req, res) => {
+    const { mobile } = req.query
+    if (!mobile) return res.status(400).json({ success: false, message: 'Mobile is required' })
+
+    try {
+      const results = await db.query(`SELECT * FROM users WHERE mobile_number = ?`, [mobile])
+      if (!results.length) {
+        return res.status(404).json({ success: false, message: 'User not found' })
+      }
+
+      const user = results[0]
+      const aaStatusPayload = await buildAaStatusPayload({
+        db,
+        user,
+        mobile,
+        getLatestCamsSalaryProfile,
+        queryWebhookDb,
+        parseJsonObject,
+        buildCamsProcessedDataModel,
+        buildCamsSalaryProfile,
+        getLatestCamsPushDataRecord,
+        getSimpleAaStatus,
+        SIMPLE_AA_STATUS,
+        GENERAL_WEBHOOK_DB_NAME,
+        isWithinLast24Hours
+      })
+
+      res.json({
+        success: true,
+        aaStatus: {
+          status: aaStatusPayload.status,
+          phase: aaStatusPayload.phase,
+          label: aaStatusPayload.label,
+          tone: aaStatusPayload.tone,
+          helperMessage: aaStatusPayload.helperMessage,
+          sourceDb: aaStatusPayload.sourceDb,
+          consentStatus: aaStatusPayload.consentStatus,
+          consentId: aaStatusPayload.consentId,
+          consentHandle: aaStatusPayload.consentHandle,
+          hasFreshProfile: aaStatusPayload.hasFreshProfile,
+          hasPushData: aaStatusPayload.hasPushData,
+          fiData: aaStatusPayload.fiData,
+          updatedAt: aaStatusPayload.updatedAt
+        },
+        camsProfile: aaStatusPayload.camsProfile
+      })
+    } catch (error) {
+      res.status(500).json({ success: false, error: 'Database error', details: error.message })
+    }
+  })
+}
+
+module.exports = {
+  registerSupportRoutes
+}

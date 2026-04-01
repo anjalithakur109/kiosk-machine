@@ -24,6 +24,7 @@ const SIMPLE_AA_STATUS = Object.freeze({
     PENDING: 'PENDING',
     NOT_VERIFIED: 'NOT_VERIFIED'
 });
+const AA_STATUS_POLL_INTERVAL_MS = 10000;
 const JOURNEY_STAGES = [
     { id: 1, title: 'Profile Verified' },
     { id: 2, title: 'Bank Details' },
@@ -128,7 +129,8 @@ const buildMoneyoneAccountFromCamsProfile = (camsProfile) => {
 
 const getAaStatusViewModel = ({ aaStatus, hasFreshAaProfile, moneyOneState }) => {
     const backendStatus = String(aaStatus?.status || '').trim().toUpperCase();
-    const hasVerifiedAaData = hasFreshAaProfile || moneyOneState.accounts.length > 0 || backendStatus === SIMPLE_AA_STATUS.VERIFIED;
+    const backendPhase = String(aaStatus?.phase || '').trim().toUpperCase();
+    const hasVerifiedAaData = hasFreshAaProfile || moneyOneState.accounts.length > 0 || backendStatus === SIMPLE_AA_STATUS.VERIFIED || backendPhase === 'VERIFIED';
     const hasPendingAaState = moneyOneState.connecting
         || moneyOneState.fetchingData
         || moneyOneState.status === 'PENDING'
@@ -140,9 +142,25 @@ const getAaStatusViewModel = ({ aaStatus, hasFreshAaProfile, moneyOneState }) =>
         return {
             tone: 'success',
             label: 'Verified',
-            helperMessage: hasFreshAaProfile
+            helperMessage: String(aaStatus?.helperMessage || '').trim() || (hasFreshAaProfile
                 ? 'Today\'s CAMS bank data is already available. Bank AA is verified.'
-                : 'CAMS bank data is available. Bank AA is verified.'
+                : 'CAMS bank data is available. Bank AA is verified.')
+        };
+    }
+
+    if (backendPhase === 'CONSENT_ACTIVE') {
+        return {
+            tone: 'pending',
+            label: 'Consent Active',
+            helperMessage: String(aaStatus?.helperMessage || '').trim() || 'Consent is active. CAMS financial data should appear shortly.'
+        };
+    }
+
+    if (backendPhase === 'DATA_PENDING') {
+        return {
+            tone: 'pending',
+            label: 'Data Pending',
+            helperMessage: String(aaStatus?.helperMessage || '').trim() || 'Consent is active. Waiting for usable CAMS financial data to arrive.'
         };
     }
 
@@ -150,13 +168,13 @@ const getAaStatusViewModel = ({ aaStatus, hasFreshAaProfile, moneyOneState }) =>
         return {
             tone: 'pending',
             label: 'Pending',
-            helperMessage: moneyOneState.connecting
+            helperMessage: String(aaStatus?.helperMessage || '').trim() || (moneyOneState.connecting
                 ? 'We opened the CAMS validation journey in a separate window.'
                 : moneyOneState.status === 'WAITING_FOR_CONSENT'
                     ? 'CAMS consent is still pending. Retry the status check or reopen the validation window.'
                     : moneyOneState.consentId && !moneyOneState.accounts.length
                         ? 'Consent is complete. Fetch the salary account to continue.'
-                        : 'CAMS verification is in progress.'
+                        : 'CAMS verification is in progress.')
         };
     }
 
@@ -169,7 +187,8 @@ const getAaStatusViewModel = ({ aaStatus, hasFreshAaProfile, moneyOneState }) =>
 
 const isAaVerified = ({ aaStatus, hasFreshAaProfile, moneyOneState }) => {
     const backendStatus = String(aaStatus?.status || '').trim().toUpperCase();
-    return hasFreshAaProfile || moneyOneState.accounts.length > 0 || backendStatus === SIMPLE_AA_STATUS.VERIFIED;
+    const backendPhase = String(aaStatus?.phase || '').trim().toUpperCase();
+    return hasFreshAaProfile || moneyOneState.accounts.length > 0 || backendStatus === SIMPLE_AA_STATUS.VERIFIED || backendPhase === 'VERIFIED';
 };
 
 const getFirstSearchParam = (searchParams, keys = []) => {
@@ -528,6 +547,10 @@ function LoanApplication() {
     const moneyOnePollingConsentRef = useRef('');
     const moneyOneStatusRequestRef = useRef({ inFlight: false, consentHandle: '' });
     const moneyOnePollMetaRef = useRef({ attempts: 0 });
+    const aaCompletionRefreshRef = useRef({ timerId: null, attempts: 0, key: '' });
+    const aaStatusPollRef = useRef(null);
+    const aaStatusRequestRef = useRef(false);
+    const profileStepFetchRef = useRef(false);
     const expectedAccountLast4 = moneyOneState.selectedAccount?.maskedAccountNumber
         ? getLast4FromMaskedAccount(moneyOneState.selectedAccount.maskedAccountNumber)
         : String(fetchedData?.camsProfile?.accountLast4 || '').trim();
@@ -640,6 +663,18 @@ function LoanApplication() {
         moneyOneStatusRequestRef.current = { inFlight: false, consentHandle: '' };
         moneyOnePollMetaRef.current = { attempts: 0 };
         setMoneyOneState((prev) => ({ ...prev, polling: false }));
+    });
+    const stopAaCompletionRefresh = useEffectEvent(() => {
+        if (aaCompletionRefreshRef.current.timerId) {
+            window.clearTimeout(aaCompletionRefreshRef.current.timerId);
+        }
+        aaCompletionRefreshRef.current = { timerId: null, attempts: 0, key: '' };
+    });
+    const stopAaStatusPolling = useEffectEvent(() => {
+        if (aaStatusPollRef.current) {
+            window.clearInterval(aaStatusPollRef.current);
+            aaStatusPollRef.current = null;
+        }
     });
     const closeMoneyonePopupWindow = useEffectEvent(() => {
         if (moneyOnePopupMonitorRef.current) {
@@ -854,125 +889,111 @@ function LoanApplication() {
             panAddress: details.address || prev?.panAddress || ''
         }));
     });
-    // Step-1 data fetch from backend (user + PAN details + latest eligibility)
-    useEffect(() => {
-        if (step !== 1) return;
-        const loadDetails = async () => {
+    const refreshUserData = useEffectEvent(async ({ withLoading = false } = {}) => {
+        if (withLoading) {
             setLoading(true);
-            try {
-                const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
-                const mobile = storedUser.mobile_number;
-                if (!mobile) {
-                    setVerificationData((prev) => ({
-                        ...prev,
-                        officialEmail: prev.officialEmail || storedUser.email || ''
-                    }));
-                    setFetchedData({
-                        name: storedUser.full_name || 'User',
-                        pan: storedUser.pan_number || '--',
-                        mobile: '--',
-                        cibil: '--'
-                    });
-                    return;
-                }
-                const baseUrl = getApiBaseUrl();
-                const r = await fetch(`${baseUrl}/api/user-data?mobile=${encodeURIComponent(mobile)}`);
-                if (r.status === 404) {
-                    clearPersistedLoanApplicationState();
-                    localStorage.removeItem('user');
-                    localStorage.removeItem('token');
-                    sessionStorage.clear();
-                    navigate('/login', { replace: true });
-                    return;
-                }
-                const d = await r.json();
-                if (d.success && d.user) {
-                    const savedSuggestion = d.user.saved_bank_suggestion || null;
-                    const savedAadhaar = d.user.aadhaar_verification || null;
-                    const camsProfile = d.user.cams_profile || null;
-                    const aaStatus = d.user.aa_status || null;
-                    setFetchedData({
-                        name: d.user.full_name || storedUser.full_name || 'User',
-                        pan: d.user.pan_number || storedUser.pan_number || '--',
-                        mobile: d.user.mobile_number || mobile,
-                        dob: d.user.dob || '',
-                        cibil: (typeof d.user.cibil_score === 'number' ? d.user.cibil_score : '--'),
-                        panAddress: d.user.pan_address || '',
-                        creditReport: d.user.credit_report || null,
-                        aadhaarLast4: d.user.aadhaar_last4 || '',
-                        camsProfile,
-                        aaStatus
-                    });
-                    setVerificationData((prev) => ({
-                        ...prev,
-                        officialEmail: prev.officialEmail || d.user.email || storedUser.email || '',
-                        aadhaarRequestId: prev.aadhaarRequestId || savedAadhaar?.requestId || ''
-                    }));
-                    if (camsProfile?.ifscCode) {
-                        setBankDetails((prev) => ({
-                            ...prev,
-                            ifscCode: prev.ifscCode || camsProfile.ifscCode
-                        }));
-                    }
-                    if (camsProfile?.accountNumberMasked) {
-                        setMoneyOneState((prev) => {
-                            if (prev.accounts.length) return prev;
-                            return {
-                                ...prev,
-                                accounts: [
-                                    {
-                                        id: `cams-profile-${camsProfile.accountLast4 || 'account'}`,
-                                        linkRefNumber: `cams-profile-${camsProfile.accountLast4 || 'account'}`,
-                                        maskedAccountNumber: camsProfile.accountNumberMasked,
-                                        bank: camsProfile.bankName || '',
-                                        fiType: 'DEPOSIT',
-                                        accountType: camsProfile.accountType || '',
-                                        ifscCode: camsProfile.ifscCode || '',
-                                        holderName: camsProfile.fullName || ''
-                                    }
-                                ]
-                            };
-                        });
-                    }
-                    if (savedAadhaar?.aadhaarLast4) {
-                        setAadhaarFetchState({
-                            loading: false,
-                            fetched: true,
-                            details: savedAadhaar
-                        });
-                        setFetchedData((prev) => ({
-                            ...prev,
-                            name: savedAadhaar.name || prev?.name || '',
-                            dob: savedAadhaar.dob || prev?.dob || '',
-                            panAddress: savedAadhaar.address || prev?.panAddress || ''
-                        }));
-                    }
-                    setSavedBankSuggestion(savedSuggestion);
-                } else {
-                    setVerificationData((prev) => ({
-                        ...prev,
-                        officialEmail: prev.officialEmail || storedUser.email || ''
-                    }));
-                    setFetchedData({
-                        name: storedUser.full_name || 'User',
-                        pan: storedUser.pan_number || '--',
-                        mobile,
-                        dob: '',
-                        panAddress: '',
-                        cibil: '--',
-                        aadhaarLast4: '',
-                        camsProfile: null,
-                        aaStatus: null
-                    });
-                    setSavedBankSuggestion(null);
-                }
-            } catch (err) {
-                console.error('Failed to fetch loan details:', err);
-                const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+        }
+
+        try {
+            const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+            const mobile = storedUser.mobile_number;
+            if (!mobile) {
+                setVerificationData((prev) => ({
+                    ...prev,
+                    officialEmail: prev.officialEmail || storedUser.email || ''
+                }));
                 setFetchedData({
                     name: storedUser.full_name || 'User',
                     pan: storedUser.pan_number || '--',
-                    mobile: storedUser.mobile_number || '--',
+                    mobile: '--',
+                    cibil: '--'
+                });
+                return;
+            }
+
+            const baseUrl = getApiBaseUrl();
+            const r = await fetch(`${baseUrl}/api/user-data?mobile=${encodeURIComponent(mobile)}`);
+            if (r.status === 404) {
+                clearPersistedLoanApplicationState();
+                localStorage.removeItem('user');
+                localStorage.removeItem('token');
+                sessionStorage.clear();
+                navigate('/login', { replace: true });
+                return;
+            }
+
+            const d = await r.json();
+            if (d.success && d.user) {
+                const savedSuggestion = d.user.saved_bank_suggestion || null;
+                const savedAadhaar = d.user.aadhaar_verification || null;
+                const camsProfile = d.user.cams_profile || null;
+                const aaStatus = d.user.aa_status || null;
+                setFetchedData({
+                    name: d.user.full_name || storedUser.full_name || 'User',
+                    pan: d.user.pan_number || storedUser.pan_number || '--',
+                    mobile: d.user.mobile_number || mobile,
+                    dob: d.user.dob || '',
+                    cibil: (typeof d.user.cibil_score === 'number' ? d.user.cibil_score : '--'),
+                    panAddress: d.user.pan_address || '',
+                    creditReport: d.user.credit_report || null,
+                    aadhaarLast4: d.user.aadhaar_last4 || '',
+                    camsProfile,
+                    aaStatus
+                });
+                setVerificationData((prev) => ({
+                    ...prev,
+                    officialEmail: prev.officialEmail || d.user.email || storedUser.email || '',
+                    aadhaarRequestId: prev.aadhaarRequestId || savedAadhaar?.requestId || ''
+                }));
+                if (camsProfile?.ifscCode) {
+                    setBankDetails((prev) => ({
+                        ...prev,
+                        ifscCode: prev.ifscCode || camsProfile.ifscCode
+                    }));
+                }
+                if (camsProfile?.accountNumberMasked) {
+                    setMoneyOneState((prev) => {
+                        if (prev.accounts.length) return prev;
+                        return {
+                            ...prev,
+                            accounts: [
+                                {
+                                    id: `cams-profile-${camsProfile.accountLast4 || 'account'}`,
+                                    linkRefNumber: `cams-profile-${camsProfile.accountLast4 || 'account'}`,
+                                    maskedAccountNumber: camsProfile.accountNumberMasked,
+                                    bank: camsProfile.bankName || '',
+                                    fiType: 'DEPOSIT',
+                                    accountType: camsProfile.accountType || '',
+                                    ifscCode: camsProfile.ifscCode || '',
+                                    holderName: camsProfile.fullName || ''
+                                }
+                            ]
+                        };
+                    });
+                }
+                if (savedAadhaar?.aadhaarLast4) {
+                    setAadhaarFetchState({
+                        loading: false,
+                        fetched: true,
+                        details: savedAadhaar
+                    });
+                    setFetchedData((prev) => ({
+                        ...prev,
+                        name: savedAadhaar.name || prev?.name || '',
+                        dob: savedAadhaar.dob || prev?.dob || '',
+                        panAddress: savedAadhaar.address || prev?.panAddress || ''
+                    }));
+                }
+                setSavedBankSuggestion(savedSuggestion);
+            } else {
+                setVerificationData((prev) => ({
+                    ...prev,
+                    officialEmail: prev.officialEmail || storedUser.email || ''
+                }));
+                setFetchedData({
+                    name: storedUser.full_name || 'User',
+                    pan: storedUser.pan_number || '--',
+                    mobile,
                     dob: '',
                     panAddress: '',
                     cibil: '--',
@@ -981,12 +1002,177 @@ function LoanApplication() {
                     aaStatus: null
                 });
                 setSavedBankSuggestion(null);
-            } finally {
+            }
+        } catch (err) {
+            console.error('Failed to fetch loan details:', err);
+            const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+            setFetchedData({
+                name: storedUser.full_name || 'User',
+                pan: storedUser.pan_number || '--',
+                mobile: storedUser.mobile_number || '--',
+                dob: '',
+                panAddress: '',
+                cibil: '--',
+                aadhaarLast4: '',
+                camsProfile: null,
+                aaStatus: null
+            });
+            setSavedBankSuggestion(null);
+        } finally {
+            if (withLoading) {
                 setLoading(false);
             }
+        }
+    });
+    const refreshAaStatus = useEffectEvent(async () => {
+        if (aaStatusRequestRef.current) return null;
+
+        const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+        const mobile = String(storedUser.mobile_number || fetchedData?.mobile || '').trim();
+        if (!mobile) return null;
+
+        aaStatusRequestRef.current = true;
+
+        try {
+            const baseUrl = getApiBaseUrl();
+            const response = await fetch(`${baseUrl}/api/aa-status?mobile=${encodeURIComponent(mobile)}`, {
+                method: 'GET',
+                cache: 'no-store',
+                headers: {
+                    'Cache-Control': 'no-cache'
+                }
+            });
+            const data = await response.json();
+            if (!response.ok || !data.success) {
+                return null;
+            }
+
+            setFetchedData((prev) => ({
+                ...prev,
+                aaStatus: data.aaStatus || prev?.aaStatus || null,
+                camsProfile: data.camsProfile || prev?.camsProfile || null
+            }));
+
+            setMoneyOneState((prev) => ({
+                ...prev,
+                consentId: data.aaStatus?.consentId || prev.consentId,
+                consentHandle: data.aaStatus?.consentHandle || prev.consentHandle,
+                status: data.aaStatus?.consentStatus || prev.status
+            }));
+
+            return data;
+        } catch (error) {
+            console.error('Failed to refresh AA status:', error);
+            return null;
+        } finally {
+            aaStatusRequestRef.current = false;
+        }
+    });
+    const scheduleAaCompletionRefresh = useEffectEvent((completionKey) => {
+        if (step !== 2) return;
+
+        const normalizedKey = String(completionKey || '').trim();
+        if (!normalizedKey) return;
+
+        if (
+            aaCompletionRefreshRef.current.key === normalizedKey &&
+            (aaCompletionRefreshRef.current.attempts > 0 || aaCompletionRefreshRef.current.timerId)
+        ) {
+            return;
+        }
+
+        stopAaCompletionRefresh();
+        aaCompletionRefreshRef.current = { timerId: null, attempts: 0, key: normalizedKey };
+
+        const runRefreshAttempt = async () => {
+            if (step !== 2) {
+                stopAaCompletionRefresh();
+                return;
+            }
+
+            const nextAttempts = aaCompletionRefreshRef.current.attempts + 1;
+            aaCompletionRefreshRef.current = {
+                ...aaCompletionRefreshRef.current,
+                attempts: nextAttempts,
+                timerId: null
+            };
+
+            try {
+                await refreshAaStatus();
+            } catch (refreshError) {
+                console.error('AA data refresh failed after consent update:', refreshError);
+            }
+
+            if (nextAttempts >= 2 || step !== 2) {
+                aaCompletionRefreshRef.current = {
+                    timerId: null,
+                    attempts: nextAttempts,
+                    key: normalizedKey
+                };
+                return;
+            }
+
+            aaCompletionRefreshRef.current = {
+                ...aaCompletionRefreshRef.current,
+                timerId: window.setTimeout(() => {
+                    runRefreshAttempt();
+                }, 10000)
+            };
         };
-        loadDetails();
-    }, [navigate, step]);
+
+        runRefreshAttempt();
+    });
+    // Step-1 data fetch from backend (user + PAN details + latest eligibility)
+    useEffect(() => {
+        if (step !== 1) {
+            profileStepFetchRef.current = false;
+            return;
+        }
+        if (profileStepFetchRef.current) return;
+        profileStepFetchRef.current = true;
+        refreshUserData({ withLoading: true });
+    }, [refreshUserData, step]);
+
+    useEffect(() => {
+        if (step !== 2) {
+            stopAaCompletionRefresh();
+            stopAaStatusPolling();
+            aaStatusRequestRef.current = false;
+            return;
+        }
+
+        const shouldPollAaStatus = Boolean(
+            moneyOneState.consentHandle ||
+            moneyOneState.consentId ||
+            fetchedData?.aaStatus?.status ||
+            fetchedData?.aaStatus?.phase
+        );
+
+        if (!shouldPollAaStatus || hasVerifiedAaData) {
+            stopAaStatusPolling();
+            return;
+        }
+
+        refreshAaStatus();
+        stopAaStatusPolling();
+        aaStatusPollRef.current = window.setInterval(() => {
+            refreshAaStatus();
+        }, AA_STATUS_POLL_INTERVAL_MS);
+
+        return () => {
+            stopAaStatusPolling();
+        };
+    }, [
+        step,
+        moneyOneState.consentHandle,
+        moneyOneState.consentId,
+        fetchedData?.aaStatus?.status,
+        fetchedData?.aaStatus?.phase,
+        hasVerifiedAaData,
+        refreshAaStatus,
+        stopAaCompletionRefresh,
+        stopAaStatusPolling
+    ]);
 
     useEffect(() => () => {
         if (digilockerPollRef.current) {
@@ -1004,9 +1190,18 @@ function LoanApplication() {
             window.clearInterval(moneyOnePollRef.current);
             moneyOnePollRef.current = null;
         }
+        if (aaStatusPollRef.current) {
+            window.clearInterval(aaStatusPollRef.current);
+            aaStatusPollRef.current = null;
+        }
         moneyOnePollingConsentRef.current = '';
         moneyOneStatusRequestRef.current = { inFlight: false, consentHandle: '' };
         moneyOnePollMetaRef.current = { attempts: 0 };
+        if (aaCompletionRefreshRef.current.timerId) {
+            window.clearTimeout(aaCompletionRefreshRef.current.timerId);
+        }
+        aaCompletionRefreshRef.current = { timerId: null, attempts: 0, key: '' };
+        aaStatusRequestRef.current = false;
     }, []);
 
     useEffect(() => {
@@ -1196,6 +1391,7 @@ function LoanApplication() {
 
             const exceededPendingWindow = isStillPending && moneyOnePollMetaRef.current.attempts >= MONEYONE_MAX_POLL_ATTEMPTS;
             const shouldStopPolling = isTerminalStatus || Boolean(nextConsentId) || exceededPendingWindow;
+            const shouldScheduleAaRefresh = step === 2 && (isTerminalStatus || Boolean(nextConsentId));
 
             setMoneyOneState((prev) => ({
                 ...prev,
@@ -1207,6 +1403,9 @@ function LoanApplication() {
 
             if (shouldStopPolling) {
                 stopMoneyonePolling();
+                if (shouldScheduleAaRefresh) {
+                    scheduleAaCompletionRefresh(nextConsentId || `${consentHandle}:${nextStatus || 'completed'}`);
+                }
             }
 
             return session;
@@ -1355,6 +1554,7 @@ function LoanApplication() {
             }
 
             if (consentHandle) {
+                stopAaCompletionRefresh();
                 if (moneyOnePollRef.current) {
                     window.clearInterval(moneyOnePollRef.current);
                     moneyOnePollRef.current = null;
@@ -1419,6 +1619,7 @@ function LoanApplication() {
                 fetchingData: false,
                 accounts
             }));
+            refreshAaStatus();
 
             if (!accounts.length) {
                 showPopup("No accounts were returned for this consent.", "info");
@@ -2462,6 +2663,8 @@ function LoanApplication() {
                                         hasFreshAaProfile,
                                         moneyOneState
                                     });
+                                    const aaPhase = String(fetchedData?.aaStatus?.phase || '').trim().toUpperCase();
+                                    const isAaDataPending = aaPhase === 'DATA_PENDING';
                                     const showRetryActions = !aaVerifiedToday && !moneyOneState.connecting && (moneyOneState.status === 'WAITING_FOR_CONSENT' || moneyOneState.status === 'PENDING');
                                     const primaryButtonLabel = aaStatusView.label === 'Verified'
                                         ? 'Verified'
@@ -2469,6 +2672,8 @@ function LoanApplication() {
                                         ? 'Opening...'
                                         : moneyOneState.fetchingData
                                             ? 'Fetching...'
+                                            : isAaDataPending
+                                                ? 'Waiting for Data...'
                                             : moneyOneState.consentId
                                                 ? 'Fetch Salary Account'
                                                 : 'Start Validation';
@@ -2522,7 +2727,7 @@ function LoanApplication() {
                                                         type="button"
                                                         className="action-btn moneyone-primary-btn"
                                                         onClick={moneyOneState.consentId ? handleMoneyoneFetchAccounts : handleMoneyoneConsent}
-                                                        disabled={moneyOneState.connecting || loading}
+                                                        disabled={moneyOneState.connecting || loading || isAaDataPending}
                                                     >
                                                         {primaryButtonLabel}
                                                     </button>

@@ -1,0 +1,227 @@
+/**
+ * Eligibility routes.
+ *
+ * Purpose:
+ * - serve stored bureau reports to admins/frontends
+ * - execute the full `/api/check-eligibility` decision flow
+ *
+ * Notes:
+ * - routes are registered against the existing Express app
+ * - all helpers are injected from `server.js` to keep this file focused on flow
+ * - response contracts are preserved exactly
+ */
+
+function registerEligibilityRoutes(app, deps) {
+  const {
+    db,
+    fetchImpl,
+    normalizePan,
+    verifyPanWithDigitap,
+    fetchAndStoreCrifCreditReportService,
+    CRIF_API_URL,
+    CRIF_CUSTOMER_ID,
+    CRIF_PRODUCT_TYPE,
+    CRIF_PRODUCT_VER,
+    CRIF_PASSWORD,
+    CRIF_USER_ID,
+    CRIF_CACHE_HOURS,
+    buildCrifRequestPayload,
+    sanitizeCrifResponsePayloadForStorage,
+    detectAndDecodeEmbeddedReport,
+    findFirstNumericByKey,
+    normalizeMobileForComparison,
+    parseNumberLike,
+    getBreRuleConfigFromDb,
+    getLatestCamsSalaryProfile,
+    queryWebhookDb,
+    parseJsonObject,
+    buildCamsProcessedDataModel,
+    buildCamsSalaryProfile,
+    getRecentCamsSalarySignal,
+    deriveCrifUnderwritingSignals,
+    buildFinncubeUnderwritingSnapshot,
+    evaluateEligibilityDecision,
+    PRE_APPROVED_LOAN_AMOUNT
+  } = deps
+
+  app.get('/api/credit-bureau-report/:id', async (req, res) => {
+    const checkId = Number(req.params.id)
+    if (!Number.isFinite(checkId) || checkId <= 0) {
+      return res.status(400).json({ success: false, message: 'Valid credit bureau check id is required' })
+    }
+
+    try {
+      const htmlRows = await db.query(
+        `SELECT report_content
+         FROM credit_bureau_reports
+         WHERE credit_bureau_check_id = ?
+           AND report_type = 'html'
+         ORDER BY id DESC
+         LIMIT 1`,
+        [checkId]
+      )
+
+      if (htmlRows.length && htmlRows[0].report_content) {
+        const rows = await db.query(
+          `SELECT id, inquiry_ref_no
+           FROM credit_bureau_checks
+           WHERE id = ?
+           LIMIT 1`,
+          [checkId]
+        )
+        if (!rows.length) {
+          return res.status(404).json({ success: false, message: 'Credit bureau report not found' })
+        }
+        const row = rows[0]
+        const download = String(req.query.download || '').trim() === '1'
+        res.setHeader('Content-Type', 'text/html; charset=utf-8')
+        res.setHeader('Content-Disposition', `${download ? 'attachment' : 'inline'}; filename="crif-report-${row.inquiry_ref_no || row.id}.html"`)
+        return res.send(htmlRows[0].report_content)
+      }
+
+      const rows = await db.query(
+        `SELECT id, pan_number, inquiry_ref_no, decoded_report_type, decoded_report_content
+         FROM credit_bureau_checks
+         WHERE id = ?
+         LIMIT 1`,
+        [checkId]
+      )
+      if (!rows.length) {
+        return res.status(404).json({ success: false, message: 'Credit bureau report not found' })
+      }
+
+      const row = rows[0]
+      const download = String(req.query.download || '').trim() === '1'
+
+      if (row.decoded_report_type === 'pdf' && row.decoded_report_content) {
+        res.setHeader('Content-Type', 'application/pdf')
+        res.setHeader('Content-Disposition', `${download ? 'attachment' : 'inline'}; filename="crif-report-${row.inquiry_ref_no || row.id}.pdf"`)
+        return res.send(row.decoded_report_content)
+      }
+
+      return res.status(404).json({ success: false, message: 'Decoded report content not available for this bureau check' })
+    } catch (error) {
+      return res.status(500).json({ success: false, message: 'Unable to load credit bureau report', error: error.message })
+    }
+  })
+
+  app.post('/api/check-eligibility', async (req, res) => {
+    const { userId, aadhaar, pan, mobile } = req.body
+    try {
+      const panNumber = normalizePan(pan || '')
+      if (!panNumber) {
+        return res.status(400).json({ success: false, message: 'PAN is required' })
+      }
+
+      const panRows = await db.query(
+        `SELECT *
+         FROM pan_details
+         WHERE user_id = ? OR pan = ?
+         ORDER BY verified_at DESC, id DESC
+         LIMIT 1`,
+        [userId || null, panNumber]
+      )
+      let panData = panRows[0] || {}
+      if (!panRows.length) {
+        const panVerification = await verifyPanWithDigitap(panNumber, mobile)
+        if (!panVerification.isValid) {
+          return res.status(400).json({
+            success: false,
+            message: 'PAN verification failed before CRIF check',
+            panCheck: panVerification.responseJson || null
+          })
+        }
+        panData = panVerification.responseJson.result || {}
+      }
+
+      const creditReport = await fetchAndStoreCrifCreditReportService({
+        userId: userId || null,
+        mobile: String(mobile || panData.mobile_number || panData.mobile || '').trim(),
+        panNumber,
+        panData,
+        aadhaar,
+        db,
+        fetchImpl,
+        crifConfig: {
+          apiUrl: CRIF_API_URL,
+          customerId: CRIF_CUSTOMER_ID,
+          productType: CRIF_PRODUCT_TYPE,
+          productVer: CRIF_PRODUCT_VER,
+          password: CRIF_PASSWORD,
+          userId: CRIF_USER_ID,
+          cacheHours: CRIF_CACHE_HOURS
+        },
+        buildCrifRequestPayload,
+        sanitizeCrifResponsePayloadForStorage,
+        detectAndDecodeEmbeddedReport,
+        findFirstNumericByKey,
+        normalizeMobileForComparison,
+        parseNumberLike
+      })
+
+      const breConfig = await getBreRuleConfigFromDb()
+      const breInput = {
+        ...(creditReport || {}),
+        dateOfBirth: panData?.dob || null
+      }
+      const latestCamsProfile = await getLatestCamsSalaryProfile({
+        mobileNumber: String(mobile || panData.mobile_number || panData.mobile || '').trim(),
+        panNumber,
+        queryWebhookDb,
+        parseJsonObject,
+        buildCamsProcessedDataModel,
+        buildCamsSalaryProfile
+      })
+      const aaSignals = await getRecentCamsSalarySignal({
+        mobileNumber: String(mobile || panData.mobile_number || panData.mobile || '').trim(),
+        panNumber,
+        latestCamsProfile
+      })
+      const crifSignals = deriveCrifUnderwritingSignals(breInput)
+      const underwritingSnapshot = buildFinncubeUnderwritingSnapshot({
+        creditReport: breInput,
+        reqBody: req.body,
+        extra: {
+          ...crifSignals,
+          ...aaSignals
+        }
+      })
+      const { decision: offerDecision, shadowDecision } = evaluateEligibilityDecision({
+        creditReport: breInput,
+        legacyConfig: breConfig,
+        underwritingSnapshot
+      })
+      if (offerDecision.ruleCode === 'AGE_ABOVE_LIMIT') {
+        return res.status(400).json({
+          success: false,
+          message: 'Your age is above the limit',
+          offerRule: offerDecision
+        })
+      }
+
+      const cibilScore = creditReport?.creditScore ?? null
+      const offeredAmount = Number(offerDecision.amount || PRE_APPROVED_LOAN_AMOUNT)
+
+      return res.json({
+        success: true,
+        message: creditReport?.fromCache ? 'Eligibility loaded from recent bureau report' : 'Eligibility checked via CRIF',
+        cibil: cibilScore,
+        isEligible: Boolean(offerDecision.approved),
+        offeredAmount,
+        offerRule: offerDecision,
+        shadowOfferRule: shadowDecision || undefined,
+        underwritingSignals: underwritingSnapshot,
+        inquiryRefNo: creditReport?.inquiryRefNo || null,
+        bureauStatus: creditReport?.bureauStatus || null,
+        applicantName: creditReport?.applicantName || null,
+        creditReport
+      })
+    } catch (error) {
+      return res.status(500).json({ success: false, error: error.message })
+    }
+  })
+}
+
+module.exports = {
+  registerEligibilityRoutes
+}

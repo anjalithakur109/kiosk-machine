@@ -1,0 +1,655 @@
+/**
+ * Loan and payment routes.
+ *
+ * Purpose:
+ * - serve repayment summaries
+ * - create payment requests and handle PayU callbacks
+ * - accept the older apply-loan flow used by some clients
+ *
+ * Route contracts are kept unchanged while logic moves out of `server.js`.
+ */
+
+function registerLoanRoutes(app, deps) {
+  const {
+    db,
+    formatPayuAmount,
+    buildPayuHash,
+    verifyPayuResponseHash,
+    upsertPaymentTransaction,
+    PAYU_KEY,
+    PAYU_SALT,
+    PAYU_PAYMENT_URL,
+    PAYU_CALLBACK_BASE_URL,
+    PAYU_SUCCESS_REDIRECT_URL,
+    PAYU_FAILURE_REDIRECT_URL,
+    resolveKioskId,
+    EMAIL_REGEX,
+    normalizePan,
+    DEFAULT_TENURE_DAYS,
+    createLoanReferenceId,
+    fetchEAadhaarFromSignzy,
+    parseEAadhaarResult,
+    upsertEAadhaarVerification,
+    buildLoanFinancials,
+    buildSanctionLetterContent,
+    attemptSanctionEmailForLoan,
+    scheduleSanctionEmailRetry,
+    getVoucherOrderByLoanId,
+    normalizeVoucherOrderStatus,
+    fetchHubbleProductById,
+    placeHubbleVoucherOrder
+  } = deps
+
+  app.get('/api/repayments', async (req, res) => {
+    const userId = req.query?.userId ? Number(req.query.userId) : null
+    const mobile = String(req.query?.mobile || '').trim()
+
+    if (!Number.isFinite(userId) && !mobile) {
+      return res.status(400).json({ success: false, message: 'userId or mobile is required' })
+    }
+
+    try {
+      const conditions = []
+      const params = []
+      if (Number.isFinite(userId)) {
+        conditions.push('user_id = ?')
+        params.push(userId)
+      }
+      if (mobile) {
+        conditions.push('mobile_number = ?')
+        params.push(mobile)
+      }
+
+      const loans = await db.query(
+        `SELECT loan_id, user_id, mobile_number, email, customer_name, sanctioned_amount, total_repayment_amount,
+                repayment_date, stage, created_at
+         FROM loan_journeys
+         WHERE ${conditions.join(' OR ')}
+         ORDER BY created_at DESC, id DESC`,
+        params
+      )
+
+      const loanIds = loans.map((loan) => String(loan.loan_id || '').trim()).filter(Boolean)
+      let payments = []
+      if (loanIds.length) {
+        const placeholders = loanIds.map(() => '?').join(', ')
+        payments = await db.query(
+          `SELECT loan_id,
+                  SUM(CASE WHEN status = 'SUCCESS' THEN amount ELSE 0 END) AS total_paid,
+                  MAX(updated_at) AS latest_update
+           FROM payment_transactions
+           WHERE loan_id IN (${placeholders})
+           GROUP BY loan_id`,
+          loanIds
+        ).catch(() => [])
+      }
+
+      const paymentMap = new Map(
+        (Array.isArray(payments) ? payments : []).map((row) => [
+          String(row.loan_id || ''),
+          {
+            totalPaid: Number(row.total_paid || 0)
+          }
+        ])
+      )
+
+      const rows = loans.map((loan) => {
+        const paymentSummary = paymentMap.get(String(loan.loan_id || '')) || { totalPaid: 0, status: null }
+        const totalRepaymentAmount = Number(loan.total_repayment_amount || loan.sanctioned_amount || 0)
+        const dueAmount = Math.max(0, totalRepaymentAmount - Number(paymentSummary.totalPaid || 0))
+        return {
+          loanId: loan.loan_id,
+          userId: loan.user_id,
+          mobile: loan.mobile_number,
+          email: loan.email,
+          customerName: loan.customer_name,
+          sanctionedAmount: Number(loan.sanctioned_amount || 0),
+          totalRepaymentAmount,
+          dueAmount,
+          repaymentDate: loan.repayment_date || null,
+          stage: loan.stage || null,
+          createdAt: loan.created_at || null,
+          paymentStatus: dueAmount <= 0 ? 'PAID' : 'PENDING'
+        }
+      })
+
+      return res.json({ success: true, loans: rows })
+    } catch (error) {
+      return res.status(500).json({ success: false, message: 'Failed to fetch repayment data', error: error.message })
+    }
+  })
+
+  app.post('/api/create-payment', async (req, res) => {
+    const loanId = String(req.body?.loanId || '').trim()
+    const userId = req.body?.userId ? Number(req.body.userId) : null
+    const mobile = String(req.body?.mobile || '').trim()
+
+    if (!loanId) {
+      return res.status(400).json({ success: false, message: 'loanId is required' })
+    }
+    if (!PAYU_KEY || !PAYU_SALT) {
+      return res.status(500).json({ success: false, message: 'PayU is not configured' })
+    }
+
+    try {
+      const conditions = ['loan_id = ?']
+      const params = [loanId]
+      if (Number.isFinite(userId)) {
+        conditions.push('user_id = ?')
+        params.push(userId)
+      } else if (mobile) {
+        conditions.push('mobile_number = ?')
+        params.push(mobile)
+      }
+
+      const loans = await db.query(
+        `SELECT loan_id, user_id, mobile_number, email, customer_name, total_repayment_amount, sanctioned_amount
+         FROM loan_journeys
+         WHERE ${conditions.join(' AND ')}
+         LIMIT 1`,
+        params
+      )
+
+      if (!loans.length) {
+        return res.status(404).json({ success: false, message: 'Loan not found for payment' })
+      }
+
+      const loan = loans[0]
+      const amount = formatPayuAmount(loan.total_repayment_amount || loan.sanctioned_amount || 0)
+      const txnid = `PAY${Date.now()}${Math.floor(Math.random() * 1000)}`
+      const paramsForPayu = {
+        key: PAYU_KEY,
+        txnid,
+        amount,
+        productinfo: `Loan Repayment ${loan.loan_id}`,
+        firstname: String(loan.customer_name || 'Customer').trim(),
+        email: String(loan.email || 'support@example.com').trim(),
+        phone: String(loan.mobile_number || '').trim(),
+        surl: `${PAYU_CALLBACK_BASE_URL}/api/payment/success`,
+        furl: `${PAYU_CALLBACK_BASE_URL}/api/payment/failure`,
+        udf1: loan.loan_id,
+        udf2: String(loan.user_id || ''),
+        udf3: String(loan.mobile_number || ''),
+        udf4: '',
+        udf5: ''
+      }
+
+      const hash = buildPayuHash(paramsForPayu)
+
+      await upsertPaymentTransaction({
+        loanId: loan.loan_id,
+        userId: loan.user_id,
+        mobileNumber: loan.mobile_number,
+        email: loan.email,
+        txnid,
+        amount,
+        status: 'PENDING',
+        requestPayload: paramsForPayu,
+        responsePayload: { action: PAYU_PAYMENT_URL, hash }
+      })
+
+      return res.json({
+        success: true,
+        action: PAYU_PAYMENT_URL,
+        ...paramsForPayu,
+        hash
+      })
+    } catch (error) {
+      return res.status(500).json({ success: false, message: 'Failed to create payment request', error: error.message })
+    }
+  })
+
+  app.post('/api/payment/success', async (req, res) => {
+    const payload = req.body && typeof req.body === 'object' ? req.body : {}
+    const loanId = String(payload.udf1 || '').trim()
+    const txnid = String(payload.txnid || '').trim()
+    const status = String(payload.status || '').trim().toUpperCase() || 'SUCCESS'
+
+    try {
+      const isValid = verifyPayuResponseHash(payload)
+      await upsertPaymentTransaction({
+        loanId,
+        userId: payload.udf2 ? Number(payload.udf2) : null,
+        mobileNumber: String(payload.udf3 || '').trim() || null,
+        email: String(payload.email || '').trim() || null,
+        txnid,
+        amount: payload.amount || 0,
+        status: isValid ? status : 'HASH_MISMATCH',
+        providerReferenceId: String(payload.mihpayid || '').trim() || null,
+        responsePayload: payload,
+        errorMessage: isValid ? null : 'Hash mismatch'
+      })
+
+      const target = new URL(PAYU_SUCCESS_REDIRECT_URL)
+      target.searchParams.set('txnid', txnid)
+      target.searchParams.set('loanId', loanId)
+      target.searchParams.set('status', isValid ? status : 'HASH_MISMATCH')
+      return res.redirect(target.toString())
+    } catch (error) {
+      const target = new URL(PAYU_FAILURE_REDIRECT_URL)
+      target.searchParams.set('txnid', txnid)
+      target.searchParams.set('loanId', loanId)
+      target.searchParams.set('reason', error.message || 'Payment handling failed')
+      return res.redirect(target.toString())
+    }
+  })
+
+  app.post('/api/payment/failure', async (req, res) => {
+    const payload = req.body && typeof req.body === 'object' ? req.body : {}
+    const loanId = String(payload.udf1 || '').trim()
+    const txnid = String(payload.txnid || '').trim()
+    const reason = String(payload.error_Message || payload.error || payload.unmappedstatus || 'Payment failed').trim()
+
+    await upsertPaymentTransaction({
+      loanId,
+      userId: payload.udf2 ? Number(payload.udf2) : null,
+      mobileNumber: String(payload.udf3 || '').trim() || null,
+      email: String(payload.email || '').trim() || null,
+      txnid,
+      amount: payload.amount || 0,
+      status: 'FAILED',
+      providerReferenceId: String(payload.mihpayid || '').trim() || null,
+      responsePayload: payload,
+      errorMessage: reason
+    })
+
+    const target = new URL(PAYU_FAILURE_REDIRECT_URL)
+    target.searchParams.set('txnid', txnid)
+    target.searchParams.set('loanId', loanId)
+    target.searchParams.set('reason', reason || 'Payment failed')
+    return res.redirect(target.toString())
+  })
+
+  app.post('/api/apply-loan', async (req, res) => {
+    const { userId, kioskId, amount, interest, tenure, bankName } = req.body
+    try {
+      const normalizedUserId = Number(userId)
+      if (!Number.isFinite(normalizedUserId)) {
+        return res.status(400).json({ success: false, message: 'Valid userId is required' })
+      }
+
+      const activeLoans = await db.query(
+        `SELECT lj.loan_id, lj.repayment_date,
+                COALESCE(lj.total_repayment_amount, lj.sanctioned_amount, 0) AS total_repayment_amount,
+                COALESCE(payments.total_paid, 0) AS total_paid
+         FROM loan_journeys lj
+         LEFT JOIN (
+             SELECT loan_id, SUM(CASE WHEN status = 'SUCCESS' THEN amount ELSE 0 END) AS total_paid
+             FROM payment_transactions
+             GROUP BY loan_id
+         ) payments ON payments.loan_id = lj.loan_id
+         WHERE lj.user_id = ?
+           AND lj.stage IN ('SUMMARY_CONFIRMED', 'DISBURSEMENT_READY', 'DISBURSED')
+           AND COALESCE(lj.total_repayment_amount, lj.sanctioned_amount, 0) > COALESCE(payments.total_paid, 0)
+         ORDER BY lj.created_at DESC, lj.id DESC
+         LIMIT 1`,
+        [normalizedUserId]
+      )
+
+      if (activeLoans.length) {
+        const activeLoan = activeLoans[0]
+        return res.status(409).json({
+          success: false,
+          message: 'You already have a running loan. Please clear your current loan first before applying for a new one.',
+          activeLoan: {
+            loanId: activeLoan.loan_id,
+            repaymentDate: activeLoan.repayment_date || null,
+            pendingAmount: Math.max(
+              0,
+              Number(activeLoan.total_repayment_amount || 0) - Number(activeLoan.total_paid || 0)
+            )
+          }
+        })
+      }
+
+      const resolvedKioskId = await resolveKioskId(kioskId)
+      const sql = `INSERT INTO loan_applications (user_id, initiated_at_kiosk_id, loan_amount, interest_rate, tenure_months, bank_name) VALUES (?, ?, ?, ?, ?, ?)`
+      const result = await db.execute(sql, [normalizedUserId, resolvedKioskId, amount, interest, tenure, bankName])
+      return res.status(201).json({ success: true, message: 'Loan application submitted', applicationId: result.insertId })
+    } catch (error) {
+      return res.status(500).json({ success: false, error: error.message })
+    }
+  })
+
+  app.post('/api/loan-journey/initiate', async (req, res) => {
+    const userId = req.body?.userId ? Number(req.body.userId) : null
+    const mobile = String(req.body?.mobile || '').trim()
+    const email = String(req.body?.email || '').trim().toLowerCase()
+    const panNumber = normalizePan(req.body?.panNumber || '')
+    const aadhaarRequestId = String(req.body?.aadhaarRequestId || '').trim()
+    const requestedAmount = Number(req.body?.requestedAmount || 0)
+    const tenureDays = Math.max(1, Number(req.body?.tenureDays || DEFAULT_TENURE_DAYS))
+    const bankName = String(req.body?.bankName || 'Pawansut Holding Limited').trim()
+    const ifscCode = String(req.body?.ifscCode || '').trim().toUpperCase()
+    const accountNumber = String(req.body?.accountNumber || '').replace(/\D/g, '')
+    const customerName = String(req.body?.customerName || 'Customer').trim()
+    const customerAddress = String(req.body?.customerAddress || '').trim()
+    const dateOfBirth = String(req.body?.dateOfBirth || '').trim()
+
+    if (!EMAIL_REGEX.test(email)) {
+      return res.status(400).json({ success: false, message: 'Valid email is required' })
+    }
+    if (!requestedAmount || requestedAmount <= 0) {
+      return res.status(400).json({ success: false, message: 'Valid requested amount is required' })
+    }
+    if (!aadhaarRequestId) {
+      return res.status(400).json({ success: false, message: 'Verified Digilocker requestId is required' })
+    }
+
+    const loanId = createLoanReferenceId()
+    const accountLast4 = accountNumber.length >= 4 ? accountNumber.slice(-4) : ''
+
+    try {
+      let eAadhaarRow = (await db.query(
+        `SELECT request_id, name, masked_uid, aadhaar_last4, dob, gender, address, district, city, state, pincode, country,
+                photo_url, aadhaar_pdf_url, aadhaar_jpeg_url, x509_subject_name, valid_aadhaar_dsc, response_payload
+         FROM e_aadhaar_verifications
+         WHERE request_id = ?
+         LIMIT 1`,
+        [aadhaarRequestId]
+      ))[0]
+
+      if (!eAadhaarRow) {
+        const payload = await fetchEAadhaarFromSignzy(aadhaarRequestId)
+        const parsed = parseEAadhaarResult(payload?.result || {})
+        await upsertEAadhaarVerification({
+          requestId: aadhaarRequestId,
+          userId,
+          mobile,
+          email,
+          parsed,
+          payload
+        })
+        eAadhaarRow = {
+          request_id: aadhaarRequestId,
+          name: parsed.name,
+          masked_uid: parsed.maskedUid,
+          aadhaar_last4: parsed.aadhaarLast4,
+          dob: parsed.dob,
+          gender: parsed.gender,
+          address: parsed.address,
+          district: parsed.district,
+          city: parsed.city,
+          state: parsed.state,
+          pincode: parsed.pincode,
+          country: parsed.country,
+          photo_url: parsed.photoUrl,
+          aadhaar_pdf_url: parsed.aadhaarPdfUrl,
+          aadhaar_jpeg_url: parsed.aadhaarJpegUrl,
+          x509_subject_name: parsed.x509SubjectName,
+          valid_aadhaar_dsc: parsed.validAadhaarDsc
+        }
+      }
+
+      if (!eAadhaarRow?.aadhaar_last4) {
+        return res.status(400).json({ success: false, message: 'Could not resolve Aadhaar details from Digilocker requestId' })
+      }
+
+      const resolvedCustomerName = String(eAadhaarRow.name || customerName || 'Customer').trim()
+      const resolvedCustomerAddress = String(eAadhaarRow.address || customerAddress || '').trim()
+      const resolvedDateOfBirth = String(eAadhaarRow.dob || dateOfBirth || '').trim()
+      const aadhaarLast4 = String(eAadhaarRow.aadhaar_last4 || '').trim()
+      const { sanctionedAmount, processingFee, gstAmount, finalDisbursement } = buildLoanFinancials(requestedAmount)
+      const sanctionLetter = buildSanctionLetterContent({
+        loanId,
+        customerName: resolvedCustomerName,
+        customerAddress: resolvedCustomerAddress,
+        dateOfBirth: resolvedDateOfBirth,
+        mobile,
+        email,
+        panNumber,
+        aadhaarLast4,
+        bankName,
+        ifscCode,
+        accountLast4,
+        sanctionedAmount,
+        processingFee,
+        gstAmount,
+        finalDisbursement,
+        tenureDays
+      })
+
+      await db.execute(
+        `INSERT INTO loan_journeys
+         (loan_id, user_id, mobile_number, email, customer_name, customer_address, date_of_birth, pan_number, aadhaar_request_id, aadhaar_last4, stage, sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days, total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code, sanction_letter_html)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'EMAIL_AADHAAR_VERIFIED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          loanId,
+          Number.isFinite(userId) ? userId : null,
+          mobile || null,
+          email,
+          resolvedCustomerName || null,
+          resolvedCustomerAddress || null,
+          resolvedDateOfBirth || null,
+          panNumber || null,
+          aadhaarRequestId || null,
+          aadhaarLast4 || null,
+          sanctionedAmount,
+          processingFee,
+          gstAmount,
+          finalDisbursement,
+          sanctionLetter.tenureDays,
+          sanctionLetter.totalInterestCharge,
+          sanctionLetter.totalRepaymentAmount,
+          sanctionLetter.repaymentDate,
+          bankName || null,
+          accountLast4 || null,
+          ifscCode || null,
+          sanctionLetter.html
+        ]
+      )
+
+      return res.json({
+        success: true,
+        message: 'Loan ID created',
+        loan: {
+          loanId,
+          stage: 'EMAIL_AADHAAR_VERIFIED',
+          customerName: resolvedCustomerName,
+          customerAddress: resolvedCustomerAddress,
+          dateOfBirth: resolvedDateOfBirth,
+          email,
+          mobile,
+          panNumber,
+          aadhaarRequestId,
+          aadhaarLast4,
+          bankName,
+          ifscCode,
+          accountLast4,
+          aadhaarName: eAadhaarRow.name || null,
+          aadhaarMaskedUid: eAadhaarRow.masked_uid || null,
+          aadhaarGender: eAadhaarRow.gender || null,
+          aadhaarPhotoUrl: eAadhaarRow.photo_url || null,
+          aadhaarPdfUrl: eAadhaarRow.aadhaar_pdf_url || null,
+          aadhaarJpegUrl: eAadhaarRow.aadhaar_jpeg_url || null,
+          sanctionedAmount,
+          processingFee,
+          gstAmount,
+          finalDisbursement,
+          sanctionDate: sanctionLetter.today,
+          repaymentDate: sanctionLetter.repaymentDate,
+          tenureDays: sanctionLetter.tenureDays,
+          totalInterestCharge: sanctionLetter.totalInterestCharge,
+          totalRepaymentAmount: sanctionLetter.totalRepaymentAmount,
+          sanctionLetterHtml: sanctionLetter.html
+        }
+      })
+    } catch (error) {
+      return res.status(500).json({ success: false, message: 'Failed to create loan journey', error: error.message })
+    }
+  })
+
+  app.post('/api/loan-journey/send-sanction-email', async (req, res) => {
+    const loanId = String(req.body?.loanId || '').trim()
+    if (!loanId) {
+      return res.status(400).json({ success: false, message: 'loanId is required' })
+    }
+
+    try {
+      console.log('[SANCTION_EMAIL] Send requested', { loanId })
+      const row = await attemptSanctionEmailForLoan(loanId)
+      console.log('[SANCTION_EMAIL] Sent successfully', { loanId, email: row.email })
+      return res.json({ success: true, message: 'Sanction letter sent to client email' })
+    } catch (error) {
+      const existing = await db.query(
+        `SELECT attempt_count
+         FROM sanction_email_retry_jobs
+         WHERE loan_id = ?
+         LIMIT 1`,
+        [loanId]
+      )
+      const schedule = await scheduleSanctionEmailRetry(
+        loanId,
+        error.message,
+        Number(existing[0]?.attempt_count || 0)
+      )
+      console.error('[SANCTION_EMAIL] Send failed', {
+        loanId,
+        error: error.message,
+        retryStatus: schedule.status,
+        retryInMins: schedule.delayMins,
+        retryAttempt: schedule.nextAttemptCount
+      })
+      return res.status(202).json({
+        success: false,
+        message: schedule.status === 'FAILED'
+          ? 'Sanction letter failed and retry limit reached'
+          : 'Sanction letter failed; auto-retry has been scheduled',
+        error: error.message,
+        retryScheduled: schedule.status === 'PENDING',
+        retryStatus: schedule.status,
+        nextRetryInMinutes: schedule.delayMins,
+        retryAttempt: schedule.nextAttemptCount
+      })
+    }
+  })
+
+  app.post('/api/loan-journey/send-voucher', async (req, res) => {
+    const loanId = String(req.body?.loanId || '').trim()
+    const productId = String(req.body?.productId || '').trim()
+    const amount = Number(req.body?.amount || 0)
+    const denominationDetails = Array.isArray(req.body?.denominationDetails) ? req.body.denominationDetails : []
+    const referenceId = String(req.body?.referenceId || '').trim() || null
+    const markAsDisbursed = req.body?.markAsDisbursed === true
+    const customerDetailsInput = req.body?.customerDetails && typeof req.body.customerDetails === 'object'
+      ? req.body.customerDetails
+      : null
+    const recipientDetailsInput = req.body?.recipientDetails && typeof req.body.recipientDetails === 'object'
+      ? req.body.recipientDetails
+      : null
+
+    if (!loanId || !productId) {
+      return res.status(400).json({ success: false, message: 'loanId and productId are required' })
+    }
+    if (!amount || amount <= 0) {
+      return res.status(400).json({ success: false, message: 'Valid amount is required' })
+    }
+    if (!denominationDetails.length) {
+      return res.status(400).json({ success: false, message: 'At least one denomination detail is required' })
+    }
+
+    try {
+      const existingVoucherOrder = await getVoucherOrderByLoanId(loanId)
+      if (existingVoucherOrder && ['PENDING', 'PROCESSING', 'SUCCESS'].includes(normalizeVoucherOrderStatus(existingVoucherOrder.status))) {
+        return res.status(409).json({
+          success: false,
+          message: 'Voucher order already exists for this loan',
+          voucherOrder: existingVoucherOrder
+        })
+      }
+
+      const loanRows = await db.query(
+        `SELECT loan_id, user_id, mobile_number, email, customer_name, stage
+         FROM loan_journeys
+         WHERE loan_id = ?
+         LIMIT 1`,
+        [loanId]
+      )
+      if (!loanRows.length) {
+        return res.status(404).json({ success: false, message: 'Loan not found' })
+      }
+
+      const loan = loanRows[0]
+      if (!EMAIL_REGEX.test(String(loan.email || '').trim().toLowerCase())) {
+        return res.status(400).json({ success: false, message: 'Loan email is missing or invalid' })
+      }
+
+      const customerDetails = {
+        name: String(customerDetailsInput?.name || loan.customer_name || 'Customer').trim(),
+        phoneNumber: String(customerDetailsInput?.phoneNumber || loan.mobile_number || '').trim(),
+        email: String(customerDetailsInput?.email || loan.email || '').trim().toLowerCase()
+      }
+      let productTitle = null
+      try {
+        const productResponse = await fetchHubbleProductById(productId)
+        productTitle = String(productResponse?.payload?.title || '').trim() || null
+      } catch (productError) {
+        console.warn('[HUBBLE_VOUCHER] Product lookup failed, continuing with productId only', {
+          productId,
+          error: productError.message
+        })
+      }
+      const recipientDetails = recipientDetailsInput ? {
+        name: String(recipientDetailsInput.name || customerDetails.name || '').trim(),
+        phoneNumber: String(recipientDetailsInput.phoneNumber || customerDetails.phoneNumber || '').trim()
+      } : null
+
+      const voucherOrder = await placeHubbleVoucherOrder({
+        loan,
+        productId,
+        productTitle,
+        amount,
+        denominationDetails,
+        recipientDetails,
+        customerDetails,
+        referenceId
+      })
+
+      if (markAsDisbursed) {
+        await db.execute(
+          `UPDATE loan_journeys
+           SET stage = 'DISBURSED'
+           WHERE loan_id = ?`,
+          [loanId]
+        )
+      }
+
+      return res.json({
+        success: true,
+        message: normalizeVoucherOrderStatus(voucherOrder?.status) === 'SUCCESS'
+          ? 'Voucher generated and emailed successfully'
+          : 'Voucher order placed successfully',
+        voucherOrder
+      })
+    } catch (error) {
+      return res.status(error.statusCode || 500).json({
+        success: false,
+        message: 'Failed to place Hubble voucher order',
+        error: error.message,
+        requestId: error.requestId || null,
+        details: error.payload || null
+      })
+    }
+  })
+
+  app.get('/api/loan-journey/voucher-order/:loanId', async (req, res) => {
+    const loanId = String(req.params?.loanId || '').trim()
+    if (!loanId) {
+      return res.status(400).json({ success: false, message: 'loanId is required' })
+    }
+
+    try {
+      const voucherOrder = await getVoucherOrderByLoanId(loanId)
+      if (!voucherOrder) {
+        return res.status(404).json({ success: false, message: 'Voucher order not found' })
+      }
+      return res.json({ success: true, voucherOrder })
+    } catch (error) {
+      return res.status(500).json({ success: false, message: 'Failed to fetch voucher order', error: error.message })
+    }
+  })
+}
+
+module.exports = {
+  registerLoanRoutes
+}

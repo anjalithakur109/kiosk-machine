@@ -25,6 +25,7 @@ const SIMPLE_AA_STATUS = Object.freeze({
     NOT_VERIFIED: 'NOT_VERIFIED'
 });
 const AA_STATUS_POLL_INTERVAL_MS = 10000;
+const JOURNEY_AUTOSAVE_DEBOUNCE_MS = 800;
 const JOURNEY_STAGES = [
     { id: 1, title: 'Profile Verified' },
     { id: 2, title: 'Bank Details' },
@@ -228,7 +229,15 @@ const buildPersistedLoanApplicationState = ({
             panAddress: fetchedData.panAddress || '',
             aadhaarLast4: fetchedData.aadhaarLast4 || '',
             camsProfile: fetchedData.camsProfile || null,
-            aaStatus: fetchedData.aaStatus || null
+            aaStatus: fetchedData.aaStatus
+                ? {
+                    status: fetchedData.aaStatus.status || '',
+                    phase: fetchedData.aaStatus.phase || '',
+                    consentStatus: fetchedData.aaStatus.consentStatus || '',
+                    consentId: fetchedData.aaStatus.consentId || '',
+                    consentHandle: fetchedData.aaStatus.consentHandle || ''
+                }
+                : null
         }
         : null,
     verificationData: verificationData || null,
@@ -273,9 +282,6 @@ const buildPersistedLoanApplicationState = ({
     moneyOneConfig: moneyOneConfig || null,
     moneyOneState: moneyOneState
         ? {
-            connecting: Boolean(moneyOneState.connecting),
-            polling: Boolean(moneyOneState.polling),
-            fetchingData: Boolean(moneyOneState.fetchingData),
             consentHandle: moneyOneState.consentHandle || '',
             consentId: moneyOneState.consentId || '',
             redirectUrl: moneyOneState.redirectUrl || '',
@@ -424,32 +430,55 @@ function LoanApplication() {
         selectedAccount: null,
         session: null
     });
+    const autoSaveTimeoutRef = useRef(null);
+    const lastAutoSavedSnapshotRef = useRef('');
 
     useEffect(() => {
-        // Only start auto-saving once step 1 data fetch resolves OR if we restored from a future step
         const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
-        if (storedUser.mobile_number) {
-            const stateToSave = buildPersistedLoanApplicationState({
-                userMobile: storedUser.mobile_number,
-                step,
-                fetchedData,
-                verificationData,
-                aadhaarFetchState,
-                selectedOffer,
-                selectedAmount,
-                selectedTenure,
-                loanJourney,
-                bankDetails,
-                savedBankSuggestion,
-                moneyOneConfig,
-                moneyOneState
-            });
+        if (!storedUser.mobile_number) return;
+
+        const stateToSave = buildPersistedLoanApplicationState({
+            userMobile: storedUser.mobile_number,
+            step,
+            fetchedData,
+            verificationData,
+            aadhaarFetchState,
+            selectedOffer,
+            selectedAmount,
+            selectedTenure,
+            loanJourney,
+            bankDetails,
+            savedBankSuggestion,
+            moneyOneConfig,
+            moneyOneState
+        });
+        const snapshot = JSON.stringify(stateToSave);
+
+        if (snapshot === lastAutoSavedSnapshotRef.current) {
+            return;
+        }
+
+        if (autoSaveTimeoutRef.current) {
+            window.clearTimeout(autoSaveTimeoutRef.current);
+        }
+
+        autoSaveTimeoutRef.current = window.setTimeout(() => {
             try {
                 persistLoanApplicationState(stateToSave);
+                lastAutoSavedSnapshotRef.current = snapshot;
             } catch (error) {
                 console.error('Auto-save failed:', error);
+            } finally {
+                autoSaveTimeoutRef.current = null;
             }
-        }
+        }, JOURNEY_AUTOSAVE_DEBOUNCE_MS);
+
+        return () => {
+            if (autoSaveTimeoutRef.current) {
+                window.clearTimeout(autoSaveTimeoutRef.current);
+                autoSaveTimeoutRef.current = null;
+            }
+        };
     }, [step, fetchedData, verificationData, aadhaarFetchState, selectedOffer, selectedAmount, selectedTenure, loanJourney, bankDetails, savedBankSuggestion, moneyOneConfig, moneyOneState]);
     const [pennyDropStatus, setPennyDropStatus] = useState({
         started: false,

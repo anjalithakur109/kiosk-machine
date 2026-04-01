@@ -185,7 +185,12 @@ const formatElapsedAaTime = (seconds) => {
 const getAaStatusViewModel = ({ aaStatus, hasFreshAaProfile, moneyOneState, trackingElapsedSeconds = 0 }) => {
     const backendStatus = String(aaStatus?.status || '').trim().toUpperCase();
     const backendPhase = String(aaStatus?.phase || '').trim().toUpperCase();
-    const hasVerifiedAaData = hasFreshAaProfile || moneyOneState.accounts.length > 0;
+    const hasVerifiedAaData = hasFreshAaProfile
+        || Boolean(aaStatus?.hasFreshProfile)
+        || Boolean(aaStatus?.hasPushData)
+        || backendPhase === 'VERIFIED'
+        || backendStatus === SIMPLE_AA_STATUS.VERIFIED
+        || moneyOneState.accounts.length > 0;
     const formattedElapsed = formatElapsedAaTime(trackingElapsedSeconds);
     const hasPendingAaState = moneyOneState.connecting
         || moneyOneState.consentWindowOpen
@@ -253,7 +258,14 @@ const getAaStatusViewModel = ({ aaStatus, hasFreshAaProfile, moneyOneState, trac
 };
 
 const isAaVerified = ({ aaStatus, hasFreshAaProfile, moneyOneState }) => {
-    return hasFreshAaProfile || moneyOneState.accounts.length > 0;
+    const backendStatus = String(aaStatus?.status || '').trim().toUpperCase();
+    const backendPhase = String(aaStatus?.phase || '').trim().toUpperCase();
+    return hasFreshAaProfile
+        || Boolean(aaStatus?.hasFreshProfile)
+        || Boolean(aaStatus?.hasPushData)
+        || backendPhase === 'VERIFIED'
+        || backendStatus === SIMPLE_AA_STATUS.VERIFIED
+        || moneyOneState.accounts.length > 0;
 };
 
 const shouldResetStaleAaSession = ({ aaStatus = null, camsProfile = null, moneyOneState = null }) => {
@@ -329,7 +341,9 @@ const buildPersistedLoanApplicationState = ({
                     phase: fetchedData.aaStatus.phase || '',
                     consentStatus: fetchedData.aaStatus.consentStatus || '',
                     consentId: fetchedData.aaStatus.consentId || '',
-                    consentHandle: fetchedData.aaStatus.consentHandle || ''
+                    consentHandle: fetchedData.aaStatus.consentHandle || '',
+                    hasFreshProfile: Boolean(fetchedData.aaStatus.hasFreshProfile),
+                    hasPushData: Boolean(fetchedData.aaStatus.hasPushData)
                 }
                 : null
         }

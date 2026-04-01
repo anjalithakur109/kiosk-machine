@@ -497,6 +497,12 @@ function registerSupportRoutes(app, deps) {
         })
         const latestCamsProfile = aaStatusPayload.camsProfile
         const resolvedAadhaarLast4 = aadhaarLast4 || latestCamsProfile?.aadhaarLast4 || null
+        const latestCreditReport = creditBureauRows[0] || null
+        const parsedCreditSummary = parseJsonObjectSafely(latestCreditReport?.parsed_summary) || {}
+        const resolvedCibilScore = eligibilityRows[0]?.cibil_score
+          ?? latestCreditReport?.credit_score
+          ?? parsedCreditSummary?.creditScore
+          ?? null
 
         res.json({
           success: true,
@@ -507,8 +513,8 @@ function registerSupportRoutes(app, deps) {
             dob: panRows[0]?.dob || null,
             aadhaar_last4: resolvedAadhaarLast4,
             pan_address: panAddress,
-            cibil_score: eligibilityRows[0]?.cibil_score ?? null,
-            credit_report: creditBureauRows[0] || null,
+            cibil_score: resolvedCibilScore,
+            credit_report: latestCreditReport,
             aadhaar_verification: aadhaarVerificationRows[0] ? mapEAadhaarRowToResponse(aadhaarVerificationRows[0]) : null,
             saved_bank_suggestion: savedBankSuggestion,
             aa_status: {

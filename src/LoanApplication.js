@@ -537,10 +537,6 @@ function LoanApplication() {
     const [moneyOneConfig] = useState(DEFAULT_MONEYONE_CONFIG);
     const [moneyOneState, setMoneyOneState] = useState(DEFAULT_MONEYONE_STATE);
     const [isProgressHydrated, setIsProgressHydrated] = useState(false);
-    const [emailOtp, setEmailOtp] = useState('');
-    const [emailOtpSent, setEmailOtpSent] = useState(false);
-    const [emailOtpCooldown, setEmailOtpCooldown] = useState(0);
-    const [isSendingEmailOtp, setIsSendingEmailOtp] = useState(false);
     const autoSaveTimeoutRef = useRef(null);
     const lastAutoSavedSnapshotRef = useRef('');
 
@@ -624,14 +620,6 @@ function LoanApplication() {
             cancelled = true;
         };
     }, [requestedAmount]);
-
-    useEffect(() => {
-        if (emailOtpCooldown <= 0) return undefined;
-        const timer = setTimeout(() => {
-            setEmailOtpCooldown((prev) => Math.max(0, prev - 1));
-        }, 1000);
-        return () => clearTimeout(timer);
-    }, [emailOtpCooldown]);
 
     useEffect(() => {
         if (!isProgressHydrated) return;
@@ -2519,43 +2507,6 @@ function LoanApplication() {
         }
     };
 
-    const handleSendEmailOtp = async () => {
-        const email = String(verificationData.officialEmail).trim();
-        if (!email || !/\S+@\S+\.\S+/.test(email)) {
-            showPopup("Please provide a valid official email address.", "error");
-            return;
-        }
-
-        if (emailOtpCooldown > 0) return;
-
-        setIsSendingEmailOtp(true);
-        try {
-            const baseUrl = getApiBaseUrl();
-            const response = await fetch(`${baseUrl}/api/send-otp`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ email, purpose: 'loan_verification' })
-            });
-
-            const data = await response.json().catch(() => ({}));
-            if (response.ok) {
-                const message = data.devOtp
-                    ? `OTP for testing: ${data.devOtp}`
-                    : "OTP sent successfully to your email.";
-                showPopup(message, "success");
-                setEmailOtpSent(true);
-                setEmailOtpCooldown(30);
-            } else {
-                showPopup(data.message || "Failed to send OTP.", "error");
-            }
-        } catch (error) {
-            console.error("Email OTP Error:", error);
-            showPopup("Server error. Please try again later.", "error");
-        } finally {
-            setIsSendingEmailOtp(false);
-        }
-    };
-
     const handleFinalVerificationSubmit = (e) => {
         e.preventDefault();
         const { aadhaarRequestId } = verificationData;
@@ -2576,10 +2527,6 @@ function LoanApplication() {
         setLoading(true);
         (async () => {
             try {
-                if (emailOtpSent && !emailOtp) {
-                    showPopup("Please enter and verify Email OTP.", "error");
-                    return;
-                }
                 const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
                 const email = String(verificationData.officialEmail || storedUser.email || '').trim();
                 const baseUrl = getApiBaseUrl();
@@ -2631,7 +2578,6 @@ function LoanApplication() {
                         aadhaarRequestId,
                         requestedAmount: requestAmount,
                         tenureDays,
-                        emailOtp,
                         bankName: moneyOneState.selectedAccount?.bank || selectedOffer?.bank || 'Pawansut Holding Limited',
                         accountNumber: bankDetails.accountNumber,
                         ifscCode: bankDetails.ifscCode,
@@ -3616,59 +3562,6 @@ function LoanApplication() {
                             </p>
 
                             <form onSubmit={handleFinalVerificationSubmit}>
-                                <div className="form-group" style={{ marginBottom: '25px' }}>
-                                    <label htmlFor="officialEmail" style={{ color: '#0f172a', fontWeight: '600' }}>Official Email Address <span className="required">*</span></label>
-                                    <input
-                                        type="email"
-                                        id="officialEmail"
-                                        name="officialEmail"
-                                        placeholder="name@company.com"
-                                        className="form-control"
-                                        style={{ height: '54px', borderRadius: '14px', border: '1.5px solid #e2e8f0' }}
-                                        value={verificationData.officialEmail}
-                                        onChange={(e) => setVerificationData(prev => ({ ...prev, officialEmail: e.target.value }))}
-                                        required
-                                        inputMode="email"
-                                        data-layout="email"
-                                    />
-                                    <button
-                                        type="button"
-                                        className="secondary-btn"
-                                        style={{ marginTop: '10px', width: '100%', borderRadius: '12px', height: '48px', fontWeight: '600' }}
-                                        onClick={handleSendEmailOtp}
-                                        disabled={isSendingEmailOtp || emailOtpCooldown > 0}
-                                    >
-                                        {isSendingEmailOtp
-                                            ? 'Sending...'
-                                            : emailOtpCooldown > 0
-                                                ? `Resend in ${emailOtpCooldown}s`
-                                                : emailOtpSent
-                                                    ? 'Resend OTP'
-                                                    : 'Send OTP for Email Verification'}
-                                    </button>
-                                </div>
-
-                                {emailOtpSent && (
-                                    <div className="form-group slide-down" style={{ marginBottom: '25px' }}>
-                                        <label htmlFor="emailOtp" style={{ color: '#0f172a', fontWeight: '600' }}>Verify Email OTP <span className="required">*</span></label>
-                                        <input
-                                            type="text"
-                                            id="emailOtp"
-                                            name="emailOtp"
-                                            placeholder="Enter 4-digit OTP"
-                                            className="form-control"
-                                            style={{ height: '54px', borderRadius: '14px', border: '1.5px solid #e2e8f0' }}
-                                            value={emailOtp}
-                                            onChange={(e) => setEmailOtp(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                                            required
-                                            maxLength="4"
-                                            inputMode="none"
-                                            data-layout="numeric"
-                                            autoComplete="one-time-code"
-                                        />
-                                    </div>
-                                )}
-
                                 <div className="form-group">
                                     <label>DigiLocker Aadhaar Verification</label>
                                     <div className="digilocker-panel">

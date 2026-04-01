@@ -829,6 +829,16 @@ function LoanApplication() {
         }
         moneyOnePopupRef.current = null;
     });
+    const stopMoneyonePopupTracking = useEffectEvent(() => {
+        if (moneyOnePopupRetryTimerRef.current) {
+            window.clearTimeout(moneyOnePopupRetryTimerRef.current);
+            moneyOnePopupRetryTimerRef.current = null;
+        }
+        if (moneyOnePopupMonitorRef.current) {
+            window.clearInterval(moneyOnePopupMonitorRef.current);
+            moneyOnePopupMonitorRef.current = null;
+        }
+    });
     const scheduleMoneyonePopupRetry = useEffectEvent((url) => {
         if (!url) return;
         if (moneyOnePopupRetryTimerRef.current) {
@@ -918,7 +928,6 @@ function LoanApplication() {
     const applyMoneyoneJourneyReturn = useEffectEvent(async ({
         search = '',
         currentUrl = '',
-        popupWindow = null,
         replaceHistory = false
     } = {}) => {
         const searchParams = new URLSearchParams(search || '');
@@ -957,16 +966,12 @@ function LoanApplication() {
             }
         }));
 
-        closeMoneyonePopupWindow();
+        stopMoneyonePopupTracking();
 
         if (consentId) {
-            showPopup('Consent captured successfully. You can fetch accounts now.', 'success');
+            showPopup('Consent captured successfully. You can fetch accounts now. The AA window will stay open until you close it.', 'success');
         } else if (sessionId || requestId) {
             showPopup('Consent session resumed. Complete the Account Aggregator flow, then refresh status.', 'info');
-        }
-
-        if (popupWindow && !popupWindow.closed) {
-            popupWindow.close();
         }
 
         if (replaceHistory) {
@@ -1017,7 +1022,6 @@ function LoanApplication() {
                 applyMoneyoneJourneyReturn({
                     search: popupUrl.search,
                     currentUrl: popupUrl.toString(),
-                    popupWindow: moneyOnePopupRef.current
                 }).catch((error) => {
                     console.error('Moneyone popup callback handling failed:', error);
                 });

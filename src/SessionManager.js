@@ -1,7 +1,7 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 
-const INACTIVITY_LIMIT = 3 * 60 * 1000; // 3 minutes in milliseconds
+const INACTIVITY_LIMIT = 7 * 60 * 1000; // 7 minutes in milliseconds
 const PUBLIC_PATHS = new Set(['/', '/login', '/check-eligibility', '/payment-success', '/payment-failure']);
 
 const SessionManager = () => {

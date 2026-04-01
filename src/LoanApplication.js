@@ -17,7 +17,6 @@ const DIGILOCKER_MIN_POLL_GAP_MS = 6000;
 const DIGILOCKER_POPUP_NAME = 'finncube-digilocker-verification';
 const MONEYONE_POLL_INTERVAL_MS = 5000;
 const MONEYONE_MAX_POLL_ATTEMPTS = 12;
-const MONEYONE_POPUP_RETRY_DELAY_MS = 1200;
 const DEFAULT_MONEYONE_AA_HANDLE = 'onemoney';
 const MONEYONE_POPUP_NAME = 'finncube-moneyone-consent';
 const SIMPLE_AA_STATUS = Object.freeze({
@@ -33,7 +32,7 @@ const JOURNEY_STAGES = [
     { id: 2, title: 'Bank Details' },
     { id: 3, title: 'Loan Selection' },
     { id: 4, title: 'Selfie KYC' },
-    { id: 5, title: 'OTP Verification' },
+    { id: 5, title: 'Aadhaar Verification' },
     { id: 6, title: 'Loan Summary' },
     { id: 7, title: 'Penny Drop' },
     { id: 8, title: 'Disbursement' }
@@ -42,7 +41,6 @@ const JOURNEY_STAGES = [
 const DEFAULT_VERIFICATION_DATA = {
     aadhaarRequestId: '',
     officialEmail: '',
-    emailOtp: '',
     selfieTempUrl: '',
     faceMatchDone: false,
     faceMatchSimilarity: null
@@ -67,6 +65,10 @@ const DEFAULT_MONEYONE_STATE = {
     connecting: false,
     polling: false,
     fetchingData: false,
+    consentWindowOpen: false,
+    consentStartedAt: '',
+    lastStatusCheckAt: '',
+    nextStatusCheckAt: '',
     consentHandle: '',
     consentId: '',
     redirectUrl: '',
@@ -168,11 +170,25 @@ const buildMoneyoneAccountFromCamsProfile = (camsProfile) => {
     };
 };
 
-const getAaStatusViewModel = ({ aaStatus, hasFreshAaProfile, moneyOneState }) => {
+const formatElapsedAaTime = (seconds) => {
+    if (!Number.isFinite(seconds) || seconds <= 0) {
+        return '';
+    }
+    if (seconds < 60) {
+        return `${seconds}s`;
+    }
+    const mins = Math.floor(seconds / 60);
+    const rem = seconds % 60;
+    return rem ? `${mins}m ${rem}s` : `${mins}m`;
+};
+
+const getAaStatusViewModel = ({ aaStatus, hasFreshAaProfile, moneyOneState, trackingElapsedSeconds = 0 }) => {
     const backendStatus = String(aaStatus?.status || '').trim().toUpperCase();
     const backendPhase = String(aaStatus?.phase || '').trim().toUpperCase();
     const hasVerifiedAaData = hasFreshAaProfile || moneyOneState.accounts.length > 0;
+    const formattedElapsed = formatElapsedAaTime(trackingElapsedSeconds);
     const hasPendingAaState = moneyOneState.connecting
+        || moneyOneState.consentWindowOpen
         || moneyOneState.fetchingData
         || moneyOneState.status === 'PENDING'
         || moneyOneState.status === 'WAITING_FOR_CONSENT'
@@ -193,7 +209,9 @@ const getAaStatusViewModel = ({ aaStatus, hasFreshAaProfile, moneyOneState }) =>
         return {
             tone: 'pending',
             label: 'Consent Active',
-            helperMessage: String(aaStatus?.helperMessage || '').trim() || 'Consent is active. CAMS financial data should appear shortly.'
+            helperMessage: String(aaStatus?.helperMessage || '').trim() || (formattedElapsed
+                ? `Consent is active. We have been checking for ${formattedElapsed}. CAMS data usually arrives within 30-60 seconds.`
+                : 'Consent is active. CAMS data usually arrives within 30-60 seconds.')
         };
     }
 
@@ -201,7 +219,9 @@ const getAaStatusViewModel = ({ aaStatus, hasFreshAaProfile, moneyOneState }) =>
         return {
             tone: 'pending',
             label: 'Data Pending',
-            helperMessage: String(aaStatus?.helperMessage || '').trim() || 'Consent is active. Waiting for usable CAMS financial data to arrive.'
+            helperMessage: String(aaStatus?.helperMessage || '').trim() || (trackingElapsedSeconds >= 20
+                ? `Consent is approved. We are still waiting for AA bank data after ${formattedElapsed}. This is taking a little longer than usual, but we will keep checking automatically.`
+                : 'Consent is approved. Waiting for AA bank data to arrive. This usually takes 30-60 seconds.')
         };
     }
 
@@ -211,11 +231,17 @@ const getAaStatusViewModel = ({ aaStatus, hasFreshAaProfile, moneyOneState }) =>
             label: 'Pending',
             helperMessage: String(aaStatus?.helperMessage || '').trim() || (moneyOneState.connecting
                 ? 'We opened the CAMS validation journey in a separate window.'
+                : moneyOneState.consentWindowOpen
+                    ? 'Complete the CAMS consent in the popup window. Once it closes, we will start checking the status automatically.'
                 : moneyOneState.status === 'WAITING_FOR_CONSENT'
-                    ? 'CAMS consent is still pending. Retry the status check or reopen the validation window.'
-                    : moneyOneState.consentId && !moneyOneState.accounts.length
-                        ? 'Consent is complete. Fetch the salary account to continue.'
-                        : 'CAMS verification is in progress.')
+                    ? 'CAMS consent is still pending. Complete the AA window and we will continue checking automatically.'
+                    : moneyOneState.fetchingData
+                        ? 'Consent is complete. Fetching bank statement data automatically.'
+                        : moneyOneState.consentId && !moneyOneState.accounts.length
+                            ? (trackingElapsedSeconds >= 20
+                                ? `Consent is complete. We have been waiting ${formattedElapsed} for AA bank data and will keep tracking it automatically.`
+                                : 'Consent is complete. Waiting for AA bank data and tracking it automatically.')
+                            : 'CAMS verification is in progress. We will keep checking automatically.')
         };
     }
 
@@ -351,7 +377,11 @@ const buildPersistedLoanApplicationState = ({
                     status: moneyOneState.session.status || '',
                     last_event_status: moneyOneState.session.last_event_status || ''
                 }
-                : null
+                : null,
+            consentStartedAt: moneyOneState.consentStartedAt || '',
+            lastStatusCheckAt: moneyOneState.lastStatusCheckAt || '',
+            nextStatusCheckAt: moneyOneState.nextStatusCheckAt || '',
+            consentWindowOpen: Boolean(moneyOneState.consentWindowOpen)
         }
         : null
 });
@@ -462,9 +492,6 @@ function LoanApplication() {
     const [livePhoto, setLivePhoto] = useState(null);
     const [fetchedData, setFetchedData] = useState(null);
     const [verificationData, setVerificationData] = useState(DEFAULT_VERIFICATION_DATA);
-    const [otpStatus, setOtpStatus] = useState({
-        emailSent: false
-    });
     const [bankConsent, setBankConsent] = useState(false);
     const [aadhaarConsent, setAadhaarConsent] = useState(false);
     const [aadhaarFetchState, setAadhaarFetchState] = useState(DEFAULT_AADHAAR_FETCH_STATE);
@@ -544,7 +571,11 @@ function LoanApplication() {
                     consentId: resetStaleAaSession ? '' : hydratedMoneyOneState.consentId,
                     redirectUrl: resetStaleAaSession ? '' : hydratedMoneyOneState.redirectUrl,
                     status: resetStaleAaSession ? '' : hydratedMoneyOneState.status,
-                    session: resetStaleAaSession ? null : hydratedMoneyOneState.session
+                    session: resetStaleAaSession ? null : hydratedMoneyOneState.session,
+                    consentWindowOpen: false,
+                    consentStartedAt: resetStaleAaSession ? '' : hydratedMoneyOneState.consentStartedAt,
+                    lastStatusCheckAt: resetStaleAaSession ? '' : hydratedMoneyOneState.lastStatusCheckAt,
+                    nextStatusCheckAt: resetStaleAaSession ? '' : hydratedMoneyOneState.nextStatusCheckAt
                 });
                 lastAutoSavedSnapshotRef.current = JSON.stringify(savedState);
             } catch (error) {
@@ -699,6 +730,7 @@ function LoanApplication() {
     const [moneyOneModal, setMoneyOneModal] = useState({ open: false, url: '' });
     const [digilockerModal, setDigilockerModal] = useState({ open: false, url: '' });
     const [cameraReady, setCameraReady] = useState(false);
+    const [aaTrackerNow, setAaTrackerNow] = useState(Date.now());
     const videoRef = useRef(null);
     const cameraRetryTimeoutRef = useRef(null);
     const digilockerPollRef = useRef(null);
@@ -829,7 +861,7 @@ function LoanApplication() {
         moneyOnePollingConsentRef.current = '';
         moneyOneStatusRequestRef.current = { inFlight: false, consentHandle: '' };
         moneyOnePollMetaRef.current = { attempts: 0 };
-        setMoneyOneState((prev) => ({ ...prev, polling: false }));
+        setMoneyOneState((prev) => ({ ...prev, polling: false, nextStatusCheckAt: '' }));
     });
     const stopAaCompletionRefresh = useEffectEvent(() => {
         if (aaCompletionRefreshRef.current.timerId) {
@@ -866,26 +898,6 @@ function LoanApplication() {
             window.clearInterval(moneyOnePopupMonitorRef.current);
             moneyOnePopupMonitorRef.current = null;
         }
-    });
-    const scheduleMoneyonePopupRetry = useEffectEvent((url) => {
-        if (!url) return;
-        if (moneyOnePopupRetryTimerRef.current) {
-            window.clearTimeout(moneyOnePopupRetryTimerRef.current);
-        }
-
-        moneyOnePopupRetryTimerRef.current = window.setTimeout(() => {
-            moneyOnePopupRetryTimerRef.current = null;
-            const popupClosed = !moneyOnePopupRef.current || moneyOnePopupRef.current.closed;
-            const consentCaptured = Boolean(moneyOneState.consentId || moneyOneState.accounts.length);
-            if (!popupClosed || consentCaptured || step !== 2) {
-                return;
-            }
-
-            const popupLaunch = openMoneyoneJourneyPopup(url);
-            if (!popupLaunch?.ok) {
-                setMoneyOneModal({ open: true, url });
-            }
-        }, MONEYONE_POPUP_RETRY_DELAY_MS);
     });
     const primeMoneyoneJourneyPopup = useEffectEvent(() => {
         const popupWidth = 520;
@@ -984,9 +996,13 @@ function LoanApplication() {
             ...prev,
             connecting: false,
             polling: false,
+            consentWindowOpen: false,
             consentHandle: sessionId || requestId || prev.consentHandle,
             consentId: consentId || prev.consentId,
             status: consentStatus || (consentId ? 'CONSENT_APPROVED' : prev.status),
+            consentStartedAt: prev.consentStartedAt || new Date().toISOString(),
+            lastStatusCheckAt: new Date().toISOString(),
+            nextStatusCheckAt: '',
             session: {
                 ...(prev.session || {}),
                 consent_id: consentId || prev.session?.consent_id || '',
@@ -996,10 +1012,12 @@ function LoanApplication() {
 
         stopMoneyonePopupTracking();
 
+        closeMoneyonePopupWindow();
+
         if (consentId) {
-            showPopup('Consent captured successfully. You can fetch accounts now. The AA window will stay open until you close it.', 'success');
+            showPopup('Consent captured successfully. We are tracking your AA status automatically now.', 'success');
         } else if (sessionId || requestId) {
-            showPopup('Consent session resumed. Complete the Account Aggregator flow, then refresh status.', 'info');
+            showPopup('Consent session resumed. Complete the Account Aggregator flow and we will keep tracking the status automatically.', 'info');
         }
 
         if (replaceHistory) {
@@ -1036,9 +1054,13 @@ function LoanApplication() {
                 const consentCaptured = Boolean(moneyOneState.consentId || moneyOneState.accounts.length);
                 stopMoneyonePopupTracking();
                 moneyOnePopupRef.current = null;
+                setMoneyOneState((prev) => ({
+                    ...prev,
+                    consentWindowOpen: false
+                }));
 
                 if (!consentCaptured && step === 2) {
-                    scheduleMoneyonePopupRetry(url);
+                    showPopup('The CAMS popup was closed before consent completed. Reopen the AA window to continue.', 'info');
                 }
                 return;
             }
@@ -1064,8 +1086,6 @@ function LoanApplication() {
             }
         }, 1000);
 
-        scheduleMoneyonePopupRetry(url);
-
         return { ok: true };
     });
     useEffect(() => {
@@ -1080,6 +1100,37 @@ function LoanApplication() {
     useEffect(() => () => {
         closeMoneyonePopupWindow();
     }, [closeMoneyonePopupWindow]);
+    useEffect(() => {
+        const shouldTrack = step === 2 && (
+            moneyOneState.connecting ||
+            moneyOneState.polling ||
+            moneyOneState.fetchingData ||
+            Boolean(moneyOneState.consentId) ||
+            ['PENDING', 'CONSENT_ACTIVE', 'DATA_PENDING'].includes(String(fetchedData?.aaStatus?.phase || '').trim().toUpperCase()) ||
+            String(fetchedData?.aaStatus?.status || '').trim().toUpperCase() === SIMPLE_AA_STATUS.PENDING
+        );
+
+        if (!shouldTrack) {
+            return undefined;
+        }
+
+        setAaTrackerNow(Date.now());
+        const timer = window.setInterval(() => {
+            setAaTrackerNow(Date.now());
+        }, 1000);
+
+        return () => {
+            window.clearInterval(timer);
+        };
+    }, [
+        step,
+        moneyOneState.connecting,
+        moneyOneState.polling,
+        moneyOneState.fetchingData,
+        moneyOneState.consentId,
+        fetchedData?.aaStatus?.phase,
+        fetchedData?.aaStatus?.status
+    ]);
     const applyFetchedAadhaarDetails = useEffectEvent((details) => {
         if (!details) return;
         setAadhaarFetchState({
@@ -1274,6 +1325,9 @@ function LoanApplication() {
                 consentHandle: resetStaleAaSession ? '' : (data.aaStatus?.consentHandle || prev.consentHandle),
                 redirectUrl: resetStaleAaSession ? '' : prev.redirectUrl,
                 status: resetStaleAaSession ? '' : (data.aaStatus?.consentStatus || prev.status),
+                consentStartedAt: resetStaleAaSession ? '' : (prev.consentStartedAt || (data.aaStatus?.consentId ? new Date().toISOString() : '')),
+                lastStatusCheckAt: resetStaleAaSession ? '' : new Date().toISOString(),
+                nextStatusCheckAt: resetStaleAaSession ? '' : (step === 2 && !hasVerifiedAaData ? new Date(Date.now() + AA_STATUS_POLL_INTERVAL_MS).toISOString() : ''),
                 session: resetStaleAaSession ? null : prev.session
             }));
 
@@ -1363,7 +1417,6 @@ function LoanApplication() {
         const hasBackendPendingAaState = ['PENDING'].includes(aaStatusCode)
             || ['PENDING', 'CONSENT_ACTIVE', 'DATA_PENDING'].includes(aaPhaseCode);
         const shouldPollAaStatus = Boolean(
-            moneyOneState.consentHandle ||
             moneyOneState.consentId ||
             hasBackendPendingAaState
         );
@@ -1384,7 +1437,6 @@ function LoanApplication() {
         };
     }, [
         step,
-        moneyOneState.consentHandle,
         moneyOneState.consentId,
         fetchedData?.aaStatus?.status,
         fetchedData?.aaStatus?.phase,
@@ -1612,13 +1664,18 @@ function LoanApplication() {
             const exceededPendingWindow = isStillPending && moneyOnePollMetaRef.current.attempts >= MONEYONE_MAX_POLL_ATTEMPTS;
             const shouldStopPolling = isTerminalStatus || Boolean(nextConsentId) || exceededPendingWindow;
             const shouldScheduleAaRefresh = step === 2 && (isTerminalStatus || Boolean(nextConsentId));
+            const nowIso = new Date().toISOString();
+            const nextCheckIso = shouldStopPolling ? '' : new Date(Date.now() + MONEYONE_POLL_INTERVAL_MS).toISOString();
 
             setMoneyOneState((prev) => ({
                 ...prev,
                 session,
                 consentId: nextConsentId || prev.consentId,
                 status: exceededPendingWindow ? 'WAITING_FOR_CONSENT' : (nextStatus || prev.status),
-                polling: shouldStopPolling ? false : prev.polling
+                polling: shouldStopPolling ? false : prev.polling,
+                consentStartedAt: prev.consentStartedAt || nowIso,
+                lastStatusCheckAt: nowIso,
+                nextStatusCheckAt: nextCheckIso
             }));
 
             if (shouldStopPolling) {
@@ -1668,6 +1725,10 @@ function LoanApplication() {
             connecting: true,
             status: '',
             polling: false,
+            consentWindowOpen: false,
+            consentStartedAt: prev.consentStartedAt || new Date().toISOString(),
+            lastStatusCheckAt: '',
+            nextStatusCheckAt: '',
             accounts: [],
             selectedLinkRefNumber: '',
             selectedAccount: null
@@ -1731,7 +1792,11 @@ function LoanApplication() {
                 consentHandle,
                 redirectUrl,
                 status: String(data?.consent?.status || 'PENDING').trim(),
-                polling: Boolean(consentHandle)
+                polling: false,
+                consentWindowOpen: !useKioskJourneyWindow && Boolean(redirectUrl),
+                consentStartedAt: prev.consentStartedAt || new Date().toISOString(),
+                lastStatusCheckAt: '',
+                nextStatusCheckAt: ''
             }));
 
             if (data?.reused) {
@@ -1749,20 +1814,23 @@ function LoanApplication() {
                     if (!launchedInKiosk?.ok) {
                         showPopup("CAMS validation could not open in kiosk mode. Please restart the kiosk app and try again.", "error");
                     } else {
-                        showPopup("CAMS validation opened in a separate window. Complete it there, then refresh status if needed.", "info");
+                        showPopup("CAMS validation opened in a separate window. Complete it there and we will track the status automatically here.", "info");
                     }
                 } else {
-                    stopMoneyonePopupTracking();
-                    if (moneyOnePopupRef.current && !moneyOnePopupRef.current.closed) {
-                        moneyOnePopupRef.current.close();
+                    const popupLaunch = openMoneyoneJourneyPopup(redirectUrl);
+                    if (!popupLaunch?.ok) {
+                        setMoneyOneState((prev) => ({
+                            ...prev,
+                            consentWindowOpen: false
+                        }));
+                        setMoneyOneModal({ open: true, url: redirectUrl });
+                    } else {
+                        showPopup("Complete the CAMS consent in the popup window. After it closes, we will start checking automatically.", "info");
                     }
-                    moneyOnePopupRef.current = null;
-                    setMoneyOneModal({ open: true, url: redirectUrl });
-                    showPopup("CAMS validation opened in this window. Complete it here, then come back to continue.", "info");
                 }
             }
 
-            if (consentHandle) {
+            if (consentHandle && useKioskJourneyWindow) {
                 stopAaCompletionRefresh();
                 if (moneyOnePollRef.current) {
                     window.clearInterval(moneyOnePollRef.current);
@@ -1773,6 +1841,10 @@ function LoanApplication() {
                 moneyOnePollMetaRef.current = { attempts: 0 };
                 moneyOnePollRef.current = window.setInterval(() => {
                     if (moneyOnePollingConsentRef.current !== consentHandle) return;
+                    setMoneyOneState((prev) => ({
+                        ...prev,
+                        nextStatusCheckAt: new Date(Date.now() + MONEYONE_POLL_INTERVAL_MS).toISOString()
+                    }));
                     pollMoneyoneSession(consentHandle);
                 }, MONEYONE_POLL_INTERVAL_MS);
                 pollMoneyoneSession(consentHandle);
@@ -1851,21 +1923,16 @@ function LoanApplication() {
             showPopup("Consent link is not available right now. Please start the validation again.", "error");
             return;
         }
-        stopMoneyonePopupTracking();
-        if (moneyOnePopupRef.current && !moneyOnePopupRef.current.closed) {
-            moneyOnePopupRef.current.close();
-        }
-        moneyOnePopupRef.current = null;
-        setMoneyOneModal({ open: true, url: moneyOneState.redirectUrl });
-    };
-    const handleMoneyoneRetry = useEffectEvent(() => {
-        if (moneyOneState.redirectUrl) {
-            reopenMoneyoneConsent();
+        const popupLaunch = openMoneyoneJourneyPopup(moneyOneState.redirectUrl);
+        if (!popupLaunch?.ok) {
+            setMoneyOneModal({ open: true, url: moneyOneState.redirectUrl });
             return;
         }
-
-        handleMoneyoneConsent();
-    });
+        setMoneyOneState((prev) => ({
+            ...prev,
+            consentWindowOpen: true
+        }));
+    };
 
     useEffect(() => {
         if (step !== 2) return;
@@ -2232,37 +2299,6 @@ function LoanApplication() {
             setLoading(false);
         }
     };
-
-
-    const handleSendOtp = async (type) => {
-        const email = (verificationData.officialEmail || '').trim();
-        if (!email.includes('@') || !email.includes('.')) {
-            showPopup("Please enter a valid personal or corporate email address.", "error");
-            return;
-        }
-        try {
-            const baseUrl = getApiBaseUrl();
-            const response = await fetch(`${baseUrl}/api/send-email-otp`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ email })
-            });
-            const data = await response.json();
-            if (response.ok && data.success) {
-                setOtpStatus((prev) => ({ ...prev, emailSent: true }));
-                showPopup(`OTP sent to email: ${email}`, "success");
-            } else if (data.devOtp) {
-                setOtpStatus((prev) => ({ ...prev, emailSent: true }));
-                showPopup(`Email service unavailable. Test OTP: ${data.devOtp}`, "info");
-            } else {
-                showPopup(data.message || "Failed to send email OTP.", "error");
-            }
-        } catch (error) {
-            console.error("Email OTP send failed:", error);
-            showPopup("Unable to send email OTP. Please try again.", "error");
-        }
-    };
-
     const handleCreateDigilockerUrl = async () => {
         const useKioskJourneyWindow = isKioskBridgeAvailable();
         const preparedPopup = useKioskJourneyWindow ? null : primeDigilockerPopup();
@@ -2344,10 +2380,10 @@ function LoanApplication() {
 
     const handleFinalVerificationSubmit = (e) => {
         e.preventDefault();
-        const { aadhaarRequestId, officialEmail, emailOtp } = verificationData;
+        const { aadhaarRequestId } = verificationData;
 
-        if (!aadhaarRequestId || !officialEmail || !emailOtp) {
-            showPopup("Please fill in all details and complete email verification.", "error");
+        if (!aadhaarRequestId) {
+            showPopup("Please complete Digilocker Aadhaar verification before continuing.", "error");
             return;
         }
         if (!aadhaarConsent) {
@@ -2362,19 +2398,9 @@ function LoanApplication() {
         setLoading(true);
         (async () => {
             try {
-                const email = String(officialEmail || '').trim();
-                const baseUrl = getApiBaseUrl();
-                const response = await fetch(`${baseUrl}/api/verify-email-otp`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ email, otp: emailOtp })
-                });
-                const data = await response.json();
-                if (!response.ok || !data.success) {
-                    showPopup(data.message || "Invalid or expired email OTP.", "error");
-                    return;
-                }
                 const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+                const email = String(storedUser.email || verificationData.officialEmail || '').trim();
+                const baseUrl = getApiBaseUrl();
                 const selfieUrl = String(verificationData.selfieTempUrl || '').trim();
                 if (!selfieUrl) {
                     showPopup("Please capture your selfie before continuing.", "error");
@@ -2387,7 +2413,7 @@ function LoanApplication() {
                         body: JSON.stringify({
                             userId: storedUser.id || null,
                             mobile: storedUser.mobile_number || fetchedData?.mobile || '',
-                            email: verificationData?.officialEmail || storedUser.email || '',
+                            email,
                             aadhaarRequestId: verificationData?.aadhaarRequestId || loanJourney?.aadhaarRequestId || '',
                             selfieUrl
                         })
@@ -2440,8 +2466,8 @@ function LoanApplication() {
                 setShowSanctionPreview(true);
                 setStep(6); // Advance to Loan Summary
             } catch (error) {
-                console.error("Email OTP verify failed:", error);
-                showPopup("Email verification failed. Please retry.", "error");
+                console.error("Final verification failed:", error);
+                showPopup("Final verification failed. Please retry.", "error");
             } finally {
                 setLoading(false);
             }
@@ -2907,10 +2933,23 @@ function LoanApplication() {
                             <div className="moneyone-panel">
                                 {(() => {
                                     const aaVerifiedToday = hasVerifiedAaData;
+                                    const aaTrackingStartMs = moneyOneState.consentStartedAt
+                                        ? new Date(moneyOneState.consentStartedAt).getTime()
+                                        : 0;
+                                    const trackingElapsedSeconds = aaTrackingStartMs
+                                        ? Math.max(0, Math.floor((aaTrackerNow - aaTrackingStartMs) / 1000))
+                                        : 0;
+                                    const nextPollMs = moneyOneState.nextStatusCheckAt
+                                        ? new Date(moneyOneState.nextStatusCheckAt).getTime()
+                                        : 0;
+                                    const nextPollCountdownSeconds = nextPollMs
+                                        ? Math.max(0, Math.ceil((nextPollMs - aaTrackerNow) / 1000))
+                                        : 0;
                                     const aaStatusView = getAaStatusViewModel({
                                         aaStatus: fetchedData?.aaStatus,
                                         hasFreshAaProfile,
-                                        moneyOneState
+                                        moneyOneState,
+                                        trackingElapsedSeconds
                                     });
                                     const aaPhase = String(fetchedData?.aaStatus?.phase || '').trim().toUpperCase();
                                     const isAaDataPending = aaPhase === 'DATA_PENDING';
@@ -2922,23 +2961,42 @@ function LoanApplication() {
                                         moneyOneState.fetchingData ||
                                         (hasPendingConsentSession && hasReusableConsentLink && !aaVerifiedToday && !moneyOneState.accounts.length)
                                     );
-                                    const showRetryActions = !aaVerifiedToday
-                                        && !moneyOneState.connecting
-                                        && (moneyOneState.status === 'WAITING_FOR_CONSENT' || moneyOneState.status === 'PENDING')
-                                        && hasReusableConsentLink;
-                                    const shouldFetchAccounts = Boolean(moneyOneState.consentId && (moneyOneState.accounts.length > 0 || hasReusableConsentLink));
+                                    const hasBackendPendingAaState = ['PENDING', 'CONSENT_ACTIVE', 'DATA_PENDING'].includes(aaPhase)
+                                        || String(fetchedData?.aaStatus?.status || '').trim().toUpperCase() === SIMPLE_AA_STATUS.PENDING;
+                                    const isAutoTracking = !aaVerifiedToday && (
+                                        moneyOneState.connecting ||
+                                        moneyOneState.polling ||
+                                        moneyOneState.fetchingData ||
+                                        Boolean(moneyOneState.consentId) ||
+                                        hasBackendPendingAaState
+                                    );
+                                    const trackerSubtext = aaVerifiedToday
+                                        ? 'Bank AA verified'
+                                        : moneyOneState.connecting
+                                            ? 'Opening CAMS journey'
+                                            : moneyOneState.consentWindowOpen
+                                                ? 'Consent popup is open'
+                                            : moneyOneState.fetchingData
+                                                ? 'Fetching bank data automatically'
+                                                : nextPollCountdownSeconds > 0
+                                                    ? `Checking again in ${nextPollCountdownSeconds}s`
+                                                    : isAutoTracking
+                                                        ? 'Tracking automatically'
+                                                        : '';
                                     const primaryButtonLabel = aaStatusView.label === 'Verified'
                                         ? 'Verified'
                                         : moneyOneState.connecting
-                                        ? 'Opening...'
+                                            ? 'Opening...'
+                                        : moneyOneState.consentWindowOpen
+                                            ? 'Complete Consent...'
                                         : moneyOneState.polling
-                                            ? 'Waiting for Consent...'
+                                            ? 'Tracking Status...'
                                         : moneyOneState.fetchingData
-                                            ? 'Fetching...'
+                                            ? 'Fetching Data...'
                                             : isAaDataPending
                                                 ? 'Waiting for Data...'
-                                            : shouldFetchAccounts
-                                                ? 'Fetch Salary Account'
+                                            : isAutoTracking
+                                                ? 'Tracking Status...'
                                                 : 'Start Validation';
                                     return (
                                         <div className="moneyone-panel__header">
@@ -2960,29 +3018,35 @@ function LoanApplication() {
                                                         </span>
                                                         <div>
                                                             <span>{aaStatusView.helperMessage}</span>
+                                                            {(isAutoTracking || aaVerifiedToday) && trackerSubtext && (
+                                                                <span style={{ display: 'block', marginTop: '6px', fontSize: '0.84rem', opacity: 0.8 }}>
+                                                                    {trackerSubtext}
+                                                                    {trackingElapsedSeconds > 0 && !aaVerifiedToday ? ` • ${formatElapsedAaTime(trackingElapsedSeconds)} elapsed` : ''}
+                                                                </span>
+                                                            )}
                                                         </div>
                                                     </div>
-                                                    {showRetryActions && (
+                                                    {!aaVerifiedToday && moneyOneState.status === 'WAITING_FOR_CONSENT' && hasReusableConsentLink && !isAutoTracking && (
                                                         <div className="moneyone-meta__actions">
                                                             <button
                                                                 type="button"
                                                                 className="secondary-btn moneyone-secondary-btn"
-                                                                onClick={handleMoneyoneRetry}
+                                                                onClick={reopenMoneyoneConsent}
                                                                 disabled={loading || moneyOneState.connecting || moneyOneState.fetchingData}
                                                             >
-                                                                Retry
+                                                                Reopen AA Window
                                                             </button>
                                                         </div>
                                                     )}
                                                 </div>
                                             )}
-                                            {!showRetryActions && !aaVerifiedToday && (
+                                            {!aaVerifiedToday && (
                                                 <div className="moneyone-actions">
                                                     <button
                                                         type="button"
                                                         className="action-btn moneyone-primary-btn"
-                                                        onClick={shouldFetchAccounts ? handleMoneyoneFetchAccounts : handleMoneyoneConsent}
-                                                        disabled={loading || isAaDataPending || isAaJourneyLocked}
+                                                        onClick={isAutoTracking ? undefined : handleMoneyoneConsent}
+                                                        disabled={loading || isAaDataPending || isAaJourneyLocked || isAutoTracking}
                                                     >
                                                         {primaryButtonLabel}
                                                     </button>
@@ -3330,55 +3394,10 @@ function LoanApplication() {
                             <div style={{ fontSize: '3rem', marginBottom: '15px', textAlign: 'center' }}>🛡️</div>
                             <h3 style={{ fontSize: '1.5rem', color: '#1e293b', textAlign: 'center' }}>Final Verification</h3>
                             <p style={{ color: '#64748b', marginBottom: '25px', textAlign: 'center' }}>
-                                Verify email OTP and fetch e-Aadhaar from Digilocker to initiate disbursement.
+                                Complete Digilocker Aadhaar verification to initiate disbursement.
                             </p>
 
                             <form onSubmit={handleFinalVerificationSubmit}>
-                                {/* Email Verification (Personal or Corporate) */}
-                                <div className="form-group">
-                                    <label>Email Address</label>
-                                    <div style={{ display: 'flex', gap: '10px' }}>
-                                        <input
-                                            type="email"
-                                            placeholder="name@gmail.com or name@company.com"
-                                            value={verificationData.officialEmail}
-                                            onChange={(e) => setVerificationData({ ...verificationData, officialEmail: e.target.value })}
-                                            required
-                                            style={{ flex: 1 }}
-                                        />
-                                        <button
-                                            type="button"
-                                            className="secondary-btn"
-                                            onClick={() => handleSendOtp('email')}
-                                            style={{ width: 'auto', padding: '0 15px', fontSize: '0.85rem' }}
-                                        >
-                                            Send OTP
-                                        </button>
-                                    </div>
-                                </div>
-
-                                {otpStatus.emailSent && (
-                                    <div className="form-group slide-down">
-                                        <label>Email OTP</label>
-                                        <input
-                                            type="tel"
-                                            placeholder="Enter 4-digit OTP"
-                                            value={verificationData.emailOtp}
-                                            onChange={(e) => setVerificationData({ ...verificationData, emailOtp: e.target.value.replace(/\D/g, '').slice(0, 4) })}
-                                            required
-                                            maxLength="4"
-                                            inputMode="numeric"
-                                            pattern="[0-9]*"
-                                            data-layout="numeric"
-                                            autoComplete="one-time-code"
-                                        />
-
-
-                                    </div>
-                                )}
-
-                                <hr style={{ margin: '25px 0', border: 'none', borderTop: '1px solid #e2e8f0' }} />
-
                                 <div className="form-group">
                                     <label>DigiLocker Aadhaar Verification</label>
                                     <div className="digilocker-panel">

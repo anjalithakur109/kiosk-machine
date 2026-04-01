@@ -3139,13 +3139,14 @@ function LoanApplication() {
                                     <div className="form-group slide-down">
                                         <label>Email OTP</label>
                                         <input
-                                            type="text"
+                                            type="tel"
                                             placeholder="Enter 4-digit OTP"
                                             value={verificationData.emailOtp}
                                             onChange={(e) => setVerificationData({ ...verificationData, emailOtp: e.target.value.replace(/\D/g, '').slice(0, 4) })}
                                             required
                                             maxLength="4"
-                                            inputMode="none"
+                                            inputMode="numeric"
+                                            pattern="[0-9]*"
                                             data-layout="numeric"
                                             autoComplete="one-time-code"
                                         />

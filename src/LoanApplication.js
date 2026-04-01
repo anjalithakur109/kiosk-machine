@@ -283,6 +283,19 @@ const getFirstSearchParam = (searchParams, keys = []) => {
     return '';
 };
 
+const isCompletedMoneyoneConsentStatus = (status) => {
+    const normalized = String(status || '').trim().toUpperCase();
+    return [
+        'CONSENT_APPROVED',
+        'APPROVED',
+        'ACTIVE',
+        'SUCCESS',
+        'COMPLETED',
+        'DATA_READY',
+        'FI_DATA_READY'
+    ].includes(normalized);
+};
+
 const buildPersistedLoanApplicationState = ({
     userMobile,
     step,
@@ -510,6 +523,10 @@ function LoanApplication() {
     const [moneyOneConfig] = useState(DEFAULT_MONEYONE_CONFIG);
     const [moneyOneState, setMoneyOneState] = useState(DEFAULT_MONEYONE_STATE);
     const [isProgressHydrated, setIsProgressHydrated] = useState(false);
+    const [emailOtp, setEmailOtp] = useState('');
+    const [emailOtpSent, setEmailOtpSent] = useState(false);
+    const [emailOtpCooldown, setEmailOtpCooldown] = useState(0);
+    const [isSendingEmailOtp, setIsSendingEmailOtp] = useState(false);
     const autoSaveTimeoutRef = useRef(null);
     const lastAutoSavedSnapshotRef = useRef('');
 
@@ -593,6 +610,14 @@ function LoanApplication() {
             cancelled = true;
         };
     }, [requestedAmount]);
+
+    useEffect(() => {
+        if (emailOtpCooldown <= 0) return undefined;
+        const timer = setTimeout(() => {
+            setEmailOtpCooldown((prev) => Math.max(0, prev - 1));
+        }, 1000);
+        return () => clearTimeout(timer);
+    }, [emailOtpCooldown]);
 
     useEffect(() => {
         if (!isProgressHydrated) return;
@@ -750,6 +775,7 @@ function LoanApplication() {
     const aaStatusPollRef = useRef(null);
     const aaStatusRequestRef = useRef(false);
     const profileStepFetchRef = useRef(false);
+    const bankStepSyncRef = useRef(false);
     const expectedAccountLast4 = moneyOneState.selectedAccount?.maskedAccountNumber
         ? getLast4FromMaskedAccount(moneyOneState.selectedAccount.maskedAccountNumber)
         : String(fetchedData?.camsProfile?.accountLast4 || '').trim();
@@ -928,6 +954,8 @@ function LoanApplication() {
         return popupWindow;
     });
     const persistMoneyoneJourneyCallback = useEffectEvent(async ({
+        debugEvent = '',
+        skipDedupe = false,
         consentId = '',
         sessionId = '',
         requestId = '',
@@ -937,9 +965,9 @@ function LoanApplication() {
     } = {}) => {
         const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
         const callbackSearch = queryObject ? new URLSearchParams(queryObject).toString() : '';
-        const callbackKey = `${CAMS_CALLBACK_STORAGE_PREFIX}${callbackSearch ? `?${callbackSearch}` : currentUrl}`;
+        const callbackKey = `${CAMS_CALLBACK_STORAGE_PREFIX}${debugEvent || 'event'}:${callbackSearch ? `?${callbackSearch}` : currentUrl}`;
 
-        if (sessionStorage.getItem(callbackKey)) {
+        if (!skipDedupe && sessionStorage.getItem(callbackKey)) {
             return;
         }
 
@@ -948,6 +976,7 @@ function LoanApplication() {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
+                debugEvent,
                 source: 'frontend-return',
                 consentHandle: sessionId || requestId || moneyOneState.consentHandle || '',
                 consentId,
@@ -975,44 +1004,71 @@ function LoanApplication() {
         const sessionId = getFirstSearchParam(searchParams, ['sessionId', 'session_id', 'SessionID']);
         const requestId = getFirstSearchParam(searchParams, ['requestId', 'request_id']);
         const consentStatus = getFirstSearchParam(searchParams, ['status', 'eventStatus', 'consentStatus']);
+        const hasCompletionSignal = Boolean(consentId) || isCompletedMoneyoneConsentStatus(consentStatus);
 
         if (!consentId && !sessionId && !requestId && !consentStatus) {
             return false;
         }
 
-        const queryObject = Object.fromEntries(searchParams.entries());
         await persistMoneyoneJourneyCallback({
+            debugEvent: hasCompletionSignal ? 'popup_return_completed' : 'popup_return_ignored',
+            skipDedupe: true,
             consentId,
             sessionId,
             requestId,
             consentStatus,
             currentUrl,
-            queryObject
+            queryObject: Object.fromEntries(searchParams.entries())
+        });
+
+        if (!hasCompletionSignal) {
+            return false;
+        }
+
+        await persistMoneyoneJourneyCallback({
+            debugEvent: 'popup_return_accepted',
+            skipDedupe: true,
+            consentId,
+            sessionId,
+            requestId,
+            consentStatus,
+            currentUrl,
+            queryObject: Object.fromEntries(searchParams.entries())
         });
 
         stopMoneyonePolling();
         moneyOnePollMetaRef.current = { attempts: 0 };
+        const acceptedAtIso = new Date().toISOString();
         setMoneyOneState((prev) => ({
             ...prev,
             connecting: false,
-            polling: false,
+            polling: true,
             consentWindowOpen: false,
             consentHandle: sessionId || requestId || prev.consentHandle,
             consentId: consentId || prev.consentId,
-            status: consentStatus || (consentId ? 'CONSENT_APPROVED' : prev.status),
-            consentStartedAt: prev.consentStartedAt || new Date().toISOString(),
-            lastStatusCheckAt: new Date().toISOString(),
-            nextStatusCheckAt: '',
+            status: 'DATA_PENDING',
+            consentStartedAt: prev.consentStartedAt || acceptedAtIso,
+            lastStatusCheckAt: acceptedAtIso,
+            nextStatusCheckAt: new Date(Date.now() + 2000).toISOString(),
             session: {
                 ...(prev.session || {}),
                 consent_id: consentId || prev.session?.consent_id || '',
                 session_id: sessionId || requestId || prev.session?.session_id || ''
             }
         }));
+        setFetchedData((prev) => ({
+            ...prev,
+            aaStatus: {
+                ...(prev?.aaStatus || {}),
+                consentId: consentId || prev?.aaStatus?.consentId || '',
+                consentHandle: sessionId || requestId || prev?.aaStatus?.consentHandle || '',
+                status: SIMPLE_AA_STATUS.PENDING,
+                phase: 'DATA_PENDING',
+                consentStatus: consentStatus || prev?.aaStatus?.consentStatus || 'CONSENT_APPROVED'
+            }
+        }));
 
         stopMoneyonePopupTracking();
-
-        closeMoneyonePopupWindow();
 
         if (consentId) {
             showPopup('Consent captured successfully. We are tracking your AA status automatically now.', 'success');
@@ -1023,6 +1079,9 @@ function LoanApplication() {
         if (replaceHistory) {
             window.history.replaceState({}, document.title, location.pathname);
         }
+
+        refreshAaStatus();
+        scheduleAaCompletionRefresh(consentId || sessionId || requestId || 'popup-return');
 
         return true;
     });
@@ -1045,6 +1104,13 @@ function LoanApplication() {
         popupWindow.location.replace(url);
         popupWindow.focus();
 
+        persistMoneyoneJourneyCallback({
+            debugEvent: 'popup_opened',
+            skipDedupe: true,
+            currentUrl: url,
+            requestId: moneyOneState.consentHandle || ''
+        });
+
         if (moneyOnePopupMonitorRef.current) {
             window.clearInterval(moneyOnePopupMonitorRef.current);
         }
@@ -1060,6 +1126,12 @@ function LoanApplication() {
                 }));
 
                 if (!consentCaptured && step === 2) {
+                    persistMoneyoneJourneyCallback({
+                        debugEvent: 'popup_closed_before_completion',
+                        skipDedupe: true,
+                        currentUrl: '',
+                        requestId: moneyOneState.consentHandle || ''
+                    });
                     showPopup('The CAMS popup was closed before consent completed. Reopen the AA window to continue.', 'info');
                 }
                 return;
@@ -1406,6 +1478,43 @@ function LoanApplication() {
 
     useEffect(() => {
         if (step !== 2) {
+            bankStepSyncRef.current = false;
+            return;
+        }
+        if (bankStepSyncRef.current) {
+            return;
+        }
+        bankStepSyncRef.current = true;
+        refreshUserData({ withLoading: false });
+        refreshAaStatus();
+    }, [step, refreshUserData, refreshAaStatus]);
+
+    useEffect(() => {
+        if (step !== 2) {
+            return undefined;
+        }
+
+        const syncBankStepState = () => {
+            refreshUserData({ withLoading: false });
+            refreshAaStatus();
+        };
+
+        const handleVisibilityChange = () => {
+            if (document.hidden) return;
+            syncBankStepState();
+        };
+
+        window.addEventListener('focus', syncBankStepState);
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+
+        return () => {
+            window.removeEventListener('focus', syncBankStepState);
+            document.removeEventListener('visibilitychange', handleVisibilityChange);
+        };
+    }, [step, refreshUserData, refreshAaStatus]);
+
+    useEffect(() => {
+        if (step !== 2) {
             stopAaCompletionRefresh();
             stopAaStatusPolling();
             aaStatusRequestRef.current = false;
@@ -1702,7 +1811,7 @@ function LoanApplication() {
         const panNumber = String(storedUser.pan_number || fetchedData?.pan || '').trim().toUpperCase();
         const aaHandle = String(moneyOneConfig.aaHandle || DEFAULT_MONEYONE_AA_HANDLE).trim() || DEFAULT_MONEYONE_AA_HANDLE;
         const useKioskJourneyWindow = isKioskBridgeAvailable();
-        const preparedPopup = null;
+        const preparedPopup = useKioskJourneyWindow ? null : primeMoneyoneJourneyPopup();
 
         if (hasFreshAaProfile) {
             if (preparedPopup && !preparedPopup.closed) {
@@ -1817,7 +1926,7 @@ function LoanApplication() {
                         showPopup("CAMS validation opened in a separate window. Complete it there and we will track the status automatically here.", "info");
                     }
                 } else {
-                    const popupLaunch = openMoneyoneJourneyPopup(redirectUrl);
+                    const popupLaunch = openMoneyoneJourneyPopup(redirectUrl, preparedPopup);
                     if (!popupLaunch?.ok) {
                         setMoneyOneState((prev) => ({
                             ...prev,
@@ -2378,6 +2487,43 @@ function LoanApplication() {
         }
     };
 
+    const handleSendEmailOtp = async () => {
+        const email = String(verificationData.officialEmail).trim();
+        if (!email || !/\S+@\S+\.\S+/.test(email)) {
+            showPopup("Please provide a valid official email address.", "error");
+            return;
+        }
+
+        if (emailOtpCooldown > 0) return;
+
+        setIsSendingEmailOtp(true);
+        try {
+            const baseUrl = getApiBaseUrl();
+            const response = await fetch(`${baseUrl}/api/send-otp`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email, purpose: 'loan_verification' })
+            });
+
+            const data = await response.json().catch(() => ({}));
+            if (response.ok) {
+                const message = data.devOtp
+                    ? `OTP for testing: ${data.devOtp}`
+                    : "OTP sent successfully to your email.";
+                showPopup(message, "success");
+                setEmailOtpSent(true);
+                setEmailOtpCooldown(30);
+            } else {
+                showPopup(data.message || "Failed to send OTP.", "error");
+            }
+        } catch (error) {
+            console.error("Email OTP Error:", error);
+            showPopup("Server error. Please try again later.", "error");
+        } finally {
+            setIsSendingEmailOtp(false);
+        }
+    };
+
     const handleFinalVerificationSubmit = (e) => {
         e.preventDefault();
         const { aadhaarRequestId } = verificationData;
@@ -2398,8 +2544,12 @@ function LoanApplication() {
         setLoading(true);
         (async () => {
             try {
+                if (emailOtpSent && !emailOtp) {
+                    showPopup("Please enter and verify Email OTP.", "error");
+                    return;
+                }
                 const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
-                const email = String(storedUser.email || verificationData.officialEmail || '').trim();
+                const email = String(verificationData.officialEmail || storedUser.email || '').trim();
                 const baseUrl = getApiBaseUrl();
                 const selfieUrl = String(verificationData.selfieTempUrl || '').trim();
                 if (!selfieUrl) {
@@ -2449,6 +2599,7 @@ function LoanApplication() {
                         aadhaarRequestId,
                         requestedAmount: requestAmount,
                         tenureDays,
+                        emailOtp,
                         bankName: moneyOneState.selectedAccount?.bank || selectedOffer?.bank || 'Pawansut Holding Limited',
                         accountNumber: bankDetails.accountNumber,
                         ifscCode: bankDetails.ifscCode,
@@ -3040,6 +3191,24 @@ function LoanApplication() {
                                                     )}
                                                 </div>
                                             )}
+                                            {isAutoTracking && !aaVerifiedToday && (
+                                                <div style={{
+                                                    display: 'flex',
+                                                    alignItems: 'center',
+                                                    gap: '12px',
+                                                    marginTop: '14px',
+                                                    padding: '12px 14px',
+                                                    borderRadius: '14px',
+                                                    background: '#eff6ff',
+                                                    border: '1px solid #bfdbfe',
+                                                    color: '#1d4ed8'
+                                                }}>
+                                                    <div className="spinner" style={{ width: '20px', height: '20px', minWidth: '20px' }}></div>
+                                                    <div style={{ fontSize: '0.92rem', fontWeight: 600 }}>
+                                                        Fetching AA bank data. Please wait and do not press the button again.
+                                                    </div>
+                                                </div>
+                                            )}
                                             {!aaVerifiedToday && (
                                                 <div className="moneyone-actions">
                                                     <button
@@ -3398,6 +3567,59 @@ function LoanApplication() {
                             </p>
 
                             <form onSubmit={handleFinalVerificationSubmit}>
+                                <div className="form-group" style={{ marginBottom: '25px' }}>
+                                    <label htmlFor="officialEmail" style={{ color: '#0f172a', fontWeight: '600' }}>Official Email Address <span className="required">*</span></label>
+                                    <input
+                                        type="email"
+                                        id="officialEmail"
+                                        name="officialEmail"
+                                        placeholder="name@company.com"
+                                        className="form-control"
+                                        style={{ height: '54px', borderRadius: '14px', border: '1.5px solid #e2e8f0' }}
+                                        value={verificationData.officialEmail}
+                                        onChange={(e) => setVerificationData(prev => ({ ...prev, officialEmail: e.target.value }))}
+                                        required
+                                        inputMode="email"
+                                        data-layout="email"
+                                    />
+                                    <button
+                                        type="button"
+                                        className="secondary-btn"
+                                        style={{ marginTop: '10px', width: '100%', borderRadius: '12px', height: '48px', fontWeight: '600' }}
+                                        onClick={handleSendEmailOtp}
+                                        disabled={isSendingEmailOtp || emailOtpCooldown > 0}
+                                    >
+                                        {isSendingEmailOtp
+                                            ? 'Sending...'
+                                            : emailOtpCooldown > 0
+                                                ? `Resend in ${emailOtpCooldown}s`
+                                                : emailOtpSent
+                                                    ? 'Resend OTP'
+                                                    : 'Send OTP for Email Verification'}
+                                    </button>
+                                </div>
+
+                                {emailOtpSent && (
+                                    <div className="form-group slide-down" style={{ marginBottom: '25px' }}>
+                                        <label htmlFor="emailOtp" style={{ color: '#0f172a', fontWeight: '600' }}>Verify Email OTP <span className="required">*</span></label>
+                                        <input
+                                            type="text"
+                                            id="emailOtp"
+                                            name="emailOtp"
+                                            placeholder="Enter 4-digit OTP"
+                                            className="form-control"
+                                            style={{ height: '54px', borderRadius: '14px', border: '1.5px solid #e2e8f0' }}
+                                            value={emailOtp}
+                                            onChange={(e) => setEmailOtp(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                                            required
+                                            maxLength="4"
+                                            inputMode="none"
+                                            data-layout="numeric"
+                                            autoComplete="one-time-code"
+                                        />
+                                    </div>
+                                )}
+
                                 <div className="form-group">
                                     <label>DigiLocker Aadhaar Verification</label>
                                     <div className="digilocker-panel">

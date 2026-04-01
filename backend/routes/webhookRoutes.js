@@ -705,6 +705,21 @@ function registerWebhookRoutes(app, deps) {
     const redirectTarget = String(body.redirectTarget || query.redirectTarget || query.redirect || '').trim() || null
     const userId = body.userId ? Number(body.userId) : (query.userId ? Number(query.userId) : null)
     const mobileNumber = String(body.mobile || body.mobileNumber || query.mobile || query.mobileNumber || '').trim() || null
+    const debugEvent = String(body.debugEvent || query.debugEvent || '').trim() || null
+    const currentUrl = String(body.currentUrl || query.currentUrl || '').trim() || null
+
+    console.log('[CAMS Popup Debug]', JSON.stringify({
+      at: new Date().toISOString(),
+      debugEvent,
+      consentHandle,
+      consentId,
+      sessionId,
+      status,
+      mobileNumber,
+      currentUrl,
+      query,
+      body
+    }))
 
     await insertCamsWebhookEventLog(req, {
       source: 'frontend-return',

@@ -86,15 +86,12 @@ const LoginPage = () => {
     const [formData, setFormData] = useState({
         panNumber: '',
         mobile: '',
-        email: '',
         mobileOtp: '',
-        emailOtp: '',
         consent: false
     });
 
     const [otpSent, setOtpSent] = useState({
-        mobile: false,
-        email: false
+        mobile: false
     });
 
     const [popup, setPopup] = useState({
@@ -210,7 +207,7 @@ const LoginPage = () => {
 
         if (name === 'panNumber') {
             setFormData({ ...formData, [name]: value.toUpperCase().slice(0, 10) });
-        } else if (name === 'mobile' || name === 'mobileOtp' || name === 'emailOtp') {
+        } else if (name === 'mobile' || name === 'mobileOtp') {
             const val = value.replace(/\D/g, '');
             if (name === 'mobile') {
                 const nextMobile = val.slice(0, 10);
@@ -234,9 +231,6 @@ const LoginPage = () => {
                 showPopup("Please provide a valid mobile number.", "error");
                 return;
             }
-        } else if (!isValidEmail(formData.email)) {
-            showPopup("Please provide a valid email address.", "error");
-            return;
         }
 
         if (otpCooldown > 0) return;
@@ -250,7 +244,7 @@ const LoginPage = () => {
                 body: JSON.stringify(
                     type === 'mobile'
                         ? { mobile: formData.mobile, purpose: 'login' }
-                        : { email: String(formData.email).trim(), purpose: 'login' }
+                        : { mobile: formData.mobile, purpose: 'login' } // Fallback, though type is 'mobile'
                 )
             });
 
@@ -267,9 +261,7 @@ const LoginPage = () => {
             if (response.ok) {
                 const message = data.devOtp
                     ? `OTP generated for testing: ${data.devOtp}`
-                    : type === 'mobile'
-                        ? "OTP sent successfully to your mobile number."
-                        : "OTP sent successfully to your email address.";
+                    : "OTP sent successfully to your mobile number.";
                 showPopup(message, "success", { autoCloseMs: 2000 });
                 setOtpSent({ ...otpSent, [type]: true });
                 setOtpCooldown(30);
@@ -291,8 +283,8 @@ const LoginPage = () => {
     const handleSubmit = async (e) => {
         e.preventDefault();
 
-        if (!formData.panNumber || !formData.mobile || !formData.email || !formData.mobileOtp || !formData.emailOtp) {
-            showPopup("Please fill in PAN, Mobile, Email and verify both OTPs.", "error");
+        if (!formData.panNumber || !formData.mobile || !formData.mobileOtp) {
+            showPopup("Please fill in PAN, Mobile and verify OTP.", "error");
             return;
         }
         if (formData.panNumber.length !== 10) {
@@ -301,10 +293,6 @@ const LoginPage = () => {
         }
         if (!isValidMobileNumber(formData.mobile)) {
             showPopup("Please provide a valid mobile number.", "error");
-            return;
-        }
-        if (!isValidEmail(formData.email)) {
-            showPopup("Please provide a valid email address.", "error");
             return;
         }
         if (!formData.consent) {
@@ -320,8 +308,6 @@ const LoginPage = () => {
                 body: JSON.stringify({
                     mobile: formData.mobile,
                     otp: formData.mobileOtp,
-                    email: String(formData.email).trim(),
-                    emailOtp: formData.emailOtp,
                     pan: formData.panNumber,
                     location: location
                 })
@@ -454,58 +440,6 @@ const LoginPage = () => {
                             </div>
                         )}
 
-                        <div className="form-group">
-                            <label htmlFor="email">Email Address <span className="required">*</span></label>
-                            <input
-                                type="email"
-                                id="email"
-                                name="email"
-                                placeholder="name@company.com"
-                                value={formData.email}
-                                onChange={handleChange}
-                                required
-                                inputMode="email"
-                                data-layout="email"
-                                autoComplete="off"
-                                autoCorrect="off"
-                                autoCapitalize="off"
-                                spellCheck="false"
-                            />
-                            <button
-                                type="button"
-                                className="secondary-btn"
-                                style={{ marginTop: '10px', width: '100%', borderRadius: '12px' }}
-                                onClick={() => handleSendOtp('email')}
-                                disabled={isSendingOtp || otpCooldown > 0}
-                            >
-                                {isSendingOtp
-                                    ? 'Sending OTP...'
-                                    : otpCooldown > 0
-                                        ? `Resend OTP in ${otpCooldown}s`
-                                        : otpSent.email
-                                            ? 'Resend OTP'
-                                            : 'Send OTP'}
-                            </button>
-                        </div>
-
-                        {otpSent.email && (
-                            <div className="form-group slide-down">
-                                <label htmlFor="emailOtp">Verify Email OTP <span className="required">*</span></label>
-                                <input
-                                    type="text"
-                                    id="emailOtp"
-                                    name="emailOtp"
-                                    placeholder="Enter 4-digit OTP"
-                                    value={formData.emailOtp}
-                                    onChange={handleChange}
-                                    required
-                                    maxLength="4"
-                                    inputMode="none"
-                                    data-layout="numeric"
-                                    autoComplete="one-time-code"
-                                />
-                            </div>
-                        )}
 
                         {/* Common Fields: PAN Number (Now Second) */}
                         <div className="form-group">

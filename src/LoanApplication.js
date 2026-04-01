@@ -2874,7 +2874,10 @@ function LoanApplication() {
                                         moneyOneState.fetchingData ||
                                         ((moneyOneState.consentHandle || moneyOneState.consentId) && !aaVerifiedToday && !moneyOneState.accounts.length)
                                     );
-                                    const showRetryActions = !aaVerifiedToday && !moneyOneState.connecting && (moneyOneState.status === 'WAITING_FOR_CONSENT' || moneyOneState.status === 'PENDING');
+                                    const showRetryActions = !aaVerifiedToday
+                                        && !moneyOneState.connecting
+                                        && (moneyOneState.status === 'WAITING_FOR_CONSENT' || moneyOneState.status === 'PENDING')
+                                        && Boolean(moneyOneState.consentHandle || moneyOneState.redirectUrl);
                                     const primaryButtonLabel = aaStatusView.label === 'Verified'
                                         ? 'Verified'
                                         : moneyOneState.connecting
@@ -2916,7 +2919,7 @@ function LoanApplication() {
                                                                 type="button"
                                                                 className="secondary-btn moneyone-secondary-btn"
                                                                 onClick={() => pollMoneyoneSession(moneyOneState.consentHandle)}
-                                                                disabled={!moneyOneState.consentHandle || loading || isAaJourneyLocked}
+                                                                disabled={!moneyOneState.consentHandle || loading || moneyOneState.connecting || moneyOneState.fetchingData}
                                                             >
                                                                 Retry
                                                             </button>
@@ -2924,7 +2927,7 @@ function LoanApplication() {
                                                                 type="button"
                                                                 className="secondary-btn moneyone-secondary-btn"
                                                                 onClick={reopenMoneyoneConsent}
-                                                                disabled={!moneyOneState.redirectUrl || loading || isAaJourneyLocked}
+                                                                disabled={!moneyOneState.redirectUrl || loading || moneyOneState.connecting || moneyOneState.fetchingData}
                                                             >
                                                                 Open Again
                                                             </button>

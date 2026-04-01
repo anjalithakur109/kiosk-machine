@@ -70,18 +70,31 @@
       "scoreBand": {
         "type": "NO_HIT_OR_NEW_TO_CREDIT"
       },
-      "productCode": "INSTANT_NEW_TO_CREDIT_10K",
+      "productCode": "INSTANT_NEW_TO_CREDIT_SALARY_LINKED",
       "pricing": {
         "interestPerDay": 0.01,
         "processingFeePercent": 10,
         "gstApplicable": true
       },
       "approvalPolicy": {
-        "type": "FIXED_AMOUNT",
-        "loanAmount": 10000,
+        "type": "SALARY_LINKED_CAPPED",
+        "salaryField": "monthlySalary",
+        "multiplier": 0.4,
+        "maxLoanAmount": 20000,
         "maxTenureDays": 45
       },
       "mandatoryRules": [
+        {
+          "code": "NTC_INCOME_PATH",
+          "field": "incomeValidationStatus",
+          "operator": "IN",
+          "value": [
+            "AA_SALARY_VERIFIED",
+            "CRIF_LOAN_FALLBACK"
+          ],
+          "missingDataBehavior": "INSUFFICIENT_DATA",
+          "description": "Income path must be supported either by AA salary or bureau loan history."
+        },
         {
           "code": "NTC_001",
           "field": "monthlySalary",
@@ -114,6 +127,17 @@
         "maxTenureDays": 45
       },
       "mandatoryRules": [
+        {
+          "code": "SB_INCOME_PATH",
+          "field": "incomeValidationStatus",
+          "operator": "IN",
+          "value": [
+            "AA_SALARY_VERIFIED",
+            "CRIF_LOAN_FALLBACK"
+          ],
+          "missingDataBehavior": "INSUFFICIENT_DATA",
+          "description": "Income path must be supported either by AA salary or bureau loan history."
+        },
         {
           "code": "SB_001",
           "field": "monthlySalary",
@@ -169,6 +193,17 @@
         "maxTenureDays": 45
       },
       "mandatoryRules": [
+        {
+          "code": "PR_INCOME_PATH",
+          "field": "incomeValidationStatus",
+          "operator": "IN",
+          "value": [
+            "AA_SALARY_VERIFIED",
+            "CRIF_LOAN_FALLBACK"
+          ],
+          "missingDataBehavior": "INSUFFICIENT_DATA",
+          "description": "Income path must be supported either by AA salary or bureau loan history."
+        },
         {
           "code": "PR_001",
           "field": "recentPersonalLoanAmountLast3Months",
@@ -315,6 +350,17 @@
         "maxTenureDays": 45
       },
       "mandatoryRules": [
+        {
+          "code": "SP_INCOME_PATH",
+          "field": "incomeValidationStatus",
+          "operator": "IN",
+          "value": [
+            "AA_SALARY_VERIFIED",
+            "CRIF_LOAN_FALLBACK"
+          ],
+          "missingDataBehavior": "INSUFFICIENT_DATA",
+          "description": "Income path must be supported either by AA salary or bureau loan history."
+        },
         {
           "code": "SP_001",
           "field": "monthlySalary",

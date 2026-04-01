@@ -124,7 +124,7 @@ function matchesScoreBand(score, scoreBand) {
   const type = String(scoreBand?.type || '').trim().toUpperCase()
 
   if (type === 'NO_HIT_OR_NEW_TO_CREDIT') {
-    return numericScore === null
+    return numericScore === null || numericScore <= 0
   }
   if (numericScore === null) return false
   if (type === 'CIBIL_RANGE') {
@@ -502,8 +502,44 @@ function normalizeEngineVersion(value) {
   return ENGINE_VERSIONS.LEGACY_V1
 }
 
-function buildFinncubeUnderwritingSnapshot({ creditReport = {}, reqBody = {}, extra = {} } = {}) {
+function deriveIncomeValidationStatus(snapshot = {}) {
+  const monthlySalary = toNumber(snapshot.monthlySalary ?? snapshot.totalSalary)
+  const hasAaSalary = monthlySalary !== null && String(snapshot.salarySource || '').trim().toUpperCase() === 'ACCOUNT_AGGREGATOR'
+  const hasBureauLoanSignal = Boolean(
+    snapshot.hasBureauLoanSignal
+    || snapshot.hasHomeLoan
+    || snapshot.hasCarLoan
+    || snapshot.hasOtherLoan
+    || (toNumber(snapshot.activeLoansCount) || 0) > 0
+    || toNumber(snapshot.totalBorrowingLast24Months) !== null
+    || toNumber(snapshot.recentPersonalLoanAmountLast3Months) !== null
+  )
+
+  if (hasAaSalary) {
+    return {
+      incomeValidationStatus: 'AA_SALARY_VERIFIED',
+      needsManualSalaryAccountReview: false,
+      manualSalaryAccountMessage: null
+    }
+  }
+
+  if (hasBureauLoanSignal) {
+    return {
+      incomeValidationStatus: 'CRIF_LOAN_FALLBACK',
+      needsManualSalaryAccountReview: false,
+      manualSalaryAccountMessage: null
+    }
+  }
+
   return {
+    incomeValidationStatus: 'MANUAL_SALARY_ACCOUNT_REQUIRED',
+    needsManualSalaryAccountReview: true,
+    manualSalaryAccountMessage: 'Please enter the salary account. Our team will get back to you soon.'
+  }
+}
+
+function buildFinncubeUnderwritingSnapshot({ creditReport = {}, reqBody = {}, extra = {} } = {}) {
+  const baseSnapshot = {
     cibilScore: toNumber(reqBody.cibilScore ?? creditReport.creditScore),
     monthlySalary: toNumber(reqBody.monthlySalary ?? reqBody.salaryAmount ?? extra.monthlySalary),
     totalSalary: toNumber(reqBody.totalSalary ?? reqBody.monthlySalary ?? reqBody.salaryAmount ?? extra.totalSalary),
@@ -522,7 +558,17 @@ function buildFinncubeUnderwritingSnapshot({ creditReport = {}, reqBody = {}, ex
     averageEligibleAaCreditsLast6Months: toNumber(reqBody.averageEligibleAaCreditsLast6Months ?? extra.averageEligibleAaCreditsLast6Months),
     netSurplusIncomeEstimateAmount: toNumber(reqBody.netSurplusIncomeEstimateAmount ?? extra.netSurplusIncomeEstimateAmount),
     activeLoansCount: toNumber(reqBody.activeLoansCount ?? extra.activeLoansCount),
-    settlementLast3Years: toNumber(reqBody.settlementLast3Years ?? extra.settlementLast3Years)
+    settlementLast3Years: toNumber(reqBody.settlementLast3Years ?? extra.settlementLast3Years),
+    hasHomeLoan: Boolean(reqBody.hasHomeLoan ?? extra.hasHomeLoan),
+    hasCarLoan: Boolean(reqBody.hasCarLoan ?? extra.hasCarLoan),
+    hasOtherLoan: Boolean(reqBody.hasOtherLoan ?? extra.hasOtherLoan),
+    detectedLoanTypes: Array.isArray(reqBody.detectedLoanTypes) ? reqBody.detectedLoanTypes : (Array.isArray(extra.detectedLoanTypes) ? extra.detectedLoanTypes : []),
+    hasBureauLoanSignal: Boolean(reqBody.hasBureauLoanSignal ?? extra.hasBureauLoanSignal)
+  }
+
+  return {
+    ...baseSnapshot,
+    ...deriveIncomeValidationStatus(baseSnapshot)
   }
 }
 
@@ -582,5 +628,6 @@ module.exports = {
   ENGINE_VERSIONS,
   FINNCUBE_RULE_SCHEMA_V2,
   buildFinncubeUnderwritingSnapshot,
+  deriveIncomeValidationStatus,
   evaluateEligibilityDecision
 }

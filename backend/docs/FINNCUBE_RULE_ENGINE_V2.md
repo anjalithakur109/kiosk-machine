@@ -70,6 +70,20 @@ V2 can additionally consume optional underwriting inputs when available:
 }
 ```
 
+Derived business-rule fields added by `buildFinncubeUnderwritingSnapshot`:
+
+- `incomeValidationStatus`
+  Possible values:
+  - `AA_SALARY_VERIFIED`
+  - `CRIF_LOAN_FALLBACK`
+  - `MANUAL_SALARY_ACCOUNT_REQUIRED`
+- `needsManualSalaryAccountReview`
+- `manualSalaryAccountMessage`
+
+This lets admins and programmers change the income-path gate directly in
+`backend/businessRules/finncubeRuleEngine.v2.json` by editing rules against
+`incomeValidationStatus`, instead of hard-coding that logic in the route.
+
 ## Response Contract
 `/api/check-eligibility` still returns the existing top-level fields:
 - `success`

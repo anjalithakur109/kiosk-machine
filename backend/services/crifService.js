@@ -59,10 +59,43 @@ function extractTradelineAmount(tradeline, parseNumberLike) {
 function computeCrifSignals(tradelines, accountSummary, parseNumberLike) {
   const normalizedTradelines = Array.isArray(tradelines) ? tradelines : []
   const loanKeywords = ['auto', 'car', 'vehicle', 'personal']
+  const homeLoanKeywords = ['home', 'housing', 'mortgage', 'lap', 'loan against property']
+  const carLoanKeywords = ['auto', 'car', 'vehicle', 'two wheeler', 'bike']
   let maxAutoOrPersonalLoanAmount = null
+  let activeLoansCount = 0
+  let hasHomeLoan = false
+  let hasCarLoan = false
+  let hasOtherLoan = false
+  const detectedLoanTypes = new Set()
 
   for (const tradeline of normalizedTradelines) {
     const typeText = extractTradelineTypeText(tradeline)
+    const currentBalance = parseNumberLike(
+      tradeline?.['CURRENT-BAL']
+      ?? tradeline?.['CURRENT-BALANCE']
+      ?? tradeline?.['BALANCE']
+      ?? tradeline?.['OUTSTANDING-BAL']
+      ?? tradeline?.['AMT-OVERDUE']
+    )
+    const closedDate = tradeline?.['DATE-CLOSED'] ?? tradeline?.['CLOSED-DATE'] ?? tradeline?.['DATE OF CLOSURE'] ?? null
+    const accountStatus = String(tradeline?.['ACCOUNT-STATUS'] ?? tradeline?.STATUS ?? '').trim().toLowerCase()
+    const isClosed = Boolean(closedDate)
+      || ['closed', 'settled', 'written off', 'written-off', 'suit filed', 'post write off', 'post-written off'].includes(accountStatus)
+    if (!isClosed && (currentBalance === null || currentBalance > 0)) {
+      activeLoansCount += 1
+    }
+
+    if (homeLoanKeywords.some((keyword) => typeText.includes(keyword))) {
+      hasHomeLoan = true
+      detectedLoanTypes.add('HOME_LOAN')
+    } else if (carLoanKeywords.some((keyword) => typeText.includes(keyword))) {
+      hasCarLoan = true
+      detectedLoanTypes.add('CAR_LOAN')
+    } else if (typeText.includes('loan')) {
+      hasOtherLoan = true
+      detectedLoanTypes.add('OTHER_LOAN')
+    }
+
     if (!loanKeywords.some((keyword) => typeText.includes(keyword))) continue
     const amount = extractTradelineAmount(tradeline, parseNumberLike)
     if (amount === null) continue
@@ -105,6 +138,11 @@ function computeCrifSignals(tradelines, accountSummary, parseNumberLike) {
   return {
     maxAutoOrPersonalLoanAmount,
     hasLargeAutoOrPersonalLoan: maxAutoOrPersonalLoanAmount !== null && maxAutoOrPersonalLoanAmount >= 500000,
+    activeLoansCount,
+    hasHomeLoan,
+    hasCarLoan,
+    hasOtherLoan,
+    detectedLoanTypes: Array.from(detectedLoanTypes),
     noCurrentOverdue,
     goodRepaymentHistoryRecently: hasAnyIndicator && !hasRecentDelinquency
   }
@@ -200,6 +238,11 @@ function parseCrifResponseSummary(responseJson, rawText, fallbackInquiryRefNo, d
     accountSummary,
     maxAutoOrPersonalLoanAmount: signals.maxAutoOrPersonalLoanAmount,
     hasLargeAutoOrPersonalLoan: signals.hasLargeAutoOrPersonalLoan,
+    activeLoansCount: signals.activeLoansCount,
+    hasHomeLoan: signals.hasHomeLoan,
+    hasCarLoan: signals.hasCarLoan,
+    hasOtherLoan: signals.hasOtherLoan,
+    detectedLoanTypes: signals.detectedLoanTypes,
     noCurrentOverdue: signals.noCurrentOverdue,
     goodRepaymentHistoryRecently: signals.goodRepaymentHistoryRecently,
     bureauMobiles,
@@ -232,6 +275,11 @@ function buildCrifSummaryForStorage(summary, parseNumberLike) {
     accountSummary: summary?.accountSummary || null,
     maxAutoOrPersonalLoanAmount: parseNumberLike(summary?.maxAutoOrPersonalLoanAmount),
     hasLargeAutoOrPersonalLoan: Boolean(summary?.hasLargeAutoOrPersonalLoan),
+    activeLoansCount: parseNumberLike(summary?.activeLoansCount),
+    hasHomeLoan: Boolean(summary?.hasHomeLoan),
+    hasCarLoan: Boolean(summary?.hasCarLoan),
+    hasOtherLoan: Boolean(summary?.hasOtherLoan),
+    detectedLoanTypes: Array.isArray(summary?.detectedLoanTypes) ? summary.detectedLoanTypes : [],
     noCurrentOverdue: typeof summary?.noCurrentOverdue === 'boolean' ? summary.noCurrentOverdue : null,
     goodRepaymentHistoryRecently: typeof summary?.goodRepaymentHistoryRecently === 'boolean' ? summary.goodRepaymentHistoryRecently : null,
     bureauMobiles: Array.isArray(summary?.bureauMobiles) ? summary.bureauMobiles : [],
@@ -256,6 +304,11 @@ function buildCrifClientResult(summary, extra = {}, parseNumberLike) {
     accountSummary: summary?.accountSummary || null,
     maxAutoOrPersonalLoanAmount: parseNumberLike(summary?.maxAutoOrPersonalLoanAmount),
     hasLargeAutoOrPersonalLoan: Boolean(summary?.hasLargeAutoOrPersonalLoan),
+    activeLoansCount: parseNumberLike(summary?.activeLoansCount),
+    hasHomeLoan: Boolean(summary?.hasHomeLoan),
+    hasCarLoan: Boolean(summary?.hasCarLoan),
+    hasOtherLoan: Boolean(summary?.hasOtherLoan),
+    detectedLoanTypes: Array.isArray(summary?.detectedLoanTypes) ? summary.detectedLoanTypes : [],
     noCurrentOverdue: typeof summary?.noCurrentOverdue === 'boolean' ? summary.noCurrentOverdue : null,
     goodRepaymentHistoryRecently: typeof summary?.goodRepaymentHistoryRecently === 'boolean' ? summary.goodRepaymentHistoryRecently : null,
     bureauMobiles: Array.isArray(summary?.bureauMobiles) ? summary.bureauMobiles : [],
@@ -368,6 +421,11 @@ async function fetchAndStoreCrifCreditReport(params) {
       accountSummary: cachedSummary?.accountSummary || null,
       maxAutoOrPersonalLoanAmount: cachedSummary?.maxAutoOrPersonalLoanAmount || null,
       hasLargeAutoOrPersonalLoan: Boolean(cachedSummary?.hasLargeAutoOrPersonalLoan),
+      activeLoansCount: cachedSummary?.activeLoansCount || 0,
+      hasHomeLoan: Boolean(cachedSummary?.hasHomeLoan),
+      hasCarLoan: Boolean(cachedSummary?.hasCarLoan),
+      hasOtherLoan: Boolean(cachedSummary?.hasOtherLoan),
+      detectedLoanTypes: Array.isArray(cachedSummary?.detectedLoanTypes) ? cachedSummary.detectedLoanTypes : [],
       noCurrentOverdue: typeof cachedSummary?.noCurrentOverdue === 'boolean' ? cachedSummary.noCurrentOverdue : null,
       goodRepaymentHistoryRecently: typeof cachedSummary?.goodRepaymentHistoryRecently === 'boolean' ? cachedSummary.goodRepaymentHistoryRecently : null,
       bureauMobiles: Array.isArray(cachedSummary?.bureauMobiles) ? cachedSummary.bureauMobiles : [],

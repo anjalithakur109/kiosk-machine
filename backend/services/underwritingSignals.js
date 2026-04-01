@@ -51,7 +51,8 @@ function normalizeSalarySourceText(value) {
   return String(value || '')
     .toLowerCase()
     .replace(/[^a-z0-9 ]+/g, ' ')
-    .replace(/\b(neft|imps|rtgs|upi|ach|ecs|nach|by|from|to|via|ref|txn|transfer|credit|sal|salary|payroll)\b/g, ' ')
+    .replace(/\b(neft|imps|rtgs|upi|ach|ecs|nach|by|from|to|via|ref|txn|transfer|credit|sal|salary|payroll|sbin|hdfc|icic|axis|kotak|union|pnb|indusind|bank)\b/g, ' ')
+    .replace(/\b\d{4,}\b/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
 }
@@ -63,9 +64,26 @@ function looksLikeCompanySource(text = '') {
     'pvt ltd', 'private limited', 'limited', 'ltd', 'llp', 'technologies', 'technology',
     'solutions', 'services', 'industries', 'enterprise', 'enterprises', 'software',
     'systems', 'consulting', 'consultants', 'corp', 'corporation', 'company', 'co',
-    'labs', 'ventures', 'logistics', 'finance', 'fintech', 'media', 'network'
+    'labs', 'ventures', 'logistics', 'finance', 'fintech', 'media', 'network',
+    'group', 'infra', 'developers', 'motors', 'motors', 'manufacturing',
+    'holdings', 'international', 'retail', 'telecom', 'foods', 'hospital',
+    'healthcare', 'engineering', 'innovision'
   ]
   return companyTerms.some((term) => normalized.includes(term))
+}
+
+function hasExplicitSalaryKeyword(text = '') {
+  const normalized = String(text || '').toLowerCase()
+  return ['salary', 'salary credit', 'payroll', 'sal credit', 'wages', 'stipend'].some((term) => normalized.includes(term))
+}
+
+function isLikelyNonSalaryCredit(text = '') {
+  const normalized = String(text || '').toLowerCase()
+  const nonSalaryTerms = [
+    'cash', 'atm', 'interest', 'refund', 'reversal', 'chargeback', 'wallet',
+    'self', 'own account', 'sweep', 'fd', 'maturity', 'rent', 'upi', 'imps', 'rtgs'
+  ]
+  return nonSalaryTerms.some((term) => normalized.includes(term))
 }
 
 function amountVarianceRatio(values = []) {
@@ -78,11 +96,12 @@ function amountVarianceRatio(values = []) {
 
 /**
  * Inspect recent AA/CAMS credits and estimate a salary when we find a stable
- * employer-like incoming pattern across at least 3 recent months.
+ * employer-like incoming pattern across at least 3 recent months within a
+ * rolling 6-month lookback.
  */
 function buildSalaryInferenceFromTransactions(transactions = [], fallbackProfile = null) {
   const now = new Date()
-  const lookbackStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 2, 1, 0, 0, 0))
+  const lookbackStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 5, 1, 0, 0, 0))
   const normalizedTransactions = transactions
     .map((txn) => {
       const amount = normalizeDecimal(txn.amount)
@@ -109,8 +128,11 @@ function buildSalaryInferenceFromTransactions(transactions = [], fallbackProfile
     .filter((txn) => txn.txnType === 'CREDIT' || String(txn.purpose || '').trim().toUpperCase() === 'INCOME')
 
   const likelySalaryTransactions = normalizedTransactions.filter((txn) => {
-    const hasSalaryKeyword = txn.combinedText.includes('salary') || txn.combinedText.includes('payroll') || txn.combinedText.includes('salary credit')
+    const hasSalaryKeyword = hasExplicitSalaryKeyword(txn.combinedText)
     const hasCompanyLikeSource = looksLikeCompanySource(`${txn.counterParty} ${txn.narration}`)
+    const hasRegularIncomeKeyword = txn.combinedText.includes('income') || txn.combinedText.includes('wages') || txn.combinedText.includes('stipend')
+    if (isLikelyNonSalaryCredit(`${txn.counterParty} ${txn.narration} ${txn.classification}`)) return false
+    if (hasRegularIncomeKeyword && !txn.combinedText.includes('interest')) return true
     return hasSalaryKeyword || hasCompanyLikeSource
   })
 
@@ -128,11 +150,13 @@ function buildSalaryInferenceFromTransactions(transactions = [], fallbackProfile
     const months = new Set(items.map((item) => getUtcMonthKey(item.transactionDate)).filter(Boolean))
     const amounts = items.map((item) => item.amount).filter((value) => value != null)
     const consistentAmounts = amountVarianceRatio(amounts) <= 0.35
+    const nearlySameAmounts = amountVarianceRatio(amounts) <= 0.05
     const hasThreeMonths = months.size >= 3
-    const hasSalaryKeyword = items.some((item) => item.combinedText.includes('salary') || item.combinedText.includes('payroll'))
+    const hasSalaryKeyword = items.some((item) => hasExplicitSalaryKeyword(item.combinedText))
     const hasCompanyLikeSource = looksLikeCompanySource(sourceKey)
+    const hasStableMonthlyCredits = hasThreeMonths && nearlySameAmounts && !items.some((item) => isLikelyNonSalaryCredit(item.combinedText))
     if (!hasThreeMonths) continue
-    if (!consistentAmounts && !hasSalaryKeyword) continue
+    if (!consistentAmounts && !hasSalaryKeyword && !hasStableMonthlyCredits) continue
 
     const candidate = {
       sourceKey,
@@ -140,6 +164,7 @@ function buildSalaryInferenceFromTransactions(transactions = [], fallbackProfile
       monthsCount: months.size,
       hasSalaryKeyword,
       hasCompanyLikeSource,
+      hasStableMonthlyCredits,
       averageAmount: Number((amounts.reduce((sum, value) => sum + value, 0) / amounts.length).toFixed(2))
     }
 
@@ -148,8 +173,8 @@ function buildSalaryInferenceFromTransactions(transactions = [], fallbackProfile
       continue
     }
 
-    const bestScore = (bestGroup.hasSalaryKeyword ? 4 : 0) + (bestGroup.hasCompanyLikeSource ? 2 : 0) + bestGroup.monthsCount
-    const candidateScore = (candidate.hasSalaryKeyword ? 4 : 0) + (candidate.hasCompanyLikeSource ? 2 : 0) + candidate.monthsCount
+    const bestScore = (bestGroup.hasSalaryKeyword ? 5 : 0) + (bestGroup.hasCompanyLikeSource ? 3 : 0) + (bestGroup.hasStableMonthlyCredits ? 2 : 0) + bestGroup.monthsCount
+    const candidateScore = (candidate.hasSalaryKeyword ? 5 : 0) + (candidate.hasCompanyLikeSource ? 3 : 0) + (candidate.hasStableMonthlyCredits ? 2 : 0) + candidate.monthsCount
     if (candidateScore > bestScore || (candidateScore === bestScore && candidate.averageAmount > bestGroup.averageAmount)) {
       bestGroup = candidate
     }
@@ -157,18 +182,51 @@ function buildSalaryInferenceFromTransactions(transactions = [], fallbackProfile
 
   if (bestGroup) {
     const latest = [...bestGroup.items].sort((a, b) => b.transactionDate.getTime() - a.transactionDate.getTime())[0] || null
+    const detectionMode = bestGroup.hasSalaryKeyword
+      ? 'AA_3M_SALARY_KEYWORD'
+      : bestGroup.hasCompanyLikeSource
+        ? 'AA_3M_COMPANY_PATTERN'
+        : 'AA_3M_STABLE_CREDIT_PATTERN'
+    const confidence = bestGroup.hasSalaryKeyword
+      ? 'HIGH'
+      : bestGroup.hasCompanyLikeSource || bestGroup.hasStableMonthlyCredits
+        ? 'MEDIUM'
+        : 'LOW'
     return {
       monthlySalary: bestGroup.averageAmount,
       totalSalary: bestGroup.averageAmount,
       salarySource: 'ACCOUNT_AGGREGATOR',
-      salaryDetectionMode: bestGroup.hasSalaryKeyword ? 'AA_3M_SALARY_KEYWORD' : 'AA_3M_COMPANY_PATTERN',
+      salaryDetectionMode: detectionMode,
       salaryCreditCountLast3Months: bestGroup.items.length,
       matchedMonthCount: bestGroup.monthsCount,
       inferredEmployerName: bestGroup.sourceKey || null,
       latestSalaryAmount: latest?.amount || null,
       latestSalaryDate: latest?.transactionTimestamp || null,
       latestSalaryNarration: latest?.narration || latest?.counterParty || null,
-      confidence: bestGroup.hasSalaryKeyword ? 'HIGH' : 'MEDIUM'
+      confidence
+    }
+  }
+
+  const recentProbableSalary = likelySalaryTransactions
+    .filter((txn) => looksLikeCompanySource(`${txn.counterParty} ${txn.narration}`))
+    .sort((a, b) => b.transactionDate.getTime() - a.transactionDate.getTime())[0] || null
+
+  if (recentProbableSalary) {
+    const employerName = normalizeSalarySourceText(
+      recentProbableSalary.counterParty || recentProbableSalary.narration || recentProbableSalary.classification || recentProbableSalary.purpose || ''
+    ) || null
+    return {
+      monthlySalary: recentProbableSalary.amount,
+      totalSalary: recentProbableSalary.amount,
+      salarySource: 'ACCOUNT_AGGREGATOR',
+      salaryDetectionMode: 'AA_RECENT_COMPANY_CREDIT',
+      salaryCreditCountLast3Months: 1,
+      matchedMonthCount: 1,
+      inferredEmployerName: employerName,
+      latestSalaryAmount: recentProbableSalary.amount,
+      latestSalaryDate: recentProbableSalary.transactionTimestamp || null,
+      latestSalaryNarration: recentProbableSalary.narration || recentProbableSalary.counterParty || null,
+      confidence: 'LOW'
     }
   }
 
@@ -251,12 +309,37 @@ async function getRecentCamsSalarySignal({
  * This is intentionally conservative until deeper tradeline extraction is added.
  */
 function deriveCrifUnderwritingSignals(creditReport = {}) {
+  const activeLoansCount = Number.isFinite(Number(creditReport?.activeLoansCount))
+    ? Number(creditReport.activeLoansCount)
+    : 0
+  const totalBorrowingLast24Months = Number.isFinite(Number(creditReport?.maxAutoOrPersonalLoanAmount))
+    && Number(creditReport.maxAutoOrPersonalLoanAmount) > 0
+    ? Number(creditReport.maxAutoOrPersonalLoanAmount)
+    : null
+  const recentPersonalLoanAmountLast3Months = Number.isFinite(Number(creditReport?.maxAutoOrPersonalLoanAmount))
+    && Number(creditReport.maxAutoOrPersonalLoanAmount) > 0
+    ? Number(creditReport.maxAutoOrPersonalLoanAmount)
+    : null
+  const hasBureauLoanSignal = Boolean(
+    creditReport?.hasHomeLoan
+    || creditReport?.hasCarLoan
+    || creditReport?.hasOtherLoan
+    || activeLoansCount > 0
+    || totalBorrowingLast24Months !== null
+  )
+
   return {
     cibilScore: creditReport?.creditScore ?? null,
     overdueAmountLast6Months: creditReport?.noCurrentOverdue === false ? 1 : null,
     estimatedSalaryFromBureau: null,
-    totalBorrowingLast24Months: null,
-    recentPersonalLoanAmountLast3Months: null,
+    totalBorrowingLast24Months,
+    recentPersonalLoanAmountLast3Months,
+    activeLoansCount,
+    hasHomeLoan: Boolean(creditReport?.hasHomeLoan),
+    hasCarLoan: Boolean(creditReport?.hasCarLoan),
+    hasOtherLoan: Boolean(creditReport?.hasOtherLoan),
+    detectedLoanTypes: Array.isArray(creditReport?.detectedLoanTypes) ? creditReport.detectedLoanTypes : [],
+    hasBureauLoanSignal,
     maxDpdLast3Months: creditReport?.goodRepaymentHistoryRecently === true ? 0 : null
   }
 }

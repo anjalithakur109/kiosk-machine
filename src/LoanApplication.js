@@ -1033,7 +1033,13 @@ function LoanApplication() {
 
         moneyOnePopupMonitorRef.current = window.setInterval(() => {
             if (!moneyOnePopupRef.current || moneyOnePopupRef.current.closed) {
-                closeMoneyonePopupWindow();
+                const consentCaptured = Boolean(moneyOneState.consentId || moneyOneState.accounts.length);
+                stopMoneyonePopupTracking();
+                moneyOnePopupRef.current = null;
+
+                if (!consentCaptured && step === 2) {
+                    scheduleMoneyonePopupRetry(url);
+                }
                 return;
             }
 
@@ -1352,11 +1358,14 @@ function LoanApplication() {
             return;
         }
 
+        const aaStatusCode = String(fetchedData?.aaStatus?.status || '').trim().toUpperCase();
+        const aaPhaseCode = String(fetchedData?.aaStatus?.phase || '').trim().toUpperCase();
+        const hasBackendPendingAaState = ['PENDING'].includes(aaStatusCode)
+            || ['PENDING', 'CONSENT_ACTIVE', 'DATA_PENDING'].includes(aaPhaseCode);
         const shouldPollAaStatus = Boolean(
             moneyOneState.consentHandle ||
             moneyOneState.consentId ||
-            fetchedData?.aaStatus?.status ||
-            fetchedData?.aaStatus?.phase
+            hasBackendPendingAaState
         );
 
         if (!shouldPollAaStatus || hasVerifiedAaData) {
@@ -1636,7 +1645,7 @@ function LoanApplication() {
         const panNumber = String(storedUser.pan_number || fetchedData?.pan || '').trim().toUpperCase();
         const aaHandle = String(moneyOneConfig.aaHandle || DEFAULT_MONEYONE_AA_HANDLE).trim() || DEFAULT_MONEYONE_AA_HANDLE;
         const useKioskJourneyWindow = isKioskBridgeAvailable();
-        const preparedPopup = useKioskJourneyWindow ? null : primeMoneyoneJourneyPopup();
+        const preparedPopup = null;
 
         if (hasFreshAaProfile) {
             if (preparedPopup && !preparedPopup.closed) {
@@ -1743,26 +1752,14 @@ function LoanApplication() {
                         showPopup("CAMS validation opened in a separate window. Complete it there, then refresh status if needed.", "info");
                     }
                 } else {
-                    const popupLaunch = openMoneyoneJourneyPopup(redirectUrl, preparedPopup);
-                    if (!popupLaunch?.ok) {
-                        if (preparedPopup && !preparedPopup.closed) {
-                            preparedPopup.close();
-                        }
-                        const launchedInKiosk = await launchExternalJourneyInKioskWrapper({
-                            url: redirectUrl,
-                            title: 'Validate Salary Account',
-                            width: 520,
-                            height: 760
-                        });
-                        if (!launchedInKiosk?.ok) {
-                            showPopup("Unable to open the CAMS validation window. Please allow popups and try again.", "error");
-                        } else {
-                            showPopup("CAMS validation opened in a separate window. Complete it there, then refresh status if needed.", "info");
-                        }
+                    stopMoneyonePopupTracking();
+                    if (moneyOnePopupRef.current && !moneyOnePopupRef.current.closed) {
+                        moneyOnePopupRef.current.close();
                     }
+                    moneyOnePopupRef.current = null;
+                    setMoneyOneModal({ open: true, url: redirectUrl });
+                    showPopup("CAMS validation opened in this window. Complete it here, then come back to continue.", "info");
                 }
-            } else if (preparedPopup && !preparedPopup.closed) {
-                preparedPopup.close();
             }
 
             if (consentHandle) {
@@ -1854,11 +1851,21 @@ function LoanApplication() {
             showPopup("Consent link is not available right now. Please start the validation again.", "error");
             return;
         }
-        const popupLaunch = openMoneyoneJourneyPopup(moneyOneState.redirectUrl);
-        if (!popupLaunch?.ok) {
-            setMoneyOneModal({ open: true, url: moneyOneState.redirectUrl });
+        stopMoneyonePopupTracking();
+        if (moneyOnePopupRef.current && !moneyOnePopupRef.current.closed) {
+            moneyOnePopupRef.current.close();
         }
+        moneyOnePopupRef.current = null;
+        setMoneyOneModal({ open: true, url: moneyOneState.redirectUrl });
     };
+    const handleMoneyoneRetry = useEffectEvent(() => {
+        if (moneyOneState.redirectUrl) {
+            reopenMoneyoneConsent();
+            return;
+        }
+
+        handleMoneyoneConsent();
+    });
 
     useEffect(() => {
         if (step !== 2) return;
@@ -2960,18 +2967,10 @@ function LoanApplication() {
                                                             <button
                                                                 type="button"
                                                                 className="secondary-btn moneyone-secondary-btn"
-                                                                onClick={() => pollMoneyoneSession(moneyOneState.consentHandle)}
-                                                                disabled={!moneyOneState.consentHandle || loading || moneyOneState.connecting || moneyOneState.fetchingData}
+                                                                onClick={handleMoneyoneRetry}
+                                                                disabled={loading || moneyOneState.connecting || moneyOneState.fetchingData}
                                                             >
                                                                 Retry
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                className="secondary-btn moneyone-secondary-btn"
-                                                                onClick={reopenMoneyoneConsent}
-                                                                disabled={!moneyOneState.redirectUrl || loading || moneyOneState.connecting || moneyOneState.fetchingData}
-                                                            >
-                                                                Open Again
                                                             </button>
                                                         </div>
                                                     )}

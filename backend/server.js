@@ -3423,6 +3423,58 @@ async function ensureLoanJourneysTable() {
     }
 }
 
+async function ensureLoanApplicationProgressTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS loan_application_progress (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            user_id INT NULL,
+            mobile_number VARCHAR(15) NOT NULL,
+            pan_number VARCHAR(10) NULL,
+            current_step INT NOT NULL DEFAULT 1,
+            journey_state_json LONGTEXT NULL,
+            status ENUM('ACTIVE','COMPLETED','CLEARED') NOT NULL DEFAULT 'ACTIVE',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY uniq_loan_application_progress_mobile (mobile_number),
+            INDEX idx_loan_application_progress_user_id (user_id),
+            INDEX idx_loan_application_progress_pan (pan_number),
+            CONSTRAINT fk_loan_application_progress_user
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )
+    `;
+    await db.execute(sql);
+
+    await ensureTableColumn('loan_application_progress', 'pan_number', 'VARCHAR(10) NULL');
+    await ensureTableColumn('loan_application_progress', 'current_step', 'INT NOT NULL DEFAULT 1');
+    await ensureTableColumn('loan_application_progress', 'journey_state_json', 'LONGTEXT NULL');
+    await ensureTableColumn('loan_application_progress', 'status', `ENUM('ACTIVE','COMPLETED','CLEARED') NOT NULL DEFAULT 'ACTIVE'`);
+
+    await db.execute(
+        `DELETE lap
+         FROM loan_application_progress lap
+         LEFT JOIN users u ON u.id = lap.user_id
+         WHERE lap.user_id IS NOT NULL
+           AND u.id IS NULL`
+    );
+
+    const loanApplicationProgressUserFk = await db.query(
+        `SELECT CONSTRAINT_NAME
+         FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE
+         WHERE TABLE_SCHEMA = DATABASE()
+           AND TABLE_NAME = 'loan_application_progress'
+           AND COLUMN_NAME = 'user_id'
+           AND REFERENCED_TABLE_NAME = 'users'
+         LIMIT 1`
+    );
+    if (!loanApplicationProgressUserFk.length) {
+        await db.execute(
+            `ALTER TABLE loan_application_progress
+             ADD CONSTRAINT fk_loan_application_progress_user
+             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE`
+        );
+    }
+}
+
 async function ensureEAadhaarVerificationsTable() {
     const sql = `
         CREATE TABLE IF NOT EXISTS e_aadhaar_verifications (
@@ -6381,6 +6433,9 @@ ensureTroubleLoginRequestsTable().catch((err) => {
 });
 ensureLoanJourneysTable().catch((err) => {
     console.error('Loan Journeys Table Init Error:', err.message);
+});
+ensureLoanApplicationProgressTable().catch((err) => {
+    console.error('Loan Application Progress Table Init Error:', err.message);
 });
 ensureEAadhaarVerificationsTable().catch((err) => {
     console.error('e-Aadhaar Verifications Table Init Error:', err.message);

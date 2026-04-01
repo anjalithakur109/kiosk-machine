@@ -270,6 +270,23 @@ CREATE TABLE IF NOT EXISTS loan_journeys (
 );
 
 -- 7a. Digilocker e-Aadhaar verification cache
+CREATE TABLE IF NOT EXISTS loan_application_progress (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NULL,
+    mobile_number VARCHAR(15) NOT NULL,
+    pan_number VARCHAR(10) NULL,
+    current_step INT NOT NULL DEFAULT 1,
+    journey_state_json LONGTEXT NULL,
+    status ENUM('ACTIVE','COMPLETED','CLEARED') NOT NULL DEFAULT 'ACTIVE',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_loan_application_progress_mobile (mobile_number),
+    INDEX idx_loan_application_progress_user_id (user_id),
+    INDEX idx_loan_application_progress_pan (pan_number),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+-- 7b. Digilocker e-Aadhaar verification cache
 CREATE TABLE IF NOT EXISTS e_aadhaar_verifications (
     id INT AUTO_INCREMENT PRIMARY KEY,
     request_id VARCHAR(100) NOT NULL UNIQUE,

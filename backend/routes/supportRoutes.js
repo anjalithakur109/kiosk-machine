@@ -47,6 +47,27 @@ function mapCamsProfileResponse(profile, isWithinLast24Hours) {
   }
 }
 
+function normalizePanNumber(value) {
+  const normalized = String(value || '').trim().toUpperCase()
+  return normalized || null
+}
+
+function mapLoanProgressResponse(progressRow) {
+  if (!progressRow) return null
+
+  return {
+    id: progressRow.id,
+    userId: progressRow.user_id || null,
+    mobileNumber: progressRow.mobile_number || null,
+    panNumber: progressRow.pan_number || null,
+    currentStep: Number(progressRow.current_step || 1),
+    status: progressRow.status || 'ACTIVE',
+    updatedAt: progressRow.updated_at || null,
+    createdAt: progressRow.created_at || null,
+    journeyState: parseJsonObjectSafely(progressRow.journey_state_json) || null
+  }
+}
+
 async function buildAaStatusPayload({
   db,
   user,
@@ -209,6 +230,109 @@ function registerSupportRoutes(app, deps) {
     } catch (err) {
       console.error('Lead recording error:', err.message)
       res.status(500).json({ error: err.message })
+    }
+  })
+
+  app.get('/api/loan-progress', async (req, res) => {
+    const { mobile } = req.query
+    if (!mobile) return res.status(400).json({ success: false, message: 'Mobile is required' })
+
+    try {
+      const userRows = await db.query(
+        `SELECT id, mobile_number, pan_number
+         FROM users
+         WHERE mobile_number = ?
+         LIMIT 1`,
+        [mobile]
+      )
+      const user = userRows[0] || null
+      const normalizedPan = normalizePanNumber(user?.pan_number)
+
+      const progressRows = await db.query(
+        `SELECT id, user_id, mobile_number, pan_number, current_step, journey_state_json, status, created_at, updated_at
+         FROM loan_application_progress
+         WHERE mobile_number = ?
+            OR user_id = ?
+            OR (? IS NOT NULL AND pan_number = ?)
+         ORDER BY updated_at DESC, id DESC
+         LIMIT 1`,
+        [mobile, user?.id || null, normalizedPan, normalizedPan]
+      )
+
+      res.json({
+        success: true,
+        progress: mapLoanProgressResponse(progressRows[0] || null)
+      })
+    } catch (error) {
+      res.status(500).json({ success: false, error: 'Database error', details: error.message })
+    }
+  })
+
+  app.post('/api/loan-progress/save', async (req, res) => {
+    const { mobile, panNumber, currentStep, journeyState } = req.body || {}
+    if (!mobile) return res.status(400).json({ success: false, message: 'Mobile is required' })
+    if (!journeyState || typeof journeyState !== 'object') {
+      return res.status(400).json({ success: false, message: 'journeyState is required' })
+    }
+
+    try {
+      const userRows = await db.query(
+        `SELECT id, mobile_number, pan_number
+         FROM users
+         WHERE mobile_number = ?
+         LIMIT 1`,
+        [mobile]
+      )
+      const user = userRows[0] || null
+      const resolvedPan = normalizePanNumber(panNumber || user?.pan_number)
+      const safeCurrentStep = Number.isFinite(Number(currentStep)) ? Number(currentStep) : 1
+      const journeyStateJson = JSON.stringify(journeyState)
+
+      await db.execute(
+        `INSERT INTO loan_application_progress (
+            user_id,
+            mobile_number,
+            pan_number,
+            current_step,
+            journey_state_json,
+            status
+         ) VALUES (?, ?, ?, ?, ?, 'ACTIVE')
+         ON DUPLICATE KEY UPDATE
+            user_id = VALUES(user_id),
+            pan_number = VALUES(pan_number),
+            current_step = VALUES(current_step),
+            journey_state_json = VALUES(journey_state_json),
+            status = 'ACTIVE',
+            updated_at = CURRENT_TIMESTAMP`,
+        [user?.id || null, mobile, resolvedPan, safeCurrentStep, journeyStateJson]
+      )
+
+      const savedRows = await db.query(
+        `SELECT id, user_id, mobile_number, pan_number, current_step, journey_state_json, status, created_at, updated_at
+         FROM loan_application_progress
+         WHERE mobile_number = ?
+         LIMIT 1`,
+        [mobile]
+      )
+
+      res.json({
+        success: true,
+        progress: mapLoanProgressResponse(savedRows[0] || null)
+      })
+    } catch (error) {
+      res.status(500).json({ success: false, error: 'Database error', details: error.message })
+    }
+  })
+
+  app.post('/api/loan-progress/clear', async (req, res) => {
+    const { mobile } = req.body || {}
+    if (!mobile) return res.status(400).json({ success: false, message: 'Mobile is required' })
+
+    try {
+      await db.execute(`DELETE FROM loan_application_progress WHERE mobile_number = ?`, [mobile])
+      res.json({ success: true, cleared: true })
+    } catch (error) {
+      res.status(500).json({ success: false, error: 'Database error', details: error.message })
     }
   })
 

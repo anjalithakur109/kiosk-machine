@@ -26,6 +26,7 @@ const SIMPLE_AA_STATUS = Object.freeze({
 });
 const AA_STATUS_POLL_INTERVAL_MS = 10000;
 const JOURNEY_AUTOSAVE_DEBOUNCE_MS = 800;
+const LOAN_PROGRESS_STORAGE_KEY = 'loan_application_saved_state';
 const JOURNEY_STAGES = [
     { id: 1, title: 'Profile Verified' },
     { id: 2, title: 'Bank Details' },
@@ -36,6 +37,44 @@ const JOURNEY_STAGES = [
     { id: 7, title: 'Penny Drop' },
     { id: 8, title: 'Disbursement' }
 ];
+
+const DEFAULT_VERIFICATION_DATA = {
+    aadhaarRequestId: '',
+    officialEmail: '',
+    emailOtp: '',
+    selfieTempUrl: '',
+    faceMatchDone: false,
+    faceMatchSimilarity: null
+};
+
+const DEFAULT_AADHAAR_FETCH_STATE = {
+    loading: false,
+    fetched: false,
+    details: null
+};
+
+const DEFAULT_BANK_DETAILS = {
+    accountNumber: '',
+    ifscCode: ''
+};
+
+const DEFAULT_MONEYONE_CONFIG = {
+    aaHandle: DEFAULT_MONEYONE_AA_HANDLE
+};
+
+const DEFAULT_MONEYONE_STATE = {
+    connecting: false,
+    polling: false,
+    fetchingData: false,
+    consentHandle: '',
+    consentId: '',
+    redirectUrl: '',
+    status: '',
+    accounts: [],
+    selectedLinkRefNumber: '',
+    selectedAccount: null,
+    session: null
+};
 
 const getDisplayMessage = (message, fallback = 'Something went wrong.') => {
     if (typeof message === 'string') {
@@ -302,11 +341,52 @@ const buildPersistedLoanApplicationState = ({
 });
 
 const persistLoanApplicationState = (state) => {
-    localStorage.setItem('loan_application_saved_state', JSON.stringify(state));
+    return fetch(`${getApiBaseUrl()}/api/loan-progress/save`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            mobile: state?.userMobile || '',
+            panNumber: state?.fetchedData?.pan || state?.loanJourney?.panNumber || '',
+            currentStep: state?.step || 1,
+            journeyState: state
+        })
+    }).then(async (response) => {
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.success) {
+            throw new Error(data.message || data.error || 'Unable to save journey progress.')
+        }
+        return data.progress || null;
+    });
+};
+
+const fetchPersistedLoanApplicationState = async (mobile) => {
+    if (!mobile) return null;
+
+    const response = await fetch(`${getApiBaseUrl()}/api/loan-progress?mobile=${encodeURIComponent(mobile)}`);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.success) {
+        throw new Error(data.message || data.error || 'Unable to load journey progress.')
+    }
+    return data.progress?.journeyState || null;
+};
+
+const clearLoanApplicationProgress = async (mobile) => {
+    if (!mobile) return false;
+
+    const response = await fetch(`${getApiBaseUrl()}/api/loan-progress/clear`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mobile })
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.success) {
+        throw new Error(data.message || data.error || 'Unable to clear journey progress.')
+    }
+    return true;
 };
 
 const clearPersistedLoanApplicationState = () => {
-    localStorage.removeItem('loan_application_saved_state');
+    localStorage.removeItem(LOAN_PROGRESS_STORAGE_KEY);
     sessionStorage.removeItem(DIGILOCKER_SESSION_STORAGE_KEY);
 
     Object.keys(sessionStorage).forEach((key) => {
@@ -361,79 +441,102 @@ function LoanApplication() {
     const isHindi = language === 'hi';
     const requestedAmount = location.state?.requestedAmount || 50000;
 
-    const loadSavedState = () => {
-        try {
-            const raw = localStorage.getItem('loan_application_saved_state');
-            if (raw) {
-                const parsed = JSON.parse(raw);
-                const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
-                if (parsed.userMobile === storedUser.mobile_number) {
-                    return parsed;
-                }
-                clearPersistedLoanApplicationState();
-            }
-        } catch (e) { }
-        return null;
-    };
-    const savedState = loadSavedState() || {};
-
-    const [step, setStep] = useState(savedState.step || 1);
+    const [step, setStep] = useState(1);
     const [loading, setLoading] = useState(false);
     const [livePhoto, setLivePhoto] = useState(null);
-    const [fetchedData, setFetchedData] = useState(savedState.fetchedData || null);
-    const [verificationData, setVerificationData] = useState(savedState.verificationData || {
-        aadhaarRequestId: '',
-        officialEmail: '',
-        emailOtp: '',
-        selfieTempUrl: '',
-        faceMatchDone: false,
-        faceMatchSimilarity: null
-    });
+    const [fetchedData, setFetchedData] = useState(null);
+    const [verificationData, setVerificationData] = useState(DEFAULT_VERIFICATION_DATA);
     const [otpStatus, setOtpStatus] = useState({
         emailSent: false
     });
     const [bankConsent, setBankConsent] = useState(false);
     const [aadhaarConsent, setAadhaarConsent] = useState(false);
-    const [aadhaarFetchState, setAadhaarFetchState] = useState(savedState.aadhaarFetchState || {
-        loading: false,
-        fetched: false,
-        details: null
-    });
+    const [aadhaarFetchState, setAadhaarFetchState] = useState(DEFAULT_AADHAAR_FETCH_STATE);
     const [digilockerState, setDigilockerState] = useState({
         creating: false,
         url: '',
         requestId: '',
         polling: false
     });
-    const [selectedOffer, setSelectedOffer] = useState(savedState.selectedOffer || null);
-    const [selectedAmount, setSelectedAmount] = useState(savedState.selectedAmount || requestedAmount);
-    const [selectedTenure, setSelectedTenure] = useState(savedState.selectedTenure || 30);
-    const [loanJourney, setLoanJourney] = useState(savedState.loanJourney || null);
-    const [bankDetails, setBankDetails] = useState(savedState.bankDetails || {
-        accountNumber: '',
-        ifscCode: ''
-    });
-    const [savedBankSuggestion, setSavedBankSuggestion] = useState(savedState.savedBankSuggestion || null);
-    const [moneyOneConfig] = useState(savedState.moneyOneConfig || {
-        aaHandle: DEFAULT_MONEYONE_AA_HANDLE
-    });
-    const [moneyOneState, setMoneyOneState] = useState(savedState.moneyOneState || {
-        connecting: false,
-        polling: false,
-        fetchingData: false,
-        consentHandle: '',
-        consentId: '',
-        redirectUrl: '',
-        status: '',
-        accounts: [],
-        selectedLinkRefNumber: '',
-        selectedAccount: null,
-        session: null
-    });
+    const [selectedOffer, setSelectedOffer] = useState(null);
+    const [selectedAmount, setSelectedAmount] = useState(requestedAmount);
+    const [selectedTenure, setSelectedTenure] = useState(30);
+    const [loanJourney, setLoanJourney] = useState(null);
+    const [bankDetails, setBankDetails] = useState(DEFAULT_BANK_DETAILS);
+    const [savedBankSuggestion, setSavedBankSuggestion] = useState(null);
+    const [moneyOneConfig] = useState(DEFAULT_MONEYONE_CONFIG);
+    const [moneyOneState, setMoneyOneState] = useState(DEFAULT_MONEYONE_STATE);
+    const [isProgressHydrated, setIsProgressHydrated] = useState(false);
     const autoSaveTimeoutRef = useRef(null);
     const lastAutoSavedSnapshotRef = useRef('');
 
     useEffect(() => {
+        let cancelled = false;
+
+        const hydrateJourneyProgress = async () => {
+            try {
+                localStorage.removeItem(LOAN_PROGRESS_STORAGE_KEY);
+            } catch (_error) {
+            }
+
+            const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+            const mobile = String(storedUser.mobile_number || '').trim();
+            if (!mobile) {
+                if (!cancelled) {
+                    setIsProgressHydrated(true);
+                }
+                return;
+            }
+
+            try {
+                const savedState = await fetchPersistedLoanApplicationState(mobile);
+                if (cancelled || !savedState || savedState.userMobile !== mobile) {
+                    return;
+                }
+
+                setStep(savedState.step || 1);
+                setFetchedData(savedState.fetchedData || null);
+                setVerificationData(savedState.verificationData || DEFAULT_VERIFICATION_DATA);
+                setAadhaarFetchState(savedState.aadhaarFetchState
+                    ? {
+                        loading: false,
+                        fetched: Boolean(savedState.aadhaarFetchState.fetched),
+                        details: savedState.aadhaarFetchState.details || null
+                    }
+                    : DEFAULT_AADHAAR_FETCH_STATE);
+                setSelectedOffer(savedState.selectedOffer || null);
+                setSelectedAmount(savedState.selectedAmount || requestedAmount);
+                setSelectedTenure(savedState.selectedTenure || 30);
+                setLoanJourney(savedState.loanJourney || null);
+                setBankDetails(savedState.bankDetails || DEFAULT_BANK_DETAILS);
+                setSavedBankSuggestion(savedState.savedBankSuggestion || null);
+                setMoneyOneState({
+                    ...DEFAULT_MONEYONE_STATE,
+                    ...(savedState.moneyOneState || {}),
+                    connecting: false,
+                    polling: false,
+                    fetchingData: false
+                });
+                lastAutoSavedSnapshotRef.current = JSON.stringify(savedState);
+            } catch (error) {
+                console.error('Progress hydrate failed:', error);
+            } finally {
+                if (!cancelled) {
+                    setIsProgressHydrated(true);
+                }
+            }
+        };
+
+        hydrateJourneyProgress();
+
+        return () => {
+            cancelled = true;
+        };
+    }, [requestedAmount]);
+
+    useEffect(() => {
+        if (!isProgressHydrated) return;
+
         const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
         if (!storedUser.mobile_number) return;
 
@@ -464,8 +567,13 @@ function LoanApplication() {
 
         autoSaveTimeoutRef.current = window.setTimeout(() => {
             try {
-                persistLoanApplicationState(stateToSave);
-                lastAutoSavedSnapshotRef.current = snapshot;
+                persistLoanApplicationState(stateToSave)
+                    .then(() => {
+                        lastAutoSavedSnapshotRef.current = snapshot;
+                    })
+                    .catch((error) => {
+                        console.error('Auto-save failed:', error);
+                    });
             } catch (error) {
                 console.error('Auto-save failed:', error);
             } finally {
@@ -479,7 +587,7 @@ function LoanApplication() {
                 autoSaveTimeoutRef.current = null;
             }
         };
-    }, [step, fetchedData, verificationData, aadhaarFetchState, selectedOffer, selectedAmount, selectedTenure, loanJourney, bankDetails, savedBankSuggestion, moneyOneConfig, moneyOneState]);
+    }, [isProgressHydrated, step, fetchedData, verificationData, aadhaarFetchState, selectedOffer, selectedAmount, selectedTenure, loanJourney, bankDetails, savedBankSuggestion, moneyOneConfig, moneyOneState]);
     const [pennyDropStatus, setPennyDropStatus] = useState({
         started: false,
         completed: false,
@@ -494,12 +602,13 @@ function LoanApplication() {
         ifscCode: false
     });
 
-    const handleBackToDashboard = () => {
+    const handleBackToDashboard = async () => {
         if (isSavingProgress) return;
-        const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
-        if (storedUser.mobile_number) {
-            try {
-                persistLoanApplicationState(buildPersistedLoanApplicationState({
+        setIsSavingProgress(true);
+        try {
+            const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+            if (storedUser.mobile_number) {
+                await persistLoanApplicationState(buildPersistedLoanApplicationState({
                     userMobile: storedUser.mobile_number,
                     step,
                     fetchedData,
@@ -514,14 +623,12 @@ function LoanApplication() {
                     moneyOneConfig,
                     moneyOneState
                 }));
-            } catch (error) {
-                console.error('Manual save failed:', error);
             }
-        }
-        setIsSavingProgress(true);
-        window.requestAnimationFrame(() => {
+        } catch (error) {
+            console.error('Manual save failed:', error);
+        } finally {
             navigate('/dashboard');
-        });
+        }
     };
     const [isAccountFocused, setIsAccountFocused] = useState(false);
     const [isIfscFocused, setIsIfscFocused] = useState(false);
@@ -945,6 +1052,7 @@ function LoanApplication() {
             const baseUrl = getApiBaseUrl();
             const r = await fetch(`${baseUrl}/api/user-data?mobile=${encodeURIComponent(mobile)}`);
             if (r.status === 404) {
+                clearLoanApplicationProgress(mobile).catch((_error) => { });
                 clearPersistedLoanApplicationState();
                 localStorage.removeItem('user');
                 localStorage.removeItem('token');

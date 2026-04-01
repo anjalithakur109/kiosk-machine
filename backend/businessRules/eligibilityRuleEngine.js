@@ -17,7 +17,7 @@ function envBoolean(name, fallback) {
   return String(value).trim().toLowerCase() === 'true'
 }
 
-const DEFAULT_ACTIVE_ENGINE_VERSION = envString('BRE_ENGINE_VERSION', ENGINE_VERSIONS.LEGACY_V1)
+const DEFAULT_ACTIVE_ENGINE_VERSION = envString('BRE_ENGINE_VERSION', ENGINE_VERSIONS.FINNCUBE_V2)
 const DEFAULT_SHADOW_ENGINE_VERSION = envString('BRE_SHADOW_ENGINE_VERSION', '')
 const DEFAULT_FALLBACK_TO_LEGACY = envBoolean('BRE_V2_FALLBACK_TO_LEGACY', true)
 

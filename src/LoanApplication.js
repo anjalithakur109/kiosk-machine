@@ -723,6 +723,11 @@ function LoanApplication() {
         hasFreshAaProfile,
         moneyOneState
     });
+    const preferredAaIfscCode = String(
+        moneyOneState.selectedAccount?.ifscCode
+        || fetchedData?.camsProfile?.ifscCode
+        || ''
+    ).trim().toUpperCase();
 
     useEffect(() => {
         const camsAccount = buildMoneyoneAccountFromCamsProfile(fetchedData?.camsProfile);
@@ -743,6 +748,19 @@ function LoanApplication() {
             }));
         }
     }, [fetchedData?.camsProfile, hasVerifiedAaData]);
+
+    useEffect(() => {
+        if (!preferredAaIfscCode) return;
+        setBankDetails((prev) => {
+            if (String(prev.ifscCode || '').trim()) {
+                return prev;
+            }
+            return {
+                ...prev,
+                ifscCode: preferredAaIfscCode
+            };
+        });
+    }, [preferredAaIfscCode]);
 
     const toggleFieldVisibility = (fieldName) => {
         setShowSensitiveFields((prev) => ({
@@ -3121,6 +3139,15 @@ function LoanApplication() {
                                         Boolean(moneyOneState.consentId) ||
                                         hasBackendPendingAaState
                                     );
+                                    const showAaWaitingLoader = !aaVerifiedToday
+                                        && !moneyOneState.consentWindowOpen
+                                        && (
+                                            isAutoTracking
+                                            || isAaDataPending
+                                            || moneyOneState.status === 'DATA_PENDING'
+                                            || moneyOneState.status === 'WAITING_FOR_CONSENT'
+                                            || hasPendingConsentSession
+                                        );
                                     const trackerSubtext = aaVerifiedToday
                                         ? 'Bank AA verified'
                                         : moneyOneState.connecting
@@ -3191,7 +3218,7 @@ function LoanApplication() {
                                                     )}
                                                 </div>
                                             )}
-                                            {isAutoTracking && !aaVerifiedToday && (
+                                            {showAaWaitingLoader && (
                                                 <div style={{
                                                     display: 'flex',
                                                     alignItems: 'center',
@@ -3228,6 +3255,9 @@ function LoanApplication() {
                                     <div className="moneyone-accounts">
                                         {moneyOneState.accounts.map((account) => {
                                             const isSelected = moneyOneState.selectedLinkRefNumber === account.linkRefNumber;
+                                            const accountTitle = [account.bank || 'Bank', account.maskedAccountNumber || '--'].filter(Boolean).join(' | ');
+                                            const accountMeta = [account.fiType || 'Account', account.accountType || ''].filter(Boolean).join(' | ');
+                                            const ifscText = account.ifscCode ? `IFSC: ${account.ifscCode}` : 'IFSC not available from Account Aggregator';
                                             return (
                                                 <button
                                                     key={account.id}
@@ -3235,9 +3265,10 @@ function LoanApplication() {
                                                     className={`moneyone-account-card${isSelected ? ' selected' : ''}`}
                                                     onClick={() => handleMoneyoneAccountSelect(account)}
                                                 >
-                                                    <strong>{account.bank || 'Bank'} | {account.maskedAccountNumber || '--'}</strong>
-                                                    <span>{account.fiType || 'Account'}{account.accountType ? ` | ${account.accountType}` : ''}</span>
-                                                    <span>{account.ifscCode ? `IFSC: ${account.ifscCode}` : 'IFSC not available from account aggregator'}</span>
+                                                    <span className="moneyone-account-card__eyebrow">Salary account found</span>
+                                                    <strong className="moneyone-account-card__title">{accountTitle}</strong>
+                                                    <span className="moneyone-account-card__meta">{accountMeta}</span>
+                                                    <span className="moneyone-account-card__hint">{ifscText}</span>
                                                 </button>
                                             );
                                         })}
@@ -3331,7 +3362,11 @@ function LoanApplication() {
                             </div>
                             <div className="form-group">
                                 <label htmlFor="ifscCode">IFSC Code</label>
-                                <div className="field-helper-text">If the account aggregator provides IFSC for the selected account, it will be prefilled here and can still be edited manually.</div>
+                                <div className="field-helper-text">
+                                    {preferredAaIfscCode
+                                        ? `Auto-filled from AA data: ${preferredAaIfscCode}. You can still edit it manually if needed.`
+                                        : 'If the account aggregator provides IFSC for the selected account, it will be prefilled here and can still be edited manually.'}
+                                </div>
                                 <div className="input-with-toggle">
                                     <input
                                         type={showSensitiveFields.ifscCode || isIfscFocused ? 'text' : 'password'}

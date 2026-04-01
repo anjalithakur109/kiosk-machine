@@ -8,10 +8,10 @@ This document defines the backend integration contract for the versioned Finncub
 - `backend/businessRules/eligibilityRuleEngine.js`
 
 ## Active Engine Control
-- `BRE_ENGINE_VERSION=legacy_v1`
-  Default and rollback-safe mode.
 - `BRE_ENGINE_VERSION=finncube_v2`
-  Activates the new segmented engine for `/api/check-eligibility`.
+  Default active mode for `/api/check-eligibility`.
+- `BRE_ENGINE_VERSION=legacy_v1`
+  Rollback-safe mode if you need to temporarily return to the old decisioning path.
 - `BRE_SHADOW_ENGINE_VERSION=finncube_v2`
   Runs the new engine in non-blocking shadow mode while legacy remains active.
 - `BRE_V2_FALLBACK_TO_LEGACY=true`

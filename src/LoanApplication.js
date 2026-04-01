@@ -17,6 +17,7 @@ const DIGILOCKER_MIN_POLL_GAP_MS = 6000;
 const DIGILOCKER_POPUP_NAME = 'finncube-digilocker-verification';
 const MONEYONE_POLL_INTERVAL_MS = 5000;
 const MONEYONE_MAX_POLL_ATTEMPTS = 12;
+const MONEYONE_POPUP_RETRY_DELAY_MS = 1200;
 const DEFAULT_MONEYONE_AA_HANDLE = 'onemoney';
 const MONEYONE_POPUP_NAME = 'finncube-moneyone-consent';
 const SIMPLE_AA_STATUS = Object.freeze({
@@ -680,9 +681,11 @@ function LoanApplication() {
     const moneyOnePollRef = useRef(null);
     const moneyOnePopupRef = useRef(null);
     const moneyOnePopupMonitorRef = useRef(null);
+    const moneyOnePopupRetryTimerRef = useRef(null);
     const moneyOnePollingConsentRef = useRef('');
     const moneyOneStatusRequestRef = useRef({ inFlight: false, consentHandle: '' });
     const moneyOnePollMetaRef = useRef({ attempts: 0 });
+    const moneyOneAutoFetchRef = useRef('');
     const aaCompletionRefreshRef = useRef({ timerId: null, attempts: 0, key: '' });
     const aaStatusPollRef = useRef(null);
     const aaStatusRequestRef = useRef(false);
@@ -813,6 +816,10 @@ function LoanApplication() {
         }
     });
     const closeMoneyonePopupWindow = useEffectEvent(() => {
+        if (moneyOnePopupRetryTimerRef.current) {
+            window.clearTimeout(moneyOnePopupRetryTimerRef.current);
+            moneyOnePopupRetryTimerRef.current = null;
+        }
         if (moneyOnePopupMonitorRef.current) {
             window.clearInterval(moneyOnePopupMonitorRef.current);
             moneyOnePopupMonitorRef.current = null;
@@ -821,6 +828,26 @@ function LoanApplication() {
             moneyOnePopupRef.current.close();
         }
         moneyOnePopupRef.current = null;
+    });
+    const scheduleMoneyonePopupRetry = useEffectEvent((url) => {
+        if (!url) return;
+        if (moneyOnePopupRetryTimerRef.current) {
+            window.clearTimeout(moneyOnePopupRetryTimerRef.current);
+        }
+
+        moneyOnePopupRetryTimerRef.current = window.setTimeout(() => {
+            moneyOnePopupRetryTimerRef.current = null;
+            const popupClosed = !moneyOnePopupRef.current || moneyOnePopupRef.current.closed;
+            const consentCaptured = Boolean(moneyOneState.consentId || moneyOneState.accounts.length);
+            if (!popupClosed || consentCaptured || step !== 2) {
+                return;
+            }
+
+            const popupLaunch = openMoneyoneJourneyPopup(url);
+            if (!popupLaunch?.ok) {
+                setMoneyOneModal({ open: true, url });
+            }
+        }, MONEYONE_POPUP_RETRY_DELAY_MS);
     });
     const primeMoneyoneJourneyPopup = useEffectEvent(() => {
         const popupWidth = 520;
@@ -998,6 +1025,8 @@ function LoanApplication() {
                 // Cross-origin until the popup returns to our app; keep polling.
             }
         }, 1000);
+
+        scheduleMoneyonePopupRetry(url);
 
         return { ok: true };
     });
@@ -1591,6 +1620,7 @@ function LoanApplication() {
             selectedLinkRefNumber: '',
             selectedAccount: null
         }));
+        moneyOneAutoFetchRef.current = '';
 
         try {
             const baseUrl = getApiBaseUrl();
@@ -1772,6 +1802,9 @@ function LoanApplication() {
             setMoneyOneState((prev) => ({ ...prev, fetchingData: false }));
         }
     };
+    const handleMoneyoneFetchAccountsEvent = useEffectEvent(() => {
+        handleMoneyoneFetchAccounts();
+    });
 
     const reopenMoneyoneConsent = () => {
         if (!moneyOneState.redirectUrl) {
@@ -1783,6 +1816,30 @@ function LoanApplication() {
             setMoneyOneModal({ open: true, url: moneyOneState.redirectUrl });
         }
     };
+
+    useEffect(() => {
+        if (step !== 2) return;
+        if (!moneyOneState.consentId) {
+            moneyOneAutoFetchRef.current = '';
+            return;
+        }
+        if (hasVerifiedAaData || moneyOneState.fetchingData || moneyOneState.accounts.length > 0) {
+            return;
+        }
+        if (moneyOneAutoFetchRef.current === moneyOneState.consentId) {
+            return;
+        }
+
+        moneyOneAutoFetchRef.current = moneyOneState.consentId;
+        handleMoneyoneFetchAccountsEvent();
+    }, [
+        step,
+        moneyOneState.consentId,
+        moneyOneState.fetchingData,
+        moneyOneState.accounts.length,
+        hasVerifiedAaData,
+        handleMoneyoneFetchAccountsEvent
+    ]);
 
     const handleMoneyoneAccountSelect = (account) => {
         setMoneyOneState((prev) => ({
@@ -2807,11 +2864,19 @@ function LoanApplication() {
                                     });
                                     const aaPhase = String(fetchedData?.aaStatus?.phase || '').trim().toUpperCase();
                                     const isAaDataPending = aaPhase === 'DATA_PENDING';
+                                    const isAaJourneyLocked = Boolean(
+                                        moneyOneState.connecting ||
+                                        moneyOneState.polling ||
+                                        moneyOneState.fetchingData ||
+                                        ((moneyOneState.consentHandle || moneyOneState.consentId) && !aaVerifiedToday && !moneyOneState.accounts.length)
+                                    );
                                     const showRetryActions = !aaVerifiedToday && !moneyOneState.connecting && (moneyOneState.status === 'WAITING_FOR_CONSENT' || moneyOneState.status === 'PENDING');
                                     const primaryButtonLabel = aaStatusView.label === 'Verified'
                                         ? 'Verified'
                                         : moneyOneState.connecting
                                         ? 'Opening...'
+                                        : moneyOneState.polling
+                                            ? 'Waiting for Consent...'
                                         : moneyOneState.fetchingData
                                             ? 'Fetching...'
                                             : isAaDataPending
@@ -2847,7 +2912,7 @@ function LoanApplication() {
                                                                 type="button"
                                                                 className="secondary-btn moneyone-secondary-btn"
                                                                 onClick={() => pollMoneyoneSession(moneyOneState.consentHandle)}
-                                                                disabled={!moneyOneState.consentHandle || loading}
+                                                                disabled={!moneyOneState.consentHandle || loading || isAaJourneyLocked}
                                                             >
                                                                 Retry
                                                             </button>
@@ -2855,7 +2920,7 @@ function LoanApplication() {
                                                                 type="button"
                                                                 className="secondary-btn moneyone-secondary-btn"
                                                                 onClick={reopenMoneyoneConsent}
-                                                                disabled={!moneyOneState.redirectUrl || loading}
+                                                                disabled={!moneyOneState.redirectUrl || loading || isAaJourneyLocked}
                                                             >
                                                                 Open Again
                                                             </button>
@@ -2869,7 +2934,7 @@ function LoanApplication() {
                                                         type="button"
                                                         className="action-btn moneyone-primary-btn"
                                                         onClick={moneyOneState.consentId ? handleMoneyoneFetchAccounts : handleMoneyoneConsent}
-                                                        disabled={moneyOneState.connecting || loading || isAaDataPending}
+                                                        disabled={loading || isAaDataPending || isAaJourneyLocked}
                                                     >
                                                         {primaryButtonLabel}
                                                     </button>
@@ -2952,7 +3017,7 @@ function LoanApplication() {
                                 )}
                                 <div className="input-with-toggle">
                                     <input
-                                        type="text"
+                                        type="tel"
                                         id="accountNumber"
                                         placeholder="Enter your bank account number"
                                         value={
@@ -2968,7 +3033,8 @@ function LoanApplication() {
                                         onFocus={() => setIsAccountFocused(true)}
                                         onBlur={() => setTimeout(() => setIsAccountFocused(false), 100)}
                                         required
-                                        inputMode="none"
+                                        inputMode="numeric"
+                                        pattern="[0-9]*"
                                         data-layout="numeric"
                                         autoComplete="off"
                                     />

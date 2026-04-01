@@ -223,8 +223,6 @@ const LoginPage = () => {
         }
     };
 
-    const isValidEmail = (email) => /\S+@\S+\.\S+/.test(String(email).trim());
-
     const handleSendOtp = async (type) => {
         if (type === 'mobile') {
             if (!isValidMobileNumber(formData.mobile)) {

@@ -171,7 +171,7 @@ const buildMoneyoneAccountFromCamsProfile = (camsProfile) => {
 const getAaStatusViewModel = ({ aaStatus, hasFreshAaProfile, moneyOneState }) => {
     const backendStatus = String(aaStatus?.status || '').trim().toUpperCase();
     const backendPhase = String(aaStatus?.phase || '').trim().toUpperCase();
-    const hasVerifiedAaData = hasFreshAaProfile || moneyOneState.accounts.length > 0 || backendStatus === SIMPLE_AA_STATUS.VERIFIED || backendPhase === 'VERIFIED';
+    const hasVerifiedAaData = hasFreshAaProfile || moneyOneState.accounts.length > 0;
     const hasPendingAaState = moneyOneState.connecting
         || moneyOneState.fetchingData
         || moneyOneState.status === 'PENDING'
@@ -227,9 +227,7 @@ const getAaStatusViewModel = ({ aaStatus, hasFreshAaProfile, moneyOneState }) =>
 };
 
 const isAaVerified = ({ aaStatus, hasFreshAaProfile, moneyOneState }) => {
-    const backendStatus = String(aaStatus?.status || '').trim().toUpperCase();
-    const backendPhase = String(aaStatus?.phase || '').trim().toUpperCase();
-    return hasFreshAaProfile || moneyOneState.accounts.length > 0 || backendStatus === SIMPLE_AA_STATUS.VERIFIED || backendPhase === 'VERIFIED';
+    return hasFreshAaProfile || moneyOneState.accounts.length > 0;
 };
 
 const getFirstSearchParam = (searchParams, keys = []) => {

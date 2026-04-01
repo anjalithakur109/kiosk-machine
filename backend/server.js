@@ -12,7 +12,6 @@ const { execFile } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const nodemailer = require('nodemailer');
-const HTMLtoDOCX = require('html-to-docx');
 const { loadEnv } = require('./loadEnv');
 const { DEFAULT_OFFER_RULE_CONFIG, evaluateOfferFromCreditReport } = require('./businessRules/offerRuleEngine');
 const { buildFinncubeUnderwritingSnapshot, evaluateEligibilityDecision } = require('./businessRules/eligibilityRuleEngine');
@@ -2608,6 +2607,58 @@ const createLoanReferenceId = () => {
     return `FC${stamp}${random}`;
 };
 const toCurrency = (value) => `₹${Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+const toDateDdMmYyyy = (value = new Date()) => {
+    const date = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(date.getTime())) return '--';
+    const day = String(date.getDate()).padStart(2, '0');
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const year = String(date.getFullYear());
+    return `${day}-${month}-${year}`;
+};
+const SMALL_NUMBER_WORDS = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+const TENS_NUMBER_WORDS = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+const convertNumberBelowThousandToWords = (value) => {
+    const number = Math.max(0, Math.floor(Number(value || 0)));
+    if (number < 20) return SMALL_NUMBER_WORDS[number];
+    if (number < 100) {
+        const tens = Math.floor(number / 10);
+        const units = number % 10;
+        return `${TENS_NUMBER_WORDS[tens]}${units ? ` ${SMALL_NUMBER_WORDS[units]}` : ''}`;
+    }
+    const hundreds = Math.floor(number / 100);
+    const remainder = number % 100;
+    return `${SMALL_NUMBER_WORDS[hundreds]} Hundred${remainder ? ` ${convertNumberBelowThousandToWords(remainder)}` : ''}`;
+};
+const convertNumberToIndianWords = (value) => {
+    let number = Math.max(0, Math.floor(Number(value || 0)));
+    if (!number) return 'Zero';
+
+    const parts = [];
+    const units = [
+        { size: 10000000, label: 'Crore' },
+        { size: 100000, label: 'Lakh' },
+        { size: 1000, label: 'Thousand' }
+    ];
+
+    units.forEach(({ size, label }) => {
+        if (number >= size) {
+            const chunk = Math.floor(number / size);
+            parts.push(`${convertNumberBelowThousandToWords(chunk)} ${label}`);
+            number %= size;
+        }
+    });
+
+    if (number > 0) {
+        parts.push(convertNumberBelowThousandToWords(number));
+    }
+
+    return parts.join(' ');
+};
+const renderHtmlList = (items = []) => `
+    <ol style="margin:8px 0 0 18px;padding:0;font-size:13px;line-height:1.8;color:#475569;">
+        ${items.map((item) => `<li style="margin-bottom:6px;">${escapeHtml(item)}</li>`).join('')}
+    </ol>
+`;
 const DEFAULT_TENURE_DAYS = 30;
 const buildLoanFinancials = (requestedAmount) => {
     const sanctionedAmount = Math.max(0, Number(requestedAmount || 0));
@@ -2639,13 +2690,16 @@ const buildSanctionLetterContent = ({
     finalDisbursement,
     tenureDays = DEFAULT_TENURE_DAYS
 }) => {
-    const today = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    const today = toDateDdMmYyyy(new Date());
     const acceptedAt = new Date().toLocaleString('en-IN', {
+        weekday: 'short',
         day: '2-digit',
         month: 'short',
         year: 'numeric',
         hour: '2-digit',
-        minute: '2-digit'
+        minute: '2-digit',
+        second: '2-digit',
+        timeZoneName: 'short'
     });
     const safeName = escapeHtml(customerName || 'Customer');
     const safeAddress = escapeHtml(customerAddress || '--');
@@ -2661,141 +2715,321 @@ const buildSanctionLetterContent = ({
     const sanctionDate = new Date();
     const repaymentDateValue = new Date(sanctionDate);
     repaymentDateValue.setDate(repaymentDateValue.getDate() + Number(tenureDays || DEFAULT_TENURE_DAYS));
-    const repaymentDate = repaymentDateValue.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    const repaymentDate = toDateDdMmYyyy(repaymentDateValue);
     const dailyInterestRate = 0.01;
     const penalInterestRate = 0.019;
     const resolvedTenureDays = Math.max(1, Number(tenureDays || DEFAULT_TENURE_DAYS));
     const totalInterestCharge = Math.round(Number(sanctionedAmount || 0) * dailyInterestRate * resolvedTenureDays);
     const totalRepaymentAmount = Math.round(Number(sanctionedAmount || 0) + totalInterestCharge);
     const totalFees = Math.round(Number(processingFee || 0) + Number(gstAmount || 0));
-    const lenderName = escapeHtml(SIGNZY_DOC_SIGNER_SIGNER_NAME || 'Pawansut Holding Limited');
-    const signatoryName = escapeHtml(SIGNZY_DOC_SIGNER_SIGNER_NAME || 'Pawansut Holding Limited');
-    const signatoryRole = escapeHtml(SIGNZY_DOC_SIGNER_SIGNER_DESIGNATION || 'Authorized Signatory');
-    const brandName = escapeHtml(String(process.env.SENDCLEAN_FROM_NAME || 'Finncube').trim());
+    const aprPercent = finalDisbursement > 0
+        ? (((totalInterestCharge + totalFees) / Number(finalDisbursement || 1)) * (365 / resolvedTenureDays) * 100)
+        : 0;
+    const amountWords = `${convertNumberToIndianWords(Math.round(Number(sanctionedAmount || 0)))} Rupees Only`;
+    const lenderName = escapeHtml('Pawansut Holding Limited');
+    const signatoryName = escapeHtml('Finncube');
+    const signatoryRole = escapeHtml('Authorized Signatory');
+    const brandName = escapeHtml('Finncube');
     const supportEmail = escapeHtml(String(process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'care@example.com').trim());
     const grievanceEmail = escapeHtml(String(process.env.GRIEVANCE_EMAIL || process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'grievance@example.com').trim());
     const supportPhone = escapeHtml(String(process.env.GRIEVANCE_PHONE || '').trim() || '--');
     const sanctionDateText = escapeHtml(today);
+    const legalDefinitions = [
+        'Annualised Percentage Rate / APR means the effective annualised rate payable by the Borrower based on an all-inclusive cost and margin including cost of funds, credit cost, operating cost, processing fee, verification charges, maintenance charges and allied charges indicated in the KFS.',
+        'Application Form means the application made by the Borrower for the Loan through the web portal / mobile application of the Lender.',
+        'Borrower means the individual availing the Loan from the Lender under these Terms and agreeing to be bound by the same.',
+        'Bullet Repayment shall mean such Loan product where the Borrower repays the full Outstanding Amount on one fixed Due Date.',
+        'Commercial Terms shall mean the terms applicable to the Loan as detailed in the Sanction Letter cum KFS and Schedule particulars.',
+        'Due Date shall mean such date identified in the Commercial Terms and KFS on which the repayment amount shall be due and payable by the Borrower.',
+        'KFS shall mean the Key Fact Statement provided by the Lender before execution of these Terms which lays down Annual Percentage Rate, recovery mechanism, grievance redressal details and cooling-off period.',
+        'Outstanding Amount shall mean all amounts pertaining to the Loan whether by way of principal amount, interest, default interest, prepayment charges, bounce charges and any other costs and charges indicated herein or in the KFS.',
+        'Repayment Schedule shall mean the schedule shared by the Lender which indicates the Outstanding Amount and the Due Date on which the said Outstanding Amount is to be repaid by the Borrower.'
+    ];
+    const borrowerRepresentations = [
+        'The Borrower is of sound mind, competent to contract, has attained the age of majority and is capable of fulfilling obligations under these Terms.',
+        'The Borrower is financially stable, has not been declared bankrupt or insolvent, and is capable of repaying the Loan.',
+        'The Borrower shall maintain sufficient funds in the designated bank account for repayment of the Loan and all allied charges.',
+        'All information and documents provided by the Borrower are true, correct, complete and not misleading in any material respect.',
+        'The Borrower authorizes the Lender to access necessary data including KYC, bureau data, banking data, location data and related verification inputs for loan processing, servicing and recovery.',
+        'The Borrower agrees to the storage of essential data for such duration as may be required under applicable law and regulatory norms.',
+        'The Borrower confirms that the Loan shall be used strictly for the declared purpose and agrees to provide end-use certification if requested by the Lender.'
+    ];
+    const repaymentClauses = [
+        'The Borrower shall repay the Loan for such amount and at such intervals as specified in the Commercial Terms, KFS and Repayment Schedule shared by the Lender from time to time.',
+        'The Borrower understands and acknowledges that the Lender may collect repayment directly by itself or through third party agents, as appointed by the Lender.',
+        'Should stop payment instructions be issued, any Repayment Instrument be cancelled, or NACH / ECS instructions fail, the same may be treated as dishonour / bounce of the Repayment Instrument and the Loan may be recalled at the discretion of the Lender.',
+        'Upon delay and / or non-payment of Outstanding Amounts on the respective Due Date, the Lender shall have the right to classify the Borrower and its accounts as SMA / NPA in accordance with applicable norms and to levy Default Interest.'
+    ];
+    const eventOfDefaultClauses = [
+        'Failure by the Borrower to repay the Loan, in whole or part, on the Due Date.',
+        'Breach or non-performance of any representation, warranty, covenant, undertaking or obligation under the Loan Documents.',
+        'Any information supplied by the Borrower being incomplete, false, misleading or materially incorrect.',
+        'Dishonour of any Repayment Instrument or stop-payment instruction on any Repayment Instrument.',
+        'The Borrower becoming subject to insolvency, bankruptcy, receivership or similar proceedings.',
+        'Default by the Borrower under any other credit facility or statutory dues, or any other event which, in the opinion of the Lender, jeopardizes the interests of the Lender.'
+    ];
+    const lenderRightsClauses = [
+        'Recall the Loan and / or declare the entire Outstanding Balance immediately due and payable.',
+        'Levy Default / Penal Interest on the Outstanding Amount from the date of default until the date the default ceases.',
+        'Exercise all rights and remedies available under the Loan Documents and applicable law including civil, criminal, arbitration or recovery proceedings.'
+    ];
+    const miscellaneousClauses = [
+        'The Borrower authorizes the Lender to disclose relevant information to RBI, credit bureaus, governmental / regulatory authorities, service providers, affiliates and agencies engaged for servicing and recovery.',
+        'The Lender may, without Borrower consent, assign its rights and obligations under the Loan Documents to affiliates, service providers or assignees.',
+        'Any disputes, claims or differences arising out of these Terms may be referred to arbitration and the courts / tribunals at Maharashtra shall have jurisdiction as provided in the governing terms.',
+        'Notices may be sent to the Borrower through telephonic call, text message, email, courier or registered post to the contact details available in the records of the Lender.',
+        'The Lender may engage service providers, collection agencies and other authorized representatives for communication, recovery and enforcement actions connected with the Loan.'
+    ];
+    const scheduleAParticulars = [
+        ['1.', 'Date of Execution', sanctionDateText],
+        ['2.', 'Place of Execution', 'India'],
+        ['3.', 'Name of the Lender', 'Pawansut Holding Limited'],
+        ['4.', 'Name of the Service Provider', 'Pawansut Holding Limited'],
+        ['5.', 'Name of the DLA', 'Finncube'],
+        ['6.', 'Name of the Borrower', safeName],
+        ['7.', 'Address of the Borrower', safeAddress],
+        ['8.', 'Reference number of Sanction Letter cum KFS', safeLoanId],
+        ['9.', 'Date of Execution of Sanction Letter cum KFS', sanctionDateText],
+        ['10.', 'Bank Account Details', 'As per registered bank account'],
+        ['11.', 'Sanctioned Loan Amount', `INR ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')}`],
+        ['12.', 'Interest Rate', 'Interest on the Loan: 1% per day from the date of disbursal until the date of repayment. In case of delay, penal interest of 1.9% per day shall apply from the due date until the date of payment.'],
+        ['13.', 'Processing Fee', `The lender will charge a processing fee of INR ${Number(totalFees || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.`],
+        ['14.', 'Late Fee', 'In case of delay in payment of Amount Due, the Lender shall charge late payment charges at 1.9% per day on overdue amount.'],
+        ['15.', 'Maximum Interest Rate', 'The interest rate on the Loan shall not exceed 30.00% per month.'],
+        ['16.', 'Cooling Period', '3 days']
+    ];
     const html = `
         <div style="margin:0;padding:24px;background:#f8fafc;font-family:Arial,sans-serif;color:#0f172a;">
             <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:760px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
                 <tr>
-                    <td style="padding:20px 24px;background:#fff7ed;border-bottom:1px solid #fed7aa;">
-                        <div style="font-size:22px;font-weight:800;color:#9a3412;">Sanction Letter</div>
-                        <div style="font-size:13px;color:#7c2d12;margin-top:4px;">Reference: ${safeLoanId} | Date: ${sanctionDateText}</div>
+                    <td style="padding:24px 28px;background:#fff7ed;border-bottom:1px solid #fed7aa;text-align:center;">
+                        <div style="font-size:24px;font-weight:800;color:#9a3412;letter-spacing:0.06em;">SANCTION LETTER</div>
                     </td>
                 </tr>
                 <tr>
-                    <td style="padding:24px;">
-                        <p style="margin:0 0 10px;font-size:14px;">Dear <strong>${safeName}</strong>,</p>
-                        <p style="margin:0 0 12px;font-size:14px;color:#334155;">Sub: Short Term Personal Loan from ${lenderName}.</p>
-                        <p style="margin:0 0 18px;font-size:14px;color:#334155;">With reference to your application, we are pleased to sanction you an amount of <strong>${toCurrency(sanctionedAmount)}</strong> subject to the following terms and conditions.</p>
-                        <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin-bottom:20px;font-size:14px;border-collapse:collapse;">
-                            <tr><td style="padding:10px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Loan Amount</td><td style="padding:10px;border:1px solid #e2e8f0;text-align:right;font-weight:700;">${toCurrency(sanctionedAmount)}</td></tr>
-                            <tr><td style="padding:10px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Interest Rate</td><td style="padding:10px;border:1px solid #e2e8f0;text-align:right;">1% per day</td></tr>
-                            <tr><td style="padding:10px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Processing Fee</td><td style="padding:10px;border:1px solid #e2e8f0;text-align:right;">${toCurrency(totalFees)} inclusive of GST</td></tr>
-                            <tr><td style="padding:10px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Late Fee</td><td style="padding:10px;border:1px solid #e2e8f0;text-align:right;">1.9% per day on overdue amount</td></tr>
-                            <tr><td style="padding:10px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Maximum Interest Rate</td><td style="padding:10px;border:1px solid #e2e8f0;text-align:right;">30% per month</td></tr>
+                    <td style="padding:28px;">
+                        <p style="margin:0 0 14px;font-size:14px;">Dear client,</p>
+                        <p style="margin:0 0 14px;font-size:14px;color:#334155;"><strong>Sub: Short Term Personal Loan from ${lenderName}.</strong></p>
+                        <p style="margin:0 0 18px;font-size:14px;color:#334155;line-height:1.7;">With reference to your application dated ${sanctionDateText} for a Short Term Personal Loan, we have the pleasure of sanctioning you an amount of Rs. ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')} (${escapeHtml(amountWords)}) subject to the following terms and conditions:</p>
+                        <ol style="margin:0 0 18px 18px;padding:0;font-size:14px;color:#334155;line-height:1.8;">
+                            <li>Loan Amount: Rs. ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')}</li>
+                            <li>Interest Rate: 1% per day</li>
+                        </ol>
+                        <p style="margin:0 0 12px;font-size:14px;color:#334155;">As of effective date, the schedule of interest and charges is as follows:</p>
+                        <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin-bottom:18px;font-size:14px;border-collapse:collapse;">
+                            <tr><td style="padding:10px;border:1px solid #e2e8f0;background:#f8fafc;font-weight:700;">Component</td><td style="padding:10px;border:1px solid #e2e8f0;background:#f8fafc;font-weight:700;">Details</td></tr>
+                            <tr><td style="padding:10px;border:1px solid #e2e8f0;">Interest on the Loan</td><td style="padding:10px;border:1px solid #e2e8f0;">1% per day from the date of disbursal until the date of repayment. In the event of failure to make payment on due date, 1.9% per day shall apply from the due date until the date of payment.</td></tr>
+                            <tr><td style="padding:10px;border:1px solid #e2e8f0;">Processing Fee</td><td style="padding:10px;border:1px solid #e2e8f0;">The lender will charge a processing fee of INR ${Number(totalFees || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${Math.round((totalFees / Math.max(1, sanctionedAmount)) * 100)}% inclusive of GST).</td></tr>
+                            <tr><td style="padding:10px;border:1px solid #e2e8f0;">Late Fee</td><td style="padding:10px;border:1px solid #e2e8f0;">In case of delay in payment of amount due, late fee charges shall be 1.9% per day on the overdue amount.</td></tr>
+                            <tr><td style="padding:10px;border:1px solid #e2e8f0;">Maximum interest rate</td><td style="padding:10px;border:1px solid #e2e8f0;">The interest rate on the loan shall not exceed 30.00% per month.</td></tr>
                         </table>
-                        <p style="margin:0 0 18px;font-size:13px;line-height:1.7;color:#475569;">The lender may at its sole discretion waive or reduce the charges mentioned above on a case-to-case basis. For any queries, you may write to us at ${supportEmail}, ${grievanceEmail}.</p>
-                        <div style="font-size:15px;font-weight:800;color:#0f172a;margin-bottom:10px;">Key Fact Statement (KFS)</div>
+                        <p style="margin:0 0 18px;font-size:13px;line-height:1.8;color:#475569;">The Lender may, at its sole discretion, waive or reduce the charges as mentioned above on a case-to-case basis. For any queries, you may write to us at ${supportEmail}, ${grievanceEmail}. Look forward to serving you.</p>
+                        <p style="margin:0 0 18px;font-size:13px;line-height:1.8;color:#475569;">Kind Regards<br />Authorized Signatory<br />${brandName} on behalf of ${lenderName}</p>
+                        <div style="font-size:16px;font-weight:800;color:#0f172a;margin-bottom:10px;">A. Details of the Loan</div>
+                        <div style="font-size:14px;font-weight:700;color:#334155;margin-bottom:8px;">Key Fact Statement (KFS)</div>
                         <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="font-size:14px;border-collapse:collapse;">
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Name of the Lender</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${lenderName}</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Borrower Name</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${safeName}</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Loan Service Provider / DLA</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${brandName}</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Loan ID</td><td style="padding:8px;border:1px solid #e2e8f0;font-weight:700;text-align:right;">${safeLoanId}</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Date of Birth</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${safeDateOfBirth}</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Mobile</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${safeMobile}</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Email</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${safeEmail}</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">PAN</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${safePan}</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Address</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${safeAddress}</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Aadhaar</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${safeAadhaar}</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Bank / IFSC</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${safeBank} / ${safeIfsc}</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Account Number</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${safeAccount}</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Sanctioned Amount</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${toCurrency(sanctionedAmount)}</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Processing Fee</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${toCurrency(processingFee)}</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">GST</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${toCurrency(gstAmount)}</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Total Fees</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${toCurrency(totalFees)}</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Net Disbursed Amount</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${toCurrency(finalDisbursement)}</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Total Interest Charge</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${toCurrency(totalInterestCharge)}</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Total Repayment Amount</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${toCurrency(totalRepaymentAmount)}</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Repayment Date</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${escapeHtml(repaymentDate)}</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Tenure</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${resolvedTenureDays} Days</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Repayment Frequency</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">One Time Only</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Number of Installments</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">1</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">ROI (% per day)</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${dailyInterestRate * 100}%</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;color:#64748b;background:#f8fafc;">Penal Charges</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${penalInterestRate * 100}% per day on delay</td></tr>
-                            <tr><td style="padding:12px;border:1px solid #e2e8f0;background:#ecfdf5;color:#065f46;font-weight:700;">Final Disbursement</td><td style="padding:12px;border:1px solid #e2e8f0;background:#ecfdf5;color:#065f46;text-align:right;font-weight:800;">${toCurrency(finalDisbursement)}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;font-weight:700;">S.No.</td><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;font-weight:700;">Parameters</td><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;font-weight:700;">Details</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(a)</td><td style="padding:8px;border:1px solid #e2e8f0;">Name of the Lender</td><td style="padding:8px;border:1px solid #e2e8f0;">${lenderName}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(b)</td><td style="padding:8px;border:1px solid #e2e8f0;">Name of the Borrower</td><td style="padding:8px;border:1px solid #e2e8f0;">${safeName}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(c)</td><td style="padding:8px;border:1px solid #e2e8f0;">Name of the Lending Service Provider (LSP)</td><td style="padding:8px;border:1px solid #e2e8f0;">${lenderName}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(d)</td><td style="padding:8px;border:1px solid #e2e8f0;">Name of the Digital Lending Application (DLA)</td><td style="padding:8px;border:1px solid #e2e8f0;">${brandName}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(e)</td><td style="padding:8px;border:1px solid #e2e8f0;">Digitally Signed by</td><td style="padding:8px;border:1px solid #e2e8f0;">Name: ${safeName}<br />Date: ${escapeHtml(acceptedAt)}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(f)</td><td style="padding:8px;border:1px solid #e2e8f0;">Loan ID</td><td style="padding:8px;border:1px solid #e2e8f0;">${safeLoanId}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(g)</td><td style="padding:8px;border:1px solid #e2e8f0;">Sanction Loan Amount</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(h)</td><td style="padding:8px;border:1px solid #e2e8f0;">ROI (% per day)</td><td style="padding:8px;border:1px solid #e2e8f0;">1%</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(i)</td><td style="padding:8px;border:1px solid #e2e8f0;">Total Interest charge during the entire tenure</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Math.round(Number(totalInterestCharge || 0)).toLocaleString('en-IN')}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(j)</td><td style="padding:8px;border:1px solid #e2e8f0;">Processing Fee</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(k)</td><td style="padding:8px;border:1px solid #e2e8f0;">GST</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(l)</td><td style="padding:8px;border:1px solid #e2e8f0;">Total Fees (j + k)</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Number(totalFees || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(m)</td><td style="padding:8px;border:1px solid #e2e8f0;">Net Disbursed Amount</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN')}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(n)</td><td style="padding:8px;border:1px solid #e2e8f0;">Total Repayment Amount</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Math.round(Number(totalRepaymentAmount || 0)).toLocaleString('en-IN')}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(o)</td><td style="padding:8px;border:1px solid #e2e8f0;">Repayment Date</td><td style="padding:8px;border:1px solid #e2e8f0;">${escapeHtml(repaymentDate)}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(p)</td><td style="padding:8px;border:1px solid #e2e8f0;">Tenure of the Loan (in Days)</td><td style="padding:8px;border:1px solid #e2e8f0;">${resolvedTenureDays} Days</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(q)</td><td style="padding:8px;border:1px solid #e2e8f0;">Repayment Frequency</td><td style="padding:8px;border:1px solid #e2e8f0;">One Time Only</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(r)</td><td style="padding:8px;border:1px solid #e2e8f0;">Number of installments of repayment</td><td style="padding:8px;border:1px solid #e2e8f0;">1</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(s)</td><td style="padding:8px;border:1px solid #e2e8f0;">Annual Percentage Rate (APR)</td><td style="padding:8px;border:1px solid #e2e8f0;">${aprPercent.toFixed(2)}%</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(t)</td><td style="padding:8px;border:1px solid #e2e8f0;">Rate of annualized penal charges in case of delayed payments</td><td style="padding:8px;border:1px solid #e2e8f0;">Double of ROI</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(u)</td><td style="padding:8px;border:1px solid #e2e8f0;">Taxes & Levies</td><td style="padding:8px;border:1px solid #e2e8f0;">Applicable taxes and levies notified by the government from time to time shall be payable by the borrower.</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(v)</td><td style="padding:8px;border:1px solid #e2e8f0;">Costs and charges</td><td style="padding:8px;border:1px solid #e2e8f0;">1. Cheque/electronic instrument bounce / non-registration of NACH - NA<br />2. Payment gateway charges for repayment - NA<br />3. Stamp Duty - NA</td></tr>
                         </table>
-                        <div style="margin-top:18px;padding:16px 18px;border:1px solid #e2e8f0;border-radius:12px;background:#f8fafc;">
-                            <div style="font-size:14px;font-weight:800;color:#0f172a;margin-bottom:8px;">Grievance Redressal Mechanism</div>
-                            <p style="margin:0;font-size:13px;line-height:1.7;color:#475569;">For any grievance related to this loan, please write to ${supportEmail} or ${grievanceEmail}. Contact number: ${supportPhone}.</p>
+                        <p style="margin:18px 0 0;font-size:13px;line-height:1.8;color:#475569;">*A cooling off period allows the borrower to cancel or withdraw from the loan within 3 days of acceptance by repaying the principal amount along with the applicable rate of interest. To apply for cancellation, write to ${supportEmail}, ${grievanceEmail}.</p>
+                        <div style="margin-top:22px;font-size:16px;font-weight:800;color:#0f172a;">B. Grievance Redressal Mechanism</div>
+                        <div style="margin-top:10px;padding:16px 18px;border:1px solid #e2e8f0;border-radius:12px;background:#f8fafc;">
+                            <p style="margin:0 0 8px;font-size:13px;line-height:1.7;color:#475569;"><strong>Level 1 - Grievance Redressal Officer (GRO)</strong></p>
+                            <p style="margin:0 0 8px;font-size:13px;line-height:1.7;color:#475569;">Borrowers can refer to the grievance redressal policy and reach the grievance team between 9:00 AM to 6:00 PM from Monday to Friday except public holidays.</p>
+                            <p style="margin:0;font-size:13px;line-height:1.7;color:#475569;">Contact No: ${supportPhone}<br />Email: ${supportEmail}<br />Escalation Email: ${grievanceEmail}</p>
                         </div>
-                        <div style="margin-top:18px;padding:16px 18px;border:1px solid #e2e8f0;border-radius:12px;background:#ffffff;">
-                            <div style="font-size:14px;font-weight:800;color:#0f172a;margin-bottom:8px;">Repayment Schedule</div>
+                        <div style="margin-top:22px;font-size:16px;font-weight:800;color:#0f172a;">C. Terms & Conditions of Recovery Mechanism</div>
+                        <div style="margin-top:10px;padding:16px 18px;border:1px solid #e2e8f0;border-radius:12px;background:#ffffff;">
+                            <ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.8;color:#475569;">
+                                <li>In-house / outsource recovery</li>
+                                <li>Telephone recovery (human / IVR / robo calls)</li>
+                                <li>Digital recovery and reminder communication</li>
+                                <li>Legal notice, arbitration and conciliation wherever applicable</li>
+                                <li>The borrower authorizes the lender and its service providers to contact the borrower at residence, office, or over phone in the event of default.</li>
+                            </ul>
+                        </div>
+                        <div style="margin-top:22px;font-size:16px;font-weight:800;color:#0f172a;">D. Repayment Schedule</div>
+                        <div style="margin-top:10px;padding:16px 18px;border:1px solid #e2e8f0;border-radius:12px;background:#ffffff;">
                             <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="font-size:13px;border-collapse:collapse;">
                                 <tr>
-                                    <td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;">Principal</td>
-                                    <td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;">Interest</td>
-                                    <td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;">Fees</td>
+                                    <td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;">S.No.</td>
+                                    <td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;">Principal (INR)</td>
+                                    <td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;">Interest (INR)</td>
+                                    <td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;">Fees (INR)</td>
                                     <td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;">Due Date</td>
-                                    <td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;">Repayable</td>
+                                    <td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;">Repayable (INR)</td>
                                 </tr>
                                 <tr>
-                                    <td style="padding:8px;border:1px solid #e2e8f0;">${toCurrency(sanctionedAmount)}</td>
-                                    <td style="padding:8px;border:1px solid #e2e8f0;">${toCurrency(totalInterestCharge)}</td>
-                                    <td style="padding:8px;border:1px solid #e2e8f0;">${toCurrency(totalFees)}</td>
+                                    <td style="padding:8px;border:1px solid #e2e8f0;">1</td>
+                                    <td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')}</td>
+                                    <td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Math.round(Number(totalInterestCharge || 0)).toLocaleString('en-IN')}</td>
+                                    <td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Math.round(Number(totalFees || 0)).toLocaleString('en-IN')}</td>
                                     <td style="padding:8px;border:1px solid #e2e8f0;">${escapeHtml(repaymentDate)}</td>
-                                    <td style="padding:8px;border:1px solid #e2e8f0;">${toCurrency(totalRepaymentAmount)}</td>
+                                    <td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Math.round(Number(totalRepaymentAmount || 0)).toLocaleString('en-IN')}</td>
                                 </tr>
                             </table>
                         </div>
-                        <p style="margin:18px 0 8px;font-size:12px;color:#64748b;">This sanction letter is generated using the borrower details, loan values, PAN and verified bank information available in the loan journey.</p>
-                        <p style="margin:0;font-size:12px;color:#64748b;">Kind Regards,<br />${signatoryRole}<br />${signatoryName}</p>
+                        <p style="margin:18px 0 8px;font-size:12px;color:#64748b;">For any queries, you may write to us at ${supportEmail}, ${grievanceEmail}. Look forward to serving you.</p>
+                        <p style="margin:0 0 18px;font-size:13px;line-height:1.8;color:#475569;">Kind Regards<br />Authorized Signatory<br />${brandName} on behalf of ${lenderName}</p>
+                        <div style="padding:14px 16px;border:1px dashed #fdba74;border-radius:12px;background:#fff7ed;color:#7c2d12;font-size:13px;line-height:1.8;">
+                            <strong>Digitally Signed by:</strong> Name: ${safeName}<br />
+                            <strong>Date:</strong> ${escapeHtml(acceptedAt)}
+                        </div>
                     </td>
                 </tr>
             </table>
             <div style="page-break-before:always;max-width:760px;margin:24px auto 0;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:24px;">
                 <div style="font-size:20px;font-weight:800;color:#0f172a;margin-bottom:12px;">Loan Cum Commercial Terms</div>
-                <p style="margin:0 0 10px;font-size:14px;color:#334155;line-height:1.7;">By proceeding with this loan, the borrower confirms having read, understood and accepted the terms, key fact statement, repayment schedule and recovery mechanism communicated by the lender.</p>
-                <p style="margin:0 0 10px;font-size:14px;color:#334155;line-height:1.7;">The borrower confirms that the information and documents provided including name, PAN, date of birth, address, mobile number and bank details are true and complete, and that the sanctioned loan shall be used for the declared purpose only.</p>
-                <p style="margin:0 0 10px;font-size:14px;color:#334155;line-height:1.7;">Default or delayed repayment may attract penal charges and may be reported to credit bureaus and other authorities as required by law.</p>
-                <div style="margin-top:42px;padding:18px 20px;border-radius:14px;background:#fff7ed;border:1px solid #fdba74;">
-                    <div style="font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#9a3412;">Document eSigned By</div>
-                    <div style="margin-top:8px;font-size:24px;font-weight:800;color:#7c2d12;">${signatoryName}</div>
-                    <div style="margin-top:10px;font-size:13px;color:#7c2d12;">Designation: ${signatoryRole}</div>
-                    <div style="margin-top:4px;font-size:13px;color:#7c2d12;">On behalf of: ${lenderName}</div>
-                    <div style="margin-top:4px;font-size:13px;color:#7c2d12;">Borrower: ${safeName} | PAN: ${safePan}</div>
-                    <div style="margin-top:4px;font-size:13px;color:#7c2d12;">Loan ID: ${safeLoanId} | Loan Amount: ${toCurrency(sanctionedAmount)}</div>
-                    <div style="margin-top:4px;font-size:13px;color:#7c2d12;">Signed on: ${escapeHtml(acceptedAt)}</div>
+                <p style="margin:0 0 10px;font-size:14px;color:#334155;line-height:1.8;">By clicking the "I AGREE" button, the borrower acknowledges having read, understood, and accepted the terms and conditions set forth herein, along with the Key Fact Statement and the repayment schedule.</p>
+                <p style="margin:0 0 10px;font-size:14px;color:#334155;line-height:1.8;">The borrower confirms that the information and documents provided, including name, PAN, date of birth, address, mobile number and bank details, are true and complete, and that the sanctioned loan shall be used only for the declared purpose.</p>
+                <p style="margin:0 0 10px;font-size:14px;color:#334155;line-height:1.8;">Default or delayed repayment may attract penal charges and may be reported to credit bureaus and other authorities as required by law. The lender may engage service providers for collection, reminder communication, digital recovery, legal notices, and allied recovery activities.</p>
+                <p style="margin:0 0 10px;font-size:14px;color:#334155;line-height:1.8;">The borrower authorizes disclosure of loan data to RBI, credit bureaus, governmental authorities, and service providers engaged for servicing and recovery of the loan, in accordance with applicable laws and policies.</p>
+                <div style="margin-top:18px;font-size:16px;font-weight:800;color:#0f172a;">Definitions</div>
+                ${renderHtmlList(legalDefinitions)}
+                <div style="margin-top:18px;font-size:16px;font-weight:800;color:#0f172a;">Borrower's Representations, Warranties and Undertakings</div>
+                ${renderHtmlList(borrowerRepresentations)}
+                <div style="margin-top:18px;font-size:16px;font-weight:800;color:#0f172a;">Loan Disbursement</div>
+                <p style="margin:8px 0 0;font-size:13px;line-height:1.8;color:#475569;">The lender shall disburse the loan into the registered bank account or such other account as may be indicated in the disbursal request form, subject to the terms of the sanction letter, KFS and loan documents.</p>
+                <div style="margin-top:18px;font-size:16px;font-weight:800;color:#0f172a;">Repayment</div>
+                ${renderHtmlList(repaymentClauses)}
+                <div style="margin-top:18px;font-size:16px;font-weight:800;color:#0f172a;">Interest & Costs</div>
+                <p style="margin:8px 0 0;font-size:13px;line-height:1.8;color:#475569;">The borrower shall pay interest on the loan at the rate specified in the sanction letter and shall also pay processing fee, taxes, statutory levies and such other charges indicated in the KFS or notified by the lender from time to time.</p>
+                <div style="margin-top:18px;font-size:16px;font-weight:800;color:#0f172a;">Prepayment</div>
+                <p style="margin:8px 0 0;font-size:13px;line-height:1.8;color:#475569;">Prepayment of the loan, if permitted, shall be subject to the terms set out in the sanction letter cum KFS and any applicable charges after expiry of the cooling-off period.</p>
+                <div style="margin-top:18px;font-size:16px;font-weight:800;color:#0f172a;">Default / Penal Interest</div>
+                <p style="margin:8px 0 0;font-size:13px;line-height:1.8;color:#475569;">In the event the borrower fails to comply with these terms including failure to repay the loan on the due date, the lender shall be entitled to levy default / penal interest on the outstanding amount from the date of default until full and final settlement.</p>
+                <div style="margin-top:18px;font-size:16px;font-weight:800;color:#0f172a;">Events of Default and Remedies</div>
+                ${renderHtmlList(eventOfDefaultClauses)}
+                <div style="margin-top:18px;font-size:16px;font-weight:800;color:#0f172a;">Lender's Rights on Event of Default</div>
+                ${renderHtmlList(lenderRightsClauses)}
+                <div style="margin-top:18px;font-size:16px;font-weight:800;color:#0f172a;">Miscellaneous</div>
+                ${renderHtmlList(miscellaneousClauses)}
+                <div style="margin-top:18px;font-size:16px;font-weight:800;color:#0f172a;">Schedule A</div>
+                <div style="margin-top:8px;font-size:14px;font-weight:700;color:#334155;">Agreement Particulars</div>
+                <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin-top:8px;font-size:13px;border-collapse:collapse;">
+                    <tr>
+                        <td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;font-weight:700;">S.No.</td>
+                        <td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;font-weight:700;">Particular</td>
+                        <td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;font-weight:700;">Details</td>
+                    </tr>
+                    ${scheduleAParticulars.map(([index, particular, detail]) => `
+                        <tr>
+                            <td style="padding:8px;border:1px solid #e2e8f0;vertical-align:top;">${index}</td>
+                            <td style="padding:8px;border:1px solid #e2e8f0;vertical-align:top;">${escapeHtml(particular)}</td>
+                            <td style="padding:8px;border:1px solid #e2e8f0;vertical-align:top;">${detail}</td>
+                        </tr>
+                    `).join('')}
+                </table>
+                <div style="margin-top:32px;padding:18px 20px;border-radius:14px;background:#fff7ed;border:1px solid #fdba74;">
+                    <div style="font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#9a3412;">Digitally Signed by</div>
+                    <div style="margin-top:8px;font-size:24px;font-weight:800;color:#7c2d12;">${safeName}</div>
+                    <div style="margin-top:10px;font-size:13px;color:#7c2d12;">Loan ID: ${safeLoanId}</div>
+                    <div style="margin-top:4px;font-size:13px;color:#7c2d12;">PAN: ${safePan}</div>
+                    <div style="margin-top:4px;font-size:13px;color:#7c2d12;">Loan Amount: ${toCurrency(sanctionedAmount)}</div>
+                    <div style="margin-top:4px;font-size:13px;color:#7c2d12;">Date: ${escapeHtml(acceptedAt)}</div>
                 </div>
             </div>
         </div>
     `;
     const text = [
         'Sanction Letter',
-        `Reference: ${loanId}`,
         `Date: ${today}`,
-        `Lender: ${SIGNZY_DOC_SIGNER_SIGNER_NAME || 'Pawansut Holding Limited'}`,
+        `Subject: Short Term Personal Loan from Pawansut Holding Limited`,
         `Borrower: ${customerName || 'Customer'}`,
-        `Date of Birth: ${dateOfBirth || '--'}`,
-        `Mobile: ${mobile || '--'}`,
-        `Email: ${email || '--'}`,
-        `PAN: ${panNumber || '--'}`,
-        `Sanctioned Amount: ${toCurrency(sanctionedAmount)}`,
-        `Processing Fee: ${toCurrency(processingFee)}`,
-        `GST: ${toCurrency(gstAmount)}`,
-        `Total Fees: ${toCurrency(totalFees)}`,
-        `Final Disbursement: ${toCurrency(finalDisbursement)}`,
-        `Total Interest Charge: ${toCurrency(totalInterestCharge)}`,
+        `Loan ID: ${loanId}`,
+        `Loan Amount: Rs. ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')} (${amountWords})`,
+        'Interest Rate: 1% per day',
+        `Processing Fee inclusive of GST: INR ${Number(totalFees || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+        'Late Fee: 1.9% per day on overdue amount',
+        'Maximum Interest Rate: 30.00% per month',
+        '',
+        'A. Details of the Loan / KFS',
+        `Name of Lender: Pawansut Holding Limited`,
+        `Name of Borrower: ${customerName || 'Customer'}`,
+        `LSP / DLA: Finncube`,
+        `Sanction Loan Amount: Rs. ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')}`,
+        `ROI (% per day): 1%`,
+        `Total Interest Charge: Rs. ${Math.round(Number(totalInterestCharge || 0)).toLocaleString('en-IN')}`,
+        `Processing Fee: Rs. ${Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+        `GST: Rs. ${Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+        `Total Fees: Rs. ${Number(totalFees || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+        `Net Disbursed Amount: Rs. ${Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN')}`,
+        `Total Repayment Amount: Rs. ${Math.round(Number(totalRepaymentAmount || 0)).toLocaleString('en-IN')}`,
         `Repayment Date: ${repaymentDate}`,
         `Tenure: ${resolvedTenureDays} Days`,
-        `Total Repayment Amount: ${toCurrency(totalRepaymentAmount)}`,
+        `APR: ${aprPercent.toFixed(2)}%`,
+        '',
+        'B. Grievance Redressal Mechanism',
+        `Support: ${supportEmail}, ${grievanceEmail}, ${supportPhone}`,
+        '',
+        'C. Terms & Conditions of Recovery Mechanism',
+        'Recovery may include reminder communication, digital recovery, legal notice, arbitration and field follow-up through authorized service providers.',
+        '',
+        'D. Repayment Schedule',
+        `Principal: Rs. ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')}`,
+        `Interest: Rs. ${Math.round(Number(totalInterestCharge || 0)).toLocaleString('en-IN')}`,
+        `Fees: Rs. ${Math.round(Number(totalFees || 0)).toLocaleString('en-IN')}`,
+        `Repayable: Rs. ${Math.round(Number(totalRepaymentAmount || 0)).toLocaleString('en-IN')}`,
         '',
         'Loan Cum Commercial Terms',
-        'Borrower accepts the terms and conditions of this agreement.',
-        `Document eSigned By: ${SIGNZY_DOC_SIGNER_SIGNER_NAME || 'Pawansut Holding Limited'} (${SIGNZY_DOC_SIGNER_SIGNER_DESIGNATION || 'Authorized Signatory'})`,
-        `Signed on: ${acceptedAt}`
+        'Borrower accepts the terms and conditions of this agreement and the Key Fact Statement.',
+        '',
+        'Definitions',
+        ...legalDefinitions,
+        '',
+        "Borrower's Representations, Warranties and Undertakings",
+        ...borrowerRepresentations,
+        '',
+        'Loan Disbursement',
+        'The lender shall disburse the loan into the registered bank account or such other account as indicated in the disbursal request form.',
+        '',
+        'Repayment',
+        ...repaymentClauses,
+        '',
+        'Interest & Costs',
+        'The borrower shall pay interest, processing fee, taxes, statutory levies and such other charges as specified in the sanction letter and KFS.',
+        '',
+        'Prepayment',
+        'Prepayment of the loan, if permitted, shall be subject to the terms set out in the sanction letter cum KFS and any applicable charges after expiry of the cooling-off period.',
+        '',
+        'Default / Penal Interest',
+        'In the event of default, the lender may levy default / penal interest on the outstanding amount until full and final settlement.',
+        '',
+        'Events of Default and Remedies',
+        ...eventOfDefaultClauses,
+        '',
+        "Lender's Rights on Event of Default",
+        ...lenderRightsClauses,
+        '',
+        'Miscellaneous',
+        ...miscellaneousClauses,
+        '',
+        'Schedule A - Agreement Particulars',
+        ...scheduleAParticulars.map(([index, particular, detail]) => `${index} ${particular}: ${String(detail).replace(/<br\s*\/?>/gi, ' | ').replace(/<[^>]*>/g, '')}`),
+        '',
+        `Digitally Signed by: ${customerName || 'Customer'}`,
+        `Date: ${acceptedAt}`
     ].join('\n');
 
     return {
@@ -2894,78 +3128,79 @@ async function createSanctionLetterPdf(letterData, loanId) {
     const safeLoanId = String(loanId || 'loan').replace(/[^a-zA-Z0-9_-]/g, '_');
     const tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), `sanction-pdf-${safeLoanId}-`));
     const pdfPath = path.join(tempDir, `loan-sanction-letter-${safeLoanId}.pdf`);
-    const lenderName = String(SIGNZY_DOC_SIGNER_SIGNER_NAME || 'Pawansut Holding Limited').trim();
-    const signatoryRole = String(SIGNZY_DOC_SIGNER_SIGNER_DESIGNATION || 'Authorized Signatory').trim();
-    const brandName = String(process.env.SENDCLEAN_FROM_NAME || 'Finncube').trim();
+    const lenderName = 'Pawansut Holding Limited';
+    const signatoryRole = 'Authorized Signatory';
+    const brandName = 'Finncube';
     const supportEmail = String(process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'care@example.com').trim();
     const grievanceEmail = String(process.env.GRIEVANCE_EMAIL || process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'grievance@example.com').trim();
     const supportPhone = String(process.env.GRIEVANCE_PHONE || '').trim() || '--';
     const processingFeeInclusive = Number(letterData.totalFees || (Number(letterData.processingFee || 0) + Number(letterData.gstAmount || 0)));
+    const aprPercent = letterData.finalDisbursement > 0
+        ? (((Number(letterData.totalInterestCharge || 0) + processingFeeInclusive) / Number(letterData.finalDisbursement || 1)) * (365 / Math.max(1, Number(letterData.tenureDays || DEFAULT_TENURE_DAYS))) * 100)
+        : 0;
+    const amountWords = `${convertNumberToIndianWords(Math.round(Number(letterData.sanctionedAmount || 0)))} Rupees Only`;
     const acceptedAt = new Date().toLocaleString('en-IN', {
+        weekday: 'short',
         day: '2-digit',
         month: 'short',
         year: 'numeric',
         hour: '2-digit',
-        minute: '2-digit'
+        minute: '2-digit',
+        second: '2-digit',
+        timeZoneName: 'short'
     });
     const rows = [
         { text: 'SANCTION LETTER', bold: true, size: 18 },
-        { text: `Loan ID: ${loanId}`, bold: true, gapAfter: 8 },
+        { text: 'Dear client,' },
+        { text: `Sub: Short Term Personal Loan from ${lenderName}.`, gapAfter: 8 },
+        { text: `Loan ID: ${loanId}` },
         { text: `Date: ${letterData.today}` },
-        { text: `Subject: Short Term Personal Loan from ${lenderName}`, gapAfter: 8 },
-        { text: `Lender: ${lenderName}` },
         { text: `Borrower Name: ${letterData.customerName || 'Customer'}` },
-        { text: `Date of Birth: ${letterData.dateOfBirth || '--'}` },
-        { text: `Mobile: ${letterData.mobile || '--'}` },
-        { text: `Email: ${letterData.email || '--'}` },
-        { text: `PAN: ${letterData.panNumber || '--'}` },
-        { text: `Address: ${letterData.customerAddress || '--'}` },
-        { text: `Aadhaar: ${letterData.aadhaarLast4 ? `XXXX XXXX ${letterData.aadhaarLast4}` : '--'}` },
-        { text: `Bank / IFSC: ${letterData.bankName || '--'} / ${letterData.ifscCode || '--'}` },
-        { text: `Account Number: ${letterData.accountLast4 ? `XXXXXX${letterData.accountLast4}` : '--'}`, gapAfter: 8 },
-        { text: 'Sanction Summary', bold: true, size: 14 },
-        { text: `Loan Amount: ${toCurrency(letterData.sanctionedAmount)}` },
+        { text: `Loan Amount: Rs. ${Math.round(Number(letterData.sanctionedAmount || 0)).toLocaleString('en-IN')} (${amountWords})` },
         { text: 'Interest Rate: 1% per day' },
-        { text: `Processing Fee inclusive of GST: ${toCurrency(processingFeeInclusive)}` },
+        { text: `Processing Fee inclusive of GST: INR ${processingFeeInclusive.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` },
         { text: 'Late Fee: 1.9% per day on overdue amount' },
         { text: 'Maximum Interest Rate: 30% per month', gapAfter: 8 },
         { text: 'Key Fact Statement (KFS)', bold: true, size: 14 },
         { text: `Name of Lender: ${lenderName}` },
-        { text: `Loan Service Provider / DLA: ${brandName}` },
-        { text: `Sanctioned Amount: ${toCurrency(letterData.sanctionedAmount)}` },
-        { text: `Processing Fee: ${toCurrency(letterData.processingFee)}` },
-        { text: `GST: ${toCurrency(letterData.gstAmount)}` },
-        { text: `Total Fees: ${toCurrency(processingFeeInclusive)}` },
-        { text: `Net Disbursed Amount: ${toCurrency(letterData.finalDisbursement)}` },
-        { text: `Total Interest Charge: ${toCurrency(letterData.totalInterestCharge)}` },
-        { text: `Total Repayment Amount: ${toCurrency(letterData.totalRepaymentAmount)}` },
+        { text: `Name of Borrower: ${letterData.customerName || 'Customer'}` },
+        { text: `LSP / DLA: ${brandName}` },
+        { text: `Sanctioned Amount: Rs. ${Math.round(Number(letterData.sanctionedAmount || 0)).toLocaleString('en-IN')}` },
+        { text: `ROI (% per day): 1%` },
+        { text: `Total Interest Charge: Rs. ${Math.round(Number(letterData.totalInterestCharge || 0)).toLocaleString('en-IN')}` },
+        { text: `Processing Fee: Rs. ${Number(letterData.processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` },
+        { text: `GST: Rs. ${Number(letterData.gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` },
+        { text: `Total Fees: Rs. ${processingFeeInclusive.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` },
+        { text: `Net Disbursed Amount: Rs. ${Math.round(Number(letterData.finalDisbursement || 0)).toLocaleString('en-IN')}` },
+        { text: `Total Repayment Amount: Rs. ${Math.round(Number(letterData.totalRepaymentAmount || 0)).toLocaleString('en-IN')}` },
         { text: `Repayment Date: ${letterData.repaymentDate}` },
         { text: `Tenure: ${letterData.tenureDays} Days` },
         { text: 'Repayment Frequency: One Time Only' },
-        { text: 'Number of Installments: 1', gapAfter: 8 },
+        { text: 'Number of Installments: 1' },
+        { text: `APR: ${aprPercent.toFixed(2)}%`, gapAfter: 8 },
         { text: 'Grievance Redressal Mechanism', bold: true, size: 14 },
         { text: `For support, write to ${supportEmail} or ${grievanceEmail}. Contact number: ${supportPhone}.`, gapAfter: 8 },
         { text: 'Repayment Schedule', bold: true, size: 14 },
-        { text: `Principal: ${toCurrency(letterData.sanctionedAmount)}` },
-        { text: `Interest: ${toCurrency(letterData.totalInterestCharge)}` },
-        { text: `Fees: ${toCurrency(processingFeeInclusive)}` },
+        { text: `Principal: Rs. ${Math.round(Number(letterData.sanctionedAmount || 0)).toLocaleString('en-IN')}` },
+        { text: `Interest: Rs. ${Math.round(Number(letterData.totalInterestCharge || 0)).toLocaleString('en-IN')}` },
+        { text: `Fees: Rs. ${Math.round(Number(processingFeeInclusive || 0)).toLocaleString('en-IN')}` },
         { text: `Due Date: ${letterData.repaymentDate}` },
-        { text: `Repayable: ${toCurrency(letterData.totalRepaymentAmount)}`, gapAfter: 8 },
-        { text: 'This sanction letter is generated from the borrower profile, PAN, bank verification and selected loan values captured in the loan journey.' },
+        { text: `Repayable: Rs. ${Math.round(Number(letterData.totalRepaymentAmount || 0)).toLocaleString('en-IN')}`, gapAfter: 8 },
+        { text: `Finncube on behalf of ${lenderName}`, gapAfter: 10 },
+        { text: `Digitally Signed by: ${letterData.customerName || 'Customer'}` },
+        { text: `Date: ${acceptedAt}` },
         { pageBreak: true },
         { text: 'Loan Cum Commercial Terms', bold: true, size: 16, gapAfter: 8 },
-        { text: 'By proceeding with this loan, the borrower confirms having read, understood and accepted the terms, key fact statement, repayment schedule and recovery mechanism communicated by the lender.' },
-        { text: 'The borrower confirms that the information and documents provided including name, PAN, date of birth, address, mobile number and bank details are true and complete, and that the sanctioned loan shall be used for the declared purpose only.' },
+        { text: 'By clicking the I AGREE button, the borrower acknowledges that the terms, key fact statement, repayment schedule and recovery mechanism have been read, understood and accepted.' },
+        { text: 'The borrower confirms that the information and documents provided are true and complete, and that the sanctioned loan shall be used only for the declared purpose.' },
         { text: 'Default or delayed repayment may attract penal charges and may be reported to credit bureaus and other authorities as required by law.', gapAfter: 12 },
-        { text: 'DOCUMENT ESIGNED BY', bold: true, size: 14 },
-        { text: `${lenderName}`, bold: true, size: 14 },
-        { text: `Designation: ${signatoryRole}` },
-        { text: `On behalf of: ${lenderName}` },
-        { text: `Borrower: ${letterData.customerName || 'Customer'}` },
+        { text: 'DIGITALLY SIGNED BY', bold: true, size: 14 },
+        { text: `${letterData.customerName || 'Customer'}`, bold: true, size: 14 },
         { text: `Loan ID: ${loanId}` },
         { text: `PAN: ${letterData.panNumber || '--'}` },
         { text: `Loan Amount: ${toCurrency(letterData.sanctionedAmount)}` },
-        { text: `Accepted on: ${acceptedAt}` }
+        { text: `Accepted on: ${acceptedAt}` },
+        { text: `Authorized Signatory: ${signatoryRole} / ${brandName}` }
     ];
 
     const pageContents = [];
@@ -6409,20 +6644,6 @@ function execFileAsync(command, args, options = {}) {
     });
 }
 
-async function createSanctionLetterDocx(html, loanId) {
-    const safeLoanId = String(loanId || 'loan').replace(/[^a-zA-Z0-9_-]/g, '_');
-    const tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), `sanction-${safeLoanId}-`));
-    const docxPath = path.join(tempDir, `loan-sanction-letter-${safeLoanId}.docx`);
-    const docxBuffer = await HTMLtoDOCX(html, null, {
-        table: { row: { cantSplit: true } },
-        footer: false,
-        pageNumber: false
-    });
-    await fs.promises.writeFile(docxPath, docxBuffer);
-
-    return { tempDir, docxPath };
-}
-
 async function cleanupTemporaryFiles(pathsToRemove = []) {
     await Promise.all(pathsToRemove.map(async (targetPath) => {
         if (!targetPath) return;
@@ -6476,7 +6697,6 @@ const emailService = createEmailService({
     maskEmail,
     EMAIL_REGEX,
     HUBBLE_EMAIL_FROM_NAME,
-    createSanctionLetterDocx,
     createSanctionLetterPdf,
     signSanctionLetterPdfViaSignzy,
     cleanupTemporaryFiles,

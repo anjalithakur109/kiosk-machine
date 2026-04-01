@@ -20,7 +20,6 @@ function createEmailService({
   maskEmail,
   EMAIL_REGEX,
   HUBBLE_EMAIL_FROM_NAME,
-  createSanctionLetterDocx,
   createSanctionLetterPdf,
   signSanctionLetterPdfViaSignzy,
   cleanupTemporaryFiles,
@@ -156,14 +155,7 @@ function createEmailService({
 
     const localName = normalizedEmail.split('@')[0] || 'Client'
     let generatedPdf = null
-    let generatedDocx = null
     let signedPdf = null
-
-    try {
-      generatedDocx = await createSanctionLetterDocx(html, loanId)
-    } catch (error) {
-      console.error('DOCX generation failed for sanction letter:', error.message)
-    }
 
     try {
       generatedPdf = await createSanctionLetterPdf({
@@ -212,14 +204,6 @@ function createEmailService({
         filename: `loan-sanction-letter-${loanId}.html`,
         content: html,
         contentType: 'text/html; charset=utf-8'
-      })
-    }
-
-    if (generatedDocx?.docxPath) {
-      attachments.push({
-        filename: path.basename(generatedDocx.docxPath),
-        path: generatedDocx.docxPath,
-        contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
       })
     }
 
@@ -287,7 +271,7 @@ function createEmailService({
           html: htmlWithSignedLink,
           attachments
         })
-        await cleanupTemporaryFiles([generatedPdf?.tempDir, generatedDocx?.tempDir])
+        await cleanupTemporaryFiles([generatedPdf?.tempDir])
         return
       } catch (smtpError) {
         console.error('[SANCTION_EMAIL] SMTP send failed, trying SendClean fallback:', smtpError.message)
@@ -297,7 +281,7 @@ function createEmailService({
     try {
       await sendViaSendClean()
     } finally {
-      await cleanupTemporaryFiles([generatedPdf?.tempDir, generatedDocx?.tempDir])
+      await cleanupTemporaryFiles([generatedPdf?.tempDir])
     }
   }
 

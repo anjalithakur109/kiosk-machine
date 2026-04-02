@@ -283,8 +283,11 @@ function Dashboard() {
     }, [showCongrats]);
 
     const handleApplyLoan = () => {
-        if (!hasCurrentOffer) return;
-        navigate('/apply-loan', { state: { requestedAmount: displayedOfferAmount } });
+        navigate('/apply-loan', {
+            state: {
+                requestedAmount: hasCurrentOffer ? displayedOfferAmount : 0
+            }
+        });
     };
 
     const confirmLogout = () => {
@@ -434,16 +437,16 @@ function Dashboard() {
                             <section className="dashboard-overview-grid">
                                 <section className="dashboard-hero dashboard-hero-refined">
                                     <div className="hero-content">
-                                        <p className="hero-kicker">{hasCurrentOffer ? 'Current Eligible Offer' : 'Current Eligibility Status'}</p>
-                                        <h1>{hasCurrentOffer ? `Up to ₹${displayedOfferAmount.toLocaleString('en-IN')}` : 'No current offer'}</h1>
+                                        <p className="hero-kicker">{hasCurrentOffer ? 'Current Eligible Offer' : 'Journey In Progress'}</p>
+                                        <h1>{hasCurrentOffer ? `Up to ₹${displayedOfferAmount.toLocaleString('en-IN')}` : 'Complete verification to unlock your offer'}</h1>
                                         <p>
                                             {hasCurrentOffer
                                                 ? 'Your latest eligibility has been calculated. Continue from the next milestone or review your repayment status.'
-                                                : (user.currentOfferReason || 'Complete the required verification steps to unlock a live offer.')}
+                                                : (user.currentOfferReason || 'Start or continue the journey. We will check AA, bureau, and eligibility after verification.')}
                                         </p>
                                         <div className="hero-cta-row">
-                                            <button className="apply-btn" onClick={handleApplyLoan} disabled={!hasCurrentOffer} style={!hasCurrentOffer ? { opacity: 0.55, cursor: 'not-allowed' } : undefined}>
-                                                {hasCurrentOffer ? 'Continue Journey →' : 'Offer Pending'}
+                                            <button className="apply-btn" onClick={handleApplyLoan}>
+                                                {hasCurrentOffer ? 'Continue Journey →' : 'Start / Continue Journey →'}
                                             </button>
                                             <button className="hero-ghost-btn" onClick={() => setActiveTab('profile')}>
                                                 View Profile

@@ -2360,30 +2360,17 @@ function LoanApplication() {
     }, [step, navigate]);
 
     const handleProceedFromDetails = async () => {
-        let eligible = hasBackendApprovedOffer;
-        let approvedAmount = requestedAmount;
-
-        if (!eligible || approvedAmount <= 0) {
-            const latestData = await refreshUserData({ withLoading: true });
-            const refreshedOfferAmount = Number(latestData?.currentOffer?.offeredAmount || 0);
-            const refreshedEligible = Boolean(latestData?.currentOffer?.isEligible && refreshedOfferAmount > 0);
-
-            eligible = refreshedEligible;
-            approvedAmount = refreshedEligible ? refreshedOfferAmount : 0;
-        }
-
-        if (!eligible || approvedAmount <= 0) {
-            showPopup("No approved offer is available right now. Please return to dashboard and refresh eligibility.", "error");
-            return;
-        }
-
-        setSelectedAmount(approvedAmount);
+        setSelectedAmount(requestedAmount > 0 ? requestedAmount : approvedOfferAmount);
         setSelectedTenure(30);
         setStep(2);
     };
 
     const handleBankDetailsSubmit = async (e) => {
         e.preventDefault();
+        if (!hasVerifiedAaData) {
+            showPopup("Complete Bank AA validation first. We will check your salary from AA data and then show your offer.", "info");
+            return;
+        }
         if (bankDetails.accountNumber.length < 10 || bankDetails.ifscCode.length !== 11) {
             showPopup("Please enter valid account number and 11-digit IFSC code.", "error");
             return;
@@ -2425,7 +2412,20 @@ function LoanApplication() {
                 beneficiaryName: fetchedData?.name || storedUser.full_name || '',
                 verifiedAt: new Date().toISOString()
             });
-            showPopup(data.message || "Bank account verified successfully.", "success");
+
+            const latestData = await refreshUserData({ withLoading: false });
+            const refreshedOfferAmount = Number(latestData?.currentOffer?.offeredAmount || 0);
+            const refreshedEligible = Boolean(latestData?.currentOffer?.isEligible && refreshedOfferAmount > 0);
+
+            if (!refreshedEligible || refreshedOfferAmount <= 0) {
+                const declineReason = latestData?.currentOffer?.reason
+                    || "We could not approve an offer after checking your AA and bureau data.";
+                showPopup(declineReason, "error");
+                return;
+            }
+
+            setSelectedAmount(refreshedOfferAmount);
+            showPopup(data.message || "Bank account verified successfully. Your latest offer is ready.", "success");
             setStep(3);
         } catch (error) {
             console.error("Bank verification failed:", error);

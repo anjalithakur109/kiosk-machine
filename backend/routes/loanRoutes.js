@@ -314,7 +314,7 @@ function registerLoanRoutes(app, deps) {
   app.post('/api/loan-journey/initiate', async (req, res) => {
     const userId = req.body?.userId ? Number(req.body.userId) : null
     const mobile = String(req.body?.mobile || '').trim()
-    const email = String(req.body?.email || '').trim().toLowerCase()
+    const requestEmail = String(req.body?.email || '').trim().toLowerCase()
     const panNumber = normalizePan(req.body?.panNumber || '')
     const aadhaarRequestId = String(req.body?.aadhaarRequestId || '').trim()
     const requestedAmount = Number(req.body?.requestedAmount || 0)
@@ -326,9 +326,6 @@ function registerLoanRoutes(app, deps) {
     const customerAddress = String(req.body?.customerAddress || '').trim()
     const dateOfBirth = String(req.body?.dateOfBirth || '').trim()
 
-    if (!EMAIL_REGEX.test(email)) {
-      return res.status(400).json({ success: false, message: 'Valid email is required' })
-    }
     if (!requestedAmount || requestedAmount <= 0) {
       return res.status(400).json({ success: false, message: 'Valid requested amount is required' })
     }
@@ -340,6 +337,23 @@ function registerLoanRoutes(app, deps) {
     const accountLast4 = accountNumber.length >= 4 ? accountNumber.slice(-4) : ''
 
     try {
+      let resolvedEmail = requestEmail
+
+      if (!resolvedEmail && (Number.isFinite(userId) || mobile)) {
+        const userRows = await db.query(
+          `SELECT email
+           FROM users
+           WHERE ${Number.isFinite(userId) ? 'id = ?' : 'mobile_number = ?'}
+           LIMIT 1`,
+          [Number.isFinite(userId) ? userId : mobile]
+        )
+        resolvedEmail = String(userRows[0]?.email || '').trim().toLowerCase()
+      }
+
+      if (resolvedEmail && !EMAIL_REGEX.test(resolvedEmail)) {
+        return res.status(400).json({ success: false, message: 'Valid email is required' })
+      }
+
       let eAadhaarRow = (await db.query(
         `SELECT request_id, name, masked_uid, aadhaar_last4, dob, gender, address, district, city, state, pincode, country,
                 photo_url, aadhaar_pdf_url, aadhaar_jpeg_url, x509_subject_name, valid_aadhaar_dsc, response_payload
@@ -356,7 +370,7 @@ function registerLoanRoutes(app, deps) {
           requestId: aadhaarRequestId,
           userId,
           mobile,
-          email,
+          email: resolvedEmail,
           parsed,
           payload
         })
@@ -396,7 +410,7 @@ function registerLoanRoutes(app, deps) {
         customerAddress: resolvedCustomerAddress,
         dateOfBirth: resolvedDateOfBirth,
         mobile,
-        email,
+        email: resolvedEmail,
         panNumber,
         aadhaarLast4,
         bankName,
@@ -417,7 +431,7 @@ function registerLoanRoutes(app, deps) {
           loanId,
           Number.isFinite(userId) ? userId : null,
           mobile || null,
-          email,
+          resolvedEmail || null,
           resolvedCustomerName || null,
           resolvedCustomerAddress || null,
           resolvedDateOfBirth || null,
@@ -448,7 +462,7 @@ function registerLoanRoutes(app, deps) {
           customerName: resolvedCustomerName,
           customerAddress: resolvedCustomerAddress,
           dateOfBirth: resolvedDateOfBirth,
-          email,
+          email: resolvedEmail || null,
           mobile,
           panNumber,
           aadhaarRequestId,

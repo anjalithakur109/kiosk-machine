@@ -42,6 +42,9 @@ const JOURNEY_STAGES = [
 const DEFAULT_VERIFICATION_DATA = {
     aadhaarRequestId: '',
     officialEmail: '',
+    emailOtp: '',
+    emailOtpSent: false,
+    emailVerified: false,
     selfieTempUrl: '',
     faceMatchDone: false,
     faceMatchSimilarity: null
@@ -513,7 +516,7 @@ function LoanApplication() {
     const location = useLocation();
     const { language } = useLanguage();
     const isHindi = language === 'hi';
-    const requestedAmount = location.state?.requestedAmount || 50000;
+    const requestedAmountFromState = Number(location.state?.requestedAmount || 0);
 
     const [step, setStep] = useState(1);
     const [loading, setLoading] = useState(false);
@@ -530,7 +533,7 @@ function LoanApplication() {
         polling: false
     });
     const [selectedOffer, setSelectedOffer] = useState(null);
-    const [selectedAmount, setSelectedAmount] = useState(requestedAmount);
+    const [selectedAmount, setSelectedAmount] = useState(requestedAmountFromState > 0 ? requestedAmountFromState : 0);
     const [selectedTenure, setSelectedTenure] = useState(30);
     const [loanJourney, setLoanJourney] = useState(null);
     const [bankDetails, setBankDetails] = useState(DEFAULT_BANK_DETAILS);
@@ -540,6 +543,22 @@ function LoanApplication() {
     const [isProgressHydrated, setIsProgressHydrated] = useState(false);
     const autoSaveTimeoutRef = useRef(null);
     const lastAutoSavedSnapshotRef = useRef('');
+    const approvedOfferAmount = Number(fetchedData?.currentOffer?.offeredAmount || 0);
+    const hasBackendApprovedOffer = Boolean(
+        fetchedData?.currentOffer?.isEligible && approvedOfferAmount > 0
+    );
+    const requestedAmount = hasBackendApprovedOffer
+        ? Math.min(requestedAmountFromState > 0 ? requestedAmountFromState : approvedOfferAmount, approvedOfferAmount)
+        : 0;
+
+    useEffect(() => {
+        setSelectedAmount((prev) => {
+            if (!hasBackendApprovedOffer) return 0;
+            const current = Number(prev || 0);
+            if (!(current > 0)) return requestedAmount;
+            return Math.min(current, approvedOfferAmount);
+        });
+    }, [hasBackendApprovedOffer, approvedOfferAmount, requestedAmount]);
 
     useEffect(() => {
         let cancelled = false;
@@ -684,6 +703,8 @@ function LoanApplication() {
     const [showSanctionPreview, setShowSanctionPreview] = useState(false);
     const [isSavingProgress, setIsSavingProgress] = useState(false);
 
+    const isValidEmail = (value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value || '').trim());
+
     // UI states for sensitive fields
     const [showSensitiveFields, setShowSensitiveFields] = useState({
         accountNumber: false,
@@ -718,6 +739,19 @@ function LoanApplication() {
             navigate('/dashboard');
         }
     };
+    const renderDashboardSaveButton = () => (
+        <div style={{ marginTop: '12px', display: 'flex', justifyContent: 'flex-start' }}>
+            <button
+                type="button"
+                className="secondary-btn dashboard-save-btn"
+                onClick={handleBackToDashboard}
+                style={{ color: '#000' }}
+                disabled={isSavingProgress}
+            >
+                {isSavingProgress ? 'Saving Progress...' : 'Back to Dashboard (Save Progress)'}
+            </button>
+        </div>
+    );
     const [isAccountFocused, setIsAccountFocused] = useState(false);
     const [isIfscFocused, setIsIfscFocused] = useState(false);
     const hasFreshAaProfile = isWithinLast24Hours(fetchedData?.camsProfile?.createdAt);
@@ -1256,7 +1290,8 @@ function LoanApplication() {
                     name: storedUser.full_name || 'User',
                     pan: storedUser.pan_number || '--',
                     mobile: '--',
-                    cibil: '--'
+                    cibil: '--',
+                    currentOffer: null
                 });
                 return;
             }
@@ -1289,7 +1324,8 @@ function LoanApplication() {
                     creditReport: d.user.credit_report || null,
                     aadhaarLast4: d.user.aadhaar_last4 || '',
                     camsProfile,
-                    aaStatus
+                    aaStatus,
+                    currentOffer: d.user.current_offer || null
                 });
                 setVerificationData((prev) => ({
                     ...prev,
@@ -1350,7 +1386,8 @@ function LoanApplication() {
                     cibil: '--',
                     aadhaarLast4: '',
                     camsProfile: null,
-                    aaStatus: null
+                    aaStatus: null,
+                    currentOffer: null
                 });
                 setSavedBankSuggestion(null);
             }
@@ -1366,7 +1403,8 @@ function LoanApplication() {
                 cibil: '--',
                 aadhaarLast4: '',
                 camsProfile: null,
-                aaStatus: null
+                aaStatus: null,
+                currentOffer: null
             });
             setSavedBankSuggestion(null);
         } finally {
@@ -2275,6 +2313,10 @@ function LoanApplication() {
 
 
     const handleProceedFromDetails = () => {
+        if (!hasBackendApprovedOffer || requestedAmount <= 0) {
+            showPopup("No approved offer is available right now. Please return to dashboard and refresh eligibility.", "error");
+            return;
+        }
         setSelectedAmount(requestedAmount);
         setSelectedTenure(30);
         setStep(2);
@@ -2543,12 +2585,96 @@ function LoanApplication() {
         }
     };
 
+    const handleSendEmailOtp = async () => {
+        const email = String(verificationData.officialEmail || '').trim().toLowerCase();
+        if (!isValidEmail(email)) {
+            showPopup("Please enter a valid official email address.", "error");
+            return;
+        }
+
+        setLoading(true);
+        try {
+            const baseUrl = getApiBaseUrl();
+            const response = await fetch(`${baseUrl}/api/send-email-otp`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email })
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || !data.success) {
+                showPopup(data.message || "Unable to send email OTP right now.", "error");
+                return;
+            }
+            setVerificationData((prev) => ({
+                ...prev,
+                officialEmail: email,
+                emailOtpSent: true,
+                emailVerified: false,
+                emailOtp: ''
+            }));
+            showPopup("Email OTP sent successfully.", "success");
+        } catch (error) {
+            console.error("Email OTP send failed:", error);
+            showPopup("Unable to send email OTP right now.", "error");
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const handleVerifyEmailOtp = async () => {
+        const email = String(verificationData.officialEmail || '').trim().toLowerCase();
+        const otp = String(verificationData.emailOtp || '').trim();
+        if (!isValidEmail(email)) {
+            showPopup("Please enter a valid official email address.", "error");
+            return;
+        }
+        if (!otp) {
+            showPopup("Please enter the email OTP.", "error");
+            return;
+        }
+
+        setLoading(true);
+        try {
+            const baseUrl = getApiBaseUrl();
+            const response = await fetch(`${baseUrl}/api/verify-email-otp`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email, otp })
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || !data.success) {
+                showPopup(data.message || "Invalid or expired email OTP.", "error");
+                return;
+            }
+            setVerificationData((prev) => ({
+                ...prev,
+                officialEmail: email,
+                emailVerified: true
+            }));
+            showPopup("Email verified successfully.", "success");
+        } catch (error) {
+            console.error("Email OTP verify failed:", error);
+            showPopup("Unable to verify email OTP right now.", "error");
+        } finally {
+            setLoading(false);
+        }
+    };
+
     const handleFinalVerificationSubmit = (e) => {
         e.preventDefault();
         const { aadhaarRequestId } = verificationData;
+        const officialEmail = String(verificationData.officialEmail || '').trim().toLowerCase();
 
         if (!aadhaarRequestId) {
             showPopup("Please complete Digilocker Aadhaar verification before continuing.", "error");
+            return;
+        }
+        if (!isValidEmail(officialEmail)) {
+            showPopup("Please enter your official email address.", "error");
+            return;
+        }
+        if (!verificationData.emailVerified) {
+            showPopup("Please verify your official email with OTP before continuing.", "error");
             return;
         }
         if (!aadhaarConsent) {
@@ -3085,6 +3211,7 @@ function LoanApplication() {
                                 })()}
 
                                 <button className="action-btn" onClick={handleProceedFromDetails}>{isHindi ? 'आगे बढ़ें →' : 'Proceed →'}</button>
+                                {renderDashboardSaveButton()}
                             </div>
                         )}
                     </div>
@@ -3599,6 +3726,93 @@ function LoanApplication() {
 
                             <form onSubmit={handleFinalVerificationSubmit}>
                                 <div className="form-group">
+                                    <label>Official Email Verification</label>
+                                    <div className="email-verification-card">
+                                        <div className="email-verification-card__header">
+                                            <div>
+                                                <h4>Verify official email</h4>
+                                                <p>This email is used for sanction-letter delivery and loan communication.</p>
+                                            </div>
+                                            <div className={`email-verification-chip ${verificationData.emailVerified ? 'email-verification-chip--success' : verificationData.emailOtpSent ? 'email-verification-chip--pending' : 'email-verification-chip--idle'}`}>
+                                                {verificationData.emailVerified ? 'Verified' : verificationData.emailOtpSent ? 'OTP Sent' : 'Required'}
+                                            </div>
+                                        </div>
+
+                                        <div className="email-verification-card__body">
+                                            <input
+                                                type="email"
+                                                id="officialEmail"
+                                                className="email-verification-card__input"
+                                                placeholder="Enter your official email address"
+                                                value={verificationData.officialEmail}
+                                                onChange={(e) => {
+                                                    const nextEmail = e.target.value.trim().toLowerCase();
+                                                    setVerificationData((prev) => ({
+                                                        ...prev,
+                                                        officialEmail: nextEmail,
+                                                        emailOtp: prev.officialEmail === nextEmail ? prev.emailOtp : '',
+                                                        emailOtpSent: prev.officialEmail === nextEmail ? prev.emailOtpSent : false,
+                                                        emailVerified: prev.officialEmail === nextEmail ? prev.emailVerified : false
+                                                    }));
+                                                }}
+                                                required
+                                                autoComplete="email"
+                                            />
+
+                                            <div className="email-verification-card__actions">
+                                                <button
+                                                    type="button"
+                                                    className="secondary-btn email-verification-card__button"
+                                                    onClick={handleSendEmailOtp}
+                                                    disabled={loading || !isValidEmail(verificationData.officialEmail)}
+                                                >
+                                                    {verificationData.emailVerified ? 'Resend OTP' : 'Send OTP'}
+                                                </button>
+                                                <span className="email-verification-card__hint">
+                                                    {verificationData.emailVerified
+                                                        ? 'This email is ready for loan communication.'
+                                                        : verificationData.emailOtpSent
+                                                            ? 'Check your inbox and enter the OTP below.'
+                                                            : 'We will send a verification OTP to this address.'}
+                                                </span>
+                                            </div>
+                                        </div>
+
+                                        {verificationData.emailOtpSent && !verificationData.emailVerified && (
+                                            <div className="email-verification-otp slide-down">
+                                                <div className="email-verification-otp__header">
+                                                    <label htmlFor="emailOtp">Email OTP</label>
+                                                    <span>Enter the OTP sent to your email address.</span>
+                                                </div>
+                                                <div className="email-verification-otp__row">
+                                                    <input
+                                                        type="tel"
+                                                        id="emailOtp"
+                                                        className="email-verification-card__input"
+                                                        placeholder="Enter email OTP"
+                                                        value={verificationData.emailOtp}
+                                                        onChange={(e) => setVerificationData((prev) => ({
+                                                            ...prev,
+                                                            emailOtp: e.target.value.replace(/\D/g, '').slice(0, 6)
+                                                        }))}
+                                                        inputMode="numeric"
+                                                        autoComplete="one-time-code"
+                                                    />
+                                                    <button
+                                                        type="button"
+                                                        className="secondary-btn email-verification-card__button"
+                                                        onClick={handleVerifyEmailOtp}
+                                                        disabled={loading || !verificationData.emailOtp}
+                                                    >
+                                                        Verify OTP
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+
+                                <div className="form-group">
                                     <label>DigiLocker Aadhaar Verification</label>
                                     <div className="digilocker-panel">
                                         <div className="digilocker-panel-header">
@@ -3691,6 +3905,7 @@ function LoanApplication() {
                                 >
                                     {loading ? 'Verifying Details...' : 'Confirm \u0026 Review Disbursal →'}
                                 </button>
+                                {renderDashboardSaveButton()}
                             </form>
                         </div>
                     </div>
@@ -3783,6 +3998,7 @@ function LoanApplication() {
                             >
                                 {loading ? 'eSigning & Sending Letter...' : 'eSign Sanction Letter & Verify Account →'}
                             </button>
+                            {renderDashboardSaveButton()}
                         </div>
                     </div>
                 )}
@@ -3804,6 +4020,7 @@ function LoanApplication() {
                             <div className="v-step">Initiating ₹1 Transfer...</div>
                             <div className="v-step">Verifying Account Name...</div>
                         </div>
+                        {renderDashboardSaveButton()}
                     </div>
                 )}
 
@@ -3839,6 +4056,7 @@ function LoanApplication() {
                         >
                             {loading ? 'Processing Disbursal...' : 'Disburse All Amount Now →'}
                         </button>
+                        {renderDashboardSaveButton()}
                     </div>
                 )}
             </div>

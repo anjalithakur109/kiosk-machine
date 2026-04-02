@@ -1931,44 +1931,61 @@ function buildCamsProcessedDataModel(payload = {}, normalized = {}) {
     entities.forEach((entity, entityIndex) => {
         if (!entity || typeof entity !== 'object') return;
 
-        const expenseNode = entity.expense && typeof entity.expense === 'object'
-            ? entity.expense
-            : {};
         const categories = [];
         const transactions = [];
 
-        Object.entries(expenseNode).forEach(([categoryName, categoryValue], categoryIndex) => {
-            if (!categoryValue || typeof categoryValue !== 'object') return;
+        const buckets = [
+            {
+                categoryGroup: 'EXPENSE',
+                defaultTxnType: 'DEBIT',
+                node: entity.expense && typeof entity.expense === 'object' ? entity.expense : {}
+            },
+            {
+                categoryGroup: 'INFLOW',
+                defaultTxnType: 'CREDIT',
+                node: entity.inflow && typeof entity.inflow === 'object' ? entity.inflow : {}
+            }
+        ];
 
-            const categoryTransactions = Array.isArray(categoryValue.transactions)
-                ? categoryValue.transactions
-                : [];
+        let categoryIndex = 0;
+        buckets.forEach(({ categoryGroup, defaultTxnType, node }) => {
+            Object.entries(node).forEach(([categoryName, categoryValue]) => {
+                if (!categoryValue || typeof categoryValue !== 'object') return;
 
-            categories.push({
-                categoryIndex,
-                categoryName: String(categoryName || '').trim() || null,
-                totalAmount: normalizeDecimal(categoryValue.amount),
-                transactionCount: categoryTransactions.length
-            });
+                const categoryTransactions = Array.isArray(categoryValue.transactions)
+                    ? categoryValue.transactions
+                    : [];
 
-            categoryTransactions.forEach((txn, txnIndex) => {
-                if (!txn || typeof txn !== 'object') return;
-                transactions.push({
+                categories.push({
+                    categoryIndex,
+                    categoryGroup,
                     categoryName: String(categoryName || '').trim() || null,
-                    txnIndex,
-                    txnId: String(txn.txnId || '').trim() || null,
-                    transactionTimestamp: String(txn.transactionTimestamp || '').trim() || null,
-                    txnType: String(txn.type || '').trim() || null,
-                    amount: normalizeDecimal(txn.amount),
-                    classification: String(txn.classification || '').trim() || null,
-                    counterParty: String(txn.counterParty || '').trim() || null,
-                    currentBalance: normalizeDecimal(txn.currentBalance),
-                    instrument: String(txn.instrument || '').trim() || null,
-                    txnMode: String(txn.mode || '').trim() || null,
-                    narration: String(txn.narration || '').trim() || null,
-                    purpose: String(txn.purpose || '').trim() || null,
-                    referenceId: txn.reference == null ? null : String(txn.reference).trim() || null
+                    totalAmount: normalizeDecimal(categoryValue.amount),
+                    transactionCount: categoryTransactions.length
                 });
+
+                categoryTransactions.forEach((txn, txnIndex) => {
+                    if (!txn || typeof txn !== 'object') return;
+                    transactions.push({
+                        categoryGroup,
+                        categoryName: String(categoryName || '').trim() || null,
+                        txnIndex,
+                        txnId: String(txn.txnId || '').trim() || null,
+                        transactionTimestamp: String(txn.transactionTimestamp || '').trim() || null,
+                        txnType: String(txn.type || defaultTxnType).trim().toUpperCase() || defaultTxnType,
+                        amount: normalizeDecimal(txn.amount),
+                        classification: String(txn.classification || '').trim() || null,
+                        counterParty: String(txn.counterParty || '').trim() || null,
+                        currentBalance: normalizeDecimal(txn.currentBalance),
+                        instrument: String(txn.instrument || '').trim() || null,
+                        txnMode: String(txn.mode || '').trim() || null,
+                        narration: String(txn.narration || '').trim() || null,
+                        purpose: String(txn.purpose || '').trim() || null,
+                        referenceId: txn.reference == null ? null : String(txn.reference).trim() || null
+                    });
+                });
+
+                categoryIndex += 1;
             });
         });
 
@@ -2140,19 +2157,21 @@ async function ingestCamsProcessedData(payload = {}, normalized = {}, refs = {})
                     ]
                 );
                 const categoryId = Number(categoryResult?.insertId || 0);
+                const categoryKey = `${category.categoryGroup || 'UNKNOWN'}::${category.categoryName || ''}`;
                 if (categoryId && category.categoryName) {
-                    categoryIdByName.set(category.categoryName, categoryId);
+                    categoryIdByName.set(categoryKey, categoryId);
                 }
             }
 
             for (const txn of account.transactions) {
+                const categoryKey = `${txn.categoryGroup || 'UNKNOWN'}::${txn.categoryName || ''}`;
                 await executeWebhookDb(
                     `INSERT INTO cams_processed_transactions
                      (account_id, category_summary_id, category_name, txn_index, txn_id, transaction_timestamp, txn_type, amount, classification, counter_party, current_balance, instrument, txn_mode, narration, purpose, reference_id)
                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                     [
                         accountId,
-                        txn.categoryName ? (categoryIdByName.get(txn.categoryName) || null) : null,
+                        txn.categoryName ? (categoryIdByName.get(categoryKey) || null) : null,
                         txn.categoryName,
                         txn.txnIndex,
                         txn.txnId,

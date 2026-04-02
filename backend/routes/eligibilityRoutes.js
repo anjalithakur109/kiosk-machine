@@ -175,7 +175,10 @@ function registerEligibilityRoutes(app, deps) {
       const aaSignals = await getRecentCamsSalarySignal({
         mobileNumber: String(mobile || panData.mobile_number || panData.mobile || '').trim(),
         panNumber,
-        latestCamsProfile
+        latestCamsProfile,
+        queryWebhookDb,
+        getLatestCamsSalaryProfile,
+        parseJsonObject
       })
       const crifSignals = deriveCrifUnderwritingSignals(breInput)
       const underwritingSnapshot = buildFinncubeUnderwritingSnapshot({

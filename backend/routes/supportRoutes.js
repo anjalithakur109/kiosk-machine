@@ -546,7 +546,8 @@ function registerSupportRoutes(app, deps) {
           panNumber: user.pan_number || '',
           latestCamsProfile,
           queryWebhookDb,
-          getLatestCamsSalaryProfile: async () => latestCamsProfile
+          getLatestCamsSalaryProfile: async () => latestCamsProfile,
+          parseJsonObject
         })
         const crifSignals = deriveCrifUnderwritingSignals(breInput)
         const underwritingSnapshot = buildFinncubeUnderwritingSnapshot({

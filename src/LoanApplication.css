@@ -1006,6 +1006,116 @@
     gap: 8px;
 }
 
+.email-verification-card {
+    border: 1px solid #dbeafe;
+    background: linear-gradient(180deg, #fffdfa 0%, #fff7ed 100%);
+    border-radius: 18px;
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.email-verification-card__header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 14px;
+}
+
+.email-verification-card__header h4 {
+    margin: 0 0 6px;
+    color: #111827;
+    font-size: 1rem;
+}
+
+.email-verification-card__header p {
+    margin: 0;
+    color: #64748b;
+    font-size: 0.92rem;
+    line-height: 1.5;
+}
+
+.email-verification-chip {
+    flex: 0 0 auto;
+    border-radius: 999px;
+    padding: 8px 12px;
+    font-size: 0.78rem;
+    font-weight: 800;
+    border: 1px solid #cbd5e1;
+    background: #fff;
+    color: #475569;
+}
+
+.email-verification-chip--success {
+    border-color: #86efac;
+    background: #dcfce7;
+    color: #166534;
+}
+
+.email-verification-chip--pending {
+    border-color: #fdba74;
+    background: #ffedd5;
+    color: #c2410c;
+}
+
+.email-verification-card__body {
+    display: grid;
+    gap: 14px;
+}
+
+.email-verification-card__input {
+    width: 100%;
+}
+
+.email-verification-card__actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.email-verification-card__button {
+    margin-top: 0;
+    min-width: 150px;
+}
+
+.email-verification-card__hint {
+    color: #9a3412;
+    font-size: 0.88rem;
+    font-weight: 600;
+}
+
+.email-verification-otp {
+    border-top: 1px dashed #fdba74;
+    padding-top: 16px;
+    display: grid;
+    gap: 12px;
+}
+
+.email-verification-otp__header {
+    display: grid;
+    gap: 4px;
+}
+
+.email-verification-otp__header label {
+    margin: 0;
+    color: #0f172a;
+    font-weight: 700;
+}
+
+.email-verification-otp__header span {
+    color: #64748b;
+    font-size: 0.88rem;
+}
+
+.email-verification-otp__row {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    flex-wrap: wrap;
+}
+
 /* Bank Details Step */
 .bank-details-section {
     display: flex;
@@ -1094,6 +1204,12 @@
         flex-direction: column;
     }
 
+    .email-verification-card__header,
+    .email-verification-otp__row {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
     .digilocker-hints {
         grid-template-columns: 1fr;
     }
@@ -1101,6 +1217,12 @@
     .digilocker-primary-btn,
     .digilocker-secondary-btn {
         width: 100%;
+    }
+
+    .email-verification-chip,
+    .email-verification-card__button {
+        width: 100%;
+        text-align: center;
     }
 
     .moneyone-actions {

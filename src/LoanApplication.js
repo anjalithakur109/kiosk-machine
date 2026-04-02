@@ -3978,9 +3978,13 @@ function LoanApplication() {
                                                 type="button"
                                                 className="action-btn digilocker-primary-btn"
                                                 onClick={handleCreateDigilockerUrl}
-                                                disabled={digilockerState.creating}
+                                                disabled={digilockerState.creating || aadhaarFetchState.fetched}
                                             >
-                                                {digilockerState.creating ? 'Starting verification...' : 'Start Aadhaar Verification'}
+                                                {aadhaarFetchState.fetched
+                                                    ? 'Aadhaar Already Verified'
+                                                    : digilockerState.creating
+                                                        ? 'Starting verification...'
+                                                        : 'Start Aadhaar Verification'}
                                             </button>
                                         </div>
 

@@ -4943,6 +4943,15 @@ function resolveInternalImageUrlParts(inputUrl = '') {
     return null;
 }
 
+function getConfiguredPublicBaseUrl() {
+    return String(
+        process.env.PUBLIC_BASE_URL
+        || process.env.APP_BASE_URL
+        || process.env.BACKEND_BASE_URL
+        || ''
+    ).trim().replace(/\/+$/, '');
+}
+
 async function loadImageBufferFromStoredUrl(inputUrl = '') {
     const raw = String(inputUrl || '').trim();
     if (!raw) {
@@ -4967,7 +4976,17 @@ async function loadImageBufferFromStoredUrl(inputUrl = '') {
         if (!fullPath.startsWith(safeRoot)) {
             throw new Error('Invalid local image path');
         }
-        return fs.promises.readFile(fullPath);
+        try {
+            return await fs.promises.readFile(fullPath);
+        } catch (error) {
+            if (error && error.code === 'ENOENT') {
+                const missingFileError = new Error('Temporary selfie file was not found. Please capture your selfie again.');
+                missingFileError.code = error.code;
+                missingFileError.statusCode = 404;
+                throw missingFileError;
+            }
+            throw error;
+        }
     }
 
     if (raw.startsWith('http://') || raw.startsWith('https://')) {
@@ -5026,7 +5045,8 @@ async function promoteSelfieToPermanentStorage({ selfieUrl = '', mobile = '', us
         ContentType: contentType
     }));
 
-    const baseUrl = process.env.VERCEL ? '' : `http://localhost:${port}`;
+    const configuredBaseUrl = getConfiguredPublicBaseUrl();
+    const baseUrl = configuredBaseUrl || (process.env.VERCEL ? '' : `http://localhost:${port}`);
     const promotedUrl = `${baseUrl}/api/view-image?key=${encodeURIComponent(promotedKey)}`;
 
     if (userId) {

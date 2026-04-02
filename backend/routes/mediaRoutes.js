@@ -7,15 +7,31 @@
  * - compare selfie images against stored Aadhaar images
  */
 
+function resolvePublicBaseUrl(req) {
+  const configuredBaseUrl = String(
+    process.env.PUBLIC_BASE_URL
+    || process.env.APP_BASE_URL
+    || process.env.BACKEND_BASE_URL
+    || ''
+  ).trim()
+  if (configuredBaseUrl) {
+    return configuredBaseUrl.replace(/\/+$/, '')
+  }
+
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim()
+  const protocol = forwardedProto || req.protocol || 'http'
+  const host = String(req.headers['x-forwarded-host'] || req.get('host') || '').split(',')[0].trim()
+  if (!host) return ''
+  return `${protocol}://${host}`
+}
+
 function registerMediaRoutes(app, deps) {
   const {
     path,
     s3Enabled,
     s3,
-    localUpload,
     upload,
     uploadDir,
-    port,
     buildStoredFileUrl,
     db,
     FACE_MATCH_ENABLED,
@@ -199,18 +215,18 @@ function registerMediaRoutes(app, deps) {
     }
   })
 
-  app.post('/api/upload-temp-selfie', localUpload.single('document'), async (req, res) => {
+  app.post('/api/upload-temp-selfie', upload.single('document'), async (req, res) => {
     const userId = req.body?.userId ? Number(req.body.userId) : null
     try {
       if (!req.file) throw new Error('No file uploaded')
-      const baseUrl = process.env.VERCEL ? '' : `http://localhost:${port}`
+      const baseUrl = resolvePublicBaseUrl(req)
       const filePath = buildStoredFileUrl(req.file, baseUrl)
 
       res.status(201).json({
         success: true,
-        message: 'Selfie stored in temporary local storage',
+        message: s3Enabled ? 'Selfie stored successfully' : 'Selfie stored in temporary local storage',
         url: filePath,
-        storage: 'local-temp',
+        storage: s3Enabled ? 's3-temp' : 'local-temp',
         userId: Number.isFinite(userId) ? userId : null
       })
     } catch (error) {
@@ -224,7 +240,7 @@ function registerMediaRoutes(app, deps) {
     try {
       if (!req.file) throw new Error('No file uploaded')
 
-      const baseUrl = process.env.VERCEL ? '' : `http://localhost:${port}`
+      const baseUrl = resolvePublicBaseUrl(req)
       const filePath = buildStoredFileUrl(req.file, baseUrl)
 
       let documentId = null

@@ -158,6 +158,15 @@ const isWithinLast24Hours = (value) => {
     return (Date.now() - parsed.getTime()) <= 24 * 60 * 60 * 1000;
 };
 
+const isMissingTempSelfieErrorMessage = (message) => {
+    const normalized = String(message || '').trim().toLowerCase();
+    if (!normalized) return false;
+
+    return normalized.includes('temporary selfie file was not found')
+        || normalized.includes('please capture your selfie again')
+        || (normalized.includes('face match failed') && normalized.includes('enoent'));
+};
+
 const buildMoneyoneAccountFromCamsProfile = (camsProfile) => {
     if (!camsProfile?.accountNumberMasked) return null;
     const accountLast4 = String(camsProfile.accountLast4 || '').trim() || getLast4FromMaskedAccount(camsProfile.accountNumberMasked);
@@ -521,6 +530,7 @@ function LoanApplication() {
     const [step, setStep] = useState(1);
     const [loading, setLoading] = useState(false);
     const [livePhoto, setLivePhoto] = useState(null);
+    const [selfieRecaptureBanner, setSelfieRecaptureBanner] = useState('');
     const [fetchedData, setFetchedData] = useState(null);
     const [verificationData, setVerificationData] = useState(DEFAULT_VERIFICATION_DATA);
     const [bankConsent, setBankConsent] = useState(false);
@@ -2427,12 +2437,28 @@ function LoanApplication() {
             cropWidth,
             cropHeight
         );
+        setSelfieRecaptureBanner('');
         setLivePhoto(canvas.toDataURL('image/png'));
         stopCameraStream();
     };
 
     const handleRetake = () => {
+        setSelfieRecaptureBanner('');
         setLivePhoto(null);
+    };
+
+    const redirectToSelfieRecapture = (message) => {
+        const fallbackMessage = "Previous selfie expired, please capture again.";
+        setVerificationData((prev) => ({
+            ...prev,
+            selfieTempUrl: '',
+            faceMatchDone: false,
+            faceMatchSimilarity: null
+        }));
+        setSelfieRecaptureBanner(message || fallbackMessage);
+        setLivePhoto(null);
+        setStep(4);
+        showPopup(message || fallbackMessage, "error");
     };
 
     const handleSelfieSubmit = async () => {
@@ -2487,6 +2513,7 @@ function LoanApplication() {
             }
 
             if (result.success) {
+                    setSelfieRecaptureBanner('');
                     setVerificationData((prev) => ({
                         ...prev,
                         selfieTempUrl: result.url || '',
@@ -2711,6 +2738,10 @@ function LoanApplication() {
                     });
                     const faceMatchPayload = await faceMatchResponse.json().catch(() => ({}));
                     if (!faceMatchResponse.ok || !faceMatchPayload?.matched) {
+                        if (isMissingTempSelfieErrorMessage(faceMatchPayload?.message)) {
+                            redirectToSelfieRecapture(faceMatchPayload?.message);
+                            return;
+                        }
                         showPopup(faceMatchPayload?.message || "Selfie does not match Aadhaar photo.", "error");
                         return;
                     }
@@ -2758,6 +2789,10 @@ function LoanApplication() {
                 setStep(6); // Advance to Loan Summary
             } catch (error) {
                 console.error("Final verification failed:", error);
+                if (isMissingTempSelfieErrorMessage(error?.message)) {
+                    redirectToSelfieRecapture(error.message);
+                    return;
+                }
                 showPopup("Final verification failed. Please retry.", "error");
             } finally {
                 setLoading(false);
@@ -3667,6 +3702,20 @@ function LoanApplication() {
 
                 {step === 4 && (
                     <div className="kyc-section">
+                        {selfieRecaptureBanner && (
+                            <div style={{
+                                background: '#fff7ed',
+                                border: '1px solid #fdba74',
+                                color: '#9a3412',
+                                padding: '12px 16px',
+                                borderRadius: '14px',
+                                marginBottom: '18px',
+                                fontSize: '0.95rem',
+                                fontWeight: '600'
+                            }}>
+                                {selfieRecaptureBanner}
+                            </div>
+                        )}
                         <div className="live-photo-container">
                             {livePhoto ? (
                                 <div className="captured-photo-shell">

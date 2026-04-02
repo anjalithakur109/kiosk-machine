@@ -5160,6 +5160,14 @@ const BRE_SETTING_DEFINITIONS = {
     maxEligibleAge: { valueType: 'number', defaultValue: DEFAULT_OFFER_RULE_CONFIG.maxEligibleAge, description: 'Maximum eligible borrower age in years' }
 };
 
+const RUNTIME_FEATURE_SETTING_DEFINITIONS = {
+    loanProgressSaveEnabled: {
+        valueType: 'boolean',
+        defaultValue: false,
+        description: 'Enable save-and-resume behavior for the loan application journey'
+    }
+};
+
 async function ensureBreRuleSettingsTable() {
     await db.execute(`
         CREATE TABLE IF NOT EXISTS bre_rule_settings (
@@ -5225,6 +5233,79 @@ async function getBreRuleConfigFromDb() {
             config[key] = row.setting_value;
         }
     }
+    return config;
+}
+
+async function ensureRuntimeFeatureSettingsTable() {
+    await db.execute(`
+        CREATE TABLE IF NOT EXISTS runtime_feature_settings (
+            setting_key VARCHAR(100) PRIMARY KEY,
+            setting_value VARCHAR(255) NOT NULL,
+            value_type ENUM('number','string','boolean') NOT NULL DEFAULT 'boolean',
+            description VARCHAR(500) NULL,
+            updated_by VARCHAR(100) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        )
+    `);
+
+    for (const [settingKey, definition] of Object.entries(RUNTIME_FEATURE_SETTING_DEFINITIONS)) {
+        await db.execute(
+            `INSERT INTO runtime_feature_settings (setting_key, setting_value, value_type, description, updated_by)
+             VALUES (?, ?, ?, ?, 'system_seed')
+             ON DUPLICATE KEY UPDATE
+                value_type = VALUES(value_type),
+                description = VALUES(description)`,
+            [settingKey, String(definition.defaultValue), definition.valueType, definition.description]
+        );
+    }
+}
+
+function normalizeRuntimeFeatureSettingValue(settingKey, rawValue) {
+    const definition = RUNTIME_FEATURE_SETTING_DEFINITIONS[settingKey];
+    if (!definition) {
+        throw new Error(`Unsupported runtime feature setting: ${settingKey}`);
+    }
+    if (definition.valueType === 'number') {
+        const parsed = Number(rawValue);
+        if (!Number.isFinite(parsed)) {
+            throw new Error(`Invalid numeric value for ${settingKey}`);
+        }
+        return String(parsed);
+    }
+    if (definition.valueType === 'boolean') {
+        return String(String(rawValue).trim().toLowerCase() === 'true');
+    }
+    return String(rawValue ?? '');
+}
+
+async function getRuntimeFeatureConfigFromDb() {
+    const rows = await db.query(
+        `SELECT setting_key, setting_value
+         FROM runtime_feature_settings
+         WHERE setting_key IN (?)`,
+        [Object.keys(RUNTIME_FEATURE_SETTING_DEFINITIONS)]
+    );
+
+    const config = {};
+    for (const [settingKey, definition] of Object.entries(RUNTIME_FEATURE_SETTING_DEFINITIONS)) {
+        config[settingKey] = definition.defaultValue;
+    }
+
+    for (const row of rows) {
+        const key = String(row.setting_key || '').trim();
+        const definition = RUNTIME_FEATURE_SETTING_DEFINITIONS[key];
+        if (!definition) continue;
+        if (definition.valueType === 'number') {
+            const parsed = Number(row.setting_value);
+            if (Number.isFinite(parsed)) config[key] = parsed;
+        } else if (definition.valueType === 'boolean') {
+            config[key] = String(row.setting_value || '').trim().toLowerCase() === 'true';
+        } else {
+            config[key] = row.setting_value;
+        }
+    }
+
     return config;
 }
 
@@ -6516,6 +6597,9 @@ ensurePaymentTransactionsTable().catch((err) => {
 ensureBreRuleSettingsTable().catch((err) => {
     console.error('BRE Rule Settings Table Init Error:', err.message);
 });
+ensureRuntimeFeatureSettingsTable().catch((err) => {
+    console.error('Runtime Feature Settings Table Init Error:', err.message);
+});
 ensureAdminOpsTables().catch((err) => {
     console.error('Admin Ops Tables Init Error:', err.message);
 });
@@ -7055,7 +7139,8 @@ registerSupportRoutes(app, {
     buildFinncubeUnderwritingSnapshot,
     evaluateEligibilityDecision,
     PRE_APPROVED_LOAN_AMOUNT,
-    logAaEvent
+    logAaEvent,
+    getRuntimeFeatureConfigFromDb
 });
 
 registerMediaRoutes(app, {
@@ -7096,6 +7181,9 @@ registerAdminRoutes(app, {
     getBreRuleConfigFromDb,
     BRE_SETTING_DEFINITIONS,
     normalizeBreSettingValue,
+    getRuntimeFeatureConfigFromDb,
+    RUNTIME_FEATURE_SETTING_DEFINITIONS,
+    normalizeRuntimeFeatureSettingValue,
     refreshRateLimitSettingsCache,
     RATE_LIMIT_SETTING_DEFINITIONS,
     normalizeRateLimitSettingValue,

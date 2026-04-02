@@ -27,6 +27,7 @@ const SIMPLE_AA_STATUS = Object.freeze({
 const AA_STATUS_POLL_INTERVAL_MS = 5000;
 const AA_STATUS_SETTLE_ATTEMPTS = 6;
 const JOURNEY_AUTOSAVE_DEBOUNCE_MS = 800;
+const DEFAULT_LOAN_PROGRESS_SAVE_ENABLED = false;
 const LOAN_PROGRESS_STORAGE_KEY = 'loan_application_saved_state';
 const JOURNEY_STAGES = [
     { id: 1, title: 'Profile Verified' },
@@ -531,6 +532,8 @@ function LoanApplication() {
     const [loading, setLoading] = useState(false);
     const [livePhoto, setLivePhoto] = useState(null);
     const [selfieRecaptureBanner, setSelfieRecaptureBanner] = useState('');
+    const [loanProgressSaveEnabled, setLoanProgressSaveEnabled] = useState(DEFAULT_LOAN_PROGRESS_SAVE_ENABLED);
+    const [runtimeFeatureConfigReady, setRuntimeFeatureConfigReady] = useState(false);
     const [fetchedData, setFetchedData] = useState(null);
     const [verificationData, setVerificationData] = useState(DEFAULT_VERIFICATION_DATA);
     const [bankConsent, setBankConsent] = useState(false);
@@ -562,6 +565,32 @@ function LoanApplication() {
         : 0;
 
     useEffect(() => {
+        let cancelled = false;
+
+        const loadRuntimeFeatureConfig = async () => {
+            try {
+                const response = await fetch(`${getApiBaseUrl()}/api/runtime-feature-config`);
+                const data = await response.json().catch(() => ({}));
+                if (!cancelled && response.ok && data?.success) {
+                    setLoanProgressSaveEnabled(Boolean(data?.config?.loanProgressSaveEnabled));
+                }
+            } catch (error) {
+                console.error('Runtime feature config load failed:', error);
+            } finally {
+                if (!cancelled) {
+                    setRuntimeFeatureConfigReady(true);
+                }
+            }
+        };
+
+        loadRuntimeFeatureConfig();
+
+        return () => {
+            cancelled = true;
+        };
+    }, []);
+
+    useEffect(() => {
         setSelectedAmount((prev) => {
             if (!hasBackendApprovedOffer) return 0;
             const current = Number(prev || 0);
@@ -571,6 +600,15 @@ function LoanApplication() {
     }, [hasBackendApprovedOffer, approvedOfferAmount, requestedAmount]);
 
     useEffect(() => {
+        if (!runtimeFeatureConfigReady) {
+            return;
+        }
+
+        if (!loanProgressSaveEnabled) {
+            setIsProgressHydrated(true);
+            return;
+        }
+
         let cancelled = false;
 
         const hydrateJourneyProgress = async () => {
@@ -649,9 +687,10 @@ function LoanApplication() {
         return () => {
             cancelled = true;
         };
-    }, [requestedAmount]);
+    }, [requestedAmount, loanProgressSaveEnabled, runtimeFeatureConfigReady]);
 
     useEffect(() => {
+        if (!loanProgressSaveEnabled) return;
         if (!isProgressHydrated) return;
 
         const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
@@ -704,7 +743,7 @@ function LoanApplication() {
                 autoSaveTimeoutRef.current = null;
             }
         };
-    }, [isProgressHydrated, step, fetchedData, verificationData, aadhaarFetchState, selectedOffer, selectedAmount, selectedTenure, loanJourney, bankDetails, savedBankSuggestion, moneyOneConfig, moneyOneState]);
+    }, [loanProgressSaveEnabled, isProgressHydrated, step, fetchedData, verificationData, aadhaarFetchState, selectedOffer, selectedAmount, selectedTenure, loanJourney, bankDetails, savedBankSuggestion, moneyOneConfig, moneyOneState]);
     const [pennyDropStatus, setPennyDropStatus] = useState({
         started: false,
         completed: false,
@@ -726,38 +765,16 @@ function LoanApplication() {
         setIsSavingProgress(true);
         try {
             const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
-            if (storedUser.mobile_number) {
-                const stateToSave = buildPersistedLoanApplicationState({
-                    userMobile: storedUser.mobile_number,
-                    step,
-                    fetchedData,
-                    verificationData,
-                    aadhaarFetchState,
-                    selectedOffer,
-                    selectedAmount,
-                    selectedTenure,
-                    loanJourney,
-                    bankDetails,
-                    savedBankSuggestion,
-                    moneyOneConfig,
-                    moneyOneState
+            if (autoSaveTimeoutRef.current) {
+                window.clearTimeout(autoSaveTimeoutRef.current);
+                autoSaveTimeoutRef.current = null;
+            }
+            clearPersistedLoanApplicationState();
+            lastAutoSavedSnapshotRef.current = '';
+            if (loanProgressSaveEnabled && storedUser.mobile_number) {
+                clearLoanApplicationProgress(storedUser.mobile_number).catch((error) => {
+                    console.error('Progress clear failed:', error);
                 });
-                const snapshot = JSON.stringify(stateToSave);
-
-                if (autoSaveTimeoutRef.current) {
-                    window.clearTimeout(autoSaveTimeoutRef.current);
-                    autoSaveTimeoutRef.current = null;
-                }
-
-                if (snapshot !== lastAutoSavedSnapshotRef.current) {
-                    persistLoanApplicationState(stateToSave)
-                        .then(() => {
-                            lastAutoSavedSnapshotRef.current = snapshot;
-                        })
-                        .catch((error) => {
-                            console.error('Manual save failed:', error);
-                        });
-                }
             }
         } finally {
             navigate('/dashboard');
@@ -772,7 +789,7 @@ function LoanApplication() {
                 style={{ color: '#000' }}
                 disabled={isSavingProgress}
             >
-                {isSavingProgress ? 'Saving Progress...' : 'Back to Dashboard (Save Progress)'}
+                {isSavingProgress ? 'Returning...' : 'Back to Dashboard'}
             </button>
         </div>
     );
@@ -3603,7 +3620,7 @@ function LoanApplication() {
                             </div>
                             <div style={{ marginTop: '12px', display: 'flex', justifyContent: 'flex-start' }}>
                                 <button type="button" className="secondary-btn dashboard-save-btn" onClick={handleBackToDashboard} style={{ color: '#000' }} disabled={isSavingProgress}>
-                                    {isSavingProgress ? 'Saving Progress...' : 'Back to Dashboard'}
+                                    {isSavingProgress ? 'Returning...' : 'Back to Dashboard'}
                                 </button>
                             </div>
                         </form>
@@ -3707,7 +3724,7 @@ function LoanApplication() {
                             </div>
                             <div style={{ marginTop: '12px', display: 'flex', justifyContent: 'flex-start' }}>
                                 <button type="button" className="secondary-btn dashboard-save-btn" onClick={handleBackToDashboard} style={{ color: '#000' }} disabled={isSavingProgress}>
-                                    {isSavingProgress ? 'Saving Progress...' : 'Back to Dashboard (Save Progress)'}
+                                    {isSavingProgress ? 'Returning...' : 'Back to Dashboard'}
                                 </button>
                             </div>
                         </div>
@@ -3771,7 +3788,7 @@ function LoanApplication() {
                         </div>
                         <div style={{ marginTop: '12px', display: 'flex', justifyContent: 'flex-start' }}>
                             <button type="button" className="secondary-btn dashboard-save-btn" onClick={handleBackToDashboard} style={{ color: '#000' }} disabled={isSavingProgress}>
-                                {isSavingProgress ? 'Saving Progress...' : 'Back to Dashboard (Save Progress)'}
+                                {isSavingProgress ? 'Returning...' : 'Back to Dashboard'}
                             </button>
                         </div>
                     </div>

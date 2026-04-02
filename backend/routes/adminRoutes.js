@@ -26,6 +26,9 @@ function registerAdminRoutes(app, deps) {
     getBreRuleConfigFromDb,
     BRE_SETTING_DEFINITIONS,
     normalizeBreSettingValue,
+    getRuntimeFeatureConfigFromDb,
+    RUNTIME_FEATURE_SETTING_DEFINITIONS,
+    normalizeRuntimeFeatureSettingValue,
     refreshRateLimitSettingsCache,
     RATE_LIMIT_SETTING_DEFINITIONS,
     normalizeRateLimitSettingValue,
@@ -696,6 +699,47 @@ function registerAdminRoutes(app, deps) {
       const afterConfig = await getBreRuleConfigFromDb()
       await logAudit(req, performedBy || 'System', 'BRE_RULE_ENGINE', 'UPDATE_BRE_CONFIG', { updatedKeys: Object.keys(updates) }, beforeConfig, afterConfig)
       res.json({ success: true, message: 'BRE configuration updated', config: afterConfig })
+    } catch (err) {
+      res.status(500).json({ success: false, error: err.message })
+    }
+  })
+
+  app.get('/api/admin/runtime-feature-config', async (_req, res) => {
+    try {
+      const config = await getRuntimeFeatureConfigFromDb()
+      const settings = Object.entries(RUNTIME_FEATURE_SETTING_DEFINITIONS).map(([key, definition]) => ({
+        key,
+        value: config[key],
+        valueType: definition.valueType,
+        description: definition.description
+      }))
+      res.json({ success: true, config, settings })
+    } catch (err) {
+      res.status(500).json({ success: false, error: err.message })
+    }
+  })
+
+  app.post('/api/admin/runtime-feature-config', async (req, res) => {
+    const updates = req.body?.config && typeof req.body.config === 'object' ? req.body.config : null
+    const performedBy = String(req.body?.performedBy || 'System').trim()
+    if (!updates || !Object.keys(updates).length) {
+      return res.status(400).json({ success: false, message: 'config object is required' })
+    }
+
+    try {
+      const beforeConfig = await getRuntimeFeatureConfigFromDb()
+      for (const [key, rawValue] of Object.entries(updates)) {
+        const normalizedValue = normalizeRuntimeFeatureSettingValue(key, rawValue)
+        await db.execute(
+          `UPDATE runtime_feature_settings
+           SET setting_value = ?, updated_by = ?
+           WHERE setting_key = ?`,
+          [normalizedValue, performedBy || 'System', key]
+        )
+      }
+      const afterConfig = await getRuntimeFeatureConfigFromDb()
+      await logAudit(req, performedBy || 'System', 'RUNTIME_FEATURES', 'UPDATE_RUNTIME_FEATURE_CONFIG', { updatedKeys: Object.keys(updates) }, beforeConfig, afterConfig)
+      res.json({ success: true, message: 'Runtime feature configuration updated', config: afterConfig })
     } catch (err) {
       res.status(500).json({ success: false, error: err.message })
     }

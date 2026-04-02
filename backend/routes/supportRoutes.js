@@ -265,7 +265,8 @@ function registerSupportRoutes(app, deps) {
     buildFinncubeUnderwritingSnapshot,
     evaluateEligibilityDecision,
     PRE_APPROVED_LOAN_AMOUNT,
-    logAaEvent
+    logAaEvent,
+    getRuntimeFeatureConfigFromDb
   } = deps
 
   app.get('/api/health', async (_req, res) => {
@@ -274,6 +275,20 @@ function registerSupportRoutes(app, deps) {
       res.json({ backend: 'ok', db: 'ok', status: 'ok', database: process.env.DB_NAME || null })
     } catch (err) {
       res.status(500).json({ backend: 'ok', db: 'error', status: 'error', error: err.message })
+    }
+  })
+
+  app.get('/api/runtime-feature-config', async (_req, res) => {
+    try {
+      const config = await getRuntimeFeatureConfigFromDb()
+      res.json({
+        success: true,
+        config: {
+          loanProgressSaveEnabled: Boolean(config.loanProgressSaveEnabled)
+        }
+      })
+    } catch (err) {
+      res.status(500).json({ success: false, error: err.message })
     }
   })
 

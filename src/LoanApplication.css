@@ -1025,21 +1025,14 @@
 .email-verification-card__header {
     display: flex;
     justify-content: space-between;
-    align-items: flex-start;
+    align-items: center;
     gap: 14px;
 }
 
 .email-verification-card__header h4 {
-    margin: 0 0 6px;
+    margin: 0;
     color: #111827;
     font-size: 1rem;
-}
-
-.email-verification-card__header p {
-    margin: 0;
-    color: #64748b;
-    font-size: 0.92rem;
-    line-height: 1.5;
 }
 
 .email-verification-chip {
@@ -1067,11 +1060,19 @@
 
 .email-verification-card__body {
     display: grid;
-    gap: 14px;
+    gap: 10px;
+}
+
+.email-verification-card__row {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    flex-wrap: wrap;
 }
 
 .email-verification-card__input {
     width: 100%;
+    flex: 1 1 260px;
 }
 
 .email-verification-card__actions {
@@ -1083,41 +1084,26 @@
 
 .email-verification-card__button {
     margin-top: 0;
-    min-width: 150px;
+    min-width: 128px;
+    white-space: nowrap;
 }
 
 .email-verification-card__hint {
     color: #9a3412;
-    font-size: 0.88rem;
+    font-size: 0.82rem;
     font-weight: 600;
 }
 
 .email-verification-otp {
     border-top: 1px dashed #fdba74;
-    padding-top: 16px;
+    padding-top: 12px;
     display: grid;
-    gap: 12px;
-}
-
-.email-verification-otp__header {
-    display: grid;
-    gap: 4px;
-}
-
-.email-verification-otp__header label {
-    margin: 0;
-    color: #0f172a;
-    font-weight: 700;
-}
-
-.email-verification-otp__header span {
-    color: #64748b;
-    font-size: 0.88rem;
+    gap: 8px;
 }
 
 .email-verification-otp__row {
     display: flex;
-    gap: 12px;
+    gap: 10px;
     align-items: center;
     flex-wrap: wrap;
 }
@@ -1211,6 +1197,7 @@
     }
 
     .email-verification-card__header,
+    .email-verification-card__row,
     .email-verification-otp__row {
         flex-direction: column;
         align-items: stretch;

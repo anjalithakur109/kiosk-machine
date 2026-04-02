@@ -1323,18 +1323,19 @@ function LoanApplication() {
             const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
             const mobile = storedUser.mobile_number;
             if (!mobile) {
-                setVerificationData((prev) => ({
-                    ...prev,
-                    officialEmail: prev.officialEmail || storedUser.email || ''
-                }));
-                setFetchedData({
+                const fallbackData = {
                     name: storedUser.full_name || 'User',
                     pan: storedUser.pan_number || '--',
                     mobile: '--',
                     cibil: '--',
                     currentOffer: null
-                });
-                return;
+                };
+                setVerificationData((prev) => ({
+                    ...prev,
+                    officialEmail: prev.officialEmail || storedUser.email || ''
+                }));
+                setFetchedData(fallbackData);
+                return fallbackData;
             }
 
             const baseUrl = getApiBaseUrl();
@@ -1346,7 +1347,7 @@ function LoanApplication() {
                 localStorage.removeItem('token');
                 sessionStorage.clear();
                 navigate('/login', { replace: true });
-                return;
+                return null;
             }
 
             const d = await r.json();
@@ -1355,7 +1356,7 @@ function LoanApplication() {
                 const savedAadhaar = d.user.aadhaar_verification || null;
                 const camsProfile = d.user.cams_profile || null;
                 const aaStatus = d.user.aa_status || null;
-                setFetchedData({
+                const nextFetchedData = {
                     name: d.user.full_name || storedUser.full_name || 'User',
                     pan: d.user.pan_number || storedUser.pan_number || '--',
                     mobile: d.user.mobile_number || mobile,
@@ -1367,7 +1368,8 @@ function LoanApplication() {
                     camsProfile,
                     aaStatus,
                     currentOffer: d.user.current_offer || null
-                });
+                };
+                setFetchedData(nextFetchedData);
                 setVerificationData((prev) => ({
                     ...prev,
                     officialEmail: prev.officialEmail || d.user.email || storedUser.email || '',
@@ -1413,12 +1415,9 @@ function LoanApplication() {
                     }));
                 }
                 setSavedBankSuggestion(savedSuggestion);
+                return nextFetchedData;
             } else {
-                setVerificationData((prev) => ({
-                    ...prev,
-                    officialEmail: prev.officialEmail || storedUser.email || ''
-                }));
-                setFetchedData({
+                const fallbackData = {
                     name: storedUser.full_name || 'User',
                     pan: storedUser.pan_number || '--',
                     mobile,
@@ -1429,13 +1428,19 @@ function LoanApplication() {
                     camsProfile: null,
                     aaStatus: null,
                     currentOffer: null
-                });
+                };
+                setVerificationData((prev) => ({
+                    ...prev,
+                    officialEmail: prev.officialEmail || storedUser.email || ''
+                }));
+                setFetchedData(fallbackData);
                 setSavedBankSuggestion(null);
+                return fallbackData;
             }
         } catch (err) {
             console.error('Failed to fetch loan details:', err);
             const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
-            setFetchedData({
+            const fallbackData = {
                 name: storedUser.full_name || 'User',
                 pan: storedUser.pan_number || '--',
                 mobile: storedUser.mobile_number || '--',
@@ -1446,8 +1451,10 @@ function LoanApplication() {
                 camsProfile: null,
                 aaStatus: null,
                 currentOffer: null
-            });
+            };
+            setFetchedData(fallbackData);
             setSavedBankSuggestion(null);
+            return fallbackData;
         } finally {
             if (withLoading) {
                 setLoading(false);
@@ -2352,13 +2359,25 @@ function LoanApplication() {
         }
     }, [step, navigate]);
 
+    const handleProceedFromDetails = async () => {
+        let eligible = hasBackendApprovedOffer;
+        let approvedAmount = requestedAmount;
 
-    const handleProceedFromDetails = () => {
-        if (!hasBackendApprovedOffer || requestedAmount <= 0) {
+        if (!eligible || approvedAmount <= 0) {
+            const latestData = await refreshUserData({ withLoading: true });
+            const refreshedOfferAmount = Number(latestData?.currentOffer?.offeredAmount || 0);
+            const refreshedEligible = Boolean(latestData?.currentOffer?.isEligible && refreshedOfferAmount > 0);
+
+            eligible = refreshedEligible;
+            approvedAmount = refreshedEligible ? refreshedOfferAmount : 0;
+        }
+
+        if (!eligible || approvedAmount <= 0) {
             showPopup("No approved offer is available right now. Please return to dashboard and refresh eligibility.", "error");
             return;
         }
-        setSelectedAmount(requestedAmount);
+
+        setSelectedAmount(approvedAmount);
         setSelectedTenure(30);
         setStep(2);
     };
@@ -3809,37 +3828,33 @@ function LoanApplication() {
                                     <label>Official Email Verification</label>
                                     <div className="email-verification-card">
                                         <div className="email-verification-card__header">
-                                            <div>
-                                                <h4>Verify official email</h4>
-                                                <p>This email is used for sanction-letter delivery and loan communication.</p>
-                                            </div>
+                                            <h4>Verify official email</h4>
                                             <div className={`email-verification-chip ${verificationData.emailVerified ? 'email-verification-chip--success' : verificationData.emailOtpSent ? 'email-verification-chip--pending' : 'email-verification-chip--idle'}`}>
                                                 {verificationData.emailVerified ? 'Verified' : verificationData.emailOtpSent ? 'OTP Sent' : 'Required'}
                                             </div>
                                         </div>
 
                                         <div className="email-verification-card__body">
-                                            <input
-                                                type="email"
-                                                id="officialEmail"
-                                                className="email-verification-card__input"
-                                                placeholder="Enter your official email address"
-                                                value={verificationData.officialEmail}
-                                                onChange={(e) => {
-                                                    const nextEmail = e.target.value.trim().toLowerCase();
-                                                    setVerificationData((prev) => ({
-                                                        ...prev,
-                                                        officialEmail: nextEmail,
-                                                        emailOtp: prev.officialEmail === nextEmail ? prev.emailOtp : '',
-                                                        emailOtpSent: prev.officialEmail === nextEmail ? prev.emailOtpSent : false,
-                                                        emailVerified: prev.officialEmail === nextEmail ? prev.emailVerified : false
-                                                    }));
-                                                }}
-                                                required
-                                                autoComplete="email"
-                                            />
-
-                                            <div className="email-verification-card__actions">
+                                            <div className="email-verification-card__row">
+                                                <input
+                                                    type="email"
+                                                    id="officialEmail"
+                                                    className="email-verification-card__input"
+                                                    placeholder="Enter official email"
+                                                    value={verificationData.officialEmail}
+                                                    onChange={(e) => {
+                                                        const nextEmail = e.target.value.trim().toLowerCase();
+                                                        setVerificationData((prev) => ({
+                                                            ...prev,
+                                                            officialEmail: nextEmail,
+                                                            emailOtp: prev.officialEmail === nextEmail ? prev.emailOtp : '',
+                                                            emailOtpSent: prev.officialEmail === nextEmail ? prev.emailOtpSent : false,
+                                                            emailVerified: prev.officialEmail === nextEmail ? prev.emailVerified : false
+                                                        }));
+                                                    }}
+                                                    required
+                                                    autoComplete="email"
+                                                />
                                                 <button
                                                     type="button"
                                                     className="secondary-btn email-verification-card__button"
@@ -3848,28 +3863,24 @@ function LoanApplication() {
                                                 >
                                                     {verificationData.emailVerified ? 'Resend OTP' : 'Send OTP'}
                                                 </button>
-                                                <span className="email-verification-card__hint">
-                                                    {verificationData.emailVerified
-                                                        ? 'This email is ready for loan communication.'
-                                                        : verificationData.emailOtpSent
-                                                            ? 'Check your inbox and enter the OTP below.'
-                                                            : 'We will send a verification OTP to this address.'}
-                                                </span>
                                             </div>
+                                            <span className="email-verification-card__hint">
+                                                {verificationData.emailVerified
+                                                    ? 'This email is ready for loan communication.'
+                                                    : verificationData.emailOtpSent
+                                                        ? 'OTP sent. Enter it below to verify.'
+                                                        : 'We will send a verification OTP to this address.'}
+                                            </span>
                                         </div>
 
                                         {verificationData.emailOtpSent && !verificationData.emailVerified && (
                                             <div className="email-verification-otp slide-down">
-                                                <div className="email-verification-otp__header">
-                                                    <label htmlFor="emailOtp">Email OTP</label>
-                                                    <span>Enter the OTP sent to your email address.</span>
-                                                </div>
                                                 <div className="email-verification-otp__row">
                                                     <input
                                                         type="tel"
                                                         id="emailOtp"
                                                         className="email-verification-card__input"
-                                                        placeholder="Enter email OTP"
+                                                        placeholder="Enter OTP"
                                                         value={verificationData.emailOtp}
                                                         onChange={(e) => setVerificationData((prev) => ({
                                                             ...prev,

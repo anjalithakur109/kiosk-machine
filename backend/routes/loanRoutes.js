@@ -353,6 +353,7 @@ function registerLoanRoutes(app, deps) {
       if (resolvedEmail && !EMAIL_REGEX.test(resolvedEmail)) {
         return res.status(400).json({ success: false, message: 'Valid email is required' })
       }
+      const persistedEmail = resolvedEmail || ''
 
       let eAadhaarRow = (await db.query(
         `SELECT request_id, name, masked_uid, aadhaar_last4, dob, gender, address, district, city, state, pincode, country,
@@ -370,7 +371,7 @@ function registerLoanRoutes(app, deps) {
           requestId: aadhaarRequestId,
           userId,
           mobile,
-          email: resolvedEmail,
+          email: persistedEmail,
           parsed,
           payload
         })
@@ -410,7 +411,7 @@ function registerLoanRoutes(app, deps) {
         customerAddress: resolvedCustomerAddress,
         dateOfBirth: resolvedDateOfBirth,
         mobile,
-        email: resolvedEmail,
+        email: persistedEmail,
         panNumber,
         aadhaarLast4,
         bankName,
@@ -431,7 +432,7 @@ function registerLoanRoutes(app, deps) {
           loanId,
           Number.isFinite(userId) ? userId : null,
           mobile || null,
-          resolvedEmail || null,
+          persistedEmail,
           resolvedCustomerName || null,
           resolvedCustomerAddress || null,
           resolvedDateOfBirth || null,
@@ -462,7 +463,7 @@ function registerLoanRoutes(app, deps) {
           customerName: resolvedCustomerName,
           customerAddress: resolvedCustomerAddress,
           dateOfBirth: resolvedDateOfBirth,
-          email: resolvedEmail || null,
+          email: persistedEmail,
           mobile,
           panNumber,
           aadhaarRequestId,

@@ -111,6 +111,10 @@ function Dashboard() {
             name: storedUser.full_name || 'User',
             mobile: storedUser.mobile_number || '--',
             loanTarget: Number(storedUser.loan_target) || 50000,
+            marketingLimit: Number(storedUser.marketing_limit) || Number(storedUser.loan_target) || 50000,
+            currentOfferAmount: Number(storedUser.current_offer?.offeredAmount) || 0,
+            currentOfferEligible: Boolean(storedUser.current_offer?.isEligible),
+            currentOfferReason: storedUser.current_offer?.reason || '',
             profilePic: storedUser.profile_pic_url || null,
             panNumber: storedUser.pan_number || '--',
             joinedAt: storedUser.created_at || null,
@@ -147,6 +151,10 @@ function Dashboard() {
                             panNumber: mergedUser.pan_number || '--',
                             joinedAt: mergedUser.created_at || null,
                             loanTarget: Number(mergedUser.loan_target) || prev.loanTarget,
+                            marketingLimit: Number(mergedUser.marketing_limit) || Number(mergedUser.loan_target) || prev.marketingLimit,
+                            currentOfferAmount: Number(mergedUser.current_offer?.offeredAmount) || 0,
+                            currentOfferEligible: Boolean(mergedUser.current_offer?.isEligible),
+                            currentOfferReason: mergedUser.current_offer?.reason || '',
                             aadhaarLast4: mergedUser.aadhaar_last4 || null,
                             aadhaarMaskedUid: mergedUser.aadhaar_verification?.maskedUid || mergedUser.aadhaarMaskedUid || prev.aadhaarMaskedUid || null,
                             panAddress: mergedUser.pan_address || null,
@@ -189,6 +197,8 @@ function Dashboard() {
             }[creditScoreMetaBase.label] || creditScoreMetaBase.label)
             : creditScoreMetaBase.label
     };
+    const hasCurrentOffer = Number(user.currentOfferAmount || 0) > 0 && user.currentOfferEligible;
+    const displayedOfferAmount = hasCurrentOffer ? Number(user.currentOfferAmount || 0) : 0;
     const activeLoanCount = repaymentState.loans.filter((loan) => Number(loan.dueAmount || 0) > 0).length;
     const localizedUserName = getLocalizedName(user.name, language) || user.name;
     const localizedFirstName = localizedUserName.split(' ')[0] || localizedUserName;
@@ -273,7 +283,8 @@ function Dashboard() {
     }, [showCongrats]);
 
     const handleApplyLoan = () => {
-        navigate('/apply-loan', { state: { requestedAmount: user.loanTarget } });
+        if (!hasCurrentOffer) return;
+        navigate('/apply-loan', { state: { requestedAmount: displayedOfferAmount } });
     };
 
     const confirmLogout = () => {
@@ -423,17 +434,26 @@ function Dashboard() {
                             <section className="dashboard-overview-grid">
                                 <section className="dashboard-hero dashboard-hero-refined">
                                     <div className="hero-content">
-                                        <p className="hero-kicker">Up To Pre-approved Credit Line</p>
-                                        <h1>Up to ₹{user.loanTarget.toLocaleString()}</h1>
-                                        <p>Your profile is verified and ready. Continue from the next milestone or review your repayment status.</p>
+                                        <p className="hero-kicker">{hasCurrentOffer ? 'Current Eligible Offer' : 'Current Eligibility Status'}</p>
+                                        <h1>{hasCurrentOffer ? `Up to ₹${displayedOfferAmount.toLocaleString('en-IN')}` : 'No current offer'}</h1>
+                                        <p>
+                                            {hasCurrentOffer
+                                                ? 'Your latest eligibility has been calculated. Continue from the next milestone or review your repayment status.'
+                                                : (user.currentOfferReason || 'Complete the required verification steps to unlock a live offer.')}
+                                        </p>
                                         <div className="hero-cta-row">
-                                            <button className="apply-btn" onClick={handleApplyLoan}>
-                                                Continue Journey →
+                                            <button className="apply-btn" onClick={handleApplyLoan} disabled={!hasCurrentOffer} style={!hasCurrentOffer ? { opacity: 0.55, cursor: 'not-allowed' } : undefined}>
+                                                {hasCurrentOffer ? 'Continue Journey →' : 'Offer Pending'}
                                             </button>
                                             <button className="hero-ghost-btn" onClick={() => setActiveTab('profile')}>
                                                 View Profile
                                             </button>
                                         </div>
+                                        {!hasCurrentOffer && (
+                                            <p style={{ marginTop: '12px', color: '#94a3b8', fontSize: '0.88rem' }}>
+                                                Max marketing limit: ₹{user.marketingLimit.toLocaleString('en-IN')}
+                                            </p>
+                                        )}
                                     </div>
                                     <div className="hero-visual-wrap">
                                         <div className="hero-visual">₹</div>
@@ -546,8 +566,12 @@ function Dashboard() {
                                         <div className="insight-item">
                                             <span className="insight-icon">₹</span>
                                             <div>
-                                                <h4>Pre-approved amount</h4>
-                                                <p>Up to ₹{user.loanTarget.toLocaleString('en-IN')} is ready for the next stage.</p>
+                                                <h4>Current offer</h4>
+                                                <p>
+                                                    {hasCurrentOffer
+                                                        ? `Up to ₹${displayedOfferAmount.toLocaleString('en-IN')} is available under the latest eligibility check.`
+                                                        : 'No current offer is available yet under the latest eligibility check.'}
+                                                </p>
                                             </div>
                                         </div>
                                         <div className="insight-item">
@@ -635,8 +659,8 @@ function Dashboard() {
                                         : "You don't have any active loans right now."}
                                     <br />
                                     {isHindi
-                                        ? 'अपने प्री-अप्रूव्ड लिमिट के साथ तुरंत आवेदन करें।'
-                                        : 'Apply instantly with your pre-approved limit.'}
+                                        ? 'लाइव ऑफर उपलब्ध होने पर आप यहाँ से आगे बढ़ सकते हैं।'
+                                        : 'Once a live offer is available, you can continue from here.'}
                                 </p>
                                 <button className="primary-btn" onClick={() => setActiveTab('dashboard')} style={{ padding: '14px 40px', fontSize: '1rem' }}>
                                     {isHindi ? 'अभी आवेदन करें →' : 'Apply Now →'}
@@ -660,9 +684,11 @@ function Dashboard() {
                             </div>
                             <div className="profile-stat-divider" />
                             <div className="profile-stat">
-                                <div className="profile-stat-value" style={{ color: '#ea580c' }}>Up to ₹{user.loanTarget.toLocaleString('en-IN')}</div>
-                                <div className="profile-stat-label">{isHindi ? 'उपलब्ध सीमा' : 'Available Limit'}</div>
-                                <div className="profile-stat-sub">{isHindi ? 'प्री-अप्रूव्ड' : 'Pre-approved'}</div>
+                                <div className="profile-stat-value" style={{ color: hasCurrentOffer ? '#ea580c' : '#94a3b8' }}>
+                                    {hasCurrentOffer ? `Up to ₹${displayedOfferAmount.toLocaleString('en-IN')}` : 'No current offer'}
+                                </div>
+                                <div className="profile-stat-label">{isHindi ? 'वर्तमान ऑफर' : 'Current Offer'}</div>
+                                <div className="profile-stat-sub">{hasCurrentOffer ? (isHindi ? 'लाइव पात्रता' : 'Live eligibility') : (isHindi ? 'नवीनतम जाँच के अनुसार' : 'As per latest check')}</div>
                             </div>
                         </div>
                     </div>
@@ -859,15 +885,17 @@ function Dashboard() {
                             </div>
                             <div className="profile-stat-divider" />
                             <div className="profile-stat">
-                                <div className="profile-stat-value" style={{ color: '#ea580c' }}>₹{user.loanTarget.toLocaleString('en-IN')}</div>
-                                <div className="profile-stat-label">{isHindi ? 'प्री-अप्रूव्ड सीमा तक' : 'Up To Pre-approved Limit'}</div>
-                                <div className="profile-stat-sub">{isHindi ? 'अभी उपलब्ध' : 'Available now'}</div>
+                                <div className="profile-stat-value" style={{ color: hasCurrentOffer ? '#ea580c' : '#94a3b8' }}>
+                                    {hasCurrentOffer ? `₹${displayedOfferAmount.toLocaleString('en-IN')}` : 'No current offer'}
+                                </div>
+                                <div className="profile-stat-label">{isHindi ? 'वर्तमान ऑफर' : 'Current Offer'}</div>
+                                <div className="profile-stat-sub">{hasCurrentOffer ? (isHindi ? 'लाइव पात्रता' : 'Live eligibility') : (isHindi ? 'लाइव ऑफर उपलब्ध नहीं' : 'No live offer available')}</div>
                             </div>
                             <div className="profile-stat-divider" />
                             <div className="profile-stat">
-                                <div className="profile-stat-value" style={{ color: '#3b82f6' }}>0</div>
-                                <div className="profile-stat-label">{isHindi ? 'सक्रिय लोन' : 'Active Loans'}</div>
-                                <div className="profile-stat-sub">{activeLoanCount ? (isHindi ? 'पुनर्भुगतान सक्षम' : 'Repayment enabled') : (isHindi ? 'कोई देनदारी नहीं' : 'No liabilities')}</div>
+                                <div className="profile-stat-value" style={{ color: '#3b82f6' }}>₹{user.marketingLimit.toLocaleString('en-IN')}</div>
+                                <div className="profile-stat-label">{isHindi ? 'मार्केटिंग लिमिट' : 'Max Marketing Limit'}</div>
+                                <div className="profile-stat-sub">{isHindi ? 'वास्तविक ऑफर नहीं' : 'Not the live offer'}</div>
                             </div>
                         </div>
                     </div>
@@ -1044,12 +1072,18 @@ function Dashboard() {
                         </h2>
                         <p style={{ fontSize: '1.2rem', margin: '10px 0' }}>We have something special for you.</p>
                         <div style={{ padding: '20px', background: '#fff7ed', borderRadius: '20px', border: '1px dashed #f97316', margin: '20px 0' }}>
-                            <span style={{ color: '#94a3b8', fontSize: '0.9rem', textTransform: 'uppercase', letterSpacing: '1px' }}>Up To Pre-approved Loan Limit</span>
-                            <span className="congrats-amount">Up to ₹{user.loanTarget.toLocaleString()}</span>
-                            <p style={{ color: '#10b981', fontWeight: '700', margin: 0 }}>✓ Instant Disbursement Available</p>
+                            <span style={{ color: '#94a3b8', fontSize: '0.9rem', textTransform: 'uppercase', letterSpacing: '1px' }}>
+                                {hasCurrentOffer ? 'Current Eligible Offer' : 'Current Eligibility Status'}
+                            </span>
+                            <span className="congrats-amount">
+                                {hasCurrentOffer ? `Up to ₹${displayedOfferAmount.toLocaleString('en-IN')}` : 'No current offer'}
+                            </span>
+                            <p style={{ color: hasCurrentOffer ? '#10b981' : '#64748b', fontWeight: '700', margin: 0 }}>
+                                {hasCurrentOffer ? '✓ Instant Disbursement Available' : `Max marketing limit: ₹${user.marketingLimit.toLocaleString('en-IN')}`}
+                            </p>
                         </div>
                         <button className="celebrate-btn" onClick={() => setShowCongrats(false)}>
-                            Awesome! Check My Offer →
+                            {hasCurrentOffer ? 'Awesome! Check My Offer →' : 'Okay, Show Status →'}
                         </button>
                     </div>
                 </div>

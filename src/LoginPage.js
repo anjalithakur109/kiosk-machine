@@ -327,8 +327,10 @@ const LoginPage = () => {
                     localStorage.setItem('user', JSON.stringify(mergedUser));
                     const displayName = mergedUser.full_name || 'Customer';
                     const localizedDisplayName = getLocalizedName(displayName, language) || displayName;
-                    const offeredAmount = Number(data.offeredAmount || mergedUser.loan_target || 50000);
-                    const congratsMsg = `Congratulations ${localizedDisplayName}, you are eligible for up to ₹${offeredAmount.toLocaleString('en-IN')} pre-approved loan`;
+                    const offeredAmount = Number(data.offeredAmount || mergedUser.current_offer?.offeredAmount || 0);
+                    const congratsMsg = offeredAmount > 0
+                        ? `Congratulations ${localizedDisplayName}, your current eligible offer is up to ₹${offeredAmount.toLocaleString('en-IN')}`
+                        : `Welcome ${localizedDisplayName}. No current offer is available yet. Please complete the required verification steps.`;
                     showPopup(congratsMsg, "success");
                     setTimeout(() => navigate('/dashboard'), 1400);
                 } else if (data.isNewUser) {

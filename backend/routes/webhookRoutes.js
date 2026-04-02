@@ -40,7 +40,8 @@ function registerWebhookRoutes(app, deps) {
     ingestCamsPushData,
     ingestCamsProcessedData,
     reprocessGeneralWebhookLogIntoCamsProcessedData,
-    reprocessAllGeneralWebhookLogsIntoCamsProcessedData
+    reprocessAllGeneralWebhookLogsIntoCamsProcessedData,
+    logAaEvent
   } = deps
 
   app.post('/api/webhooks/hubble/order-status', async (req, res) => {
@@ -720,6 +721,18 @@ function registerWebhookRoutes(app, deps) {
       query,
       body
     }))
+    logAaEvent?.('AA_POPUP_DEBUG', {
+      route: req.originalUrl || req.url,
+      debugEvent,
+      consentHandle,
+      consentId,
+      sessionId,
+      status,
+      mobileNumber,
+      currentUrl,
+      query,
+      body
+    })
 
     await insertCamsWebhookEventLog(req, {
       source: 'frontend-return',

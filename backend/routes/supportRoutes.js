@@ -112,7 +112,8 @@ async function buildAaStatusPayload({
   getSimpleAaStatus,
   SIMPLE_AA_STATUS,
   GENERAL_WEBHOOK_DB_NAME,
-  isWithinLast24Hours
+  isWithinLast24Hours,
+  logAaEvent
 }) {
   const latestCamsProfile = await getLatestCamsSalaryProfile({
     mobileNumber: mobile,
@@ -199,6 +200,24 @@ async function buildAaStatusPayload({
     helperMessage = 'CAMS verification is in progress.'
   }
 
+  logAaEvent?.('AA_STATUS_BUILT', {
+    mobile,
+    userId: user?.id || null,
+    status: simpleStatus,
+    phase,
+    consentStatus: sessionStatus || null,
+    consentId: effectiveMoneyoneSession?.consent_id || null,
+    consentHandle: effectiveMoneyoneSession?.consent_handle || effectiveMoneyoneSession?.session_id || null,
+    hasFreshProfile,
+    hasPushData,
+    fiAttempted,
+    fiStatus: String(latestFiDataLog?.status || '').trim().toUpperCase() || null,
+    fiAccountsDetected: Number(fiAnalysis?.accountsDetected || 0),
+    fiTransactionsDetected: Number(fiAnalysis?.transactionCount || 0),
+    camsProfileCreatedAt: mappedCamsProfile?.createdAt || null,
+    updatedAt: mappedCamsProfile?.createdAt || latestCamsPushDataRecord?.created_at || latestFiDataLog?.created_at || effectiveMoneyoneSession?.updated_at || null
+  })
+
   return {
     status: simpleStatus,
     phase,
@@ -239,7 +258,14 @@ function registerSupportRoutes(app, deps) {
     SIMPLE_AA_STATUS,
     GENERAL_WEBHOOK_DB_NAME,
     mapEAadhaarRowToResponse,
-    isWithinLast24Hours
+    isWithinLast24Hours,
+    getBreRuleConfigFromDb,
+    getRecentCamsSalarySignal,
+    deriveCrifUnderwritingSignals,
+    buildFinncubeUnderwritingSnapshot,
+    evaluateEligibilityDecision,
+    PRE_APPROVED_LOAN_AMOUNT,
+    logAaEvent
   } = deps
 
   app.get('/api/health', async (_req, res) => {
@@ -493,7 +519,8 @@ function registerSupportRoutes(app, deps) {
           getSimpleAaStatus,
           SIMPLE_AA_STATUS,
           GENERAL_WEBHOOK_DB_NAME,
-          isWithinLast24Hours
+          isWithinLast24Hours,
+          logAaEvent
         })
         const latestCamsProfile = aaStatusPayload.camsProfile
         const resolvedAadhaarLast4 = aadhaarLast4 || latestCamsProfile?.aadhaarLast4 || null
@@ -503,6 +530,39 @@ function registerSupportRoutes(app, deps) {
           ?? latestCreditReport?.credit_score
           ?? parsedCreditSummary?.creditScore
           ?? null
+        const breInput = latestCreditReport
+          ? {
+              creditScore: latestCreditReport?.credit_score ?? parsedCreditSummary?.creditScore ?? null,
+              ...parsedCreditSummary,
+              bureauStatus: latestCreditReport?.bureau_status || parsedCreditSummary?.bureauStatus || null,
+              inquiryRefNo: latestCreditReport?.inquiry_ref_no || parsedCreditSummary?.inquiryRefNo || null,
+              applicantName: latestCreditReport?.applicant_name || parsedCreditSummary?.applicantName || null,
+              reportGeneratedAt: latestCreditReport?.report_generated_at || null,
+              dateOfBirth: panRows[0]?.dob || null
+            }
+          : { dateOfBirth: panRows[0]?.dob || null }
+        const aaSignals = await getRecentCamsSalarySignal({
+          mobileNumber: mobile,
+          panNumber: user.pan_number || '',
+          latestCamsProfile,
+          queryWebhookDb,
+          getLatestCamsSalaryProfile: async () => latestCamsProfile
+        })
+        const crifSignals = deriveCrifUnderwritingSignals(breInput)
+        const underwritingSnapshot = buildFinncubeUnderwritingSnapshot({
+          creditReport: breInput,
+          extra: {
+            ...crifSignals,
+            ...aaSignals
+          }
+        })
+        const breConfig = await getBreRuleConfigFromDb()
+        const { decision: currentOfferDecision } = evaluateEligibilityDecision({
+          creditReport: breInput,
+          legacyConfig: breConfig,
+          underwritingSnapshot
+        })
+        const currentOfferedAmount = Number(currentOfferDecision?.amount || PRE_APPROVED_LOAN_AMOUNT || 0)
 
         res.json({
           success: true,
@@ -514,6 +574,16 @@ function registerSupportRoutes(app, deps) {
             aadhaar_last4: resolvedAadhaarLast4,
             pan_address: panAddress,
             cibil_score: resolvedCibilScore,
+            current_offer: {
+              offeredAmount: currentOfferDecision?.approved ? currentOfferedAmount : 0,
+              isEligible: Boolean(currentOfferDecision?.approved),
+              decisionStatus: currentOfferDecision?.decisionStatus || null,
+              ruleCode: currentOfferDecision?.ruleCode || null,
+              reason: currentOfferDecision?.reason || null,
+              pricing: currentOfferDecision?.pricing || null,
+              maxTenureDays: currentOfferDecision?.maxTenureDays || null
+            },
+            marketing_limit: Number(user.loan_target || 0) || 50000,
             credit_report: latestCreditReport,
             aadhaar_verification: aadhaarVerificationRows[0] ? mapEAadhaarRowToResponse(aadhaarVerificationRows[0]) : null,
             saved_bank_suggestion: savedBankSuggestion,
@@ -534,6 +604,17 @@ function registerSupportRoutes(app, deps) {
             },
             cams_profile: latestCamsProfile
           }
+        })
+        logAaEvent?.('AA_USER_DATA_RESPONSE', {
+          mobile,
+          userId: user?.id || null,
+          aaStatus: aaStatusPayload.status,
+          aaPhase: aaStatusPayload.phase,
+          hasFreshProfile: aaStatusPayload.hasFreshProfile,
+          hasPushData: aaStatusPayload.hasPushData,
+          camsProfilePresent: Boolean(latestCamsProfile),
+          currentOfferEligible: Boolean(currentOfferDecision?.approved),
+          currentOfferAmount: currentOfferDecision?.approved ? currentOfferedAmount : 0
         })
       } else {
         res.status(404).json({ success: false, message: 'User not found' })
@@ -567,7 +648,22 @@ function registerSupportRoutes(app, deps) {
         getSimpleAaStatus,
         SIMPLE_AA_STATUS,
         GENERAL_WEBHOOK_DB_NAME,
-        isWithinLast24Hours
+        isWithinLast24Hours,
+        logAaEvent
+      })
+
+      logAaEvent?.('AA_STATUS_RESPONSE', {
+        mobile,
+        userId: user?.id || null,
+        status: aaStatusPayload.status,
+        phase: aaStatusPayload.phase,
+        consentStatus: aaStatusPayload.consentStatus,
+        consentId: aaStatusPayload.consentId,
+        consentHandle: aaStatusPayload.consentHandle,
+        hasFreshProfile: aaStatusPayload.hasFreshProfile,
+        hasPushData: aaStatusPayload.hasPushData,
+        camsProfilePresent: Boolean(aaStatusPayload.camsProfile),
+        camsProfileCreatedAt: aaStatusPayload.camsProfile?.createdAt || null
       })
 
       res.json({

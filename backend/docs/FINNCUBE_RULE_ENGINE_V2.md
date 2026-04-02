@@ -76,13 +76,27 @@ Derived business-rule fields added by `buildFinncubeUnderwritingSnapshot`:
   Possible values:
   - `AA_SALARY_VERIFIED`
   - `CRIF_LOAN_FALLBACK`
-  - `MANUAL_SALARY_ACCOUNT_REQUIRED`
-- `needsManualSalaryAccountReview`
-- `manualSalaryAccountMessage`
+  - `AA_SALARY_NOT_DETECTED`
+- `needsManualSalaryAccountReview` is always `false`
+- `manualSalaryAccountMessage` is always `null`
 
 This lets admins and programmers change the income-path gate directly in
 `backend/businessRules/finncubeRuleEngine.v2.json` by editing rules against
 `incomeValidationStatus`, instead of hard-coding that logic in the route.
+
+## Glossary
+- `AA`: Account Aggregator bank-data flow used to analyze salary credits and banking behavior.
+- `PF`: Processing Fee charged on the approved loan amount.
+- `DPD`: Days Past Due, used to measure how many days a repayment was overdue.
+- `NTC`: New To Credit or No Score customer segment.
+- `CIBIL`: Bureau credit score used for segment selection.
+- `overdueAmount`: unpaid overdue amount reported in bureau data.
+- `default`: a negative repayment status showing the borrower failed to repay as expected.
+- `settlement`: a loan/account settled for less than full dues, treated as a negative bureau signal.
+- `write-off`: a loan marked written off by the lender.
+- `activeLoansCount`: number of live loans currently reported in bureau data.
+- `salarySource = ACCOUNT_AGGREGATOR`: salary was identified from AA bank credits.
+- `incomeValidationStatus`: business-rule income status such as `AA_SALARY_VERIFIED`, `CRIF_LOAN_FALLBACK`, or `AA_SALARY_NOT_DETECTED`.
 
 ## Response Contract
 `/api/check-eligibility` still returns the existing top-level fields:

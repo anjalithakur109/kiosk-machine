@@ -502,9 +502,15 @@ function normalizeEngineVersion(value) {
   return ENGINE_VERSIONS.LEGACY_V1
 }
 
+function getScoreEvaluationStatus(score) {
+  const numericScore = toNumber(score)
+  return numericScore === null || numericScore <= 0 ? 'NO_SCORE' : 'SCORED'
+}
+
 function deriveIncomeValidationStatus(snapshot = {}) {
   const monthlySalary = toNumber(snapshot.monthlySalary ?? snapshot.totalSalary)
   const hasAaSalary = monthlySalary !== null && String(snapshot.salarySource || '').trim().toUpperCase() === 'ACCOUNT_AGGREGATOR'
+  const scoreEvaluationStatus = getScoreEvaluationStatus(snapshot.cibilScore)
   const hasBureauLoanSignal = Boolean(
     snapshot.hasBureauLoanSignal
     || snapshot.hasHomeLoan
@@ -517,7 +523,17 @@ function deriveIncomeValidationStatus(snapshot = {}) {
 
   if (hasAaSalary) {
     return {
+      scoreEvaluationStatus,
       incomeValidationStatus: 'AA_SALARY_VERIFIED',
+      needsManualSalaryAccountReview: false,
+      manualSalaryAccountMessage: null
+    }
+  }
+
+  if (scoreEvaluationStatus === 'NO_SCORE') {
+    return {
+      scoreEvaluationStatus,
+      incomeValidationStatus: 'AA_SALARY_NOT_DETECTED',
       needsManualSalaryAccountReview: false,
       manualSalaryAccountMessage: null
     }
@@ -525,6 +541,7 @@ function deriveIncomeValidationStatus(snapshot = {}) {
 
   if (hasBureauLoanSignal) {
     return {
+      scoreEvaluationStatus,
       incomeValidationStatus: 'CRIF_LOAN_FALLBACK',
       needsManualSalaryAccountReview: false,
       manualSalaryAccountMessage: null
@@ -532,9 +549,10 @@ function deriveIncomeValidationStatus(snapshot = {}) {
   }
 
   return {
-    incomeValidationStatus: 'MANUAL_SALARY_ACCOUNT_REQUIRED',
-    needsManualSalaryAccountReview: true,
-    manualSalaryAccountMessage: 'Please enter the salary account. Our team will get back to you soon.'
+    scoreEvaluationStatus,
+    incomeValidationStatus: 'AA_SALARY_NOT_DETECTED',
+    needsManualSalaryAccountReview: false,
+    manualSalaryAccountMessage: null
   }
 }
 

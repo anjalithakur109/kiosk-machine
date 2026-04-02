@@ -16,7 +16,7 @@ const DIGILOCKER_POLL_INTERVAL_MS = 8000;
 const DIGILOCKER_MIN_POLL_GAP_MS = 6000;
 const DIGILOCKER_POPUP_NAME = 'finncube-digilocker-verification';
 const MONEYONE_POLL_INTERVAL_MS = 5000;
-const MONEYONE_MAX_POLL_ATTEMPTS = 12;
+const MONEYONE_MAX_POLL_ATTEMPTS = 18;
 const DEFAULT_MONEYONE_AA_HANDLE = 'onemoney';
 const MONEYONE_POPUP_NAME = 'finncube-moneyone-consent';
 const SIMPLE_AA_STATUS = Object.freeze({
@@ -24,7 +24,8 @@ const SIMPLE_AA_STATUS = Object.freeze({
     PENDING: 'PENDING',
     NOT_VERIFIED: 'NOT_VERIFIED'
 });
-const AA_STATUS_POLL_INTERVAL_MS = 10000;
+const AA_STATUS_POLL_INTERVAL_MS = 5000;
+const AA_STATUS_SETTLE_ATTEMPTS = 6;
 const JOURNEY_AUTOSAVE_DEBOUNCE_MS = 800;
 const LOAN_PROGRESS_STORAGE_KEY = 'loan_application_saved_state';
 const JOURNEY_STAGES = [
@@ -215,8 +216,8 @@ const getAaStatusViewModel = ({ aaStatus, hasFreshAaProfile, moneyOneState, trac
             tone: 'pending',
             label: 'Consent Active',
             helperMessage: String(aaStatus?.helperMessage || '').trim() || (formattedElapsed
-                ? `Consent is active. We have been checking for ${formattedElapsed}. CAMS data usually arrives within 30-60 seconds.`
-                : 'Consent is active. CAMS data usually arrives within 30-60 seconds.')
+                ? `Consent is active. We have been checking for ${formattedElapsed}. AA data usually arrives within 30-90 seconds.`
+                : 'Consent is active. AA data usually arrives within 30-90 seconds.')
         };
     }
 
@@ -226,7 +227,7 @@ const getAaStatusViewModel = ({ aaStatus, hasFreshAaProfile, moneyOneState, trac
             label: 'Data Pending',
             helperMessage: String(aaStatus?.helperMessage || '').trim() || (trackingElapsedSeconds >= 20
                 ? `Consent is approved. We are still waiting for AA bank data after ${formattedElapsed}. This is taking a little longer than usual, but we will keep checking automatically.`
-                : 'Consent is approved. Waiting for AA bank data to arrive. This usually takes 30-60 seconds.')
+                : 'Consent is approved. Waiting for AA bank data to arrive. This usually takes 30-90 seconds.')
         };
     }
 
@@ -794,6 +795,7 @@ function LoanApplication() {
     const aaCompletionRefreshRef = useRef({ timerId: null, attempts: 0, key: '' });
     const aaStatusPollRef = useRef(null);
     const aaStatusRequestRef = useRef(false);
+    const aaVerifiedSyncRef = useRef('');
     const profileStepFetchRef = useRef(false);
     const bankStepSyncRef = useRef(false);
     const expectedAccountLast4 = moneyOneState.selectedAccount?.maskedAccountNumber
@@ -1466,7 +1468,7 @@ function LoanApplication() {
                 console.error('AA data refresh failed after consent update:', refreshError);
             }
 
-            if (nextAttempts >= 2 || step !== 2) {
+            if (nextAttempts >= AA_STATUS_SETTLE_ATTEMPTS || step !== 2) {
                 aaCompletionRefreshRef.current = {
                     timerId: null,
                     attempts: nextAttempts,
@@ -1479,7 +1481,7 @@ function LoanApplication() {
                 ...aaCompletionRefreshRef.current,
                 timerId: window.setTimeout(() => {
                     runRefreshAttempt();
-                }, 10000)
+                }, AA_STATUS_POLL_INTERVAL_MS)
             };
         };
 
@@ -1508,6 +1510,40 @@ function LoanApplication() {
         refreshUserData({ withLoading: false });
         refreshAaStatus();
     }, [step, refreshUserData, refreshAaStatus]);
+
+    useEffect(() => {
+        if (step !== 2) {
+            aaVerifiedSyncRef.current = '';
+            return;
+        }
+
+        if (!hasVerifiedAaData) {
+            aaVerifiedSyncRef.current = '';
+            return;
+        }
+
+        const verificationKey = [
+            fetchedData?.aaStatus?.consentId || '',
+            fetchedData?.aaStatus?.updatedAt || '',
+            fetchedData?.camsProfile?.createdAt || ''
+        ].join('|');
+
+        if (aaVerifiedSyncRef.current === verificationKey) {
+            return;
+        }
+
+        aaVerifiedSyncRef.current = verificationKey;
+        refreshUserData({ withLoading: false });
+        refreshAaStatus();
+    }, [
+        step,
+        hasVerifiedAaData,
+        fetchedData?.aaStatus?.consentId,
+        fetchedData?.aaStatus?.updatedAt,
+        fetchedData?.camsProfile?.createdAt,
+        refreshUserData,
+        refreshAaStatus
+    ]);
 
     useEffect(() => {
         if (step !== 2) {

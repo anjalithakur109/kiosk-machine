@@ -58,7 +58,8 @@ function registerMoneyoneRoutes(app, deps) {
     buildCamsProcessedDataModel,
     buildCamsSalaryProfile,
     analyzeMoneyoneFiData,
-    insertMoneyoneFiDataLog
+    insertMoneyoneFiDataLog,
+    logAaEvent
   } = deps
 
   app.get('/api/moneyone/account-aggregators', async (_req, res) => {
@@ -192,6 +193,15 @@ function registerMoneyoneRoutes(app, deps) {
       },
       providerPayload
     })
+    logAaEvent('AA_CONSENT_CLICK', {
+      route: req.originalUrl || req.url,
+      userId,
+      loanId,
+      mobile,
+      provider: isFinduitProviderActive() ? 'finduit' : 'moneyone',
+      consentPath: isFinduitProviderActive() ? FINDUIT_REDIRECT_AA_PATH : MONEYONE_CONSENT_REQUEST_PATH,
+      aaHandle: String(requestPayload.vua || '').trim() || null
+    })
 
     try {
       let payload
@@ -250,6 +260,14 @@ function registerMoneyoneRoutes(app, deps) {
           shouldReuseFinduitSession(reusableSession) &&
           String(reusableSession.consent_handle || reusableSession.session_id || '').trim()
         ) {
+          logAaEvent('AA_CONSENT_REUSED', {
+            route: req.originalUrl || req.url,
+            userId,
+            mobile,
+            consentHandle: String(reusableSession.consent_handle || reusableSession.session_id || '').trim() || null,
+            consentId: String(reusableSession.consent_id || '').trim() || null,
+            status: String(reusableSession.last_event_status || reusableSession.status || 'PENDING').trim() || 'PENDING'
+          })
           return res.json({
             success: true,
             message: 'Reusing existing salary account consent session',
@@ -345,6 +363,18 @@ function registerMoneyoneRoutes(app, deps) {
         consentHandle: normalized?.consentHandle || null,
         redirectUrl
       })
+      logAaEvent('AA_CONSENT_SUCCESS', {
+        route: req.originalUrl || req.url,
+        userId,
+        loanId,
+        mobile,
+        provider: isFinduitProviderActive() ? 'finduit' : 'moneyone',
+        consentHandle: normalized?.consentHandle || null,
+        consentId: normalized?.consentId || null,
+        sessionId: normalized?.sessionId || null,
+        status: normalized?.eventStatus || payload?.status || null,
+        redirectUrl: redirectUrl || null
+      })
 
       await insertMoneyoneConsentLog(req, {
         userId,
@@ -405,6 +435,15 @@ function registerMoneyoneRoutes(app, deps) {
         statusCode: error.statusCode || 500,
         message: error.message || 'Failed to create salary account consent',
         errorPayload: error.payload || null
+      })
+      logAaEvent('AA_CONSENT_ERROR', {
+        route: req.originalUrl || req.url,
+        userId,
+        loanId,
+        mobile,
+        provider: isFinduitProviderActive() ? 'finduit' : 'moneyone',
+        statusCode: error.statusCode || 500,
+        message: error.message || 'Failed to create salary account consent'
       })
       await insertMoneyoneConsentLog(req, {
         userId,

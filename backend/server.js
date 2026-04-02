@@ -15,6 +15,7 @@ const nodemailer = require('nodemailer');
 const { loadEnv } = require('./loadEnv');
 const { DEFAULT_OFFER_RULE_CONFIG, evaluateOfferFromCreditReport } = require('./businessRules/offerRuleEngine');
 const { buildFinncubeUnderwritingSnapshot, evaluateEligibilityDecision } = require('./businessRules/eligibilityRuleEngine');
+const { analyzeAaSalaryTransactions } = require('./businessRules/salaryRuleEngine');
 const { getRecentCamsSalarySignal, deriveCrifUnderwritingSignals } = require('./services/underwritingSignals');
 const { fetchAndStoreCrifCreditReport: fetchAndStoreCrifCreditReportService } = require('./services/crifService');
 const { createRateLimitService } = require('./services/rateLimitService');
@@ -341,6 +342,11 @@ const getLogFilePathForToday = () => {
     return path.join(logDir, `${date}.log`);
 };
 
+const getAaLogFilePathForToday = () => {
+    const date = new Date().toISOString().slice(0, 10);
+    return path.join(logDir, `aa-${date}.log`);
+};
+
 const serializeForFileLog = (value, depth = 0) => {
     if (depth > 4) return '[MaxDepth]';
     if (value instanceof Error) {
@@ -375,6 +381,20 @@ const appendLineToDailyLog = (level, args) => {
             })
             .join(' ');
         fs.appendFileSync(getLogFilePathForToday(), `${timestamp} [${level}] ${message}\n`, 'utf8');
+    } catch (_error) {
+        // Avoid recursive logging failures.
+    }
+};
+
+const logAaEvent = (event, details = {}) => {
+    try {
+        const timestamp = new Date().toISOString();
+        const payload = serializeForFileLog({
+            at: timestamp,
+            event: String(event || '').trim() || 'AA_EVENT',
+            ...details
+        });
+        fs.appendFileSync(getAaLogFilePathForToday(), `${JSON.stringify(payload)}\n`, 'utf8');
     } catch (_error) {
         // Avoid recursive logging failures.
     }
@@ -1824,19 +1844,8 @@ function extractNameFromPayload(payload = {}) {
 
 function extractSalaryFromTransactions(accounts = []) {
     const allTransactions = accounts.flatMap((account) => Array.isArray(account.transactions) ? account.transactions : []);
-    const salaryCredits = allTransactions.filter((txn) => {
-        const text = [
-            txn?.narration,
-            txn?.counterParty,
-            txn?.classification,
-            txn?.purpose
-        ].map((item) => String(item || '').toLowerCase()).join(' ');
-        const txnType = String(txn?.txnType || '').trim().toUpperCase();
-        return (txnType === 'CREDIT' || String(txn?.purpose || '').trim().toUpperCase() === 'INCOME')
-            && (text.includes('salary') || text.includes('payroll') || text.includes('sal credit') || text.includes('salary credit'));
-    });
-
-    if (!salaryCredits.length) {
+    const inferredSalary = analyzeAaSalaryTransactions(allTransactions);
+    if (!inferredSalary) {
         return {
             salaryAmount: null,
             latestSalaryAmount: null,
@@ -1845,35 +1854,13 @@ function extractSalaryFromTransactions(accounts = []) {
             salaryCreditCount: 0
         };
     }
-
-    const normalizedCredits = salaryCredits
-        .map((txn) => ({
-            amount: normalizeDecimal(txn.amount),
-            transactionTimestamp: String(txn.transactionTimestamp || '').trim() || null,
-            narration: String(txn.narration || txn.counterParty || '').trim() || null
-        }))
-        .filter((txn) => txn.amount != null)
-        .sort((a, b) => String(b.transactionTimestamp || '').localeCompare(String(a.transactionTimestamp || '')));
-
-    if (!normalizedCredits.length) {
-        return {
-            salaryAmount: null,
-            latestSalaryAmount: null,
-            latestSalaryDate: null,
-            latestSalaryNarration: null,
-            salaryCreditCount: 0
-        };
-    }
-
-    const averageAmount = Number((normalizedCredits.reduce((sum, item) => sum + item.amount, 0) / normalizedCredits.length).toFixed(2));
-    const latestSalary = normalizedCredits[0];
 
     return {
-        salaryAmount: averageAmount,
-        latestSalaryAmount: latestSalary.amount,
-        latestSalaryDate: latestSalary.transactionTimestamp,
-        latestSalaryNarration: latestSalary.narration,
-        salaryCreditCount: normalizedCredits.length
+        salaryAmount: inferredSalary.monthlySalary,
+        latestSalaryAmount: inferredSalary.latestSalaryAmount,
+        latestSalaryDate: inferredSalary.latestSalaryDate,
+        latestSalaryNarration: inferredSalary.latestSalaryNarration,
+        salaryCreditCount: inferredSalary.salaryCreditCountLast3Months
     };
 }
 
@@ -6858,7 +6845,8 @@ registerWebhookRoutes(app, {
     ingestCamsPushData,
     ingestCamsProcessedData,
     reprocessGeneralWebhookLogIntoCamsProcessedData,
-    reprocessAllGeneralWebhookLogsIntoCamsProcessedData
+    reprocessAllGeneralWebhookLogsIntoCamsProcessedData,
+    logAaEvent
 });
 
 registerBankVerificationRoutes(app, {
@@ -6954,7 +6942,8 @@ registerMoneyoneRoutes(app, {
     buildCamsProcessedDataModel,
     buildCamsSalaryProfile,
     analyzeMoneyoneFiData,
-    insertMoneyoneFiDataLog
+    insertMoneyoneFiDataLog,
+    logAaEvent
 });
 
 registerVoucherRoutes(app, {
@@ -7020,7 +7009,14 @@ registerSupportRoutes(app, {
     SIMPLE_AA_STATUS,
     GENERAL_WEBHOOK_DB_NAME,
     mapEAadhaarRowToResponse,
-    isWithinLast24Hours
+    isWithinLast24Hours,
+    getBreRuleConfigFromDb,
+    getRecentCamsSalarySignal,
+    deriveCrifUnderwritingSignals,
+    buildFinncubeUnderwritingSnapshot,
+    evaluateEligibilityDecision,
+    PRE_APPROVED_LOAN_AMOUNT,
+    logAaEvent
 });
 
 registerMediaRoutes(app, {
@@ -7082,6 +7078,7 @@ if (!process.env.VERCEL) {
 app.listen(port, () => {
         console.log(`Server running on port ${port}`);
         console.log(`[SYSTEM] daily file logging enabled at ${getLogFilePathForToday()}`);
+        console.log(`[AA] dedicated logging enabled at ${getAaLogFilePathForToday()}`);
         console.log('[OTP] event logging enabled');
 });
 }

@@ -289,11 +289,6 @@ const EligibilityPage = () => {
                                     <span>Status</span>
                                     <strong>{eligibilityResult.bureauStatus || '--'}</strong>
                                 </div>
-                                {eligibilityResult.manualSalaryAccountMessage && (
-                                    <div style={{ marginTop: '14px', padding: '12px 14px', borderRadius: '12px', background: 'rgba(251, 146, 60, 0.12)', border: '1px solid rgba(251, 146, 60, 0.28)', color: '#fed7aa', fontSize: '0.92rem', lineHeight: 1.5 }}>
-                                        {eligibilityResult.manualSalaryAccountMessage}
-                                    </div>
-                                )}
                             </div>
                         )}
 

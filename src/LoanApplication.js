@@ -727,7 +727,7 @@ function LoanApplication() {
         try {
             const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
             if (storedUser.mobile_number) {
-                await persistLoanApplicationState(buildPersistedLoanApplicationState({
+                const stateToSave = buildPersistedLoanApplicationState({
                     userMobile: storedUser.mobile_number,
                     step,
                     fetchedData,
@@ -741,10 +741,24 @@ function LoanApplication() {
                     savedBankSuggestion,
                     moneyOneConfig,
                     moneyOneState
-                }));
+                });
+                const snapshot = JSON.stringify(stateToSave);
+
+                if (autoSaveTimeoutRef.current) {
+                    window.clearTimeout(autoSaveTimeoutRef.current);
+                    autoSaveTimeoutRef.current = null;
+                }
+
+                if (snapshot !== lastAutoSavedSnapshotRef.current) {
+                    persistLoanApplicationState(stateToSave)
+                        .then(() => {
+                            lastAutoSavedSnapshotRef.current = snapshot;
+                        })
+                        .catch((error) => {
+                            console.error('Manual save failed:', error);
+                        });
+                }
             }
-        } catch (error) {
-            console.error('Manual save failed:', error);
         } finally {
             navigate('/dashboard');
         }

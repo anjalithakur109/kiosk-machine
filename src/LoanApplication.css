@@ -902,6 +902,12 @@
     background: #ffffff;
 }
 
+.dashboard-save-btn {
+    font-size: 0.84rem;
+    line-height: 1.1;
+    white-space: nowrap;
+}
+
 .dashboard-save-btn:hover,
 .dashboard-save-btn:focus-visible {
     background: white;

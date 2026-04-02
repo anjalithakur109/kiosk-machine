@@ -21,6 +21,41 @@ const DEFAULT_ACTIVE_ENGINE_VERSION = envString('BRE_ENGINE_VERSION', ENGINE_VER
 const DEFAULT_SHADOW_ENGINE_VERSION = envString('BRE_SHADOW_ENGINE_VERSION', '')
 const DEFAULT_FALLBACK_TO_LEGACY = envBoolean('BRE_V2_FALLBACK_TO_LEGACY', true)
 
+function getFriendlyDecisionReason(decision = {}) {
+  const ruleCode = String(decision?.ruleCode || '').trim().toUpperCase()
+  const decisionStatus = String(decision?.decisionStatus || '').trim().toUpperCase()
+
+  if (ruleCode === 'PR_INCOME_PATH') {
+    return 'We could not confirm enough regular income from the available records to show your final loan offer right now.'
+  }
+
+  if (ruleCode === 'NTC_INCOME_PATH') {
+    return 'We could not verify regular income from the available records, so we are unable to show your final loan offer right now.'
+  }
+
+  if (ruleCode === 'AGE_ABOVE_LIMIT') {
+    return 'We are unable to continue because the applicant age is outside the allowed limit.'
+  }
+
+  if (decisionStatus === 'INSUFFICIENT_DATA') {
+    return 'We need a little more verified information before we can show your final loan offer.'
+  }
+
+  if (decision?.approved) {
+    return 'Your offer has been prepared based on the verified information available with us.'
+  }
+
+  return 'We could not approve an offer after reviewing the available information.'
+}
+
+function attachDisplayReason(decision) {
+  if (!decision || typeof decision !== 'object') return decision
+  return {
+    ...decision,
+    displayReason: decision.displayReason || getFriendlyDecisionReason(decision)
+  }
+}
+
 function toNumber(value) {
   if (value === null || typeof value === 'undefined' || value === '') return null
   const numeric = Number(String(value).replace(/[^\d.-]/g, ''))
@@ -467,7 +502,7 @@ function evaluateFinncubeV2(snapshot, schema = FINNCUBE_RULE_SCHEMA_V2) {
 }
 
 function mapLegacyDecisionToContract(legacyDecision) {
-  return {
+  return attachDisplayReason({
     engineVersion: ENGINE_VERSIONS.LEGACY_V1,
     approved: Number(legacyDecision?.amount || 0) > 0 && legacyDecision?.ruleCode !== 'AGE_ABOVE_LIMIT',
     decisionStatus: legacyDecision?.ruleCode === 'AGE_ABOVE_LIMIT' ? 'DECLINED' : 'APPROVED',
@@ -493,7 +528,7 @@ function mapLegacyDecisionToContract(legacyDecision) {
     checks: legacyDecision?.checks || {},
     age: legacyDecision?.age ?? null,
     score: legacyDecision?.score ?? null
-  }
+  })
 }
 
 function normalizeEngineVersion(value) {
@@ -608,7 +643,7 @@ function evaluateEligibilityDecision({
   if (normalizedActiveEngine === ENGINE_VERSIONS.FINNCUBE_V2) {
     const v2Decision = evaluateFinncubeV2(underwritingSnapshot, FINNCUBE_RULE_SCHEMA_V2)
     if (v2Decision.decisionStatus === 'INSUFFICIENT_DATA' && fallbackToLegacyOnInsufficientData) {
-      decision = {
+      decision = attachDisplayReason({
         ...legacyDecision,
         fallback: {
           fromEngineVersion: ENGINE_VERSIONS.FINNCUBE_V2,
@@ -621,17 +656,19 @@ function evaluateEligibilityDecision({
           field: null,
           category: 'FALLBACK'
         }])
-      }
+      })
     } else {
-      decision = v2Decision
+      decision = attachDisplayReason(v2Decision)
     }
   }
 
   let shadowDecision = null
   if (normalizedShadowEngine && normalizedShadowEngine !== normalizedActiveEngine) {
-    shadowDecision = normalizedShadowEngine === ENGINE_VERSIONS.FINNCUBE_V2
-      ? evaluateFinncubeV2(underwritingSnapshot, FINNCUBE_RULE_SCHEMA_V2)
-      : legacyDecision
+    shadowDecision = attachDisplayReason(
+      normalizedShadowEngine === ENGINE_VERSIONS.FINNCUBE_V2
+        ? evaluateFinncubeV2(underwritingSnapshot, FINNCUBE_RULE_SCHEMA_V2)
+        : legacyDecision
+    )
   }
 
   return {
@@ -647,5 +684,6 @@ module.exports = {
   FINNCUBE_RULE_SCHEMA_V2,
   buildFinncubeUnderwritingSnapshot,
   deriveIncomeValidationStatus,
-  evaluateEligibilityDecision
+  evaluateEligibilityDecision,
+  getFriendlyDecisionReason
 }

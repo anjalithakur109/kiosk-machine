@@ -3,7 +3,8 @@
     min-height: 100vh;
     background: #f8fafc;
     padding: 16px;
-    overflow: hidden;
+    overflow-x: hidden;
+    overflow-y: auto;
 }
 
 .loan-app-container {
@@ -18,7 +19,8 @@
     box-shadow: 0 10px 25px rgba(0, 0, 0, 0.05);
     font-family: 'Inter', sans-serif;
     transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1);
-    overflow: hidden;
+    overflow-x: hidden;
+    overflow-y: auto;
 }
 
 
@@ -1177,6 +1179,12 @@
 }
 
 @media (max-width: 768px) {
+    .loan-app-page {
+        padding: 8px;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+
     .loan-app-container {
         width: calc(100vw - 16px);
         min-height: calc(100vh - 16px);
@@ -1184,6 +1192,8 @@
         margin: 8px;
         padding: 18px;
         border-radius: 16px;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
     }
 
     .journey-tracker-steps {

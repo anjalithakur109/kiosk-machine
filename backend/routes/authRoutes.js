@@ -50,7 +50,9 @@ function registerAuthRoutes(app, deps) {
     parseNumberLike,
     getBreRuleConfigFromDb,
     evaluateOfferFromCreditReport,
-    PRE_APPROVED_LOAN_AMOUNT
+    PRE_APPROVED_LOAN_AMOUNT,
+    insertOfferDecisionAuditLog,
+    getFriendlyDecisionReason
   } = deps
 
   app.post('/api/signup', async (req, res) => {
@@ -458,14 +460,44 @@ function registerAuthRoutes(app, deps) {
           dateOfBirth: panVerification?.dob || panVerification?.responseJson?.result?.dob || null
         }
         const offerDecision = evaluateOfferFromCreditReport(breInput, breConfig)
+        const offerDecisionWithDisplayReason = {
+          ...offerDecision,
+          displayReason: getFriendlyDecisionReason({
+            ...offerDecision,
+            decisionStatus: offerDecision?.ruleCode === 'AGE_ABOVE_LIMIT' ? 'DECLINED' : 'APPROVED',
+            approved: Number(offerDecision?.amount || 0) > 0 && offerDecision?.ruleCode !== 'AGE_ABOVE_LIMIT'
+          })
+        }
         if (offerDecision.ruleCode === 'AGE_ABOVE_LIMIT') {
           return res.status(400).json({
             success: false,
             message: 'Your age is above the limit',
-            offerRule: offerDecision
+            offerRule: offerDecisionWithDisplayReason
           })
         }
         const offeredAmount = Number(offerDecision.amount || PRE_APPROVED_LOAN_AMOUNT)
+        await insertOfferDecisionAuditLog({
+          userId: targetUser.id || null,
+          mobileNumber: mobile,
+          panNumber,
+          sourceContext: 'auth_login_existing_user',
+          engineVersion: 'legacy_v1',
+          approved: Boolean(offerDecision?.approved),
+          offeredAmount,
+          decisionStatus: offerDecision?.decisionStatus || null,
+          ruleCode: offerDecision?.ruleCode || null,
+          reason: offerDecision?.reason || null,
+          segmentCode: offerDecision?.segment || offerDecision?.segmentCode || null,
+          productCode: offerDecision?.product || offerDecision?.productCode || null,
+          creditScore: creditReport?.creditScore ?? null,
+          decisionPayload: offerDecisionWithDisplayReason,
+          metadata: {
+            route: '/api/login',
+            userType: 'existing',
+            inquiryRefNo: creditReport?.inquiryRefNo || null,
+            bureauStatus: creditReport?.bureauStatus || null
+          }
+        })
 
         const updatedUser = {
           ...targetUser,
@@ -481,7 +513,7 @@ function registerAuthRoutes(app, deps) {
           message: `Congratulations ${updatedUser.full_name}, you are eligible for up to Rs.${offeredAmount.toLocaleString('en-IN')} pre-approved loan`,
           user: updatedUser,
           offeredAmount,
-          offerRule: offerDecision,
+          offerRule: offerDecisionWithDisplayReason,
           isNewUser: false
         })
       } else {
@@ -564,14 +596,44 @@ function registerAuthRoutes(app, deps) {
           dateOfBirth: panVerification?.dob || panVerification?.responseJson?.result?.dob || null
         }
         const offerDecision = evaluateOfferFromCreditReport(breInput, breConfig)
+        const offerDecisionWithDisplayReason = {
+          ...offerDecision,
+          displayReason: getFriendlyDecisionReason({
+            ...offerDecision,
+            decisionStatus: offerDecision?.ruleCode === 'AGE_ABOVE_LIMIT' ? 'DECLINED' : 'APPROVED',
+            approved: Number(offerDecision?.amount || 0) > 0 && offerDecision?.ruleCode !== 'AGE_ABOVE_LIMIT'
+          })
+        }
         if (offerDecision.ruleCode === 'AGE_ABOVE_LIMIT') {
           return res.status(400).json({
             success: false,
             message: 'Your age is above the limit',
-            offerRule: offerDecision
+            offerRule: offerDecisionWithDisplayReason
           })
         }
         const offeredAmount = Number(offerDecision.amount || PRE_APPROVED_LOAN_AMOUNT)
+        await insertOfferDecisionAuditLog({
+          userId: insertResult.insertId || null,
+          mobileNumber: mobile,
+          panNumber,
+          sourceContext: 'auth_login_new_user',
+          engineVersion: 'legacy_v1',
+          approved: Boolean(offerDecision?.approved),
+          offeredAmount,
+          decisionStatus: offerDecision?.decisionStatus || null,
+          ruleCode: offerDecision?.ruleCode || null,
+          reason: offerDecision?.reason || null,
+          segmentCode: offerDecision?.segment || offerDecision?.segmentCode || null,
+          productCode: offerDecision?.product || offerDecision?.productCode || null,
+          creditScore: creditReport?.creditScore ?? null,
+          decisionPayload: offerDecisionWithDisplayReason,
+          metadata: {
+            route: '/api/login',
+            userType: 'new',
+            inquiryRefNo: creditReport?.inquiryRefNo || null,
+            bureauStatus: creditReport?.bureauStatus || null
+          }
+        })
 
         const newUser = {
           id: insertResult.insertId,
@@ -589,7 +651,7 @@ function registerAuthRoutes(app, deps) {
           message: `Congratulations ${fullName}, you are eligible for up to Rs.${offeredAmount.toLocaleString('en-IN')} pre-approved loan`,
           user: newUser,
           offeredAmount,
-          offerRule: offerDecision,
+          offerRule: offerDecisionWithDisplayReason,
           isNewUser: true
         })
       }

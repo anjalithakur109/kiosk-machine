@@ -41,7 +41,8 @@ function registerEligibilityRoutes(app, deps) {
     deriveCrifUnderwritingSignals,
     buildFinncubeUnderwritingSnapshot,
     evaluateEligibilityDecision,
-    PRE_APPROVED_LOAN_AMOUNT
+    PRE_APPROVED_LOAN_AMOUNT,
+    insertOfferDecisionAuditLog
   } = deps
 
   app.get('/api/credit-bureau-report/:id', async (req, res) => {
@@ -193,6 +194,33 @@ function registerEligibilityRoutes(app, deps) {
         creditReport: breInput,
         legacyConfig: breConfig,
         underwritingSnapshot
+      })
+      await insertOfferDecisionAuditLog({
+        userId: null,
+        mobileNumber: String(mobile || panData.mobile_number || panData.mobile || '').trim() || null,
+        panNumber,
+        sourceContext: 'check_eligibility',
+        engineVersion: offerDecision?.engineVersion || null,
+        approved: Boolean(offerDecision?.approved),
+        offeredAmount: Number(offerDecision?.amount || PRE_APPROVED_LOAN_AMOUNT || 0),
+        decisionStatus: offerDecision?.decisionStatus || null,
+        ruleCode: offerDecision?.ruleCode || null,
+        reason: offerDecision?.reason || null,
+        segmentCode: offerDecision?.segment || offerDecision?.segmentCode || null,
+        productCode: offerDecision?.product || offerDecision?.productCode || null,
+        creditScore: creditReport?.creditScore ?? null,
+        salaryAmount: aaSignals?.monthlySalary ?? underwritingSnapshot?.salaryAmount ?? null,
+        salarySource: aaSignals?.salarySource || underwritingSnapshot?.salarySource || null,
+        salaryDetectionMode: aaSignals?.salaryDetectionMode || null,
+        underwritingSnapshot,
+        decisionPayload: offerDecision,
+        shadowDecisionPayload: shadowDecision || null,
+        metadata: {
+          route: '/api/check-eligibility',
+          inquiryRefNo: creditReport?.inquiryRefNo || null,
+          bureauStatus: creditReport?.bureauStatus || null,
+          manualSalaryAccountMessage: underwritingSnapshot?.manualSalaryAccountMessage || null
+        }
       })
       if (offerDecision.ruleCode === 'AGE_ABOVE_LIMIT') {
         return res.status(400).json({

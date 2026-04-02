@@ -14,7 +14,7 @@ const os = require('os');
 const nodemailer = require('nodemailer');
 const { loadEnv } = require('./loadEnv');
 const { DEFAULT_OFFER_RULE_CONFIG, evaluateOfferFromCreditReport } = require('./businessRules/offerRuleEngine');
-const { buildFinncubeUnderwritingSnapshot, evaluateEligibilityDecision } = require('./businessRules/eligibilityRuleEngine');
+const { buildFinncubeUnderwritingSnapshot, evaluateEligibilityDecision, getFriendlyDecisionReason } = require('./businessRules/eligibilityRuleEngine');
 const { analyzeAaSalaryTransactions } = require('./businessRules/salaryRuleEngine');
 const { getRecentCamsSalarySignal, deriveCrifUnderwritingSignals } = require('./services/underwritingSignals');
 const { fetchAndStoreCrifCreditReport: fetchAndStoreCrifCreditReportService } = require('./services/crifService');
@@ -5309,6 +5309,164 @@ async function getRuntimeFeatureConfigFromDb() {
     return config;
 }
 
+async function ensureOfferDecisionAuditLogsTable() {
+    await db.execute(`
+        CREATE TABLE IF NOT EXISTS offer_decision_audit_logs (
+            id BIGINT PRIMARY KEY AUTO_INCREMENT,
+            user_id INT NULL,
+            mobile_number VARCHAR(20) NULL,
+            pan_number VARCHAR(20) NULL,
+            source_context VARCHAR(100) NOT NULL,
+            engine_version VARCHAR(50) NULL,
+            approved TINYINT(1) NOT NULL DEFAULT 0,
+            offered_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+            decision_status VARCHAR(50) NULL,
+            rule_code VARCHAR(100) NULL,
+            reason VARCHAR(500) NULL,
+            decision_basis_summary TEXT NULL,
+            segment_code VARCHAR(100) NULL,
+            product_code VARCHAR(150) NULL,
+            credit_score INT NULL,
+            salary_amount DECIMAL(12,2) NULL,
+            salary_source VARCHAR(100) NULL,
+            salary_detection_mode VARCHAR(150) NULL,
+            underwriting_snapshot JSON NULL,
+            decision_payload JSON NULL,
+            shadow_decision_payload JSON NULL,
+            metadata JSON NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_offer_decision_audit_mobile_created (mobile_number, created_at),
+            INDEX idx_offer_decision_audit_user_created (user_id, created_at),
+            INDEX idx_offer_decision_audit_context_created (source_context, created_at)
+        )
+    `);
+    await db.execute(`
+        ALTER TABLE offer_decision_audit_logs
+        ADD COLUMN IF NOT EXISTS decision_basis_summary TEXT NULL AFTER reason
+    `);
+}
+
+function safeJsonStringify(value) {
+    if (value == null) return null;
+    try {
+        return JSON.stringify(value);
+    } catch (_error) {
+        return null;
+    }
+}
+
+function formatAuditAmount(value) {
+    const numeric = Number(value);
+    return Number.isFinite(numeric) ? `Rs.${numeric.toLocaleString('en-IN')}` : 'unknown';
+}
+
+function buildOfferDecisionBasisSummary(payload = {}) {
+    const parts = [];
+    const sourceContext = String(payload.sourceContext || 'unknown').trim();
+    const engineVersion = String(payload.engineVersion || 'unknown').trim();
+    const ruleCode = String(payload.ruleCode || 'unknown').trim();
+    const decisionStatus = String(payload.decisionStatus || (payload.approved ? 'APPROVED' : 'DECLINED')).trim();
+    const reason = String(payload.reason || '').trim();
+    const offeredAmount = formatAuditAmount(payload.offeredAmount);
+
+    parts.push(`Decision captured from ${sourceContext} using ${engineVersion}.`);
+    parts.push(`Final status: ${decisionStatus}. Offered amount: ${offeredAmount}. Rule code: ${ruleCode}.`);
+    if (reason) {
+        parts.push(`Primary reason: ${reason}.`);
+    }
+
+    const score = Number(payload.creditScore);
+    if (Number.isFinite(score)) {
+        parts.push(`Credit score considered: ${score}.`);
+    } else {
+        parts.push('Credit score was unavailable or not usable.');
+    }
+
+    if (payload.salaryAmount != null) {
+        const salaryAmount = Number(payload.salaryAmount);
+        const salarySource = String(payload.salarySource || 'unknown').trim() || 'unknown';
+        const salaryDetectionMode = String(payload.salaryDetectionMode || 'unknown').trim() || 'unknown';
+        parts.push(`AA/Income signal used: salary ${formatAuditAmount(salaryAmount)} from ${salarySource} via ${salaryDetectionMode}.`);
+    } else {
+        parts.push('No verified salary amount was attached to this stored decision.');
+    }
+
+    const segmentCode = String(payload.segmentCode || '').trim();
+    const productCode = String(payload.productCode || '').trim();
+    if (segmentCode || productCode) {
+        parts.push(`Matched segment/product: ${segmentCode || 'n/a'} / ${productCode || 'n/a'}.`);
+    }
+
+    const metadata = payload.metadata && typeof payload.metadata === 'object' ? payload.metadata : null;
+    if (metadata?.fallbackFromEngine) {
+        parts.push(`Engine fallback applied from ${metadata.fallbackFromEngine} to ${engineVersion}.`);
+    }
+    if (Array.isArray(metadata?.finncubeMissingFields) && metadata.finncubeMissingFields.length) {
+        parts.push(`Missing fields affecting decision: ${metadata.finncubeMissingFields.join(', ')}.`);
+    }
+    if (metadata?.bureauStatus) {
+        parts.push(`Bureau status at decision time: ${metadata.bureauStatus}.`);
+    }
+
+    return parts.join(' ');
+}
+
+async function insertOfferDecisionAuditLog(payload = {}) {
+    const offeredAmount = Number(payload.offeredAmount || 0);
+    const creditScore = payload.creditScore == null ? null : Number(payload.creditScore);
+    const salaryAmount = payload.salaryAmount == null ? null : Number(payload.salaryAmount);
+    const decisionBasisSummary = String(payload.decisionBasisSummary || '').trim() || buildOfferDecisionBasisSummary(payload);
+
+    await db.execute(
+        `INSERT INTO offer_decision_audit_logs (
+            user_id,
+            mobile_number,
+            pan_number,
+            source_context,
+            engine_version,
+            approved,
+            offered_amount,
+            decision_status,
+            rule_code,
+            reason,
+            decision_basis_summary,
+            segment_code,
+            product_code,
+            credit_score,
+            salary_amount,
+            salary_source,
+            salary_detection_mode,
+            underwriting_snapshot,
+            decision_payload,
+            shadow_decision_payload,
+            metadata
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+            payload.userId || null,
+            payload.mobileNumber || null,
+            payload.panNumber || null,
+            payload.sourceContext || 'unknown',
+            payload.engineVersion || null,
+            payload.approved ? 1 : 0,
+            Number.isFinite(offeredAmount) ? offeredAmount : 0,
+            payload.decisionStatus || null,
+            payload.ruleCode || null,
+            payload.reason || null,
+            decisionBasisSummary,
+            payload.segmentCode || null,
+            payload.productCode || null,
+            Number.isFinite(creditScore) ? creditScore : null,
+            Number.isFinite(salaryAmount) ? salaryAmount : null,
+            payload.salarySource || null,
+            payload.salaryDetectionMode || null,
+            safeJsonStringify(payload.underwritingSnapshot || null),
+            safeJsonStringify(payload.decisionPayload || null),
+            safeJsonStringify(payload.shadowDecisionPayload || null),
+            safeJsonStringify(payload.metadata || null)
+        ]
+    );
+}
+
 async function ensureAdminOpsTables() {
     const safeMigrationExecute = async (sql) => {
         try {
@@ -6600,6 +6758,9 @@ ensureBreRuleSettingsTable().catch((err) => {
 ensureRuntimeFeatureSettingsTable().catch((err) => {
     console.error('Runtime Feature Settings Table Init Error:', err.message);
 });
+ensureOfferDecisionAuditLogsTable().catch((err) => {
+    console.error('Offer Decision Audit Logs Table Init Error:', err.message);
+});
 ensureAdminOpsTables().catch((err) => {
     console.error('Admin Ops Tables Init Error:', err.message);
 });
@@ -6903,7 +7064,8 @@ registerEligibilityRoutes(app, {
     deriveCrifUnderwritingSignals,
     buildFinncubeUnderwritingSnapshot,
     evaluateEligibilityDecision,
-    PRE_APPROVED_LOAN_AMOUNT
+    PRE_APPROVED_LOAN_AMOUNT,
+    insertOfferDecisionAuditLog
 });
 
 registerLoanRoutes(app, {
@@ -7117,7 +7279,9 @@ registerAuthRoutes(app, {
     parseNumberLike,
     getBreRuleConfigFromDb,
     evaluateOfferFromCreditReport,
-    PRE_APPROVED_LOAN_AMOUNT
+    PRE_APPROVED_LOAN_AMOUNT,
+    insertOfferDecisionAuditLog,
+    getFriendlyDecisionReason
 });
 
 registerSupportRoutes(app, {
@@ -7140,7 +7304,8 @@ registerSupportRoutes(app, {
     evaluateEligibilityDecision,
     PRE_APPROVED_LOAN_AMOUNT,
     logAaEvent,
-    getRuntimeFeatureConfigFromDb
+    getRuntimeFeatureConfigFromDb,
+    insertOfferDecisionAuditLog
 });
 
 registerMediaRoutes(app, {

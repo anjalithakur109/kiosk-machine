@@ -168,6 +168,33 @@ const isMissingTempSelfieErrorMessage = (message) => {
         || (normalized.includes('face match failed') && normalized.includes('enoent'));
 };
 
+const getFriendlyOfferDeclineMessage = (currentOffer) => {
+    const backendDisplayReason = String(currentOffer?.displayReason || '').trim();
+    if (backendDisplayReason) {
+        return backendDisplayReason;
+    }
+
+    const ruleCode = String(currentOffer?.ruleCode || '').trim().toUpperCase();
+
+    if (ruleCode === 'PR_INCOME_PATH') {
+        return 'We could not confirm enough regular income from the available records to show your final loan offer right now.';
+    }
+
+    if (ruleCode === 'NTC_INCOME_PATH') {
+        return 'We could not verify regular income from the available records, so we are unable to show your final loan offer right now.';
+    }
+
+    if (ruleCode === 'AGE_ABOVE_LIMIT') {
+        return 'We are unable to continue because the applicant age is outside the allowed limit.';
+    }
+
+    if (String(currentOffer?.decisionStatus || '').trim().toUpperCase() === 'INSUFFICIENT_DATA') {
+        return 'We need a little more verified information before we can show your final loan offer.';
+    }
+
+    return 'We could not approve an offer after reviewing the available information.';
+};
+
 const buildMoneyoneAccountFromCamsProfile = (camsProfile) => {
     if (!camsProfile?.accountNumberMasked) return null;
     const accountLast4 = String(camsProfile.accountLast4 || '').trim() || getLast4FromMaskedAccount(camsProfile.accountNumberMasked);
@@ -877,6 +904,8 @@ function LoanApplication() {
     const aaVerifiedSyncRef = useRef('');
     const profileStepFetchRef = useRef(false);
     const bankStepSyncRef = useRef(false);
+    const accountFieldRef = useRef(null);
+    const ifscFieldRef = useRef(null);
     const expectedAccountLast4 = moneyOneState.selectedAccount?.maskedAccountNumber
         ? getLast4FromMaskedAccount(moneyOneState.selectedAccount.maskedAccountNumber)
         : String(fetchedData?.camsProfile?.accountLast4 || '').trim();
@@ -945,6 +974,22 @@ function LoanApplication() {
         popupWindow.focus();
         return { ok: true };
     };
+    const scrollFieldIntoKeyboardView = useEffectEvent((target) => {
+        const node = target?.current || target;
+        if (!node || typeof node.scrollIntoView !== 'function') return;
+
+        window.setTimeout(() => {
+            try {
+                node.scrollIntoView({
+                    behavior: 'smooth',
+                    block: 'center',
+                    inline: 'nearest'
+                });
+            } catch (_error) {
+                node.scrollIntoView(true);
+            }
+        }, 260);
+    });
     const clearDigilockerPendingState = useEffectEvent(() => {
         if (digilockerPollRef.current) {
             window.clearInterval(digilockerPollRef.current);
@@ -2422,8 +2467,7 @@ function LoanApplication() {
             const refreshedEligible = Boolean(latestData?.currentOffer?.isEligible && refreshedOfferAmount > 0);
 
             if (!refreshedEligible || refreshedOfferAmount <= 0) {
-                const declineReason = latestData?.currentOffer?.reason
-                    || "We could not approve an offer after checking your AA and bureau data.";
+                const declineReason = getFriendlyOfferDeclineMessage(latestData?.currentOffer);
                 showPopup(declineReason, "error");
                 return;
             }
@@ -3531,7 +3575,7 @@ function LoanApplication() {
                                     </button>
                                 </div>
                             )}
-                            <div className="form-group">
+                            <div className="form-group" ref={accountFieldRef}>
                                 <label htmlFor="accountNumber">Account Number</label>
                                 <div className="field-helper-text">Required for penny drop, bank verification, and disbursement. The account aggregator does not expose the full account number here.</div>
                                 {expectedAccountLast4 && (
@@ -3554,7 +3598,10 @@ function LoanApplication() {
                                             if (!showSensitiveFields.accountNumber && !isAccountFocused) return;
                                             setBankDetails({ ...bankDetails, accountNumber: e.target.value.replace(/\D/g, '') });
                                         }}
-                                        onFocus={() => setIsAccountFocused(true)}
+                                        onFocus={() => {
+                                            setIsAccountFocused(true);
+                                            scrollFieldIntoKeyboardView(accountFieldRef);
+                                        }}
                                         onBlur={() => setTimeout(() => setIsAccountFocused(false), 100)}
                                         required
                                         inputMode="numeric"
@@ -3572,7 +3619,7 @@ function LoanApplication() {
                                     </button>
                                 </div>
                             </div>
-                            <div className="form-group">
+                            <div className="form-group" ref={ifscFieldRef}>
                                 <label htmlFor="ifscCode">IFSC Code</label>
                                 <div className="field-helper-text">
                                     {preferredAaIfscCode
@@ -3586,7 +3633,10 @@ function LoanApplication() {
                                         placeholder="e.g. HDFC0001234"
                                         value={bankDetails.ifscCode}
                                         onChange={(e) => setBankDetails({ ...bankDetails, ifscCode: e.target.value.toUpperCase().slice(0, 11) })}
-                                        onFocus={() => setIsIfscFocused(true)}
+                                        onFocus={() => {
+                                            setIsIfscFocused(true);
+                                            scrollFieldIntoKeyboardView(ifscFieldRef);
+                                        }}
                                         onBlur={() => setTimeout(() => setIsIfscFocused(false), 100)}
                                         required
                                         autoComplete="off"

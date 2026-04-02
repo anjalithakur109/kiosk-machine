@@ -266,7 +266,8 @@ function registerSupportRoutes(app, deps) {
     evaluateEligibilityDecision,
     PRE_APPROVED_LOAN_AMOUNT,
     logAaEvent,
-    getRuntimeFeatureConfigFromDb
+    getRuntimeFeatureConfigFromDb,
+    insertOfferDecisionAuditLog
   } = deps
 
   app.get('/api/health', async (_req, res) => {
@@ -579,6 +580,33 @@ function registerSupportRoutes(app, deps) {
           underwritingSnapshot
         })
         const currentOfferedAmount = Number(currentOfferDecision?.amount || PRE_APPROVED_LOAN_AMOUNT || 0)
+        await insertOfferDecisionAuditLog({
+          userId: user.id || null,
+          mobileNumber: mobile,
+          panNumber: user.pan_number || null,
+          sourceContext: 'user_data_current_offer',
+          engineVersion: currentOfferDecision?.engineVersion || null,
+          approved: Boolean(currentOfferDecision?.approved),
+          offeredAmount: currentOfferedAmount,
+          decisionStatus: currentOfferDecision?.decisionStatus || null,
+          ruleCode: currentOfferDecision?.ruleCode || null,
+          reason: currentOfferDecision?.reason || null,
+          segmentCode: currentOfferDecision?.segment || currentOfferDecision?.segmentCode || null,
+          productCode: currentOfferDecision?.product || currentOfferDecision?.productCode || null,
+          creditScore: latestCreditReport?.creditScore ?? null,
+          salaryAmount: aaSignals?.monthlySalary ?? underwritingSnapshot?.salaryAmount ?? null,
+          salarySource: aaSignals?.salarySource || underwritingSnapshot?.salarySource || null,
+          salaryDetectionMode: aaSignals?.salaryDetectionMode || null,
+          underwritingSnapshot,
+          decisionPayload: currentOfferDecision,
+          metadata: {
+            route: '/api/user-data',
+            inquiryRefNo: latestCreditReport?.inquiryRefNo || null,
+            bureauStatus: latestCreditReport?.bureauStatus || null,
+            aaStatus: aaStatusPayload?.status || null,
+            aaPhase: aaStatusPayload?.phase || null
+          }
+        })
 
         res.json({
           success: true,
@@ -596,6 +624,7 @@ function registerSupportRoutes(app, deps) {
               decisionStatus: currentOfferDecision?.decisionStatus || null,
               ruleCode: currentOfferDecision?.ruleCode || null,
               reason: currentOfferDecision?.reason || null,
+              displayReason: currentOfferDecision?.displayReason || null,
               pricing: currentOfferDecision?.pricing || null,
               maxTenureDays: currentOfferDecision?.maxTenureDays || null
             },

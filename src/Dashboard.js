@@ -199,6 +199,7 @@ function Dashboard() {
     };
     const hasCurrentOffer = Number(user.currentOfferAmount || 0) > 0 && user.currentOfferEligible;
     const displayedOfferAmount = hasCurrentOffer ? Number(user.currentOfferAmount || 0) : 0;
+    const displayedJourneyEntryAmount = Number(user.marketingLimit || user.loanTarget || 50000) || 50000;
     const activeLoanCount = repaymentState.loans.filter((loan) => Number(loan.dueAmount || 0) > 0).length;
     const localizedUserName = getLocalizedName(user.name, language) || user.name;
     const localizedFirstName = localizedUserName.split(' ')[0] || localizedUserName;
@@ -285,7 +286,7 @@ function Dashboard() {
     const handleApplyLoan = () => {
         navigate('/apply-loan', {
             state: {
-                requestedAmount: hasCurrentOffer ? displayedOfferAmount : 0
+                requestedAmount: hasCurrentOffer ? displayedOfferAmount : displayedJourneyEntryAmount
             }
         });
     };
@@ -437,12 +438,12 @@ function Dashboard() {
                             <section className="dashboard-overview-grid">
                                 <section className="dashboard-hero dashboard-hero-refined">
                                     <div className="hero-content">
-                                        <p className="hero-kicker">{hasCurrentOffer ? 'Current Eligible Offer' : 'Journey In Progress'}</p>
-                                        <h1>{hasCurrentOffer ? `Up to ₹${displayedOfferAmount.toLocaleString('en-IN')}` : 'Complete verification to unlock your offer'}</h1>
+                                        <p className="hero-kicker">{hasCurrentOffer ? 'Current Eligible Offer' : 'Pre-Qualified Journey Limit'}</p>
+                                        <h1>{hasCurrentOffer ? `Up to ₹${displayedOfferAmount.toLocaleString('en-IN')}` : `Up to ₹${displayedJourneyEntryAmount.toLocaleString('en-IN')}`}</h1>
                                         <p>
                                             {hasCurrentOffer
                                                 ? 'Your latest eligibility has been calculated. Continue from the next milestone or review your repayment status.'
-                                                : (user.currentOfferReason || 'Start or continue the journey. We will check AA, bureau, and eligibility after verification.')}
+                                                : (user.currentOfferReason || 'Start or continue the journey. Once AA is verified, we will calculate your final eligible amount using the business rule engine.')}
                                         </p>
                                         <div className="hero-cta-row">
                                             <button className="apply-btn" onClick={handleApplyLoan}>
@@ -454,7 +455,7 @@ function Dashboard() {
                                         </div>
                                         {!hasCurrentOffer && (
                                             <p style={{ marginTop: '12px', color: '#94a3b8', fontSize: '0.88rem' }}>
-                                                Max marketing limit: ₹{user.marketingLimit.toLocaleString('en-IN')}
+                                                Final slider amount will be updated after AA verification and BRE evaluation.
                                             </p>
                                         )}
                                     </div>
@@ -573,7 +574,7 @@ function Dashboard() {
                                                 <p>
                                                     {hasCurrentOffer
                                                         ? `Up to ₹${displayedOfferAmount.toLocaleString('en-IN')} is available under the latest eligibility check.`
-                                                        : 'No current offer is available yet under the latest eligibility check.'}
+                                                        : `You can start the journey for up to ₹${displayedJourneyEntryAmount.toLocaleString('en-IN')}. Final offer will be updated after AA verification.`}
                                                 </p>
                                             </div>
                                         </div>
@@ -688,10 +689,10 @@ function Dashboard() {
                             <div className="profile-stat-divider" />
                             <div className="profile-stat">
                                 <div className="profile-stat-value" style={{ color: hasCurrentOffer ? '#ea580c' : '#94a3b8' }}>
-                                    {hasCurrentOffer ? `Up to ₹${displayedOfferAmount.toLocaleString('en-IN')}` : 'No current offer'}
+                                    {hasCurrentOffer ? `Up to ₹${displayedOfferAmount.toLocaleString('en-IN')}` : `Up to ₹${displayedJourneyEntryAmount.toLocaleString('en-IN')}`}
                                 </div>
                                 <div className="profile-stat-label">{isHindi ? 'वर्तमान ऑफर' : 'Current Offer'}</div>
-                                <div className="profile-stat-sub">{hasCurrentOffer ? (isHindi ? 'लाइव पात्रता' : 'Live eligibility') : (isHindi ? 'नवीनतम जाँच के अनुसार' : 'As per latest check')}</div>
+                                <div className="profile-stat-sub">{hasCurrentOffer ? (isHindi ? 'लाइव पात्रता' : 'Live eligibility') : (isHindi ? 'अंतिम राशि AA के बाद' : 'Final amount after AA')}</div>
                             </div>
                         </div>
                     </div>
@@ -889,10 +890,10 @@ function Dashboard() {
                             <div className="profile-stat-divider" />
                             <div className="profile-stat">
                                 <div className="profile-stat-value" style={{ color: hasCurrentOffer ? '#ea580c' : '#94a3b8' }}>
-                                    {hasCurrentOffer ? `₹${displayedOfferAmount.toLocaleString('en-IN')}` : 'No current offer'}
+                                    {hasCurrentOffer ? `₹${displayedOfferAmount.toLocaleString('en-IN')}` : `₹${displayedJourneyEntryAmount.toLocaleString('en-IN')}`}
                                 </div>
                                 <div className="profile-stat-label">{isHindi ? 'वर्तमान ऑफर' : 'Current Offer'}</div>
-                                <div className="profile-stat-sub">{hasCurrentOffer ? (isHindi ? 'लाइव पात्रता' : 'Live eligibility') : (isHindi ? 'लाइव ऑफर उपलब्ध नहीं' : 'No live offer available')}</div>
+                                <div className="profile-stat-sub">{hasCurrentOffer ? (isHindi ? 'लाइव पात्रता' : 'Live eligibility') : (isHindi ? 'AA के बाद फाइनल' : 'Final after AA')}</div>
                             </div>
                             <div className="profile-stat-divider" />
                             <div className="profile-stat">
@@ -1076,13 +1077,13 @@ function Dashboard() {
                         <p style={{ fontSize: '1.2rem', margin: '10px 0' }}>We have something special for you.</p>
                         <div style={{ padding: '20px', background: '#fff7ed', borderRadius: '20px', border: '1px dashed #f97316', margin: '20px 0' }}>
                             <span style={{ color: '#94a3b8', fontSize: '0.9rem', textTransform: 'uppercase', letterSpacing: '1px' }}>
-                                {hasCurrentOffer ? 'Current Eligible Offer' : 'Current Eligibility Status'}
+                                {hasCurrentOffer ? 'Current Eligible Offer' : 'Pre-Qualified Journey Limit'}
                             </span>
                             <span className="congrats-amount">
-                                {hasCurrentOffer ? `Up to ₹${displayedOfferAmount.toLocaleString('en-IN')}` : 'No current offer'}
+                                {hasCurrentOffer ? `Up to ₹${displayedOfferAmount.toLocaleString('en-IN')}` : `Up to ₹${displayedJourneyEntryAmount.toLocaleString('en-IN')}`}
                             </span>
                             <p style={{ color: hasCurrentOffer ? '#10b981' : '#64748b', fontWeight: '700', margin: 0 }}>
-                                {hasCurrentOffer ? '✓ Instant Disbursement Available' : `Max marketing limit: ₹${user.marketingLimit.toLocaleString('en-IN')}`}
+                                {hasCurrentOffer ? '✓ Instant Disbursement Available' : 'Final eligible amount will be updated after AA verification'}
                             </p>
                         </div>
                         <button className="celebrate-btn" onClick={() => setShowCongrats(false)}>

@@ -560,9 +560,13 @@ function LoanApplication() {
     const hasBackendApprovedOffer = Boolean(
         fetchedData?.currentOffer?.isEligible && approvedOfferAmount > 0
     );
+    const preApprovedJourneyAmount = Number(requestedAmountFromState || 0);
     const requestedAmount = hasBackendApprovedOffer
         ? Math.min(requestedAmountFromState > 0 ? requestedAmountFromState : approvedOfferAmount, approvedOfferAmount)
         : 0;
+    const displayedJourneyAmount = hasBackendApprovedOffer
+        ? requestedAmount
+        : preApprovedJourneyAmount;
 
     useEffect(() => {
         let cancelled = false;
@@ -3249,8 +3253,8 @@ function LoanApplication() {
                                     <strong>{fetchedData?.pan}</strong>
                                 </div>
                                 <div className="detail-card" style={{ background: '#fff7ed', borderColor: '#fed7aa' }}>
-                                    <label style={{ color: '#ea580c' }}>{isHindi ? 'अनुरोधित राशि' : 'Requested Amount'}</label>
-                                    <strong style={{ color: '#c2410c' }}>{formatINR(requestedAmount)}</strong>
+                                    <label style={{ color: '#ea580c' }}>{isHindi ? 'यात्रा सीमा' : 'Journey Limit'}</label>
+                                    <strong style={{ color: '#c2410c' }}>{formatINR(displayedJourneyAmount)}</strong>
                                 </div>
                                 <div className="detail-card" style={{ gridColumn: '1 / -1', background: '#ecfdf5', borderColor: '#10b981' }}>
                                     <label style={{ color: '#047857' }}>{isHindi ? 'सिबिल स्कोर' : 'CIBIL Score'}</label>
@@ -3259,17 +3263,17 @@ function LoanApplication() {
                                 {/* Indicative Loan Breakdown Summary */}
                                 {(() => {
                                     const tenure = selectedTenure;
-                                    const { processingFee, gst } = computeCharges(requestedAmount);
-                                    const interest = requestedAmount * 0.01 * tenure;
-                                    const youReceive = requestedAmount - processingFee - gst;
+                                    const { processingFee, gst } = computeCharges(displayedJourneyAmount);
+                                    const interest = displayedJourneyAmount * 0.01 * tenure;
+                                    const youReceive = displayedJourneyAmount - processingFee - gst;
                                     const totalRepayable = youReceive + interest;
                                     const fmt = (n) => `₹${Math.round(n).toLocaleString('en-IN')}`;
                                     return (
                                         <div style={{ gridColumn: '1 / -1', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '20px', fontSize: '0.9rem' }}>
                                             <p style={{ fontWeight: '700', color: '#1e293b', margin: '0 0 14px', fontSize: '1rem' }}>{isHindi ? '📋 सांकेतिक लोन ब्रेकडाउन' : '📋 Indicative Loan Breakdown'}</p>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', color: '#475569' }}>
-                                                <span>{isHindi ? 'लोन राशि' : 'Loan Amount'}</span>
-                                                <strong style={{ color: '#1e293b' }}>{formatINR(requestedAmount)}</strong>
+                                                <span>{isHindi ? 'यात्रा सीमा' : 'Journey Limit'}</span>
+                                                <strong style={{ color: '#1e293b' }}>{formatINR(displayedJourneyAmount)}</strong>
                                             </div>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
                                                 <span>{isHindi ? 'प्रोसेसिंग शुल्क (10%)' : 'Processing Fee (10%)'}{hasProcessorFeeDiscount && <span style={{ color: '#10b981', marginLeft: '6px', fontSize: '0.85rem' }}>{isHindi ? '🎁 20% छूट' : '🎁 20% OFF'}</span>}</span>
@@ -3653,7 +3657,7 @@ function LoanApplication() {
                             <div style={{ fontSize: '3rem', marginBottom: '15px', textAlign: 'center' }}>🎚️</div>
                             <h3 style={{ fontSize: '1.5rem', color: '#1e293b', textAlign: 'center', marginBottom: '8px' }}>Customize Your Loan</h3>
                             <p style={{ color: '#64748b', textAlign: 'center', marginBottom: '24px' }}>
-                                Choose the amount and tenure after bank verification.
+                                Choose the amount and tenure after AA verification and final eligibility.
                             </p>
                             <div style={{ background: '#fff7ed', color: '#9a3412', padding: '10px 14px', borderRadius: '999px', display: 'inline-flex', margin: '0 auto 24px', fontWeight: '700' }}>
                                 Approved limit: {formatINR(requestedAmount)}

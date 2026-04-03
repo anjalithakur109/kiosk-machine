@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 
 const STORAGE_KEY = 'app_language';
-const LanguageContext = createContext({ language: 'en', setLanguage: () => {} });
+const LanguageContext = createContext({ language: 'en', setLanguage: () => { } });
 
 const PHRASE_PAIRS = [
   ['Instant Loans', '\u00e0\u00a4\u2021\u00e0\u00a4\u201a\u00e0\u00a4\u00b8\u00e0\u00a5\u008d\u00e0\u00a4\u0178\u00e0\u00a5\u2021\u00e0\u00a4\u201a\u00e0\u00a4\u0178 \u00e0\u00a4\u00b2\u00e0\u00a5\u2039\u00e0\u00a4\u00a8'],
@@ -188,7 +188,7 @@ const PHRASE_PAIRS = [
   ['Initiating â‚¹1 Transfer...', '\u20b91 \u091f\u094d\u0930\u093e\u0902\u0938\u092b\u0930 \u0936\u0941\u0930\u0942 \u0915\u093f\u092f\u093e \u091c\u093e \u0930\u0939\u093e \u0939\u0948...'],
   ['Verifying Account Name...', '\u0916\u093e\u0924\u0947 \u0915\u093e \u0928\u093e\u092e \u0938\u0924\u094d\u092f\u093e\u092a\u093f\u0924 \u0915\u093f\u092f\u093e \u091c\u093e \u0930\u0939\u093e \u0939\u0948...'],
   ['Sanctioned Loan Amount', '\u0938\u094d\u0935\u0940\u0915\u0943\u0924 \u0932\u094b\u0928 \u0930\u093e\u0936\u093f'],
-  ['GST on Processing Fee (18%)', '\u092a\u094d\u0930\u094b\u0938\u0947\u0938\u093f\u0902\u0917 \u092b\u0940\u0938 \u092a\u0930 GST (18%)'],  ['Language', '\u00e0\u00a4\u00ad\u00e0\u00a4\u00be\u00e0\u00a4\u00b7\u00e0\u00a4\u00be'],
+  ['GST on Processing Fee (18%)', '\u092a\u094d\u0930\u094b\u0938\u0947\u0938\u093f\u0902\u0917 \u092b\u0940\u0938 \u092a\u0930 GST (18%)'], ['Language', '\u00e0\u00a4\u00ad\u00e0\u00a4\u00be\u00e0\u00a4\u00b7\u00e0\u00a4\u00be'],
   ['English', 'English'],
   ['Hindi', 'Hindi'],
   ['Consent', '\u00e0\u00a4\u00b8\u00e0\u00a4\u00b9\u00e0\u00a4\u00ae\u00e0\u00a4\u00a4\u00e0\u00a4\u00bf'],
@@ -234,13 +234,13 @@ const PHRASE_PAIRS = [
   ['Suggested verified bank details', 'सुझाए गए सत्यापित बैंक विवरण'],
   ['Use Saved Details', 'सेव किए गए विवरण उपयोग करें'],
   ['USE SAVED DETAILS', 'सेव किए गए विवरण उपयोग करें'],
-  ['Account Number', 'खाता नंबर'],
+  ['Salaried Account Number', 'वेतनभोगी खाता संख्या'],
   ['IFSC Code', 'आईएफएससी कोड'],
   ['Account:', 'खाता:'],
   ['IFSC:', 'आईएफएससी:'],
-  ['Enter your bank account number', 'अपना बैंक खाता नंबर दर्ज करें'],
-  ['Hide account number', 'खाता नंबर छुपाएं'],
-  ['Show account number', 'खाता नंबर दिखाएं'],
+  ['Enter your salaried account number', 'अपना वेतनभोगी खाता संख्या दर्ज करें'],
+  ['Hide salaried account number', 'वेतनभोगी खाता संख्या छुपाएं'],
+  ['Show salaried account number', 'वेतनभोगी खाता संख्या दिखाएं'],
   ['Hide IFSC code', 'आईएफएससी कोड छुपाएं'],
   ['Show IFSC code', 'आईएफएससी कोड दिखाएं'],
   ['I consent to bank account verification and data processing.', 'मैं बैंक खाता सत्यापन और डेटा प्रोसेसिंग के लिए सहमति देता/देती हूँ।'],

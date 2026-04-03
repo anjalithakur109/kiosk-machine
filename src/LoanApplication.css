@@ -955,32 +955,6 @@
     line-height: 1.5;
 }
 
-.digilocker-status-circle {
-    width: 46px;
-    height: 46px;
-    border-radius: 50%;
-    border: 2px solid #cbd5e1;
-    background: #fff;
-    color: transparent;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex: 0 0 auto;
-    font-size: 1.2rem;
-    font-weight: 800;
-}
-
-.digilocker-status-circle.pending {
-    border-color: #93c5fd;
-    background: #eff6ff;
-}
-
-.digilocker-status-circle.success {
-    border-color: #16a34a;
-    background: #16a34a;
-    color: #fff;
-}
-
 .digilocker-status-text {
     color: #334155;
     font-size: 0.95rem;

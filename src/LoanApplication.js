@@ -935,7 +935,7 @@ function LoanApplication() {
         if (!expectedAccountLast4) return true;
         const enteredLast4 = bankDetails.accountNumber.slice(-4);
         if (enteredLast4 && enteredLast4 === expectedAccountLast4) return true;
-        showPopup(`Please enter the correct account number ending with ${expectedAccountLast4}.`, "error");
+        showPopup(`Please enter the correct salaried account number ending with ${expectedAccountLast4}.`, "error");
         return false;
     };
     const validateEnteredAccountAgainstCamsEvent = useEffectEvent(() => validateEnteredAccountAgainstCams());
@@ -2140,7 +2140,7 @@ function LoanApplication() {
         if (account.ifscCode) {
             setBankDetails((prev) => ({ ...prev, ifscCode: account.ifscCode }));
         }
-        showPopup("Account selected. Enter full account number for penny drop and verification.", "success");
+        showPopup("Account selected. Enter full salaried account number for penny drop and verification.", "success");
     };
 
     const stopCameraStream = () => {
@@ -2294,7 +2294,7 @@ function LoanApplication() {
             return;
         }
         if (bankDetails.accountNumber.length < 10 || bankDetails.ifscCode.length !== 11) {
-            showPopup("Please enter valid account number and 11-digit IFSC code.", "error");
+            showPopup("Please enter a valid salaried account number and 11-digit IFSC code.", "error");
             return;
         }
         if (!validateEnteredAccountAgainstCams()) {
@@ -2323,7 +2323,7 @@ function LoanApplication() {
             });
             const data = await response.json();
             if (!response.ok || !data.success) {
-                showPopup(data.message || "Bank account verification failed. Please check account number and IFSC.", "error");
+                showPopup(data.message || "Bank account verification failed. Please check salaried account number and IFSC.", "error");
                 return;
             }
 
@@ -3451,18 +3451,18 @@ function LoanApplication() {
                                 </div>
                             )}
                             <div className="form-group" ref={accountFieldRef}>
-                                <label htmlFor="accountNumber">Account Number</label>
-                                <div className="field-helper-text">Required for penny drop, bank verification, and disbursement. The account aggregator does not expose the full account number here.</div>
+                                <label htmlFor="accountNumber">Salaried Account Number</label>
+                                <div className="field-helper-text">Required for penny drop, bank verification, and disbursement. The account aggregator does not expose the full salaried account number here.</div>
                                 {expectedAccountLast4 && (
                                     <div className="field-helper-text" style={{ color: '#0f766e' }}>
-                                        Enter the salary account number ending with {expectedAccountLast4}. We will match this before penny drop.
+                                        Enter the salaried account number ending with {expectedAccountLast4}. We will match this before penny drop.
                                     </div>
                                 )}
                                 <div className="input-with-toggle">
                                     <input
                                         type="tel"
                                         id="accountNumber"
-                                        placeholder="Enter your bank account number"
+                                        placeholder="Enter your salaried account number"
                                         value={
                                             showSensitiveFields.accountNumber || isAccountFocused
                                                 ? bankDetails.accountNumber
@@ -3487,7 +3487,7 @@ function LoanApplication() {
                                         type="button"
                                         className="visibility-toggle-btn"
                                         onClick={() => toggleFieldVisibility('accountNumber')}
-                                        aria-label={showSensitiveFields.accountNumber ? 'Hide account number' : 'Show account number'}
+                                        aria-label={showSensitiveFields.accountNumber ? 'Hide salaried account number' : 'Show salaried account number'}
                                     >
                                         <VisibilityIcon visible={showSensitiveFields.accountNumber} />
                                     </button>
@@ -3843,9 +3843,6 @@ function LoanApplication() {
                                                 <h4>Aadhaar verification</h4>
                                                 <p>Click the button below to continue Aadhaar verification in a separate verification window.</p>
                                             </div>
-                                            <div className={`digilocker-status-circle ${aadhaarFetchState.fetched ? 'success' : digilockerState.polling ? 'pending' : 'idle'}`}>
-                                                {aadhaarFetchState.fetched ? '✓' : ''}
-                                            </div>
                                         </div>
                                         <div className="digilocker-status-text">
                                             {aadhaarFetchState.fetched ? 'Aadhaar check done' : digilockerState.polling ? 'Waiting for Aadhaar approval' : 'Not started'}
@@ -3892,36 +3889,22 @@ function LoanApplication() {
 
                                 <div className="form-group" style={{ marginTop: '4px' }}>
                                     <label style={{ marginBottom: '8px', color: '#000' }}>Consent <span style={{ color: '#ef4444' }}>*</span></label>
-                                    <label htmlFor="aadhaarConsent" style={{ display: 'flex', alignItems: 'center', gap: '10px', color: '#000', fontSize: '0.92rem', cursor: 'pointer' }}>
-                                        <input
-                                            type="checkbox"
-                                            id="aadhaarConsent"
-                                            name="aadhaarConsent"
-                                            checked={aadhaarConsent}
-                                            onChange={(e) => setAadhaarConsent(e.target.checked)}
-                                            required
-                                            style={{ display: 'none' }}
-                                        />
-                                        <span
-                                            style={{
-                                                width: '18px',
-                                                height: '18px',
-                                                border: '2px solid #64748b',
-                                                borderRadius: '3px',
-                                                display: 'inline-flex',
-                                                alignItems: 'center',
-                                                justifyContent: 'center',
-                                                background: aadhaarConsent ? '#16a34a' : '#fff',
-                                                color: '#fff',
-                                                fontWeight: '800',
-                                                fontSize: '12px',
-                                                lineHeight: 1
-                                            }}
-                                        >
-                                            {aadhaarConsent ? '✓' : ''}
-                                        </span>
+                                    <button
+                                        type="button"
+                                        onClick={() => setAadhaarConsent((prev) => !prev)}
+                                        aria-pressed={aadhaarConsent}
+                                        style={{
+                                            border: 'none',
+                                            background: 'transparent',
+                                            padding: 0,
+                                            color: '#000',
+                                            fontSize: '0.92rem',
+                                            cursor: 'pointer',
+                                            textAlign: 'left'
+                                        }}
+                                    >
                                         I consent to Digilocker e-Aadhaar verification and data processing.
-                                    </label>
+                                    </button>
                                 </div>
 
                                 <button

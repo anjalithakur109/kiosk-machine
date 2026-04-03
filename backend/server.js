@@ -18,6 +18,7 @@ const { buildFinncubeUnderwritingSnapshot, evaluateEligibilityDecision, getFrien
 const { analyzeAaSalaryTransactions } = require('./businessRules/salaryRuleEngine');
 const { getRecentCamsSalarySignal, deriveCrifUnderwritingSignals } = require('./services/underwritingSignals');
 const { fetchAndStoreCrifCreditReport: fetchAndStoreCrifCreditReportService } = require('./services/crifService');
+const { createUserAccessTokenService } = require('./services/userAccessTokenService');
 const { createRateLimitService } = require('./services/rateLimitService');
 const { createWebhookSecurityService } = require('./services/webhookSecurityService');
 const { createProviderClientService } = require('./services/providerClientService');
@@ -63,6 +64,12 @@ const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 const PRE_APPROVED_LOAN_AMOUNT = 50000;
 const PROCESSING_FEE_RATE = 0.10;
 const GST_ON_FEE_RATE = 0.18;
+const USER_ACCESS_TOKEN_SECRET = String(process.env.USER_ACCESS_TOKEN_SECRET || process.env.JWT_SECRET || '').trim();
+const USER_ACCESS_TOKEN_TTL_SECONDS = Math.max(60, Number(process.env.USER_ACCESS_TOKEN_TTL_SECONDS || 12 * 60 * 60));
+const userAccessTokenService = createUserAccessTokenService({
+    secret: USER_ACCESS_TOKEN_SECRET,
+    expiresInSeconds: USER_ACCESS_TOKEN_TTL_SECONDS
+});
 
 function toProviderBoolean(value) {
     return Boolean(value);
@@ -7281,7 +7288,8 @@ registerAuthRoutes(app, {
     evaluateOfferFromCreditReport,
     PRE_APPROVED_LOAN_AMOUNT,
     insertOfferDecisionAuditLog,
-    getFriendlyDecisionReason
+    getFriendlyDecisionReason,
+    issueUserAccessToken: userAccessTokenService.issueToken
 });
 
 registerSupportRoutes(app, {
@@ -7305,7 +7313,9 @@ registerSupportRoutes(app, {
     PRE_APPROVED_LOAN_AMOUNT,
     logAaEvent,
     getRuntimeFeatureConfigFromDb,
-    insertOfferDecisionAuditLog
+    insertOfferDecisionAuditLog,
+    verifyUserAccessToken: userAccessTokenService.verifyToken,
+    extractBearerToken: userAccessTokenService.extractBearerToken
 });
 
 registerMediaRoutes(app, {

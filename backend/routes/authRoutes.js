@@ -52,7 +52,8 @@ function registerAuthRoutes(app, deps) {
     evaluateOfferFromCreditReport,
     PRE_APPROVED_LOAN_AMOUNT,
     insertOfferDecisionAuditLog,
-    getFriendlyDecisionReason
+    getFriendlyDecisionReason,
+    issueUserAccessToken
   } = deps
 
   app.post('/api/signup', async (req, res) => {
@@ -454,11 +455,11 @@ function registerAuthRoutes(app, deps) {
             message: PAN_MOBILE_MISMATCH_MESSAGE
           })
         }
-        const breConfig = await getBreRuleConfigFromDb()
         const breInput = {
           ...(creditReport || {}),
           dateOfBirth: panVerification?.dob || panVerification?.responseJson?.result?.dob || null
         }
+        const breConfig = await getBreRuleConfigFromDb()
         const offerDecision = evaluateOfferFromCreditReport(breInput, breConfig)
         const offerDecisionWithDisplayReason = {
           ...offerDecision,
@@ -476,6 +477,7 @@ function registerAuthRoutes(app, deps) {
           })
         }
         const offeredAmount = Number(offerDecision.amount || PRE_APPROVED_LOAN_AMOUNT)
+        const accessToken = issueUserAccessToken({ mobile })
         await insertOfferDecisionAuditLog({
           userId: targetUser.id || null,
           mobileNumber: mobile,
@@ -505,7 +507,8 @@ function registerAuthRoutes(app, deps) {
           pan_number: panNumber || targetUser.pan_number,
           loan_target: offeredAmount,
           cibil_score: creditReport?.creditScore ?? null,
-          credit_report: creditReport || null
+          credit_report: creditReport || null,
+          current_offer: offerDecisionWithDisplayReason
         }
 
         res.json({
@@ -514,7 +517,10 @@ function registerAuthRoutes(app, deps) {
           user: updatedUser,
           offeredAmount,
           offerRule: offerDecisionWithDisplayReason,
-          isNewUser: false
+          isNewUser: false,
+          token: accessToken.token,
+          tokenExpiresAt: accessToken.expiresAt,
+          tokenExpiresInSeconds: accessToken.expiresInSeconds
         })
       } else {
         let creditReport = null
@@ -590,11 +596,11 @@ function registerAuthRoutes(app, deps) {
             ]
           )
         }
-        const breConfig = await getBreRuleConfigFromDb()
         const breInput = {
           ...(creditReport || {}),
           dateOfBirth: panVerification?.dob || panVerification?.responseJson?.result?.dob || null
         }
+        const breConfig = await getBreRuleConfigFromDb()
         const offerDecision = evaluateOfferFromCreditReport(breInput, breConfig)
         const offerDecisionWithDisplayReason = {
           ...offerDecision,
@@ -612,6 +618,7 @@ function registerAuthRoutes(app, deps) {
           })
         }
         const offeredAmount = Number(offerDecision.amount || PRE_APPROVED_LOAN_AMOUNT)
+        const accessToken = issueUserAccessToken({ mobile })
         await insertOfferDecisionAuditLog({
           userId: insertResult.insertId || null,
           mobileNumber: mobile,
@@ -643,7 +650,8 @@ function registerAuthRoutes(app, deps) {
           pan_number: panNumber,
           loan_target: offeredAmount,
           cibil_score: creditReport?.creditScore ?? null,
-          credit_report: creditReport || null
+          credit_report: creditReport || null,
+          current_offer: offerDecisionWithDisplayReason
         }
 
         res.json({
@@ -652,7 +660,10 @@ function registerAuthRoutes(app, deps) {
           user: newUser,
           offeredAmount,
           offerRule: offerDecisionWithDisplayReason,
-          isNewUser: true
+          isNewUser: true,
+          token: accessToken.token,
+          tokenExpiresAt: accessToken.expiresAt,
+          tokenExpiresInSeconds: accessToken.expiresInSeconds
         })
       }
     } catch (error) {

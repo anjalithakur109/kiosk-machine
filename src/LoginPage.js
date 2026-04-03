@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import './LoginPage.css';
 import { Link, useNavigate } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
+import { clearUserSession } from './authSession';
 import { useLanguage } from './languageContext';
 import { getLocalizedName } from './nameLocalization';
 
@@ -323,8 +324,12 @@ const LoginPage = () => {
 
             if (response.ok) {
                 if (data.user) {
+                    clearUserSession();
                     const mergedUser = preserveFirstProfilePic(data.user);
                     localStorage.setItem('user', JSON.stringify(mergedUser));
+                    if (data.token) {
+                        localStorage.setItem('token', data.token);
+                    }
                     const displayName = mergedUser.full_name || 'Customer';
                     const localizedDisplayName = getLocalizedName(displayName, language) || displayName;
                     const offeredAmount = Number(data.offeredAmount || mergedUser.current_offer?.offeredAmount || 0);

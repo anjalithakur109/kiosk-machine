@@ -3,6 +3,7 @@ import './LoanApplication.css';
 import './LoginPage.css';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
+import { clearUserSession, fetchUserDataWithAuth } from './authSession';
 import { useLanguage } from './languageContext';
 import { getLocalizedName } from './nameLocalization';
 import { isKioskBridgeAvailable, launchExternalJourneyInKioskWrapper } from './kioskBridge';
@@ -168,6 +169,14 @@ const isMissingTempSelfieErrorMessage = (message) => {
 };
 
 const getFriendlyOfferDeclineMessage = (currentOffer) => {
+    const exactBackendReason = [
+        String(currentOffer?.ruleCode || '').trim(),
+        String(currentOffer?.reason || '').trim()
+    ].filter(Boolean).join(': ');
+    if (exactBackendReason) {
+        return exactBackendReason;
+    }
+
     const backendDisplayReason = String(currentOffer?.displayReason || '').trim();
     if (backendDisplayReason) {
         return backendDisplayReason;
@@ -1257,14 +1266,11 @@ function LoanApplication() {
                 return fallbackData;
             }
 
-            const baseUrl = getApiBaseUrl();
-            const r = await fetch(`${baseUrl}/api/user-data?mobile=${encodeURIComponent(mobile)}`);
-            if (r.status === 404) {
+            const r = await fetchUserDataWithAuth(mobile);
+            if (r.status === 401 || r.status === 403 || r.status === 404) {
                 clearLoanApplicationProgress(mobile).catch((_error) => { });
                 clearPersistedLoanApplicationState();
-                localStorage.removeItem('user');
-                localStorage.removeItem('token');
-                sessionStorage.clear();
+                clearUserSession();
                 navigate('/login', { replace: true });
                 return null;
             }

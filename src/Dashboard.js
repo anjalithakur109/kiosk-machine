@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import './Dashboard.css';
 import { useNavigate } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
+import { clearUserSession, fetchUserDataWithAuth } from './authSession';
 import {
     getKioskRuntimeConfig,
     launchPayuInKioskWrapper,
@@ -10,6 +11,12 @@ import {
 } from './kioskBridge';
 import { useLanguage } from './languageContext';
 import { getLocalizedName } from './nameLocalization';
+
+const formatCurrentOfferReason = (offer) => {
+    const ruleCode = String(offer?.ruleCode || '').trim();
+    const reason = String(offer?.reason || '').trim();
+    return [ruleCode, reason].filter(Boolean).join(': ');
+};
 
 const getCreditScoreMeta = (score) => {
     const numericScore = Number(score);
@@ -114,7 +121,7 @@ function Dashboard() {
             marketingLimit: Number(storedUser.marketing_limit) || Number(storedUser.loan_target) || 50000,
             currentOfferAmount: Number(storedUser.current_offer?.offeredAmount) || 0,
             currentOfferEligible: Boolean(storedUser.current_offer?.isEligible),
-            currentOfferReason: storedUser.current_offer?.reason || '',
+            currentOfferReason: formatCurrentOfferReason(storedUser.current_offer),
             profilePic: storedUser.profile_pic_url || null,
             panNumber: storedUser.pan_number || '--',
             joinedAt: storedUser.created_at || null,
@@ -130,13 +137,9 @@ function Dashboard() {
         const fetchUserData = async () => {
             if (!user.mobile || user.mobile === '--') return;
             try {
-                const baseUrl = getApiBaseUrl();
-                const response = await fetch(`${baseUrl}/api/user-data?mobile=${user.mobile}`);
-                if (response.status === 404) {
-                    localStorage.removeItem('user');
-                    localStorage.removeItem('token');
-                    localStorage.removeItem('loan_application_saved_state');
-                    sessionStorage.clear();
+                const response = await fetchUserDataWithAuth(user.mobile);
+                if (response.status === 401 || response.status === 403 || response.status === 404) {
+                    clearUserSession();
                     navigate('/login', { replace: true });
                     return;
                 }
@@ -154,7 +157,7 @@ function Dashboard() {
                             marketingLimit: Number(mergedUser.marketing_limit) || Number(mergedUser.loan_target) || prev.marketingLimit,
                             currentOfferAmount: Number(mergedUser.current_offer?.offeredAmount) || 0,
                             currentOfferEligible: Boolean(mergedUser.current_offer?.isEligible),
-                            currentOfferReason: mergedUser.current_offer?.reason || '',
+                            currentOfferReason: formatCurrentOfferReason(mergedUser.current_offer),
                             aadhaarLast4: mergedUser.aadhaar_last4 || null,
                             aadhaarMaskedUid: mergedUser.aadhaar_verification?.maskedUid || mergedUser.aadhaarMaskedUid || prev.aadhaarMaskedUid || null,
                             panAddress: mergedUser.pan_address || null,

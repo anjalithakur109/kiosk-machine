@@ -267,7 +267,9 @@ function registerSupportRoutes(app, deps) {
     PRE_APPROVED_LOAN_AMOUNT,
     logAaEvent,
     getRuntimeFeatureConfigFromDb,
-    insertOfferDecisionAuditLog
+    insertOfferDecisionAuditLog,
+    verifyUserAccessToken,
+    extractBearerToken
   } = deps
 
   app.get('/api/health', async (_req, res) => {
@@ -415,6 +417,28 @@ function registerSupportRoutes(app, deps) {
   app.get('/api/user-data', async (req, res) => {
     const { mobile } = req.query
     if (!mobile) return res.status(400).json({ message: 'Mobile is required' })
+
+    const accessToken = extractBearerToken(req.headers.authorization)
+    if (!accessToken) {
+      return res.status(401).json({ success: false, message: 'Missing bearer token' })
+    }
+
+    const tokenVerification = verifyUserAccessToken(accessToken)
+    if (!tokenVerification.valid) {
+      return res.status(401).json({
+        success: false,
+        message: tokenVerification.message || 'Invalid bearer token',
+        code: tokenVerification.code || 'TOKEN_INVALID'
+      })
+    }
+
+    if (String(tokenVerification.payload.mobile || '').trim() !== String(mobile || '').trim()) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access token mobile does not match requested mobile',
+        code: 'TOKEN_MOBILE_MISMATCH'
+      })
+    }
 
     try {
       const results = await db.query(`SELECT * FROM users WHERE mobile_number = ?`, [mobile])

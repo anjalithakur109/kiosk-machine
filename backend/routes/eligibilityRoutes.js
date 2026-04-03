@@ -160,11 +160,11 @@ function registerEligibilityRoutes(app, deps) {
         parseNumberLike
       })
 
-      const breConfig = await getBreRuleConfigFromDb()
       const breInput = {
         ...(creditReport || {}),
         dateOfBirth: panData?.dob || null
       }
+      const breConfig = await getBreRuleConfigFromDb()
       const latestCamsProfile = await getLatestCamsSalaryProfile({
         mobileNumber: String(mobile || panData.mobile_number || panData.mobile || '').trim(),
         panNumber,

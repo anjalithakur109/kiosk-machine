@@ -84,6 +84,7 @@ const UiIcon = ({ name, size = 22, stroke = 'currentColor' }) => {
 };
 
 const PAYU_POPUP_NAME = 'payuHostedCheckout';
+const SUPPORT_POPUP_NAME = 'troubleLoginSupport';
 
 const getAadhaarDisplayValue = (maskedUid, aadhaarLast4) => {
     const safeMaskedUid = String(maskedUid || '').trim();
@@ -104,6 +105,71 @@ const formatDobDisplayValue = (dob, locale = 'en-IN') => {
     });
 };
 
+const getProfileCompletionMeta = (user) => {
+    const checks = [
+        Boolean(String(user?.name || '').trim() && String(user?.name || '').trim().toLowerCase() !== 'user'),
+        Boolean(String(user?.mobile || '').trim() && String(user?.mobile || '').trim() !== '--'),
+        Boolean(String(user?.panNumber || '').trim() && String(user?.panNumber || '').trim() !== '--'),
+        Boolean(String(user?.dob || '').trim()),
+        Boolean(String(user?.panAddress || '').trim()),
+        Boolean(String(user?.aadhaarLast4 || '').trim() || String(user?.aadhaarMaskedUid || '').trim()),
+        Boolean(Number(user?.cibilScore) > 0),
+        Boolean(String(user?.profilePic || '').trim())
+    ];
+
+    const completedCount = checks.filter(Boolean).length;
+    const percentage = Math.round((completedCount / checks.length) * 100);
+
+    if (percentage >= 90) {
+        return { percentage, helperText: 'Profile is nearly complete' };
+    }
+    if (percentage >= 70) {
+        return { percentage, helperText: 'KYC is in progress' };
+    }
+    if (percentage >= 40) {
+        return { percentage, helperText: 'Basic profile is available' };
+    }
+    return { percentage, helperText: 'Complete more profile details' };
+};
+
+const getJourneyProgressMeta = ({ user, hasCurrentOffer, loanCount }) => {
+    const hasMobile = Boolean(String(user?.mobile || '').trim() && String(user?.mobile || '').trim() !== '--');
+    const hasPan = Boolean(String(user?.panNumber || '').trim() && String(user?.panNumber || '').trim() !== '--');
+    const hasKyc = Boolean(String(user?.aadhaarLast4 || '').trim() || String(user?.aadhaarMaskedUid || '').trim());
+    const hasDisbursedLoan = Number(loanCount || 0) > 0;
+
+    let currentJourneyStep = 1;
+    if (hasMobile) currentJourneyStep = 2;
+    if (hasPan) currentJourneyStep = 3;
+    if (hasKyc) currentJourneyStep = 4;
+    if (hasCurrentOffer) currentJourneyStep = 5;
+    if (hasDisbursedLoan) currentJourneyStep = 6;
+
+    const journeySteps = [
+        { id: 1, title: 'Mobile OTP Verified', subtitle: hasMobile ? 'Login authentication completed' : 'Verify mobile OTP to begin' },
+        { id: 2, title: 'PAN Verified', subtitle: hasPan ? (user.panNumber || 'Identity verified successfully') : 'Complete PAN verification' },
+        { id: 3, title: 'KYC Completion', subtitle: hasKyc ? 'Aadhaar and profile KYC completed' : 'Complete Aadhaar verification to continue' },
+        { id: 4, title: 'Offer Ready', subtitle: hasCurrentOffer ? 'Eligible amount is available' : 'Offer will appear after BRE evaluation' },
+        { id: 5, title: 'Loan Selection', subtitle: hasCurrentOffer ? 'Choose amount and tenure' : 'Select terms after eligibility is available' },
+        { id: 6, title: 'Disbursement', subtitle: hasDisbursedLoan ? 'Loan has moved into repayment/disbursement lifecycle' : 'Amount credited to your bank account' }
+    ];
+
+    const nextMilestone = hasDisbursedLoan
+        ? { title: 'Repayment Active', subtitle: 'Review due amount and repayment status' }
+        : hasCurrentOffer
+            ? { title: 'Loan Selection', subtitle: 'Choose amount and tenure' }
+            : hasKyc
+                ? { title: 'Offer Ready', subtitle: 'Final BRE eligibility is being prepared' }
+                : { title: 'Complete KYC', subtitle: 'Verify Aadhaar to continue' };
+
+    return {
+        currentJourneyStep,
+        totalSteps: journeySteps.length,
+        journeySteps,
+        nextMilestone
+    };
+};
+
 const preserveFirstProfilePic = (nextUser) => {
     const existingUser = JSON.parse(localStorage.getItem('user') || '{}');
     const existingProfilePic = String(existingUser.profile_pic_url || '').trim();
@@ -121,6 +187,7 @@ function Dashboard() {
     const { language } = useLanguage();
     const isHindi = language === 'hi';
     const payuPopupRef = useRef(null);
+    const supportPopupRef = useRef(null);
     const [confetti, setConfetti] = useState([]);
     const [user, setUser] = useState(() => {
         const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
@@ -219,6 +286,23 @@ function Dashboard() {
     const activeLoanCount = repaymentState.loans.filter((loan) => Number(loan.dueAmount || 0) > 0).length;
     const localizedUserName = getLocalizedName(user.name, language) || user.name;
     const localizedFirstName = localizedUserName.split(' ')[0] || localizedUserName;
+    const profileCompletionMetaBase = getProfileCompletionMeta(user);
+    const profileCompletionMeta = {
+        percentage: profileCompletionMetaBase.percentage,
+        helperText: isHindi
+            ? ({
+                'Profile is nearly complete': 'प्रोफाइल लगभग पूरी है',
+                'KYC is in progress': 'केवाईसी प्रगति पर है',
+                'Basic profile is available': 'बेसिक प्रोफाइल उपलब्ध है',
+                'Complete more profile details': 'और प्रोफाइल विवरण पूरा करें'
+            }[profileCompletionMetaBase.helperText] || profileCompletionMetaBase.helperText)
+            : profileCompletionMetaBase.helperText
+    };
+    const journeyProgressMeta = getJourneyProgressMeta({
+        user,
+        hasCurrentOffer,
+        loanCount: repaymentState.loans.length
+    });
 
     useEffect(() => {
         const fetchRepayments = async () => {
@@ -327,6 +411,30 @@ function Dashboard() {
         if (!result?.ok && result?.reason === 'admin-password-not-configured') {
             window.alert('Set KIOSK_ADMIN_PASSWORD or KIOSK_ADMIN_PASSWORD_SHA256 before using kiosk exit.');
         }
+    };
+
+    const handleOpenSupportPopup = () => {
+        const popupWidth = 560;
+        const popupHeight = 760;
+        const left = Math.max(0, Math.round((window.screen.width - popupWidth) / 2));
+        const top = Math.max(0, Math.round((window.screen.height - popupHeight) / 2));
+        const popupFeatures = `popup=yes,width=${popupWidth},height=${popupHeight},left=${left},top=${top},resizable=yes,scrollbars=yes`;
+        let popup = supportPopupRef.current;
+
+        if (!popup || popup.closed) {
+            popup = window.open('/trouble-login', SUPPORT_POPUP_NAME, popupFeatures);
+            supportPopupRef.current = popup;
+        } else {
+            popup.location.href = '/trouble-login';
+            popup.focus();
+        }
+
+        if (!popup) {
+            window.alert('Popup was blocked. Please allow popups to open Help & Support.');
+            return;
+        }
+
+        popup.focus();
     };
 
     const submitPaymentToPopup = (params) => {
@@ -440,14 +548,7 @@ function Dashboard() {
         switch (activeTab) {
             case 'dashboard':
                 {
-                    const currentJourneyStep = user.aadhaarLast4 ? 3 : 2;
-                    const journeySteps = [
-                        { id: 1, title: 'Mobile OTP Verified', subtitle: 'Login authentication completed' },
-                        { id: 2, title: 'PAN Verified', subtitle: user.panNumber && user.panNumber !== '--' ? `${user.panNumber}` : 'Identity verified successfully' },
-                        { id: 3, title: 'KYC Completion', subtitle: 'Aadhaar OTP and selfie verification' },
-                        { id: 4, title: 'Loan Offer Selection', subtitle: 'Choose amount and tenure' },
-                        { id: 5, title: 'Disbursement', subtitle: 'Amount credited to your bank account' }
-                    ];
+                    const { currentJourneyStep, journeySteps, totalSteps, nextMilestone } = journeyProgressMeta;
 
                     return (
                         <>
@@ -484,7 +585,7 @@ function Dashboard() {
                                 <aside className="journey-card">
                                     <div className="journey-head">
                                         <h3>Journey Progress</h3>
-                                        <span className="journey-step-count">Step {currentJourneyStep} of 5</span>
+                                        <span className="journey-step-count">Step {currentJourneyStep} of {totalSteps}</span>
                                     </div>
                                     <div className="journey-list">
                                         {journeySteps.map((step) => {
@@ -515,8 +616,8 @@ function Dashboard() {
                                 </div>
                                 <div className="summary-pill-card">
                                     <span className="summary-pill-label">Profile Completion</span>
-                                    <strong>{user.aadhaarLast4 ? '78%' : '52%'}</strong>
-                                    <small>{user.aadhaarLast4 ? 'KYC in progress' : 'PAN done, KYC pending'}</small>
+                                    <strong>{profileCompletionMeta.percentage}%</strong>
+                                    <small>{profileCompletionMeta.helperText}</small>
                                 </div>
                                 <div className="summary-pill-card">
                                     <span className="summary-pill-label">Active Loans</span>
@@ -525,8 +626,8 @@ function Dashboard() {
                                 </div>
                                 <div className="summary-pill-card">
                                     <span className="summary-pill-label">Next Milestone</span>
-                                    <strong>{user.aadhaarLast4 ? 'Offer Select' : 'Complete KYC'}</strong>
-                                    <small>{user.aadhaarLast4 ? 'Choose amount and tenure' : 'Verify Aadhaar to continue'}</small>
+                                    <strong>{nextMilestone.title}</strong>
+                                    <small>{nextMilestone.subtitle}</small>
                                 </div>
                             </section>
 
@@ -557,7 +658,7 @@ function Dashboard() {
                                                 →
                                             </div>
                                         </div>
-                                        <div className="action-card" onClick={() => alert("Support agent connecting...")}>
+                                        <div className="action-card" onClick={handleOpenSupportPopup}>
                                             <div className="icon-box" style={{ background: '#fff7ed', color: '#f97316' }}><UiIcon name="support" /></div>
                                             <div className="action-info">
                                                 <h4>Help & Support</h4>
@@ -786,6 +887,10 @@ function Dashboard() {
                                             <div>
                                                 <span>{isHindi ? 'कुल पुनर्भुगतान' : 'Total Repayment'}</span>
                                                 <strong>₹{Number(loan.totalRepaymentAmount || 0).toLocaleString('en-IN')}</strong>
+                                            </div>
+                                            <div>
+                                                <span>{isHindi ? 'आज की देय पुनर्भुगतान राशि' : "Repayment as on today's"}</span>
+                                                <strong>₹{Number(loan.dueAmount || 0).toLocaleString('en-IN')}</strong>
                                             </div>
                                             <div>
                                                 <span>{isHindi ? 'बकाया' : 'Outstanding'}</span>
@@ -1034,12 +1139,8 @@ function Dashboard() {
                             </div>
 
                             <div className="settings-card settings-signout-card">
-                                <div>
-                                    <p className="settings-card-kicker">{isHindi ? 'सेशन समाप्ति' : 'Session Exit'}</p>
-                                    <h3>{isHindi ? 'साइन आउट' : 'Sign Out'}</h3>
-                                    <p className="settings-signout-copy">{isHindi ? 'जब आप खाता समीक्षा पूरी कर लें, तब इस कियोस्क सेशन को सुरक्षित रूप से समाप्त करें।' : 'End this kiosk session securely when you are done reviewing your account.'}</p>
-                                </div>
-                                <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                                <div className="settings-signout-actions">
+                                    <button className="settings-logout-btn settings-logout-btn-primary" onClick={handleLogout}>{isHindi ? 'लॉगआउट' : 'Logout'}</button>
                                     {kioskRuntime.isElectron && (
                                         <button
                                             className="settings-logout-btn"
@@ -1054,7 +1155,11 @@ function Dashboard() {
                                                 : (isHindi ? 'कियोस्क एक्ज़िट सेटअप' : 'Exit Kiosk Setup')}
                                         </button>
                                     )}
-                                    <button className="settings-logout-btn" onClick={handleLogout}>{isHindi ? 'लॉगआउट' : 'Logout'}</button>
+                                </div>
+                                <div className="settings-signout-text">
+                                    <p className="settings-card-kicker">{isHindi ? 'सेशन समाप्ति' : 'Session Exit'}</p>
+                                    <h3>{isHindi ? 'साइन आउट' : 'Sign Out'}</h3>
+                                    <p className="settings-signout-copy">{isHindi ? 'जब आप खाता समीक्षा पूरी कर लें, तब इस कियोस्क सेशन को सुरक्षित रूप से समाप्त करें।' : 'End this kiosk session securely when you are done reviewing your account.'}</p>
                                 </div>
                             </div>
                         </section>

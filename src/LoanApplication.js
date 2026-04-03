@@ -84,6 +84,15 @@ const DEFAULT_MONEYONE_STATE = {
     session: null
 };
 
+const MIN_LOAN_TENURE_DAYS = 7;
+const MAX_LOAN_TENURE_DAYS = 45;
+
+const clampLoanTenureDays = (value) => {
+    const numeric = Number(value || 0);
+    if (!Number.isFinite(numeric)) return 30;
+    return Math.min(MAX_LOAN_TENURE_DAYS, Math.max(MIN_LOAN_TENURE_DAYS, Math.round(numeric)));
+};
+
 const getDisplayMessage = (message, fallback = 'Something went wrong.') => {
     if (typeof message === 'string') {
         const trimmed = message.trim();
@@ -289,13 +298,13 @@ const getAaStatusViewModel = ({ aaStatus, hasFreshAaProfile, moneyOneState, trac
                     ? 'Complete the CAMS consent in this verification window. We will keep checking the status automatically.'
                     : moneyOneState.status === 'WAITING_FOR_CONSENT'
                         ? 'CAMS consent is still pending. Complete the AA window and we will continue checking automatically.'
-                    : moneyOneState.fetchingData
-                        ? 'Consent is complete. Fetching bank statement data automatically.'
-                        : moneyOneState.consentId && !moneyOneState.accounts.length
-                            ? (trackingElapsedSeconds >= 20
-                                ? `Consent is complete. We have been waiting ${formattedElapsed} for AA bank data and will keep tracking it automatically.`
-                                : 'Consent is complete. Waiting for AA bank data and tracking it automatically.')
-                            : 'CAMS verification is in progress. We will keep checking automatically.')
+                        : moneyOneState.fetchingData
+                            ? 'Consent is complete. Fetching bank statement data automatically.'
+                            : moneyOneState.consentId && !moneyOneState.accounts.length
+                                ? (trackingElapsedSeconds >= 20
+                                    ? `Consent is complete. We have been waiting ${formattedElapsed} for AA bank data and will keep tracking it automatically.`
+                                    : 'Consent is complete. Waiting for AA bank data and tracking it automatically.')
+                                : 'CAMS verification is in progress. We will keep checking automatically.')
         };
     }
 
@@ -582,7 +591,7 @@ function LoanApplication() {
     });
     const [selectedOffer, setSelectedOffer] = useState(null);
     const [selectedAmount, setSelectedAmount] = useState(requestedAmountFromState > 0 ? requestedAmountFromState : 0);
-    const [selectedTenure, setSelectedTenure] = useState(30);
+    const [selectedTenure, setSelectedTenure] = useState(clampLoanTenureDays(30));
     const [loanJourney, setLoanJourney] = useState(null);
     const [bankDetails, setBankDetails] = useState(DEFAULT_BANK_DETAILS);
     const [savedBankSuggestion, setSavedBankSuggestion] = useState(null);
@@ -639,6 +648,13 @@ function LoanApplication() {
     }, [hasBackendApprovedOffer, approvedOfferAmount, requestedAmount]);
 
     useEffect(() => {
+        setSelectedTenure((prev) => {
+            const clamped = clampLoanTenureDays(prev);
+            return clamped === prev ? prev : clamped;
+        });
+    }, [selectedTenure]);
+
+    useEffect(() => {
         if (!runtimeFeatureConfigReady) {
             return;
         }
@@ -683,7 +699,7 @@ function LoanApplication() {
                     : DEFAULT_AADHAAR_FETCH_STATE);
                 setSelectedOffer(savedState.selectedOffer || null);
                 setSelectedAmount(savedState.selectedAmount || requestedAmount);
-                setSelectedTenure(savedState.selectedTenure || 30);
+                setSelectedTenure(clampLoanTenureDays(savedState.selectedTenure || 30));
                 setLoanJourney(savedState.loanJourney || null);
                 setBankDetails(savedState.bankDetails || DEFAULT_BANK_DETAILS);
                 setSavedBankSuggestion(savedState.savedBankSuggestion || null);
@@ -1790,12 +1806,6 @@ function LoanApplication() {
         };
     }, [verificationData.aadhaarRequestId, aadhaarFetchState.fetched, pollDigilockerStatus]);
 
-    useEffect(() => {
-        if (step === 4) {
-            showPopup("Please ensure a clean background and no other people in the frame for your selfie.", "info");
-        }
-    }, [step]);
-
     const pollMoneyoneSession = useEffectEvent(async (consentHandle) => {
         if (!consentHandle) return null;
         if (
@@ -2273,7 +2283,7 @@ function LoanApplication() {
 
     const handleProceedFromDetails = async () => {
         setSelectedAmount(requestedAmount > 0 ? requestedAmount : approvedOfferAmount);
-        setSelectedTenure(30);
+        setSelectedTenure(clampLoanTenureDays(30));
         setStep(2);
     };
 
@@ -2474,12 +2484,12 @@ function LoanApplication() {
             }
 
             if (result.success) {
-                    setSelfieRecaptureBanner('');
-                    setVerificationData((prev) => ({
-                        ...prev,
-                        selfieTempUrl: result.url || '',
-                        faceMatchDone: false,
-                        faceMatchSimilarity: null
+                setSelfieRecaptureBanner('');
+                setVerificationData((prev) => ({
+                    ...prev,
+                    selfieTempUrl: result.url || '',
+                    faceMatchDone: false,
+                    faceMatchSimilarity: null
                 }));
                 showPopup("Selfie captured successfully. Face match will run after Aadhaar data is available.", "success");
                 setStep(5);
@@ -2800,7 +2810,7 @@ function LoanApplication() {
     };
 
     const formatINR = (amt) => `₹${Number(amt).toLocaleString('en-IN')}`;
-    const minimumSelectableAmount = Math.min(1000, requestedAmount);
+    const minimumSelectableAmount = Math.min(5000, requestedAmount);
     const formatDate = (value) => {
         if (!value) return '--';
         const date = new Date(value);
@@ -2856,7 +2866,9 @@ function LoanApplication() {
     const localizedDisplayCustomerName = getLocalizedName(displayCustomerName, language) || displayCustomerName;
     const localizedFetchedName = getLocalizedName(fetchedData?.name || '', language) || fetchedData?.name || '--';
     const localizedAadhaarName = getLocalizedName(aadhaarFetchState.details?.name || '', language) || aadhaarFetchState.details?.name || '--';
-    const tenureDays = Number(String(loanJourney?.tenureDays || selectedOffer?.tenure || selectedTenure || '30').replace(/\D/g, '')) || 30;
+    const tenureDays = clampLoanTenureDays(
+        Number(String(loanJourney?.tenureDays || selectedOffer?.tenure || selectedTenure || '30').replace(/\D/g, '')) || 30
+    );
     const sanctionedAmount = loanJourney?.sanctionedAmount ?? breakdown?.principal ?? requestedAmount;
     const processingFee = loanJourney?.processingFee ?? breakdown?.processingFee ?? 0;
     const gstAmount = loanJourney?.gstAmount ?? breakdown?.gst ?? 0;
@@ -3130,10 +3142,10 @@ function LoanApplication() {
                 )}
                 <div className="loan-app-header">
                     <h2>
-                        {step === 1 ? (isHindi ? 'विवरण लाया जा रहा है...' : 'Fetching Details...') :
-                            step === 2 ? (isHindi ? 'डिस्बर्समेंट बैंक' : 'Disbursement Bank') :
+                        {step === 1 ? (isHindi ? 'आपका विवरण' : 'Your Details') :
+                            step === 2 ? (isHindi ? 'सैलरी विश्लेषण' : 'Salary Analysis') :
                                 step === 3 ? (isHindi ? 'लोन राशि और अवधि चुनें' : 'Choose Loan Amount & Tenure') :
-                                    step === 4 ? (isHindi ? 'सत्यापन पूरा करें' : 'Complete Verification') :
+                                    step === 4 ? (isHindi ? 'सत्यापन पूरा करें' : 'Selfie Verification') :
                                         step === 5 ? (isHindi ? 'अंतिम सुरक्षा जांच' : 'Final Security Check') :
                                             step === 6 ? (isHindi ? 'लोन सारांश' : 'Loan Summary') :
                                                 step === 7 ? (isHindi ? 'पेनी ड्रॉप सत्यापन' : 'Penny Drop Verification') : (isHindi ? 'राशि वितरित करें' : 'Disburse Funds')}
@@ -3206,8 +3218,8 @@ function LoanApplication() {
                                     );
                                 })()}
 
-                                <button className="action-btn" onClick={handleProceedFromDetails}>{isHindi ? 'आगे बढ़ें →' : 'Proceed →'}</button>
                                 {renderDashboardSaveButton()}
+                                <button className="action-btn" onClick={handleProceedFromDetails}>{isHindi ? 'आगे बढ़ें →' : 'Proceed →'}</button>
                             </div>
                         )}
                     </div>
@@ -3273,28 +3285,28 @@ function LoanApplication() {
                                             ? 'Opening CAMS journey'
                                             : moneyOneState.consentWindowOpen
                                                 ? 'Consent popup is open'
-                                            : moneyOneState.fetchingData
-                                                ? 'Fetching bank data automatically'
-                                                : nextPollCountdownSeconds > 0
-                                                    ? `Checking again in ${nextPollCountdownSeconds}s`
-                                                    : isAutoTracking
-                                                        ? 'Tracking automatically'
-                                                        : '';
+                                                : moneyOneState.fetchingData
+                                                    ? 'Fetching bank data automatically'
+                                                    : nextPollCountdownSeconds > 0
+                                                        ? `Checking again in ${nextPollCountdownSeconds}s`
+                                                        : isAutoTracking
+                                                            ? 'Tracking automatically'
+                                                            : '';
                                     const primaryButtonLabel = aaStatusView.label === 'Verified'
                                         ? 'Verified'
                                         : moneyOneState.connecting
                                             ? 'Opening...'
-                                        : moneyOneState.consentWindowOpen
-                                            ? 'Complete Consent...'
-                                        : moneyOneState.polling
-                                            ? 'Tracking Status...'
-                                        : moneyOneState.fetchingData
-                                            ? 'Fetching Data...'
-                                            : isAaDataPending
-                                                ? 'Waiting for Data...'
-                                            : isAutoTracking
-                                                ? 'Tracking Status...'
-                                                : 'Start Validation';
+                                            : moneyOneState.consentWindowOpen
+                                                ? 'Complete Consent...'
+                                                : moneyOneState.polling
+                                                    ? 'Tracking Status...'
+                                                    : moneyOneState.fetchingData
+                                                        ? 'Fetching Data...'
+                                                        : isAaDataPending
+                                                            ? 'Waiting for Data...'
+                                                            : isAutoTracking
+                                                                ? 'Tracking Status...'
+                                                                : 'Start Validation';
                                     return (
                                         <div className="moneyone-panel__header">
                                             <div className="moneyone-panel__topline">
@@ -3468,7 +3480,6 @@ function LoanApplication() {
                                         onBlur={() => setTimeout(() => setIsAccountFocused(false), 100)}
                                         required
                                         inputMode="numeric"
-                                        pattern="[0-9]*"
                                         data-layout="numeric"
                                         autoComplete="off"
                                     />
@@ -3604,19 +3615,19 @@ function LoanApplication() {
                                 </div>
                                 <input
                                     type="range"
-                                    min="7"
-                                    max="45"
+                                    min={MIN_LOAN_TENURE_DAYS}
+                                    max={MAX_LOAN_TENURE_DAYS}
                                     step="1"
                                     value={selectedTenure}
-                                    onChange={(e) => setSelectedTenure(Number(e.target.value))}
+                                    onChange={(e) => setSelectedTenure(clampLoanTenureDays(Number(e.target.value)))}
                                     className="loan-range tenure-range"
                                     style={{
-                                        background: `linear-gradient(to right, #ea580c 0%, #ea580c ${((selectedTenure - 7) / 38) * 100}%, #e2e8f0 ${((selectedTenure - 7) / 38) * 100}%, #e2e8f0 100%)`
+                                        background: `linear-gradient(to right, #ea580c 0%, #ea580c ${((selectedTenure - MIN_LOAN_TENURE_DAYS) / (MAX_LOAN_TENURE_DAYS - MIN_LOAN_TENURE_DAYS)) * 100}%, #e2e8f0 ${((selectedTenure - MIN_LOAN_TENURE_DAYS) / (MAX_LOAN_TENURE_DAYS - MIN_LOAN_TENURE_DAYS)) * 100}%, #e2e8f0 100%)`
                                     }}
                                 />
                                 <div style={{ display: 'flex', justifyContent: 'space-between', color: '#64748b', fontSize: '0.9rem' }}>
-                                    <span>7 Days</span>
-                                    <span>45 Days</span>
+                                    <span>{MIN_LOAN_TENURE_DAYS} Days</span>
+                                    <span>{MAX_LOAN_TENURE_DAYS} Days</span>
                                 </div>
                             </div>
                             {(() => {
@@ -3687,9 +3698,6 @@ function LoanApplication() {
                             {livePhoto ? (
                                 <div className="captured-photo-shell">
                                     <img src={livePhoto} alt="Captured" className="camera-feed" />
-                                    <button onClick={handleRetake} className="retake-btn">
-                                        <span>🔄</span> Retake
-                                    </button>
                                 </div>
                             ) : (
                                 <>
@@ -3698,6 +3706,13 @@ function LoanApplication() {
                                 </>
                             )}
                         </div>
+                        {livePhoto && (
+                            <div className="retake-btn-row">
+                                <button onClick={handleRetake} className="retake-btn" type="button">
+                                    <span>🔄</span> Retake
+                                </button>
+                            </div>
+                        )}
 
                         <div style={{
                             background: '#fef2f2',
@@ -3719,7 +3734,7 @@ function LoanApplication() {
                         <div style={{ display: 'flex', gap: '15px' }}>
                             <button className="secondary-btn" onClick={() => setStep(3)} style={{ flex: 0.3 }}>Back</button>
                             <button className="action-btn" onClick={handleSelfieSubmit} disabled={!livePhoto} style={{ flex: 1, marginTop: 0 }}>
-                                {livePhoto ? 'Verify Selfie →' : 'Please Capture Selfie'}
+                                {livePhoto ? 'Verify Selfie →' : 'Proceed'}
                             </button>
                         </div>
                         <div style={{ marginTop: '12px', display: 'flex', justifyContent: 'flex-start' }}>

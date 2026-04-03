@@ -93,6 +93,17 @@ const getAadhaarDisplayValue = (maskedUid, aadhaarLast4) => {
     return safeAadhaarLast4 ? `XXXX XXXX ${safeAadhaarLast4}` : '--';
 };
 
+const formatDobDisplayValue = (dob, locale = 'en-IN') => {
+    if (!dob) return '--';
+    const parsed = new Date(dob);
+    if (Number.isNaN(parsed.getTime())) return String(dob || '--');
+    return parsed.toLocaleDateString(locale, {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric'
+    });
+};
+
 const preserveFirstProfilePic = (nextUser) => {
     const existingUser = JSON.parse(localStorage.getItem('user') || '{}');
     const existingProfilePic = String(existingUser.profile_pic_url || '').trim();
@@ -117,13 +128,14 @@ function Dashboard() {
             id: storedUser.id || null,
             name: storedUser.full_name || 'User',
             mobile: storedUser.mobile_number || '--',
-            loanTarget: Number(storedUser.loan_target) || 50000,
-            marketingLimit: Number(storedUser.marketing_limit) || Number(storedUser.loan_target) || 50000,
+            loanTarget: Number(storedUser.loan_target) || 100000,
+            marketingLimit: Number(storedUser.marketing_limit) || Number(storedUser.loan_target) || 100000,
             currentOfferAmount: Number(storedUser.current_offer?.offeredAmount) || 0,
             currentOfferEligible: Boolean(storedUser.current_offer?.isEligible),
             currentOfferReason: formatCurrentOfferReason(storedUser.current_offer),
             profilePic: storedUser.profile_pic_url || null,
             panNumber: storedUser.pan_number || '--',
+            dob: storedUser.dob || null,
             joinedAt: storedUser.created_at || null,
             aadhaarLast4: storedUser.aadhaar_last4 || null,
             aadhaarMaskedUid: storedUser.aadhaar_verification?.maskedUid || storedUser.aadhaarMaskedUid || null,
@@ -152,6 +164,7 @@ function Dashboard() {
                             name: mergedUser.full_name,
                             profilePic: mergedUser.profile_pic_url,
                             panNumber: mergedUser.pan_number || '--',
+                            dob: mergedUser.dob || null,
                             joinedAt: mergedUser.created_at || null,
                             loanTarget: Number(mergedUser.loan_target) || prev.loanTarget,
                             marketingLimit: Number(mergedUser.marketing_limit) || Number(mergedUser.loan_target) || prev.marketingLimit,
@@ -202,7 +215,7 @@ function Dashboard() {
     };
     const hasCurrentOffer = Number(user.currentOfferAmount || 0) > 0 && user.currentOfferEligible;
     const displayedOfferAmount = hasCurrentOffer ? Number(user.currentOfferAmount || 0) : 0;
-    const displayedJourneyEntryAmount = Number(user.marketingLimit || user.loanTarget || 50000) || 50000;
+    const displayedJourneyEntryAmount = Number(user.marketingLimit || user.loanTarget || 100000) || 100000;
     const activeLoanCount = repaymentState.loans.filter((loan) => Number(loan.dueAmount || 0) > 0).length;
     const localizedUserName = getLocalizedName(user.name, language) || user.name;
     const localizedFirstName = localizedUserName.split(' ')[0] || localizedUserName;
@@ -874,6 +887,10 @@ function Dashboard() {
                                 <span className="info-value">{user.panNumber || '--'}</span>
                             </div>
                             <div className="profile-info-card">
+                                <span className="info-label">{isHindi ? '🎂 जन्म तिथि' : '🎂 Date of Birth'}</span>
+                                <span className="info-value">{formatDobDisplayValue(user.dob, isHindi ? 'hi-IN' : 'en-IN')}</span>
+                            </div>
+                            <div className="profile-info-card">
                                 <span className="info-label">{isHindi ? '🆔 आधार (आखिरी 4)' : '🆔 Aadhaar (Last 4)'}</span>
                                 <span className="info-value">{getAadhaarDisplayValue(user.aadhaarMaskedUid, user.aadhaarLast4)}</span>
                             </div>
@@ -901,7 +918,7 @@ function Dashboard() {
                             <div className="profile-stat-divider" />
                             <div className="profile-stat">
                                 <div className="profile-stat-value" style={{ color: '#3b82f6' }}>₹{user.marketingLimit.toLocaleString('en-IN')}</div>
-                                <div className="profile-stat-label">{isHindi ? 'मार्केटिंग लिमिट' : 'Max Marketing Limit'}</div>
+                                <div className="profile-stat-label">{isHindi ? 'अधिकतम ऋण सीमा' : 'Max Loan Limit'}</div>
                                 <div className="profile-stat-sub">{isHindi ? 'वास्तविक ऑफर नहीं' : 'Not the live offer'}</div>
                             </div>
                         </div>

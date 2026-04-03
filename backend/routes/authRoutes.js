@@ -56,6 +56,17 @@ function registerAuthRoutes(app, deps) {
     issueUserAccessToken
   } = deps
 
+  const TROUBLE_LOGIN_ALLOWED_EMAIL_SUFFIXES = ['.com', '.in', '.ai', '.online', '.co.in']
+
+  function isAllowedTroubleLoginEmail(email) {
+    const normalizedEmail = String(email || '').trim().toLowerCase()
+    if (!EMAIL_REGEX.test(normalizedEmail)) return false
+    const atIndex = normalizedEmail.lastIndexOf('@')
+    if (atIndex < 0) return false
+    const domain = normalizedEmail.slice(atIndex + 1)
+    return TROUBLE_LOGIN_ALLOWED_EMAIL_SUFFIXES.some((suffix) => domain.endsWith(suffix))
+  }
+
   app.post('/api/signup', async (req, res) => {
     const { name, mobile, email, panNumber, kioskId, location } = req.body
     try {
@@ -129,8 +140,8 @@ function registerAuthRoutes(app, deps) {
     const issueDescription = String(req.body?.issueDescription || '').trim()
     const kioskId = String(req.body?.kioskId || process.env.REACT_APP_KIOSK_ID || '').trim() || null
 
-    if (!EMAIL_REGEX.test(email)) {
-      return res.status(400).json({ success: false, message: 'Please provide a valid email address.' })
+    if (!isAllowedTroubleLoginEmail(email)) {
+      return res.status(400).json({ success: false, message: 'Please enter an email ending with .com, .in, .ai, .online, or .co.in.' })
     }
     if (!/^[6-9]\d{9}$/.test(contactNo)) {
       return res.status(400).json({ success: false, message: 'Please provide a valid mobile number.' })

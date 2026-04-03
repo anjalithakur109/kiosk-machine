@@ -61,7 +61,7 @@ const insertPennyDropLog = (req, details = {}) => insertPennyDropLogService(req,
 const getUserByMobile = (mobile) => getUserByMobileService(mobile, { db });
 
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
-const PRE_APPROVED_LOAN_AMOUNT = 50000;
+const PRE_APPROVED_LOAN_AMOUNT = 100000;
 const PROCESSING_FEE_RATE = 0.10;
 const GST_ON_FEE_RATE = 0.18;
 const USER_ACCESS_TOKEN_SECRET = String(process.env.USER_ACCESS_TOKEN_SECRET || process.env.JWT_SECRET || '').trim();

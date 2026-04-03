@@ -226,6 +226,18 @@ const LoginPage = () => {
 
     const handleSendOtp = async (type) => {
         if (type === 'mobile') {
+            if (!String(formData.mobile || '').trim()) {
+                showPopup("Please enter your mobile number.", "error");
+                return;
+            }
+            if (!String(formData.panNumber || '').trim()) {
+                showPopup("Please enter your PAN number before requesting OTP.", "error");
+                return;
+            }
+            if (String(formData.panNumber || '').trim().length !== 10) {
+                showPopup("Please enter a valid 10-character PAN number.", "error");
+                return;
+            }
             if (!isValidMobileNumber(formData.mobile)) {
                 showPopup("Please provide a valid mobile number.", "error");
                 return;
@@ -262,6 +274,10 @@ const LoginPage = () => {
                     ? `OTP generated for testing: ${data.devOtp}`
                     : "OTP sent successfully to your mobile number.";
                 showPopup(message, "success", { autoCloseMs: 2000 });
+                setFormData((prev) => ({
+                    ...prev,
+                    mobileOtp: ''
+                }));
                 setOtpSent({ ...otpSent, [type]: true });
                 setOtpCooldown(30);
             } else {
@@ -282,20 +298,37 @@ const LoginPage = () => {
     const handleSubmit = async (e) => {
         e.preventDefault();
 
-        if (!formData.panNumber || !formData.mobile || !formData.mobileOtp) {
-            showPopup("Please fill in PAN, Mobile and verify OTP.", "error");
-            return;
-        }
-        if (formData.panNumber.length !== 10) {
-            showPopup("Please enter a valid 10-digit PAN Number.", "error");
+        if (!String(formData.mobile || '').trim()) {
+            showPopup("Please enter your mobile number.", "error");
             return;
         }
         if (!isValidMobileNumber(formData.mobile)) {
             showPopup("Please provide a valid mobile number.", "error");
             return;
         }
+        if (!String(formData.panNumber || '').trim()) {
+            showPopup("Please enter your PAN number.", "error");
+            return;
+        }
+        if (formData.panNumber.length !== 10) {
+            showPopup("Please enter a valid 10-character PAN number.", "error");
+            return;
+        }
+        if (!otpSent.mobile) {
+            showPopup("Please send OTP first.", "error");
+            return;
+        }
+        if (!String(formData.mobileOtp || '').trim()) {
+            showPopup("Please enter the OTP sent to your mobile number.", "error");
+            return;
+        }
+        if (String(formData.mobileOtp || '').trim().length !== 4) {
+            showPopup("Please enter a valid 4-digit OTP.", "error");
+            return;
+        }
         if (!formData.consent) {
-            setFormData((prev) => ({ ...prev, consent: true }));
+            showPopup("Please provide consent to continue.", "error");
+            return;
         }
 
         setIsSubmitting(true);
@@ -379,7 +412,7 @@ const LoginPage = () => {
                     <p className="subtitle">Quick verify to check your limit.</p>
 
                     <form onSubmit={handleSubmit} autoComplete="off">
-                        {/* Common Fields: Mobile & OTP (Now First) */}
+                        {/* Common Fields: Mobile Number */}
                         <div className="form-group" style={{ marginTop: '20px' }}>
                             <label htmlFor="mobile">Mobile Number <span className="required">*</span></label>
                             <div className="input-with-toggle">
@@ -409,10 +442,45 @@ const LoginPage = () => {
                                     <VisibilityIcon visible={showSensitiveFields.mobile} />
                                 </button>
                             </div>
+                        </div>
+                        
+                        {/* Common Fields: PAN Number */}
+                        <div className="form-group">
+                            <label htmlFor="panNumber">PAN Number <span className="required">*</span></label>
+                            <div className="input-with-toggle">
+                                <input
+                                    type={showSensitiveFields.panNumber ? 'text' : 'password'}
+                                    id="panNumber"
+                                    name="panNumber"
+                                    placeholder="ABCDE1234F"
+                                    value={formData.panNumber}
+                                    onChange={handleChange}
+                                    required
+                                    maxLength="10"
+                                    autoComplete="new-password"
+                                    autoCorrect="off"
+                                    autoCapitalize="characters"
+                                    spellCheck="false"
+                                    inputMode="none"
+                                    data-layout="alphanumeric"
+                                />
+                                <button
+                                    type="button"
+                                    className="visibility-toggle-btn"
+                                    onClick={() => toggleFieldVisibility('panNumber')}
+                                    aria-label={showSensitiveFields.panNumber ? 'Hide PAN number' : 'Show PAN number'}
+                                    aria-pressed={showSensitiveFields.panNumber}
+                                >
+                                    <VisibilityIcon visible={showSensitiveFields.panNumber} />
+                                </button>
+                            </div>
+                        </div>
+
+                        <div className="form-group">
                             <button
                                 type="button"
                                 className="secondary-btn"
-                                style={{ marginTop: '10px', width: '100%', borderRadius: '12px' }}
+                                style={{ width: '100%', borderRadius: '12px' }}
                                 onClick={() => handleSendOtp('mobile')}
                                 disabled={isSendingOtp || otpCooldown > 0}
                             >
@@ -445,38 +513,6 @@ const LoginPage = () => {
                             </div>
                         )}
 
-
-                        {/* Common Fields: PAN Number (Now Second) */}
-                        <div className="form-group">
-                            <label htmlFor="panNumber">PAN Number <span className="required">*</span></label>
-                            <div className="input-with-toggle">
-                                <input
-                                    type={showSensitiveFields.panNumber ? 'text' : 'password'}
-                                    id="panNumber"
-                                    name="panNumber"
-                                    placeholder="ABCDE1234F"
-                                    value={formData.panNumber}
-                                    onChange={handleChange}
-                                    required
-                                    maxLength="10"
-                                    autoComplete="new-password"
-                                    autoCorrect="off"
-                                    autoCapitalize="characters"
-                                    spellCheck="false"
-                                    inputMode="none"
-                                    data-layout="alphanumeric"
-                                />
-                                <button
-                                    type="button"
-                                    className="visibility-toggle-btn"
-                                    onClick={() => toggleFieldVisibility('panNumber')}
-                                    aria-label={showSensitiveFields.panNumber ? 'Hide PAN number' : 'Show PAN number'}
-                                    aria-pressed={showSensitiveFields.panNumber}
-                                >
-                                    <VisibilityIcon visible={showSensitiveFields.panNumber} />
-                                </button>
-                            </div>
-                        </div>
                         <div className="form-group" style={{ marginTop: '-4px' }}>
                             <label style={{ marginBottom: '15px', color: '#000', fontSize: '1.08rem', fontWeight: 700 }}>Consent <span className="required">*</span></label>
                             <label htmlFor="consent" style={{ display: 'flex', alignItems: 'center', gap: '14px', color: '#000', fontSize: '1.08rem', cursor: 'pointer', lineHeight: 1.45 }}>
@@ -486,7 +522,6 @@ const LoginPage = () => {
                                     name="consent"
                                     checked={formData.consent}
                                     onChange={handleChange}
-                                    required
                                     style={{ display: 'none' }}
                                 />
                                 <span

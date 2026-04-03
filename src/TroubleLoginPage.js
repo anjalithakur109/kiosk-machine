@@ -3,6 +3,16 @@ import './LoginPage.css';
 import { Link, useNavigate } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
 
+const ALLOWED_EMAIL_SUFFIXES = ['.com', '.in', '.ai', '.online', '.co.in'];
+
+const isAllowedTroubleLoginEmail = (email) => {
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    const basicEmailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!basicEmailRegex.test(normalizedEmail)) return false;
+    const domain = normalizedEmail.split('@')[1] || '';
+    return ALLOWED_EMAIL_SUFFIXES.some((suffix) => domain.endsWith(suffix));
+};
+
 const TroubleLoginPage = () => {
     const [formData, setFormData] = useState({
         email: '',
@@ -67,6 +77,10 @@ const TroubleLoginPage = () => {
         }
         if (!/^[6-9]\d{9}$/.test(formData.contactNo)) {
             showPopup("Please provide a valid mobile number.", "error");
+            return;
+        }
+        if (!isAllowedTroubleLoginEmail(formData.email)) {
+            showPopup("Please enter an email ending with .com, .in, .ai, .online, or .co.in.", "error");
             return;
         }
 

@@ -72,6 +72,10 @@ const UiIcon = ({ name, size = 22, stroke = 'currentColor' }) => {
             return <svg {...common}><circle cx="12" cy="12" r="3.3" /><path d="M19.4 15a1.8 1.8 0 0 0 .36 2l.05.05a2 2 0 1 1-2.83 2.83l-.05-.05a1.8 1.8 0 0 0-2-.36 1.8 1.8 0 0 0-1.1 1.64V21a2 2 0 0 1-4 0v-.07a1.8 1.8 0 0 0-1.1-1.64 1.8 1.8 0 0 0-2 .36l-.05.05a2 2 0 0 1-2.83-2.83l.05-.05a1.8 1.8 0 0 0 .36-2 1.8 1.8 0 0 0-1.64-1.1H3a2 2 0 0 1 0-4h.07a1.8 1.8 0 0 0 1.64-1.1 1.8 1.8 0 0 0-.36-2l-.05-.05A2 2 0 1 1 7.13 3.7l.05.05a1.8 1.8 0 0 0 2 .36A1.8 1.8 0 0 0 10.28 2.5V2a2 2 0 0 1 4 0v.07a1.8 1.8 0 0 0 1.1 1.64 1.8 1.8 0 0 0 2-.36l.05-.05a2 2 0 1 1 2.83 2.83l-.05.05a1.8 1.8 0 0 0-.36 2A1.8 1.8 0 0 0 21.5 10.28H22a2 2 0 0 1 0 4h-.07a1.8 1.8 0 0 0-1.64 1.1Z" /></svg>;
         case 'logout':
             return <svg {...common}><path d="M14 16 19 12 14 8" /><path d="M19 12H9" /><path d="M11 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h6" /></svg>;
+        case 'chevron-left':
+            return <svg {...common}><path d="m15 18-6-6 6-6" /></svg>;
+        case 'chevron-right':
+            return <svg {...common}><path d="m9 18 6-6-6-6" /></svg>;
         case 'pay':
             return <svg {...common}><rect x="3" y="6" width="18" height="12" rx="2.5" /><path d="M3 10.5h18" /><path d="M7.2 15h3.6" /></svg>;
         case 'statement':
@@ -255,6 +259,7 @@ function Dashboard() {
     }, [navigate, user.mobile]);
 
     const [activeTab, setActiveTab] = useState('dashboard');
+    const [isSidebarExpanded, setIsSidebarExpanded] = useState(false);
     const [showCongrats, setShowCongrats] = useState(true);
     const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
     const [kioskRuntime, setKioskRuntime] = useState({
@@ -303,6 +308,13 @@ function Dashboard() {
         hasCurrentOffer,
         loanCount: repaymentState.loans.length
     });
+    const sidebarItems = [
+        { key: 'dashboard', label: isHindi ? 'डैशबोर्ड' : 'Dashboard', icon: 'home' },
+        { key: 'loans', label: isHindi ? 'मेरे लोन' : 'My Loans', icon: 'loans' },
+        { key: 'repayment', label: isHindi ? 'रीपेमेंट सेवा' : 'Repayment Service', icon: 'payments' },
+        { key: 'profile', label: isHindi ? 'प्रोफाइल' : 'Profile', icon: 'profile' },
+        { key: 'settings', label: isHindi ? 'सेटिंग्स' : 'Settings', icon: 'settings' }
+    ];
 
     useEffect(() => {
         const fetchRepayments = async () => {
@@ -1171,7 +1183,7 @@ function Dashboard() {
     };
 
     return (
-        <div className="dashboard-wrapper">
+        <div className={`dashboard-wrapper ${isSidebarExpanded ? 'sidebar-expanded' : ''}`}>
             {/* Confetti / Flower Effect */}
             {confetti.length > 0 && (
                 <div className="confetti-container">
@@ -1244,34 +1256,35 @@ function Dashboard() {
             )}
 
             {/* Floating Sidebar */}
-            <nav className="sidebar">
-                <div
-                    className={`sidebar-icon ${activeTab === 'dashboard' ? 'active' : ''}`}
-                    onClick={() => setActiveTab('dashboard')}
-                    title={isHindi ? 'डैशबोर्ड' : 'Dashboard'}
-                ><UiIcon name="home" /></div>
-                <div
-                    className={`sidebar-icon ${activeTab === 'loans' ? 'active' : ''}`}
-                    onClick={() => setActiveTab('loans')}
-                    title={isHindi ? 'मेरे लोन' : 'My Loans'}
-                ><UiIcon name="loans" /></div>
-                <div
-                    className={`sidebar-icon ${activeTab === 'repayment' ? 'active' : ''}`}
-                    onClick={() => setActiveTab('repayment')}
-                    title={isHindi ? 'रीपेमेंट सेवा' : 'Repayment Service'}
-                ><UiIcon name="payments" /></div>
-                <div
-                    className={`sidebar-icon ${activeTab === 'profile' ? 'active' : ''}`}
-                    onClick={() => setActiveTab('profile')}
-                    title={isHindi ? 'प्रोफाइल' : 'Profile'}
-                ><UiIcon name="profile" /></div>
-
-                <div
-                    className={`sidebar-icon ${activeTab === 'settings' ? 'active' : ''}`}
-                    onClick={() => setActiveTab('settings')}
-                    title={isHindi ? 'सेटिंग्स' : 'Settings'}
-                ><UiIcon name="settings" /></div>
-                <div className="sidebar-icon logout" onClick={handleLogout} title={isHindi ? 'लॉग आउट' : 'Log Out'}><UiIcon name="logout" /></div>
+            <nav className={`sidebar ${isSidebarExpanded ? 'expanded' : ''}`}>
+                <button
+                    type="button"
+                    className="sidebar-toggle"
+                    onClick={() => setIsSidebarExpanded((prev) => !prev)}
+                    aria-label={isSidebarExpanded
+                        ? (isHindi ? 'साइडबार छोटा करें' : 'Collapse sidebar')
+                        : (isHindi ? 'साइडबार फैलाएं' : 'Expand sidebar')}
+                    title={isSidebarExpanded
+                        ? (isHindi ? 'साइडबार छोटा करें' : 'Collapse sidebar')
+                        : (isHindi ? 'साइडबार फैलाएं' : 'Expand sidebar')}
+                >
+                    <UiIcon name={isSidebarExpanded ? 'chevron-left' : 'chevron-right'} />
+                </button>
+                {sidebarItems.map((item) => (
+                    <div
+                        key={item.key}
+                        className={`sidebar-icon ${activeTab === item.key ? 'active' : ''}`}
+                        onClick={() => setActiveTab(item.key)}
+                        title={item.label}
+                    >
+                        <UiIcon name={item.icon} />
+                        <span className="sidebar-label">{item.label}</span>
+                    </div>
+                ))}
+                <div className="sidebar-icon logout" onClick={handleLogout} title={isHindi ? 'लॉग आउट' : 'Log Out'}>
+                    <UiIcon name="logout" />
+                    <span className="sidebar-label">{isHindi ? 'लॉग आउट' : 'Log Out'}</span>
+                </div>
             </nav>
 
             <div className="dashboard-container">

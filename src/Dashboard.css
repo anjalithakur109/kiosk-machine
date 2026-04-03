@@ -545,6 +545,12 @@
 .repayment-empty-card {
     text-align: center;
     border-style: dashed;
+    color: #000;
+}
+
+.repayment-empty-card h3,
+.repayment-empty-card p {
+    color: #000;
 }
 
 .repayment-loan-head {
@@ -1270,23 +1276,83 @@
     z-index: 100;
     box-shadow: 2px 0 10px rgba(0, 0, 0, 0.02);
     justify-content: flex-start;
+    transition: width 0.24s ease, box-shadow 0.24s ease;
+}
+
+.sidebar.expanded {
+    width: 248px;
+    align-items: stretch;
+    padding: 30px 14px;
+}
+
+.sidebar-toggle {
+    width: 50px;
+    height: 50px;
+    border: none;
+    border-radius: 14px;
+    display: grid;
+    place-items: center;
+    background: #f8fafc;
+    color: #475569;
+    cursor: pointer;
+    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.sidebar.expanded .sidebar-toggle {
+    width: 100%;
+}
+
+.sidebar-toggle:hover {
+    background: #fff7ed;
+    color: #ea580c;
+    transform: translateY(-2px);
+    box-shadow: 0 4px 12px rgba(234, 88, 12, 0.15);
 }
 
 .sidebar-icon {
     width: 50px;
     height: 50px;
     border-radius: 14px;
-    display: grid;
-    place-items: center;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     font-size: 1.6rem;
     cursor: pointer;
     color: #94a3b8;
     transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    overflow: hidden;
+    flex-shrink: 0;
+}
+
+.sidebar.expanded .sidebar-icon {
+    width: 100%;
+    padding: 0 16px;
+    justify-content: flex-start;
+    gap: 14px;
 }
 
 .sidebar-icon svg {
     width: 22px;
     height: 22px;
+    flex-shrink: 0;
+}
+
+.sidebar-label {
+    max-width: 0;
+    opacity: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 0.95rem;
+    font-weight: 600;
+    transition: max-width 0.24s ease, opacity 0.18s ease;
+}
+
+.sidebar.expanded .sidebar-label {
+    max-width: 100%;
+    flex: 1;
+    min-width: 0;
+    opacity: 1;
 }
 
 .sidebar-icon:hover,
@@ -1314,6 +1380,11 @@
     width: calc(100% - 80px);
     padding: 30px 40px;
     /* More breathing room */
+}
+
+.dashboard-wrapper.sidebar-expanded .dashboard-container {
+    margin-left: 248px;
+    width: calc(100% - 248px);
 }
 
 /* Placeholder Content Styling */
@@ -1370,6 +1441,18 @@
         border-right: none;
         border-top: 1px solid #e2e8f0;
         gap: 0;
+        transition: none;
+    }
+
+    .sidebar.expanded {
+        width: 100%;
+        height: 70px;
+        align-items: center;
+        padding: 0;
+    }
+
+    .sidebar-toggle {
+        display: none;
     }
 
     .sidebar-icon {
@@ -1378,6 +1461,17 @@
         flex: 1;
         border-radius: 0;
         font-size: 1.5rem;
+    }
+
+    .sidebar.expanded .sidebar-icon {
+        width: auto;
+        padding: 0;
+        justify-content: center;
+        gap: 0;
+    }
+
+    .sidebar-label {
+        display: none;
     }
 
     .sidebar-icon:hover {

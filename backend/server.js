@@ -8,6 +8,7 @@ const path = require('path');
 const http = require('http');
 const https = require('https');
 const crypto = require('crypto');
+const { AsyncLocalStorage } = require('async_hooks');
 const { execFile } = require('child_process');
 const fs = require('fs');
 const os = require('os');
@@ -64,6 +65,8 @@ const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 const PRE_APPROVED_LOAN_AMOUNT = 100000;
 const PROCESSING_FEE_RATE = 0.10;
 const GST_ON_FEE_RATE = 0.18;
+const requestContextStorage = new AsyncLocalStorage();
+const logPersistenceStorage = new AsyncLocalStorage();
 const USER_ACCESS_TOKEN_SECRET = String(process.env.USER_ACCESS_TOKEN_SECRET || process.env.JWT_SECRET || '').trim();
 const USER_ACCESS_TOKEN_TTL_SECONDS = Math.max(60, Number(process.env.USER_ACCESS_TOKEN_TTL_SECONDS || 12 * 60 * 60));
 const userAccessTokenService = createUserAccessTokenService({
@@ -343,6 +346,114 @@ const originalConsole = {
     error: console.error.bind(console),
     info: console.info.bind(console)
 };
+let backendConsoleLogsTableReady = false;
+
+function truncateLogValue(value, maxLength = 255) {
+    if (value == null) return null;
+    const normalized = String(value).trim();
+    if (!normalized) return null;
+    return normalized.length > maxLength ? normalized.slice(0, maxLength) : normalized;
+}
+
+function normalizeLogUserId(value) {
+    const parsed = Number.parseInt(String(value || '').trim(), 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+function normalizeLogMobile(value) {
+    const digits = String(value || '').replace(/\D/g, '');
+    if (!digits) return null;
+    if (digits.length === 10) return digits;
+    return digits.length > 10 ? digits.slice(-10) : digits;
+}
+
+function normalizeLogEmail(value) {
+    const email = String(value || '').trim().toLowerCase();
+    return email || null;
+}
+
+function normalizeLogPan(value) {
+    const pan = String(value || '').trim().toUpperCase();
+    return PAN_REGEX.test(pan) ? pan : null;
+}
+
+function findFirstPresentValue(sources, keys = []) {
+    for (const source of sources) {
+        if (!source || typeof source !== 'object') continue;
+        for (const key of keys) {
+            if (!Object.prototype.hasOwnProperty.call(source, key)) continue;
+            const value = source[key];
+            if (value == null) continue;
+            if (typeof value === 'string' && !value.trim()) continue;
+            return value;
+        }
+    }
+    return null;
+}
+
+function extractUserLogFields(req) {
+    if (!req || typeof req !== 'object') {
+        return {
+            userId: null,
+            mobileNumber: null,
+            email: null,
+            panNumber: null
+        };
+    }
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const query = req.query && typeof req.query === 'object' ? req.query : {};
+    const params = req.params && typeof req.params === 'object' ? req.params : {};
+    const headers = req.headers && typeof req.headers === 'object' ? req.headers : {};
+    const reqUser = req.user && typeof req.user === 'object' ? req.user : {};
+    const sources = [reqUser, body, query, params, headers];
+
+    const customerId = String(findFirstPresentValue(sources, [
+        'customerId',
+        'customer_id',
+        'clientCustomerId'
+    ]) || '').trim();
+    const derivedCustomerMobile = customerId.includes('@')
+        ? normalizeLogMobile(customerId.split('@')[0])
+        : null;
+
+    return {
+        userId: normalizeLogUserId(findFirstPresentValue(sources, ['userId', 'user_id', 'userid', 'x-user-id'])),
+        mobileNumber: derivedCustomerMobile || normalizeLogMobile(findFirstPresentValue(sources, [
+            'mobile',
+            'mobileNumber',
+            'mobile_number',
+            'phone',
+            'phoneNumber',
+            'contactNo',
+            'contact_number',
+            'beneficiaryMobile',
+            'x-user-mobile'
+        ])),
+        email: normalizeLogEmail(findFirstPresentValue(sources, ['email', 'userEmail', 'x-user-email'])),
+        panNumber: normalizeLogPan(findFirstPresentValue(sources, [
+            'pan',
+            'panNumber',
+            'pan_number',
+            'x-user-pan'
+        ]))
+    };
+}
+
+function buildRequestLogContext(req) {
+    const userFields = extractUserLogFields(req);
+    return {
+        requestId: truncateLogValue(
+            req.headers?.['x-request-id'] || req.headers?.['x-correlation-id'] || crypto.randomUUID(),
+            128
+        ),
+        method: truncateLogValue(req.method, 16),
+        path: truncateLogValue(req.originalUrl || req.url, 1024),
+        ipAddress: truncateLogValue(getClientIp(req), 100),
+        userAgent: truncateLogValue(req.headers?.['user-agent'], 500),
+        ...userFields
+    };
+}
 
 const getLogFilePathForToday = () => {
     const date = new Date().toISOString().slice(0, 10);
@@ -393,6 +504,45 @@ const appendLineToDailyLog = (level, args) => {
     }
 };
 
+const persistBackendConsoleLog = (level, args) => {
+    if (!backendConsoleLogsTableReady) return;
+    if (logPersistenceStorage.getStore()) return;
+
+    const context = requestContextStorage.getStore() || {};
+    const serializedArgs = args.map((arg) => serializeForFileLog(arg));
+    const message = serializedArgs
+        .map((entry) => (typeof entry === 'string' ? entry : JSON.stringify(entry)))
+        .join(' ');
+
+    const argsJson = serializedArgs.length ? serializedArgs : null;
+
+    logPersistenceStorage.run(true, async () => {
+        try {
+            await db.execute(
+                `INSERT INTO backend_console_logs
+                 (request_id, log_level, message_text, args_json, method, route_path, ip_address, user_agent, user_id, mobile_number, email, pan_number)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                [
+                    context.requestId || null,
+                    level,
+                    message || null,
+                    argsJson ? JSON.stringify(argsJson) : null,
+                    context.method || null,
+                    context.path || null,
+                    context.ipAddress || null,
+                    context.userAgent || null,
+                    context.userId || null,
+                    context.mobileNumber || null,
+                    context.email || null,
+                    context.panNumber || null
+                ]
+            );
+        } catch (error) {
+            originalConsole.error('Backend Console Log DB Persist Error:', error.message);
+        }
+    });
+};
+
 const logAaEvent = (event, details = {}) => {
     try {
         const timestamp = new Date().toISOString();
@@ -409,18 +559,22 @@ const logAaEvent = (event, details = {}) => {
 
 console.log = (...args) => {
     appendLineToDailyLog('LOG', args);
+    persistBackendConsoleLog('LOG', args);
     originalConsole.log(...args);
 };
 console.warn = (...args) => {
     appendLineToDailyLog('WARN', args);
+    persistBackendConsoleLog('WARN', args);
     originalConsole.warn(...args);
 };
 console.error = (...args) => {
     appendLineToDailyLog('ERROR', args);
+    persistBackendConsoleLog('ERROR', args);
     originalConsole.error(...args);
 };
 console.info = (...args) => {
     appendLineToDailyLog('INFO', args);
+    persistBackendConsoleLog('INFO', args);
     originalConsole.info(...args);
 };
 
@@ -574,62 +728,68 @@ const summarizeForSystemLog = (value, depth = 0) => {
 };
 
 app.use((req, res, next) => {
-    const startedAt = Date.now();
-    const ip = getClientIp(req) || 'unknown';
-    const requestBody = summarizeForSystemLog(req.body || {});
-    const requestQuery = summarizeForSystemLog(req.query || {});
-    let responsePayload = null;
+    const requestContext = buildRequestLogContext(req);
 
-    const originalJson = res.json.bind(res);
-    res.json = (payload) => {
-        responsePayload = summarizeForSystemLog(payload);
-        return originalJson(payload);
-    };
+    requestContextStorage.run(requestContext, () => {
+        const startedAt = Date.now();
+        const ip = getClientIp(req) || 'unknown';
+        const requestBody = summarizeForSystemLog(req.body || {});
+        const requestQuery = summarizeForSystemLog(req.query || {});
+        let responsePayload = null;
 
-    const originalSend = res.send.bind(res);
-    res.send = (payload) => {
-        if (responsePayload == null) {
-            if (typeof payload === 'string') {
-                responsePayload = payload.length > 1000 ? `${payload.slice(0, 1000)}...[truncated]` : payload;
-            } else {
-                responsePayload = summarizeForSystemLog(payload);
+        const originalJson = res.json.bind(res);
+        res.json = (payload) => {
+            responsePayload = summarizeForSystemLog(payload);
+            return originalJson(payload);
+        };
+
+        const originalSend = res.send.bind(res);
+        res.send = (payload) => {
+            if (responsePayload == null) {
+                if (typeof payload === 'string') {
+                    responsePayload = payload.length > 1000 ? `${payload.slice(0, 1000)}...[truncated]` : payload;
+                } else {
+                    responsePayload = summarizeForSystemLog(payload);
+                }
             }
-        }
-        return originalSend(payload);
-    };
+            return originalSend(payload);
+        };
 
-    console.log('[SYSTEM_REQUEST_START]', {
-        method: req.method,
-        path: req.originalUrl || req.url,
-        ip,
-        query: requestQuery,
-        body: requestBody
-    });
-
-    runtimeMetrics.totalRequests += 1;
-    res.on('finish', () => {
-        const durationMs = Date.now() - startedAt;
-        console.log('[SYSTEM_REQUEST_END]', {
+        console.log('[SYSTEM_REQUEST_START]', {
+            requestId: requestContext.requestId,
             method: req.method,
             path: req.originalUrl || req.url,
             ip,
-            statusCode: res.statusCode,
-            durationMs,
-            response: responsePayload
+            query: requestQuery,
+            body: requestBody
         });
-        if (res.statusCode >= 400) {
-            runtimeMetrics.errorRequests += 1;
-            runtimeMetrics.lastErrors.unshift({
-                at: new Date().toISOString(),
+
+        runtimeMetrics.totalRequests += 1;
+        res.on('finish', () => {
+            const durationMs = Date.now() - startedAt;
+            console.log('[SYSTEM_REQUEST_END]', {
+                requestId: requestContext.requestId,
                 method: req.method,
                 path: req.originalUrl || req.url,
-                status: res.statusCode,
-                durationMs
+                ip,
+                statusCode: res.statusCode,
+                durationMs,
+                response: responsePayload
             });
-            runtimeMetrics.lastErrors = runtimeMetrics.lastErrors.slice(0, 25);
-        }
+            if (res.statusCode >= 400) {
+                runtimeMetrics.errorRequests += 1;
+                runtimeMetrics.lastErrors.unshift({
+                    at: new Date().toISOString(),
+                    method: req.method,
+                    path: req.originalUrl || req.url,
+                    status: res.statusCode,
+                    durationMs
+                });
+                runtimeMetrics.lastErrors = runtimeMetrics.lastErrors.slice(0, 25);
+            }
+        });
+        next();
     });
-    next();
 });
 
 function logWebhookAttempt(req, details = {}) {
@@ -3301,6 +3461,57 @@ async function ensurePanDetailsTable() {
         )
     `;
     await db.execute(sql);
+}
+
+async function ensureBackendConsoleLogsTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS backend_console_logs (
+            id BIGINT AUTO_INCREMENT PRIMARY KEY,
+            request_id VARCHAR(128) NULL,
+            log_level VARCHAR(16) NOT NULL,
+            message_text LONGTEXT NULL,
+            args_json JSON NULL,
+            source_file VARCHAR(255) NULL,
+            source_line_number INT NULL,
+            method VARCHAR(16) NULL,
+            route_path VARCHAR(1024) NULL,
+            ip_address VARCHAR(100) NULL,
+            user_agent VARCHAR(500) NULL,
+            user_id INT NULL,
+            mobile_number VARCHAR(20) NULL,
+            email VARCHAR(255) NULL,
+            pan_number VARCHAR(20) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_backend_console_created_at (created_at),
+            INDEX idx_backend_console_request_id (request_id),
+            INDEX idx_backend_console_source_file (source_file),
+            INDEX idx_backend_console_user_id (user_id),
+            INDEX idx_backend_console_mobile (mobile_number),
+            INDEX idx_backend_console_email (email),
+            INDEX idx_backend_console_pan (pan_number),
+            INDEX idx_backend_console_level (log_level)
+        )
+    `;
+    await db.execute(sql);
+    await ensureTableColumn('backend_console_logs', 'source_file', 'VARCHAR(255) NULL');
+    await ensureTableColumn('backend_console_logs', 'source_line_number', 'INT NULL');
+    try {
+        await db.execute(
+            'ALTER TABLE backend_console_logs ADD UNIQUE INDEX ux_backend_console_source_line (source_file, source_line_number)'
+        );
+    } catch (error) {
+        const message = String(error?.message || '').toLowerCase();
+        const code = String(error?.code || '').trim();
+        if (
+            code !== 'ER_DUP_KEYNAME' &&
+            code !== 'ER_DUP_ENTRY' &&
+            !message.includes('duplicate key name') &&
+            !message.includes('duplicate entry')
+        ) {
+            throw error;
+        }
+    }
+    backendConsoleLogsTableReady = true;
 }
 
 async function ensureUserPanAuditLogsTable() {
@@ -6693,6 +6904,10 @@ function getPaginationQuery(req) {
 
 ensurePanDetailsTable().catch((err) => {
     console.error('PAN Details Table Init Error:', err.message);
+});
+ensureBackendConsoleLogsTable().catch((err) => {
+    backendConsoleLogsTableReady = false;
+    console.error('Backend Console Logs Table Init Error:', err.message);
 });
 ensureUserPanAuditLogsTable().catch((err) => {
     console.error('User PAN Audit Logs Table Init Error:', err.message);

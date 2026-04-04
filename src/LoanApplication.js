@@ -835,11 +835,11 @@ function LoanApplication() {
             navigate('/dashboard');
         }
     };
-    const renderDashboardSaveButton = () => (
-        <div style={{ marginTop: '12px', display: 'flex', justifyContent: 'flex-start' }}>
+    const renderDashboardSaveButton = (options = {}) => (
+        <div style={{ marginTop: options.marginTop ?? '12px', display: 'flex', justifyContent: options.justifyContent || 'flex-start' }}>
             <button
                 type="button"
-                className="secondary-btn dashboard-save-btn"
+                className={`secondary-btn dashboard-save-btn${options.fullWidth ? ' dashboard-save-btn--full-width' : ''}`}
                 onClick={handleBackToDashboard}
                 style={{ color: '#000' }}
                 disabled={isSavingProgress}
@@ -3218,8 +3218,10 @@ function LoanApplication() {
                                     );
                                 })()}
 
-                                {renderDashboardSaveButton()}
-                                <button className="action-btn" onClick={handleProceedFromDetails}>{isHindi ? 'आगे बढ़ें →' : 'Proceed →'}</button>
+                                <div className="details-action-row">
+                                    {renderDashboardSaveButton({ fullWidth: true, marginTop: 0 })}
+                                    <button className="action-btn details-action-btn" onClick={handleProceedFromDetails}>{isHindi ? 'आगे बढ़ें →' : 'Proceed →'}</button>
+                                </div>
                             </div>
                         )}
                     </div>
@@ -3775,13 +3777,23 @@ function LoanApplication() {
                                                     placeholder="Enter official email"
                                                     value={verificationData.officialEmail}
                                                     onChange={(e) => {
-                                                        const nextEmail = e.target.value.trim().toLowerCase();
+                                                        const nextEmail = e.target.value.toLowerCase();
                                                         setVerificationData((prev) => ({
                                                             ...prev,
                                                             officialEmail: nextEmail,
                                                             emailOtp: prev.officialEmail === nextEmail ? prev.emailOtp : '',
                                                             emailOtpSent: prev.officialEmail === nextEmail ? prev.emailOtpSent : false,
                                                             emailVerified: prev.officialEmail === nextEmail ? prev.emailVerified : false
+                                                        }));
+                                                    }}
+                                                    onBlur={(e) => {
+                                                        const normalizedEmail = e.target.value.trim().toLowerCase();
+                                                        setVerificationData((prev) => ({
+                                                            ...prev,
+                                                            officialEmail: normalizedEmail,
+                                                            emailOtp: prev.officialEmail === normalizedEmail ? prev.emailOtp : '',
+                                                            emailOtpSent: prev.officialEmail === normalizedEmail ? prev.emailOtpSent : false,
+                                                            emailVerified: prev.officialEmail === normalizedEmail ? prev.emailVerified : false
                                                         }));
                                                     }}
                                                     required
@@ -3890,9 +3902,9 @@ function LoanApplication() {
                                     </div>
                                 )}
 
-                                <div className="form-group" style={{ marginTop: '4px' }}>
-                                    <label style={{ marginBottom: '8px', color: '#000' }}>Consent <span style={{ color: '#ef4444' }}>*</span></label>
-                                    <label htmlFor="aadhaarConsent" style={{ display: 'flex', alignItems: 'center', gap: '10px', color: '#000', fontSize: '0.92rem', cursor: 'pointer' }}>
+                                <div className="form-group aadhaar-consent-group">
+                                    <label className="aadhaar-consent-title">Consent <span style={{ color: '#ef4444' }}>*</span></label>
+                                    <label htmlFor="aadhaarConsent" className="aadhaar-consent-card">
                                         <input
                                             type="checkbox"
                                             id="aadhaarConsent"
@@ -3902,25 +3914,12 @@ function LoanApplication() {
                                             required
                                             style={{ display: 'none' }}
                                         />
-                                        <span
-                                            style={{
-                                                width: '18px',
-                                                height: '18px',
-                                                border: '2px solid #64748b',
-                                                borderRadius: '3px',
-                                                display: 'inline-flex',
-                                                alignItems: 'center',
-                                                justifyContent: 'center',
-                                                background: aadhaarConsent ? '#16a34a' : '#fff',
-                                                color: '#fff',
-                                                fontWeight: '800',
-                                                fontSize: '12px',
-                                                lineHeight: 1
-                                            }}
-                                        >
+                                        <span className={`aadhaar-consent-check ${aadhaarConsent ? 'aadhaar-consent-check--checked' : ''}`}>
                                             {aadhaarConsent ? '✓' : ''}
                                         </span>
-                                        I consent to Digilocker e-Aadhaar verification and data processing.
+                                        <span className="aadhaar-consent-text">
+                                            I consent to Digilocker e-Aadhaar verification and data processing.
+                                        </span>
                                     </label>
                                 </div>
 

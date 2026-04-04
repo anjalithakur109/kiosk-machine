@@ -81,11 +81,74 @@ function registerAuthRoutes(app, deps) {
 
   app.post('/api/send-otp', async (req, res) => {
     const { mobile, purpose } = req.body
+    const panNumber = normalizePan(req.body?.pan || '')
     const ip = getClientIp(req) || 'unknown'
     logOtpEvent('sms', 'triggered', { mobile, ip, purpose })
     if (!mobile || mobile.length !== 10) {
       logOtpEvent('sms', 'rejected', { mobile, ip, purpose, reason: 'invalid_mobile' })
       return res.status(400).json({ message: 'Invalid mobile number' })
+    }
+    if (purpose === 'login') {
+      if (!PAN_REGEX.test(panNumber)) {
+        logOtpEvent('sms', 'rejected', { mobile, ip, purpose, reason: 'invalid_pan' })
+        return res.status(400).json({ success: false, message: 'Please enter a correct PAN number.' })
+      }
+      try {
+        const normalizedLoginMobile = normalizeMobileForComparison(mobile)
+        const panUserRows = await db.query(`SELECT * FROM users WHERE pan_number = ? ORDER BY id ASC LIMIT 1`, [panNumber])
+        const mobileUserRows = await db.query(`SELECT * FROM users WHERE mobile_number = ? ORDER BY id ASC LIMIT 1`, [mobile])
+        const panUser = panUserRows[0] || null
+        const mobileUser = mobileUserRows[0] || null
+
+        if (panUser && normalizeMobileForComparison(panUser.mobile_number) !== normalizedLoginMobile) {
+          logOtpEvent('sms', 'rejected', { mobile, ip, purpose, reason: 'pan_mobile_mismatch' })
+          return res.status(400).json({ success: false, message: PAN_MOBILE_MISMATCH_MESSAGE })
+        }
+
+        if (mobileUser && mobileUser.pan_number && normalizePan(mobileUser.pan_number) !== panNumber) {
+          logOtpEvent('sms', 'rejected', { mobile, ip, purpose, reason: 'mobile_linked_to_other_pan' })
+          return res.status(400).json({
+            success: false,
+            message: 'This mobile number is already linked with another PAN. Please provide the same contact number from which this PAN number is linked.'
+          })
+        }
+
+        if (panUser && mobileUser && panUser.id !== mobileUser.id) {
+          logOtpEvent('sms', 'rejected', { mobile, ip, purpose, reason: 'pan_user_mobile_user_mismatch' })
+          return res.status(400).json({ success: false, message: PAN_MOBILE_MISMATCH_MESSAGE })
+        }
+
+        let panVerification = await getSavedPanVerification(
+          panNumber,
+          panUser?.id || mobileUser?.id || null,
+          mobile
+        )
+        if (!panVerification) {
+          const cachedPanVerification = await getSavedPanVerification(panNumber)
+          const cachedPanMobile = extractPanLinkedMobile(cachedPanVerification)
+          if (!cachedPanMobile || cachedPanMobile === normalizedLoginMobile) {
+            panVerification = cachedPanVerification
+          }
+        }
+        if (!panVerification) {
+          panVerification = await verifyPanWithDigitap(panNumber, mobile)
+        }
+
+        if (!panVerification?.isValid) {
+          logOtpEvent('sms', 'rejected', { mobile, ip, purpose, reason: 'pan_verification_failed' })
+          return res.status(400).json({ success: false, message: 'Please enter a correct PAN number.' })
+        }
+
+        const panLinkedMobile = extractPanLinkedMobile(panVerification)
+        if (panLinkedMobile && panLinkedMobile !== normalizedLoginMobile) {
+          logOtpEvent('sms', 'rejected', { mobile, ip, purpose, reason: 'digitap_mobile_mismatch' })
+          return res.status(400).json({ success: false, message: PAN_MOBILE_MISMATCH_MESSAGE })
+        }
+      } catch (validationError) {
+        console.error('PAN validation failed before OTP send:', validationError.message)
+        logOtpEvent('sms', 'failed', { mobile, ip, purpose, reason: 'pan_validation_error' })
+        return res.status(500).json({ success: false, message: 'Unable to validate PAN right now. Please try again.' })
+      }
     }
 
     const sendOtpRateKey = `send-otp:${ip}:${mobile}`

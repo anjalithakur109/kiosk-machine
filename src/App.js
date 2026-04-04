@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import LandingPage from './LandingPage';
 import LoginPage from './LoginPage';
@@ -18,6 +18,58 @@ import { LanguageProvider } from './languageContext';
 import './App.css';
 
 function App() {
+  useEffect(() => {
+    document.documentElement.classList.add('secure-kiosk-mode');
+
+    const blockEvent = (event) => {
+      event.preventDefault();
+    };
+
+    const blockShortcut = (event) => {
+      const key = String(event.key || '').toLowerCase();
+      if ((event.ctrlKey || event.metaKey) && ['a', 'c', 'x', 'p', 's', 'u'].includes(key)) {
+        event.preventDefault();
+      }
+    };
+
+    const clearSelection = () => {
+      const selection = window.getSelection();
+      if (selection && selection.rangeCount > 0 && String(selection).trim()) {
+        selection.removeAllRanges();
+      }
+
+      const activeElement = document.activeElement;
+      if (
+        activeElement &&
+        (activeElement.tagName === 'INPUT' || activeElement.tagName === 'TEXTAREA') &&
+        typeof activeElement.selectionStart === 'number' &&
+        typeof activeElement.selectionEnd === 'number' &&
+        activeElement.selectionStart !== activeElement.selectionEnd
+      ) {
+        activeElement.setSelectionRange(activeElement.selectionEnd, activeElement.selectionEnd);
+      }
+    };
+
+    document.addEventListener('copy', blockEvent);
+    document.addEventListener('cut', blockEvent);
+    document.addEventListener('contextmenu', blockEvent);
+    document.addEventListener('dragstart', blockEvent);
+    document.addEventListener('selectstart', blockEvent);
+    document.addEventListener('keydown', blockShortcut, true);
+    document.addEventListener('selectionchange', clearSelection);
+
+    return () => {
+      document.documentElement.classList.remove('secure-kiosk-mode');
+      document.removeEventListener('copy', blockEvent);
+      document.removeEventListener('cut', blockEvent);
+      document.removeEventListener('contextmenu', blockEvent);
+      document.removeEventListener('dragstart', blockEvent);
+      document.removeEventListener('selectstart', blockEvent);
+      document.removeEventListener('keydown', blockShortcut, true);
+      document.removeEventListener('selectionchange', clearSelection);
+    };
+  }, []);
+
   return (
     <ErrorBoundary>
       <LanguageProvider>

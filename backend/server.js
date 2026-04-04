@@ -2903,6 +2903,14 @@ const buildSanctionLetterContent = ({
     const signatoryName = escapeHtml('Finncube');
     const signatoryRole = escapeHtml('Authorized Signatory');
     const brandName = escapeHtml('Finncube');
+    const lenderCin = escapeHtml('L65929DL1984PLC019506');
+    const lenderRegisteredOffice = [
+        '415, Usha Kiran Building,',
+        'Commercial Complex, Azadpur,',
+        'Delhi-110033'
+    ];
+    const lenderPhone = escapeHtml('+91 9999878854');
+    const lenderMail = escapeHtml('care@minutesloan.com');
     const supportEmail = escapeHtml(String(process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'care@example.com').trim());
     const grievanceEmail = escapeHtml(String(process.env.GRIEVANCE_EMAIL || process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'grievance@example.com').trim());
     const supportPhone = escapeHtml(String(process.env.GRIEVANCE_PHONE || '').trim() || '--');
@@ -2971,16 +2979,56 @@ const buildSanctionLetterContent = ({
         ['15.', 'Maximum Interest Rate', 'The interest rate on the Loan shall not exceed 30.00% per month.'],
         ['16.', 'Cooling Period', '3 days']
     ];
+    const sanctionLetterHeader = `
+        <div style="padding:26px 28px 18px;background:#ffffff;border-bottom:1px solid #e5e7eb;">
+            <div style="height:16px;margin:0 0 18px;">
+                <div style="height:100%;margin:0 130px;background:#c8c4b8;border-radius:999px;"></div>
+            </div>
+            <table role="presentation" cellpadding="0" cellspacing="0" width="100%">
+                <tr>
+                    <td valign="top" style="width:42%;padding-right:16px;">
+                        <div style="display:inline-block;padding:14px 18px 12px;border-radius:22px;background:linear-gradient(180deg,#fff9f1 0%,#fff1f2 100%);border:1px solid #fde68a;text-align:center;">
+                            <div style="font-size:11px;font-weight:700;letter-spacing:0.24em;color:#d97706;text-transform:uppercase;">Verified</div>
+                            <div style="margin-top:6px;font-size:28px;line-height:1;font-weight:900;letter-spacing:0.08em;color:#f59e9e;">AADHAAR</div>
+                            <div style="margin-top:4px;font-size:11px;color:#b45309;">KYC linked customer record</div>
+                        </div>
+                    </td>
+                    <td valign="top" style="width:58%;text-align:left;">
+                        <div style="font-size:15px;line-height:1.5;color:#111827;font-weight:800;text-transform:uppercase;">Pawansut Holdings Limited</div>
+                        <div style="font-size:13px;line-height:1.6;color:#111827;font-weight:700;">CIN: ${lenderCin}</div>
+                        <div style="margin-top:6px;font-size:13px;line-height:1.6;color:#374151;">
+                            ${lenderRegisteredOffice.map((line) => escapeHtml(line)).join('<br />')}
+                        </div>
+                        <div style="margin-top:6px;font-size:13px;line-height:1.6;color:#374151;">${lenderPhone}</div>
+                        <div style="font-size:13px;line-height:1.6;color:#374151;">${lenderMail}</div>
+                    </td>
+                </tr>
+            </table>
+            <div style="height:7px;margin-top:16px;border-radius:999px;background:linear-gradient(90deg,#000000 0%,#000000 40%,#d6d3c7 40%,#d6d3c7 100%);"></div>
+        </div>
+    `;
+    const sanctionLetterFooter = `
+        <div style="padding:18px 28px 24px;background:#ffffff;border-top:1px solid #e5e7eb;">
+            <div style="font-size:12px;line-height:1.7;color:#475569;text-align:center;">
+                This sanction letter is issued by <strong>${lenderName}</strong> and shared through ${brandName}.<br />
+                Registered Office: ${escapeHtml(lenderRegisteredOffice.join(' '))} | Phone: ${lenderPhone} | Email: ${lenderMail}
+            </div>
+        </div>
+    `;
     const html = `
         <div style="margin:0;padding:24px;background:#f8fafc;font-family:Arial,sans-serif;color:#0f172a;">
             <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:760px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
                 <tr>
-                    <td style="padding:24px 28px;background:#fff7ed;border-bottom:1px solid #fed7aa;text-align:center;">
-                        <div style="font-size:24px;font-weight:800;color:#9a3412;letter-spacing:0.06em;">SANCTION LETTER</div>
+                    <td style="padding:0;">
+                        ${sanctionLetterHeader}
                     </td>
                 </tr>
                 <tr>
                     <td style="padding:28px;">
+                        <div style="margin:0 0 20px;padding:18px 20px;background:#fff7ed;border:1px solid #fed7aa;border-radius:14px;text-align:center;">
+                            <div style="font-size:24px;font-weight:800;color:#9a3412;letter-spacing:0.06em;">SANCTION LETTER</div>
+                            <div style="margin-top:4px;font-size:13px;color:#7c2d12;">Reference: ${safeLoanId} | Date: ${sanctionDateText}</div>
+                        </div>
                         <p style="margin:0 0 14px;font-size:14px;">Dear client,</p>
                         <p style="margin:0 0 14px;font-size:14px;color:#334155;"><strong>Sub: Short Term Personal Loan from ${lenderName}.</strong></p>
                         <p style="margin:0 0 18px;font-size:14px;color:#334155;line-height:1.7;">With reference to your application dated ${sanctionDateText} for a Short Term Personal Loan, we have the pleasure of sanctioning you an amount of Rs. ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')} (${escapeHtml(amountWords)}) subject to the following terms and conditions:</p>
@@ -3071,8 +3119,15 @@ const buildSanctionLetterContent = ({
                         </div>
                     </td>
                 </tr>
+                <tr>
+                    <td style="padding:0;">
+                        ${sanctionLetterFooter}
+                    </td>
+                </tr>
             </table>
             <div style="page-break-before:always;max-width:760px;margin:24px auto 0;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:24px;">
+                ${sanctionLetterHeader}
+                <div style="padding:24px 4px 4px;">
                 <div style="font-size:20px;font-weight:800;color:#0f172a;margin-bottom:12px;">Loan Cum Commercial Terms</div>
                 <p style="margin:0 0 10px;font-size:14px;color:#334155;line-height:1.8;">By clicking the "I AGREE" button, the borrower acknowledges having read, understood, and accepted the terms and conditions set forth herein, along with the Key Fact Statement and the repayment schedule.</p>
                 <p style="margin:0 0 10px;font-size:14px;color:#334155;line-height:1.8;">The borrower confirms that the information and documents provided, including name, PAN, date of birth, address, mobile number and bank details, are true and complete, and that the sanctioned loan shall be used only for the declared purpose.</p>
@@ -3122,6 +3177,8 @@ const buildSanctionLetterContent = ({
                     <div style="margin-top:4px;font-size:13px;color:#7c2d12;">Loan Amount: ${toCurrency(sanctionedAmount)}</div>
                     <div style="margin-top:4px;font-size:13px;color:#7c2d12;">Date: ${escapeHtml(acceptedAt)}</div>
                 </div>
+                </div>
+                ${sanctionLetterFooter}
             </div>
         </div>
     `;
@@ -3302,6 +3359,14 @@ async function createSanctionLetterPdf(letterData, loanId) {
     const tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), `sanction-pdf-${safeLoanId}-`));
     const pdfPath = path.join(tempDir, `loan-sanction-letter-${safeLoanId}.pdf`);
     const lenderName = 'Pawansut Holding Limited';
+    const lenderCin = 'L65929DL1984PLC019506';
+    const lenderRegisteredOffice = [
+        '415, Usha Kiran Building,',
+        'Commercial Complex, Azadpur,',
+        'Delhi-110033'
+    ];
+    const lenderPhone = '+91 9999878854';
+    const lenderMail = 'care@minutesloan.com';
     const signatoryRole = 'Authorized Signatory';
     const brandName = 'Finncube';
     const supportEmail = String(process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'care@example.com').trim();
@@ -3323,6 +3388,10 @@ async function createSanctionLetterPdf(letterData, loanId) {
         timeZoneName: 'short'
     });
     const rows = [
+        { text: 'AADHAAR | KYC linked customer record', bold: true, size: 12 },
+        { text: `${lenderName} | CIN: ${lenderCin}`, bold: true, size: 12 },
+        { text: lenderRegisteredOffice.join(' '), size: 10 },
+        { text: `${lenderPhone} | ${lenderMail}`, size: 10, gapAfter: 10 },
         { text: 'SANCTION LETTER', bold: true, size: 18 },
         { text: 'Dear client,' },
         { text: `Sub: Short Term Personal Loan from ${lenderName}.`, gapAfter: 8 },
@@ -3362,7 +3431,13 @@ async function createSanctionLetterPdf(letterData, loanId) {
         { text: `Finncube on behalf of ${lenderName}`, gapAfter: 10 },
         { text: `Digitally Signed by: ${letterData.customerName || 'Customer'}` },
         { text: `Date: ${acceptedAt}` },
+        { text: `Registered Office: ${lenderRegisteredOffice.join(' ')}`, size: 10 },
+        { text: `Contact: ${lenderPhone} | ${lenderMail}`, size: 10, gapAfter: 8 },
         { pageBreak: true },
+        { text: 'AADHAAR | KYC linked customer record', bold: true, size: 12 },
+        { text: `${lenderName} | CIN: ${lenderCin}`, bold: true, size: 12 },
+        { text: lenderRegisteredOffice.join(' '), size: 10 },
+        { text: `${lenderPhone} | ${lenderMail}`, size: 10, gapAfter: 10 },
         { text: 'Loan Cum Commercial Terms', bold: true, size: 16, gapAfter: 8 },
         { text: 'By clicking the I AGREE button, the borrower acknowledges that the terms, key fact statement, repayment schedule and recovery mechanism have been read, understood and accepted.' },
         { text: 'The borrower confirms that the information and documents provided are true and complete, and that the sanctioned loan shall be used only for the declared purpose.' },
@@ -3373,7 +3448,9 @@ async function createSanctionLetterPdf(letterData, loanId) {
         { text: `PAN: ${letterData.panNumber || '--'}` },
         { text: `Loan Amount: ${toCurrency(letterData.sanctionedAmount)}` },
         { text: `Accepted on: ${acceptedAt}` },
-        { text: `Authorized Signatory: ${signatoryRole} / ${brandName}` }
+        { text: `Authorized Signatory: ${signatoryRole} / ${brandName}` },
+        { text: `Registered Office: ${lenderRegisteredOffice.join(' ')}`, size: 10 },
+        { text: `Contact: ${lenderPhone} | ${lenderMail}`, size: 10 }
     ];
 
     const pageContents = [];

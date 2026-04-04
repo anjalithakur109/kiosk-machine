@@ -541,6 +541,24 @@
     cursor: pointer;
 }
 
+.details-action-row {
+    display: flex;
+    gap: 14px;
+    align-items: stretch;
+    margin-top: 12px;
+}
+
+.details-action-row > div,
+.details-action-btn {
+    flex: 1;
+}
+
+.details-action-row .action-btn,
+.dashboard-save-btn--full-width {
+    width: 100%;
+    margin-top: 0;
+}
+
 .field-helper-text {
     margin: 4px 0 10px;
     color: #64748b;
@@ -994,6 +1012,55 @@
     gap: 8px;
 }
 
+.aadhaar-consent-group {
+    margin-top: 10px;
+}
+
+.aadhaar-consent-title {
+    margin-bottom: 10px;
+    color: #000;
+}
+
+.aadhaar-consent-card {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 18px 20px;
+    border-radius: 16px;
+    border: 1px solid #fdba74;
+    background: linear-gradient(180deg, #fffdfa 0%, #fff7ed 100%);
+    color: #000;
+    font-size: 1rem;
+    line-height: 1.55;
+    cursor: pointer;
+}
+
+.aadhaar-consent-check {
+    width: 24px;
+    height: 24px;
+    border: 2px solid #64748b;
+    border-radius: 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: #fff;
+    color: #fff;
+    font-weight: 800;
+    font-size: 16px;
+    line-height: 1;
+    flex-shrink: 0;
+}
+
+.aadhaar-consent-check--checked {
+    background: #16a34a;
+    border-color: #16a34a;
+}
+
+.aadhaar-consent-text {
+    display: block;
+    font-weight: 600;
+}
+
 .email-verification-card {
     border: 1px solid #dbeafe;
     background: linear-gradient(180deg, #fffdfa 0%, #fff7ed 100%);
@@ -1245,6 +1312,10 @@
         align-items: stretch;
     }
 
+    .aadhaar-consent-card {
+        align-items: flex-start;
+    }
+
     .digilocker-hints {
         grid-template-columns: 1fr;
     }
@@ -1277,6 +1348,10 @@
     .moneyone-actions .action-btn,
     .moneyone-actions .secondary-btn {
         width: 100%;
+    }
+
+    .details-action-row {
+        flex-direction: column;
     }
 
     .moneyone-modal {

@@ -11,6 +11,7 @@ import {
 } from './kioskBridge';
 import { useLanguage } from './languageContext';
 import { getLocalizedName } from './nameLocalization';
+import SupportRequestForm from './SupportRequestForm';
 
 const formatCurrentOfferReason = (offer) => {
     const ruleCode = String(offer?.ruleCode || '').trim();
@@ -88,8 +89,6 @@ const UiIcon = ({ name, size = 22, stroke = 'currentColor' }) => {
 };
 
 const PAYU_POPUP_NAME = 'payuHostedCheckout';
-const SUPPORT_POPUP_NAME = 'troubleLoginSupport';
-
 const getAadhaarDisplayValue = (maskedUid, aadhaarLast4) => {
     const safeMaskedUid = String(maskedUid || '').trim();
     if (safeMaskedUid) return safeMaskedUid;
@@ -191,7 +190,6 @@ function Dashboard() {
     const { language } = useLanguage();
     const isHindi = language === 'hi';
     const payuPopupRef = useRef(null);
-    const supportPopupRef = useRef(null);
     const [confetti, setConfetti] = useState([]);
     const [user, setUser] = useState(() => {
         const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
@@ -262,6 +260,8 @@ function Dashboard() {
     const [isSidebarExpanded, setIsSidebarExpanded] = useState(false);
     const [showCongrats, setShowCongrats] = useState(true);
     const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+    const [showSupportModal, setShowSupportModal] = useState(false);
+    const [supportToast, setSupportToast] = useState({ show: false, message: '' });
     const [kioskRuntime, setKioskRuntime] = useState({
         isElectron: false,
         adminExitConfigured: false
@@ -426,28 +426,24 @@ function Dashboard() {
     };
 
     const handleOpenSupportPopup = () => {
-        const popupWidth = 560;
-        const popupHeight = 760;
-        const left = Math.max(0, Math.round((window.screen.width - popupWidth) / 2));
-        const top = Math.max(0, Math.round((window.screen.height - popupHeight) / 2));
-        const popupFeatures = `popup=yes,width=${popupWidth},height=${popupHeight},left=${left},top=${top},resizable=yes,scrollbars=yes`;
-        let popup = supportPopupRef.current;
-
-        if (!popup || popup.closed) {
-            popup = window.open('/trouble-login', SUPPORT_POPUP_NAME, popupFeatures);
-            supportPopupRef.current = popup;
-        } else {
-            popup.location.href = '/trouble-login';
-            popup.focus();
-        }
-
-        if (!popup) {
-            window.alert('Popup was blocked. Please allow popups to open Help & Support.');
-            return;
-        }
-
-        popup.focus();
+        setShowSupportModal(true);
     };
+
+    const handleSupportSuccess = (message) => {
+        setSupportToast({
+            show: true,
+            message: message || 'Your complaint has been registered.'
+        });
+        setShowSupportModal(false);
+    };
+
+    useEffect(() => {
+        if (!supportToast.show) return undefined;
+        const timer = window.setTimeout(() => {
+            setSupportToast({ show: false, message: '' });
+        }, 2200);
+        return () => window.clearTimeout(timer);
+    }, [supportToast.show]);
 
     const submitPaymentToPopup = (params) => {
         if (!params?.action) {
@@ -1252,6 +1248,38 @@ function Dashboard() {
                             </button>
                         </div>
                     </div>
+                </div>
+            )}
+
+            {showSupportModal && (
+                <div className="popup-overlay">
+                    <div className="popup-box support-modal-box">
+                        <div className="support-modal-header">
+                            <div>
+                                <h3>Help & Support</h3>
+                                <p>Fill in all mandatory fields and send your request.</p>
+                            </div>
+                            <button
+                                type="button"
+                                className="support-modal-close"
+                                aria-label="Close help and support"
+                                onClick={() => setShowSupportModal(false)}
+                            >
+                                ×
+                            </button>
+                        </div>
+                        <SupportRequestForm
+                            embedded
+                            onCancel={() => setShowSupportModal(false)}
+                            onSuccess={handleSupportSuccess}
+                        />
+                    </div>
+                </div>
+            )}
+
+            {supportToast.show && (
+                <div className="support-toast" role="status" aria-live="polite">
+                    {supportToast.message}
                 </div>
             )}
 

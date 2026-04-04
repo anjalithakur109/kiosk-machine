@@ -207,7 +207,14 @@ const LoginPage = () => {
         }
 
         if (name === 'panNumber') {
-            setFormData({ ...formData, [name]: value.toUpperCase().slice(0, 10) });
+            const nextPanNumber = value.toUpperCase().slice(0, 10);
+            setFormData((prev) => ({
+                ...prev,
+                panNumber: nextPanNumber,
+                mobileOtp: '',
+            }));
+            setOtpSent((prev) => ({ ...prev, mobile: false }));
+            setOtpCooldown(0);
         } else if (name === 'mobile' || name === 'mobileOtp') {
             const val = value.replace(/\D/g, '');
             if (name === 'mobile') {
@@ -215,7 +222,13 @@ const LoginPage = () => {
                 if (nextMobile.length > 0 && !/^[6-9]/.test(nextMobile)) {
                     return;
                 }
-                setFormData({ ...formData, [name]: nextMobile });
+                setFormData((prev) => ({
+                    ...prev,
+                    mobile: nextMobile,
+                    mobileOtp: ''
+                }));
+                setOtpSent((prev) => ({ ...prev, mobile: false }));
+                setOtpCooldown(0);
             } else {
                 setFormData({ ...formData, [name]: val.slice(0, 4) });
             }
@@ -242,6 +255,10 @@ const LoginPage = () => {
                 showPopup("Please provide a valid mobile number.", "error");
                 return;
             }
+            if (!formData.consent) {
+                showPopup("Please provide consent before requesting OTP.", "error");
+                return;
+            }
         }
 
         if (otpCooldown > 0) return;
@@ -254,8 +271,8 @@ const LoginPage = () => {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(
                     type === 'mobile'
-                        ? { mobile: formData.mobile, purpose: 'login' }
-                        : { mobile: formData.mobile, purpose: 'login' } // Fallback, though type is 'mobile'
+                        ? { mobile: formData.mobile, pan: formData.panNumber, purpose: 'login' }
+                        : { mobile: formData.mobile, pan: formData.panNumber, purpose: 'login' } // Fallback, though type is 'mobile'
                 )
             });
 
@@ -476,46 +493,9 @@ const LoginPage = () => {
                             </div>
                         </div>
 
-                        <div className="form-group">
-                            <button
-                                type="button"
-                                className="secondary-btn"
-                                style={{ width: '100%', borderRadius: '12px' }}
-                                onClick={() => handleSendOtp('mobile')}
-                                disabled={isSendingOtp || otpCooldown > 0}
-                            >
-                                {isSendingOtp
-                                    ? 'Sending OTP...'
-                                    : otpCooldown > 0
-                                        ? `Resend OTP in ${otpCooldown}s`
-                                        : otpSent.mobile
-                                            ? 'Resend OTP'
-                                            : 'Send OTP'}
-                            </button>
-                        </div>
-
-                        {otpSent.mobile && (
-                            <div className="form-group slide-down">
-                                <label htmlFor="mobileOtp">Verify Mobile OTP <span className="required">*</span></label>
-                                <input
-                                    type="text"
-                                    id="mobileOtp"
-                                    name="mobileOtp"
-                                    placeholder="Enter 4-digit OTP"
-                                    value={formData.mobileOtp}
-                                    onChange={handleChange}
-                                    required
-                                    maxLength="4"
-                                    inputMode="none"
-                                    data-layout="numeric"
-                                    autoComplete="one-time-code"
-                                />
-                            </div>
-                        )}
-
                         <div className="form-group" style={{ marginTop: '-4px' }}>
-                            <label style={{ marginBottom: '15px', color: '#000', fontSize: '1.08rem', fontWeight: 700 }}>Consent <span className="required">*</span></label>
-                            <label htmlFor="consent" style={{ display: 'flex', alignItems: 'center', gap: '14px', color: '#000', fontSize: '1.08rem', cursor: 'pointer', lineHeight: 1.45 }}>
+                            <label style={{ marginBottom: '15px', color: '#000', fontSize: '1.8rem', fontWeight: 700 }}>Consent <span className="required">*</span></label>
+                            <label htmlFor="consent" style={{ display: 'flex', alignItems: 'center', gap: '16px', color: '#000', fontSize: '1.7rem', cursor: 'pointer', lineHeight: 1.6 }}>
                                 <input
                                     type="checkbox"
                                     id="consent"
@@ -526,8 +506,8 @@ const LoginPage = () => {
                                 />
                                 <span
                                     style={{
-                                        width: '24px',
-                                        height: '24px',
+                                        width: '32px',
+                                        height: '32px',
                                         border: '2px solid #64748b',
                                         borderRadius: '4px',
                                         display: 'inline-flex',
@@ -536,7 +516,7 @@ const LoginPage = () => {
                                         background: formData.consent ? '#16a34a' : '#fff',
                                         color: '#fff',
                                         fontWeight: '800',
-                                        fontSize: '20px',
+                                        fontSize: '24px',
                                         lineHeight: 1
                                     }}
                                 >
@@ -545,6 +525,57 @@ const LoginPage = () => {
                                 I consent to data processing and credit assessment.
                             </label>
                         </div>
+
+                        {!otpSent.mobile && (
+                            <div className="form-group">
+                                <button
+                                    type="button"
+                                    className="secondary-btn"
+                                    style={{ width: '100%', borderRadius: '12px' }}
+                                    onClick={() => handleSendOtp('mobile')}
+                                    disabled={isSendingOtp || otpCooldown > 0 || !formData.consent}
+                                >
+                                    {isSendingOtp
+                                        ? 'Sending OTP...'
+                                        : otpCooldown > 0
+                                            ? `Resend OTP in ${otpCooldown}s`
+                                            : 'Send OTP'}
+                                </button>
+                            </div>
+                        )}
+
+                        {otpSent.mobile && (
+                            <div className="form-group slide-down">
+                                <label htmlFor="mobileOtp">Verify Mobile OTP <span className="required">*</span></label>
+                                <div className="otp-action-row">
+                                    <input
+                                        type="text"
+                                        id="mobileOtp"
+                                        name="mobileOtp"
+                                        placeholder="Enter 4-digit OTP"
+                                        value={formData.mobileOtp}
+                                        onChange={handleChange}
+                                        required
+                                        maxLength="4"
+                                        inputMode="none"
+                                        data-layout="numeric"
+                                        autoComplete="one-time-code"
+                                    />
+                                    <button
+                                        type="button"
+                                        className="secondary-btn otp-resend-btn"
+                                        onClick={() => handleSendOtp('mobile')}
+                                        disabled={isSendingOtp || otpCooldown > 0 || !formData.consent}
+                                    >
+                                        {isSendingOtp
+                                            ? 'Sending OTP...'
+                                            : otpCooldown > 0
+                                                ? `Resend OTP in ${otpCooldown}s`
+                                                : 'Resend OTP'}
+                                    </button>
+                                </div>
+                            </div>
+                        )}
 
                         <button type="submit" className="login-btn" style={{ marginTop: '10px' }} disabled={isSubmitting}>
                             {isSubmitting ? 'Verifying...' : 'Continue'}

@@ -60,7 +60,9 @@ const VirtualKeyboard = () => {
                 const hintText = `${name} ${id} ${placeholder}`.toLowerCase();
 
                 // Enhanced layout detection
-                if (type === 'email' ||
+                if (dataLayout === 'alphanumeric') {
+                    setLayout('alphanumeric');
+                } else if (type === 'email' ||
                     name.toLowerCase().includes('email') ||
                     id.toLowerCase().includes('email')) {
                     setLayout('email');

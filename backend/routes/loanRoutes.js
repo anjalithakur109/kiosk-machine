@@ -314,7 +314,7 @@ function registerLoanRoutes(app, deps) {
            GROUP BY loan_id
        ) payments ON payments.loan_id = lj.loan_id
        WHERE (${conditions.join(' OR ')})
-         AND lj.stage IN ('SUMMARY_CONFIRMED', 'DISBURSEMENT_READY', 'DISBURSED')
+         AND lj.stage IN ('EMAIL_AADHAAR_VERIFIED', 'SUMMARY_CONFIRMED', 'DISBURSEMENT_READY', 'DISBURSED')
          AND COALESCE(lj.total_repayment_amount, lj.sanctioned_amount, 0) > COALESCE(payments.total_paid, 0)
        ORDER BY lj.created_at DESC, lj.id DESC
        LIMIT 1`,

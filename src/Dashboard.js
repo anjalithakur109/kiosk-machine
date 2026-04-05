@@ -108,7 +108,11 @@ const formatDobDisplayValue = (dob, locale = 'en-IN') => {
     });
 };
 
-const getProfileCompletionMeta = (user) => {
+const getProfileCompletionMeta = (user, { hasReachedDisbursement = false } = {}) => {
+    if (hasReachedDisbursement) {
+        return { percentage: 100, helperText: 'Profile is complete' };
+    }
+
     const checks = [
         Boolean(String(user?.name || '').trim() && String(user?.name || '').trim().toLowerCase() !== 'user'),
         Boolean(String(user?.mobile || '').trim() && String(user?.mobile || '').trim() !== '--'),
@@ -272,7 +276,6 @@ function Dashboard() {
         loans: [],
         error: ''
     });
-    const [partialPaymentInputs, setPartialPaymentInputs] = useState({});
     const creditScoreMetaBase = getCreditScoreMeta(user.cibilScore);
     const creditScoreMeta = {
         ...creditScoreMetaBase,
@@ -292,11 +295,13 @@ function Dashboard() {
     const activeLoanCount = repaymentState.loans.filter((loan) => Number(loan.dueAmount || 0) > 0).length;
     const localizedUserName = getLocalizedName(user.name, language) || user.name;
     const localizedFirstName = localizedUserName.split(' ')[0] || localizedUserName;
-    const profileCompletionMetaBase = getProfileCompletionMeta(user);
+    const hasReachedDisbursement = repaymentState.loans.length > 0;
+    const profileCompletionMetaBase = getProfileCompletionMeta(user, { hasReachedDisbursement });
     const profileCompletionMeta = {
         percentage: profileCompletionMetaBase.percentage,
         helperText: isHindi
             ? ({
+                'Profile is complete': 'प्रोफाइल पूरी हो गई है',
                 'Profile is nearly complete': 'प्रोफाइल लगभग पूरी है',
                 'KYC is in progress': 'केवाईसी प्रगति पर है',
                 'Basic profile is available': 'बेसिक प्रोफाइल उपलब्ध है',
@@ -471,40 +476,8 @@ function Dashboard() {
         document.body.removeChild(form);
     };
 
-    const handlePartialPaymentChange = (loanId, value) => {
-        setPartialPaymentInputs((prev) => ({
-            ...prev,
-            [loanId]: value
-        }));
-    };
-
-    const getRequestedPaymentAmount = (loan) => {
-        const rawValue = String(partialPaymentInputs[loan.loanId] || '').trim();
-        if (!rawValue) return null;
-        const numericValue = Number(rawValue);
-        if (!Number.isFinite(numericValue) || numericValue <= 0) {
-            throw new Error(isHindi ? 'कृपया मान्य भुगतान राशि दर्ज करें।' : 'Please enter a valid payment amount.');
-        }
-        const dueAmount = Number(loan.dueAmount || 0);
-        if (numericValue > dueAmount) {
-            throw new Error(isHindi ? 'आंशिक भुगतान बकाया राशि से अधिक नहीं हो सकता।' : 'Partial payment cannot exceed the outstanding amount.');
-        }
-        return Math.round(numericValue * 100) / 100;
-    };
-
-    const handleInitiatePayment = async (loan, options = {}) => {
+    const handleInitiatePayment = async (loan) => {
         if (!loan?.loanId) return;
-        const payFullDue = options.payFullDue === true;
-        let requestedPaymentAmount = null;
-        try {
-            requestedPaymentAmount = payFullDue ? null : getRequestedPaymentAmount(loan);
-        } catch (error) {
-            setRepaymentState((prev) => ({
-                ...prev,
-                error: error.message || 'Unable to start payment'
-            }));
-            return;
-        }
         const popupWidth = 520;
         const popupHeight = 760;
         const left = Math.max(0, Math.round((window.screen.width - popupWidth) / 2));
@@ -544,8 +517,7 @@ function Dashboard() {
                 body: JSON.stringify({
                     loanId: loan.loanId,
                     userId: user.id || null,
-                    mobile: user.mobile || '',
-                    paymentAmount: requestedPaymentAmount
+                    mobile: user.mobile || ''
                 })
             });
             const data = await response.json();
@@ -572,12 +544,6 @@ function Dashboard() {
                 ...prev,
                 initiating: ''
             }));
-            if (requestedPaymentAmount || payFullDue) {
-                setPartialPaymentInputs((prev) => ({
-                    ...prev,
-                    [loan.loanId]: ''
-                }));
-            }
         } catch (error) {
             console.error('Payment initiation failed:', error);
             if (payuPopupRef.current && !payuPopupRef.current.closed) {
@@ -662,9 +628,9 @@ function Dashboard() {
                                     <strong style={{ color: creditScoreMeta.color }}>{creditScoreMeta.value}</strong>
                                     <small>{creditScoreMeta.label}</small>
                                 </div>
-                                <div className="summary-pill-card">
+                                <div className={`summary-pill-card ${profileCompletionMeta.percentage >= 100 ? 'summary-pill-card-success' : ''}`}>
                                     <span className="summary-pill-label">Profile Completion</span>
-                                    <strong>{profileCompletionMeta.percentage}%</strong>
+                                    <strong style={profileCompletionMeta.percentage >= 100 ? { color: '#16a34a' } : undefined}>{profileCompletionMeta.percentage}%</strong>
                                     <small>{profileCompletionMeta.helperText}</small>
                                 </div>
                                 <div className="summary-pill-card">
@@ -976,56 +942,26 @@ function Dashboard() {
                                                 </strong>
                                             </div>
                                             <div className="repayment-payment-box">
-                                                <label className="repayment-payment-label" htmlFor={`partial-payment-${loan.loanId}`}>
-                                                    {isHindi ? 'आंशिक भुगतान राशि' : 'Part Payment Amount'}
+                                                <label className="repayment-payment-label">
+                                                    {isHindi ? 'पूर्ण भुगतान' : 'Full Payment'}
                                                 </label>
                                                 <div className="repayment-payment-controls">
-                                                    <input
-                                                        id={`partial-payment-${loan.loanId}`}
-                                                        type="number"
-                                                        inputMode="decimal"
-                                                        min="1"
-                                                        step="0.01"
-                                                        max={Number(loan.dueAmount || 0)}
-                                                        placeholder={isHindi ? `अधिकतम ₹${Number(loan.dueAmount || 0).toLocaleString('en-IN')}` : `Max ₹${Number(loan.dueAmount || 0).toLocaleString('en-IN')}`}
-                                                        value={partialPaymentInputs[loan.loanId] || ''}
-                                                        onChange={(event) => handlePartialPaymentChange(loan.loanId, event.target.value)}
-                                                        disabled={Number(loan.dueAmount || 0) <= 0 || repaymentState.initiating === loan.loanId}
-                                                        className="repayment-payment-input"
-                                                    />
                                                     <button
-                                                        className="secondary-btn repayment-pay-btn repayment-pay-btn-secondary"
-                                                        disabled={Number(loan.dueAmount || 0) <= 0 || repaymentState.initiating === loan.loanId}
-                                                        onClick={() => handleInitiatePayment(loan, { payFullDue: true })}
-                                                    >
-                                                        {repaymentState.initiating === loan.loanId
-                                                            ? (isHindi ? 'रीडायरेक्ट हो रहा है...' : 'Redirecting...')
-                                                            : (isHindi
-                                                                ? `पूरी देय राशि ₹${Number(loan.dueAmount || 0).toLocaleString('en-IN')}`
-                                                                : `Pay Full Due ₹${Number(loan.dueAmount || 0).toLocaleString('en-IN')}`)}
-                                                    </button>
-                                                    <button
-                                                        className="primary-btn repayment-pay-btn"
+                                                        className="primary-btn repayment-pay-btn repayment-pay-btn-full"
                                                         disabled={Number(loan.dueAmount || 0) <= 0 || repaymentState.initiating === loan.loanId}
                                                         onClick={() => handleInitiatePayment(loan)}
                                                     >
                                                         {repaymentState.initiating === loan.loanId
                                                             ? (isHindi ? 'रीडायरेक्ट हो रहा है...' : 'Redirecting...')
-                                                            : (partialPaymentInputs[loan.loanId]
-                                                                ? (isHindi ? 'आंशिक भुगतान करें' : 'Pay Part Amount')
-                                                                : (isHindi
-                                                                    ? `भुगतान करें ₹${Number(loan.dueAmount || 0).toLocaleString('en-IN')}`
-                                                                    : `Pay ₹${Number(loan.dueAmount || 0).toLocaleString('en-IN')}`))}
+                                                            : (isHindi
+                                                                ? `पूरी देय राशि चुकाएँ ₹${Number(loan.dueAmount || 0).toLocaleString('en-IN')}`
+                                                                : `Pay Full Due ₹${Number(loan.dueAmount || 0).toLocaleString('en-IN')}`)}
                                                     </button>
                                                 </div>
                                                 <p className="repayment-payment-hint">
-                                                    {partialPaymentInputs[loan.loanId]
-                                                        ? (isHindi
-                                                            ? `दर्ज राशि ₹${Number(partialPaymentInputs[loan.loanId] || 0).toLocaleString('en-IN')} PayU पर भेजी जाएगी।`
-                                                            : `Entered amount ₹${Number(partialPaymentInputs[loan.loanId] || 0).toLocaleString('en-IN')} will be sent to PayU.`)
-                                                        : (isHindi
-                                                            ? 'राशि खाली छोड़ने पर पूरी बकाया देय राशि भेजी जाएगी।'
-                                                            : 'Leave this blank to pay the full outstanding amount.')}
+                                                    {isHindi
+                                                        ? 'पूरी बकाया देय राशि PayU पर भेजी जाएगी।'
+                                                        : 'The full outstanding due amount will be sent to PayU.'}
                                                 </p>
                                             </div>
                                         </div>

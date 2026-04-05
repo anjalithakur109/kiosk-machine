@@ -3047,7 +3047,7 @@ const buildSanctionLetterContent = ({
         ['10.', 'Bank Account Details', 'As per registered bank account'],
         ['11.', 'Sanctioned Loan Amount', `INR ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')}`],
         ['12.', 'Interest Rate', `Interest on the Loan: ${roiPerDayText} per day from the date of disbursal until the date of repayment. In case of delay, penal interest of ${penalInterestRateText} per day shall apply from the due date until the date of payment.`],
-        ['13.', 'Processing Fee', `The lender will charge a processing fee of INR ${Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${processingFeePercentText}) and GST of INR ${Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.`],
+        ['13.', 'Processing Fee', `The lender will charge a processing fee of INR ${Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${processingFeePercentText}). GST of INR ${Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} shall apply separately.`],
         ['14.', 'Late Fee', `In case of delay in payment of Amount Due, the Lender shall charge late payment charges at ${penalInterestRateText} per day on overdue amount.`],
         ['15.', 'Maximum Interest Rate', `The interest rate on the Loan shall not exceed ${maxInterestRateText} per month.`],
         ['16.', 'Cooling Period', '3 days']
@@ -3263,7 +3263,8 @@ const buildSanctionLetterContent = ({
         `Loan ID: ${loanId}`,
         `Loan Amount: Rs. ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')} (${amountWords})`,
         `Interest Rate: ${roiPerDayText} per day`,
-        `Processing Fee inclusive of GST: INR ${Number(totalFees || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+        `Processing Fee: INR ${Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${processingFeePercentText})`,
+        `GST on Processing Fee: INR ${Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
         'Late Fee: 1.9% per day on overdue amount',
         `Maximum Interest Rate: ${maxInterestRateText} per month`,
         '',

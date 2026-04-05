@@ -740,7 +740,7 @@
     flex-direction: column;
     gap: 8px;
     flex: 1;
-    align-items: flex-end;
+    align-items: stretch;
 }
 
 .repayment-payment-label {
@@ -753,29 +753,8 @@
     display: flex;
     gap: 10px;
     width: 100%;
-    justify-content: flex-end;
-    align-items: center;
-}
-
-.repayment-payment-input {
-    width: min(220px, 100%);
-    border: 1px solid #cbd5e1;
-    border-radius: 14px;
-    padding: 12px 14px;
-    font-size: 0.98rem;
-    color: #0f172a;
-    background: #fff;
-}
-
-.repayment-payment-input:focus {
-    outline: none;
-    border-color: #10b981;
-    box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.12);
-}
-
-.repayment-payment-input:disabled {
-    background: #f8fafc;
-    color: #94a3b8;
+    justify-content: stretch;
+    align-items: stretch;
 }
 
 .repayment-payment-hint {
@@ -783,18 +762,18 @@
     font-size: 0.78rem;
     line-height: 1.5;
     color: #64748b;
-    text-align: right;
+    text-align: left;
 }
 
 .repayment-pay-btn {
-    width: auto;
+    width: 100%;
     margin-top: 0;
     padding-inline: 22px;
+    min-height: 48px;
 }
 
-.repayment-pay-btn-secondary {
-    border-radius: 14px;
-    white-space: nowrap;
+.repayment-pay-btn-full {
+    justify-content: center;
 }
 
 .journey-item.current {
@@ -908,6 +887,11 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
+}
+
+.summary-pill-card-success {
+    background: linear-gradient(180deg, #f0fdf4 0%, #ecfdf5 100%);
+    border-color: #86efac;
 }
 
 .summary-pill-label {

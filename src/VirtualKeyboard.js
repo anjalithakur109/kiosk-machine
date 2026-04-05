@@ -56,6 +56,8 @@ const VirtualKeyboard = () => {
                 const type = target.getAttribute('type');
                 const name = target.getAttribute('name') || '';
                 const id = target.getAttribute('id') || '';
+                const placeholder = target.getAttribute('placeholder') || '';
+                const hintText = `${name} ${id} ${placeholder}`.toLowerCase();
 
                 // Enhanced layout detection
                 if (type === 'email' ||
@@ -67,13 +69,21 @@ const VirtualKeyboard = () => {
                     mode === 'tel' ||
                     type === 'number' ||
                     type === 'tel' ||
+                    type === 'password' ||
                     name.toLowerCase().includes('mobile') ||
                     name.toLowerCase().includes('otp') ||
+                    name.toLowerCase().includes('pin') ||
                     name.toLowerCase().includes('aadhaar') ||
                     name.toLowerCase().includes('account') ||
                     id.toLowerCase().includes('mobile') ||
                     id.toLowerCase().includes('otp') ||
-                    id.toLowerCase().includes('aadhaar')) {
+                    id.toLowerCase().includes('pin') ||
+                    id.toLowerCase().includes('aadhaar') ||
+                    hintText.includes('mpin') ||
+                    hintText.includes('pin') ||
+                    hintText.includes('passcode') ||
+                    hintText.includes('password')) {
+                    target.setAttribute('inputmode', 'numeric');
                     setLayout('numeric');
                 } else {
                     setLayout('alphanumeric');

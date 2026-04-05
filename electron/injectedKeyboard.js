@@ -187,6 +187,11 @@
         if (type === 'email' || hintText.includes('email')) {
             return 'email';
         }
+        const looksLikePasswordPinField =
+            type === 'password' ||
+            hintText.includes('password') ||
+            hintText.includes('secure access');
+
         if (
             inputMode === 'numeric' ||
             inputMode === 'decimal' ||
@@ -203,11 +208,15 @@
             hintText.includes('aadhaar') ||
             hintText.includes('account') ||
             autocomplete === 'one-time-code' ||
+            looksLikePasswordPinField ||
             (type === 'password' && maxLength > 0 && maxLength <= 8)
         ) {
             try {
                 element.setAttribute('inputmode', 'numeric');
                 element.setAttribute('pattern', '[0-9]*');
+                if (type === 'password') {
+                    element.setAttribute('autocomplete', 'one-time-code');
+                }
             } catch (_error) {
             }
             return 'numeric';

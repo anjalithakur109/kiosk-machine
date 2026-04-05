@@ -898,7 +898,9 @@ async function attemptSanctionEmailForLoan(loanId) {
         processingFee: row.processing_fee,
         gstAmount: row.gst_amount,
         finalDisbursement: row.final_disbursement,
-        tenureDays: row.tenure_days || DEFAULT_TENURE_DAYS
+        tenureDays: row.tenure_days || DEFAULT_TENURE_DAYS,
+        totalInterestCharge: row.total_interest_charge,
+        totalRepaymentAmount: row.total_repayment_amount
     });
 
     await sendSanctionEmail(normalizedEmail, row.loan_id, letterContent);
@@ -2833,16 +2835,69 @@ const renderHtmlList = (items = []) => `
     </ol>
 `;
 const DEFAULT_TENURE_DAYS = 30;
-const buildLoanFinancials = (requestedAmount) => {
+const DEFAULT_DAILY_INTEREST_RATE = 0.01;
+const DEFAULT_PENAL_INTEREST_RATE = 0.019;
+
+const toFiniteNumber = (value, fallback = 0) => {
+    const numeric = Number(value);
+    return Number.isFinite(numeric) ? numeric : fallback;
+};
+
+const formatPercent = (value, fractionDigits = 2) => `${(toFiniteNumber(value, 0) * 100).toLocaleString('en-IN', {
+    minimumFractionDigits: fractionDigits,
+    maximumFractionDigits: fractionDigits
+})}%`;
+
+const formatPercentFromNumber = (value, fractionDigits = 2) => `${toFiniteNumber(value, 0).toLocaleString('en-IN', {
+    minimumFractionDigits: fractionDigits,
+    maximumFractionDigits: fractionDigits
+})}%`;
+
+const normalizeProcessingFeeRate = (value) => {
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric) || numeric < 0) {
+        return PROCESSING_FEE_RATE;
+    }
+    return numeric > 1 ? numeric / 100 : numeric;
+};
+
+const normalizeInterestPerDayRate = (value) => {
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric) || numeric < 0) {
+        return DEFAULT_DAILY_INTEREST_RATE;
+    }
+    return numeric > 1 ? numeric / 100 : numeric;
+};
+
+const inferProcessingFeeRate = ({ processingFee, sanctionedAmount } = {}) => {
+    const principal = toFiniteNumber(sanctionedAmount, 0);
+    if (principal <= 0) return PROCESSING_FEE_RATE;
+    const inferred = Number(processingFee || 0) / principal;
+    return Number.isFinite(inferred) && inferred >= 0 ? inferred : PROCESSING_FEE_RATE;
+};
+
+const inferInterestPerDayRate = ({ totalInterestCharge, sanctionedAmount, tenureDays } = {}) => {
+    const principal = toFiniteNumber(sanctionedAmount, 0);
+    const resolvedTenureDays = Math.max(1, toFiniteNumber(tenureDays, DEFAULT_TENURE_DAYS));
+    if (principal <= 0) return DEFAULT_DAILY_INTEREST_RATE;
+    const inferred = Number(totalInterestCharge || 0) / (principal * resolvedTenureDays);
+    return Number.isFinite(inferred) && inferred >= 0 ? inferred : DEFAULT_DAILY_INTEREST_RATE;
+};
+
+const buildLoanFinancials = (requestedAmount, options = {}) => {
     const sanctionedAmount = Math.max(0, Number(requestedAmount || 0));
-    const processingFee = Math.round(sanctionedAmount * PROCESSING_FEE_RATE);
-    const gstAmount = Math.round(processingFee * GST_ON_FEE_RATE);
+    const processingFeeRate = normalizeProcessingFeeRate(options.processingFeeRate);
+    const gstApplicable = options.gstApplicable !== false;
+    const processingFee = Math.round(sanctionedAmount * processingFeeRate);
+    const gstAmount = gstApplicable ? Math.round(processingFee * GST_ON_FEE_RATE) : 0;
     const finalDisbursement = Math.max(0, sanctionedAmount - processingFee - gstAmount);
     return {
         sanctionedAmount,
         processingFee,
         gstAmount,
-        finalDisbursement
+        finalDisbursement,
+        processingFeeRate,
+        gstApplicable
     };
 };
 const buildSanctionLetterContent = ({
@@ -2861,7 +2916,12 @@ const buildSanctionLetterContent = ({
     processingFee,
     gstAmount,
     finalDisbursement,
-    tenureDays = DEFAULT_TENURE_DAYS
+    tenureDays = DEFAULT_TENURE_DAYS,
+    interestPerDay = null,
+    processingFeeRate = null,
+    penalInterestRate = DEFAULT_PENAL_INTEREST_RATE,
+    totalInterestCharge: providedTotalInterestCharge = null,
+    totalRepaymentAmount: providedTotalRepaymentAmount = null
 }) => {
     const today = toDateDdMmYyyy(new Date());
     const acceptedAt = new Date().toLocaleString('en-IN', {
@@ -2889,15 +2949,28 @@ const buildSanctionLetterContent = ({
     const repaymentDateValue = new Date(sanctionDate);
     repaymentDateValue.setDate(repaymentDateValue.getDate() + Number(tenureDays || DEFAULT_TENURE_DAYS));
     const repaymentDate = toDateDdMmYyyy(repaymentDateValue);
-    const dailyInterestRate = 0.01;
-    const penalInterestRate = 0.019;
     const resolvedTenureDays = Math.max(1, Number(tenureDays || DEFAULT_TENURE_DAYS));
-    const totalInterestCharge = Math.round(Number(sanctionedAmount || 0) * dailyInterestRate * resolvedTenureDays);
-    const totalRepaymentAmount = Math.round(Number(sanctionedAmount || 0) + totalInterestCharge);
+    const resolvedDailyInterestRate = interestPerDay == null
+        ? inferInterestPerDayRate({ totalInterestCharge: providedTotalInterestCharge, sanctionedAmount, tenureDays: resolvedTenureDays })
+        : normalizeInterestPerDayRate(interestPerDay);
+    const resolvedProcessingFeeRate = processingFeeRate == null
+        ? inferProcessingFeeRate({ processingFee, sanctionedAmount })
+        : normalizeProcessingFeeRate(processingFeeRate);
+    const resolvedPenalInterestRate = normalizeInterestPerDayRate(penalInterestRate);
+    const totalInterestCharge = providedTotalInterestCharge == null
+        ? Math.round(Number(sanctionedAmount || 0) * resolvedDailyInterestRate * resolvedTenureDays)
+        : Math.round(Number(providedTotalInterestCharge || 0));
+    const totalRepaymentAmount = providedTotalRepaymentAmount == null
+        ? Math.round(Number(sanctionedAmount || 0) + totalInterestCharge)
+        : Math.round(Number(providedTotalRepaymentAmount || 0));
     const totalFees = Math.round(Number(processingFee || 0) + Number(gstAmount || 0));
     const aprPercent = finalDisbursement > 0
         ? (((totalInterestCharge + totalFees) / Number(finalDisbursement || 1)) * (365 / resolvedTenureDays) * 100)
         : 0;
+    const roiPerDayText = formatPercent(resolvedDailyInterestRate);
+    const penalInterestRateText = formatPercent(resolvedPenalInterestRate);
+    const processingFeePercentText = formatPercent(resolvedProcessingFeeRate);
+    const maxInterestRateText = formatPercentFromNumber(resolvedDailyInterestRate * 30);
     const amountWords = `${convertNumberToIndianWords(Math.round(Number(sanctionedAmount || 0)))} Rupees Only`;
     const lenderName = escapeHtml('Pawansut Holding Limited');
     const signatoryName = escapeHtml('Finncube');
@@ -2973,10 +3046,10 @@ const buildSanctionLetterContent = ({
         ['9.', 'Date of Execution of Sanction Letter cum KFS', sanctionDateText],
         ['10.', 'Bank Account Details', 'As per registered bank account'],
         ['11.', 'Sanctioned Loan Amount', `INR ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')}`],
-        ['12.', 'Interest Rate', 'Interest on the Loan: 1% per day from the date of disbursal until the date of repayment. In case of delay, penal interest of 1.9% per day shall apply from the due date until the date of payment.'],
-        ['13.', 'Processing Fee', `The lender will charge a processing fee of INR ${Number(totalFees || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.`],
-        ['14.', 'Late Fee', 'In case of delay in payment of Amount Due, the Lender shall charge late payment charges at 1.9% per day on overdue amount.'],
-        ['15.', 'Maximum Interest Rate', 'The interest rate on the Loan shall not exceed 30.00% per month.'],
+        ['12.', 'Interest Rate', `Interest on the Loan: ${roiPerDayText} per day from the date of disbursal until the date of repayment. In case of delay, penal interest of ${penalInterestRateText} per day shall apply from the due date until the date of payment.`],
+        ['13.', 'Processing Fee', `The lender will charge a processing fee of INR ${Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${processingFeePercentText}) and GST of INR ${Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.`],
+        ['14.', 'Late Fee', `In case of delay in payment of Amount Due, the Lender shall charge late payment charges at ${penalInterestRateText} per day on overdue amount.`],
+        ['15.', 'Maximum Interest Rate', `The interest rate on the Loan shall not exceed ${maxInterestRateText} per month.`],
         ['16.', 'Cooling Period', '3 days']
     ];
     const sanctionLetterHeader = `
@@ -3034,15 +3107,15 @@ const buildSanctionLetterContent = ({
                         <p style="margin:0 0 18px;font-size:14px;color:#334155;line-height:1.7;">With reference to your application dated ${sanctionDateText} for a Short Term Personal Loan, we have the pleasure of sanctioning you an amount of Rs. ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')} (${escapeHtml(amountWords)}) subject to the following terms and conditions:</p>
                         <ol style="margin:0 0 18px 18px;padding:0;font-size:14px;color:#334155;line-height:1.8;">
                             <li>Loan Amount: Rs. ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')}</li>
-                            <li>Interest Rate: 1% per day</li>
+                            <li>Interest Rate: ${roiPerDayText} per day</li>
                         </ol>
                         <p style="margin:0 0 12px;font-size:14px;color:#334155;">As of effective date, the schedule of interest and charges is as follows:</p>
                         <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin-bottom:18px;font-size:14px;border-collapse:collapse;">
                             <tr><td style="padding:10px;border:1px solid #e2e8f0;background:#f8fafc;font-weight:700;">Component</td><td style="padding:10px;border:1px solid #e2e8f0;background:#f8fafc;font-weight:700;">Details</td></tr>
-                            <tr><td style="padding:10px;border:1px solid #e2e8f0;">Interest on the Loan</td><td style="padding:10px;border:1px solid #e2e8f0;">1% per day from the date of disbursal until the date of repayment. In the event of failure to make payment on due date, 1.9% per day shall apply from the due date until the date of payment.</td></tr>
-                            <tr><td style="padding:10px;border:1px solid #e2e8f0;">Processing Fee</td><td style="padding:10px;border:1px solid #e2e8f0;">The lender will charge a processing fee of INR ${Number(totalFees || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${Math.round((totalFees / Math.max(1, sanctionedAmount)) * 100)}% inclusive of GST).</td></tr>
-                            <tr><td style="padding:10px;border:1px solid #e2e8f0;">Late Fee</td><td style="padding:10px;border:1px solid #e2e8f0;">In case of delay in payment of amount due, late fee charges shall be 1.9% per day on the overdue amount.</td></tr>
-                            <tr><td style="padding:10px;border:1px solid #e2e8f0;">Maximum interest rate</td><td style="padding:10px;border:1px solid #e2e8f0;">The interest rate on the loan shall not exceed 30.00% per month.</td></tr>
+                            <tr><td style="padding:10px;border:1px solid #e2e8f0;">Interest on the Loan</td><td style="padding:10px;border:1px solid #e2e8f0;">${roiPerDayText} per day from the date of disbursal until the date of repayment. In the event of failure to make payment on due date, ${penalInterestRateText} per day shall apply from the due date until the date of payment.</td></tr>
+                            <tr><td style="padding:10px;border:1px solid #e2e8f0;">Processing Fee</td><td style="padding:10px;border:1px solid #e2e8f0;">Processing fee: INR ${Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${processingFeePercentText}); GST: INR ${Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}; Total fees: INR ${Number(totalFees || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.</td></tr>
+                            <tr><td style="padding:10px;border:1px solid #e2e8f0;">Late Fee</td><td style="padding:10px;border:1px solid #e2e8f0;">In case of delay in payment of amount due, late fee charges shall be ${penalInterestRateText} per day on the overdue amount.</td></tr>
+                            <tr><td style="padding:10px;border:1px solid #e2e8f0;">Maximum interest rate</td><td style="padding:10px;border:1px solid #e2e8f0;">The interest rate on the loan shall not exceed ${maxInterestRateText} per month.</td></tr>
                         </table>
                         <p style="margin:0 0 18px;font-size:13px;line-height:1.8;color:#475569;">The Lender may, at its sole discretion, waive or reduce the charges as mentioned above on a case-to-case basis. For any queries, you may write to us at ${supportEmail}, ${grievanceEmail}. Look forward to serving you.</p>
                         <p style="margin:0 0 18px;font-size:13px;line-height:1.8;color:#475569;">Kind Regards<br />Authorized Signatory<br />${brandName} on behalf of ${lenderName}</p>
@@ -3057,7 +3130,7 @@ const buildSanctionLetterContent = ({
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(e)</td><td style="padding:8px;border:1px solid #e2e8f0;">Digitally Signed by</td><td style="padding:8px;border:1px solid #e2e8f0;">Name: ${safeName}<br />Date: ${escapeHtml(acceptedAt)}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(f)</td><td style="padding:8px;border:1px solid #e2e8f0;">Loan ID</td><td style="padding:8px;border:1px solid #e2e8f0;">${safeLoanId}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(g)</td><td style="padding:8px;border:1px solid #e2e8f0;">Sanction Loan Amount</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')}</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(h)</td><td style="padding:8px;border:1px solid #e2e8f0;">ROI (% per day)</td><td style="padding:8px;border:1px solid #e2e8f0;">1%</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(h)</td><td style="padding:8px;border:1px solid #e2e8f0;">ROI (% per day)</td><td style="padding:8px;border:1px solid #e2e8f0;">${roiPerDayText}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(i)</td><td style="padding:8px;border:1px solid #e2e8f0;">Total Interest charge during the entire tenure</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Math.round(Number(totalInterestCharge || 0)).toLocaleString('en-IN')}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(j)</td><td style="padding:8px;border:1px solid #e2e8f0;">Processing Fee</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(k)</td><td style="padding:8px;border:1px solid #e2e8f0;">GST</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td></tr>
@@ -3189,17 +3262,17 @@ const buildSanctionLetterContent = ({
         `Borrower: ${customerName || 'Customer'}`,
         `Loan ID: ${loanId}`,
         `Loan Amount: Rs. ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')} (${amountWords})`,
-        'Interest Rate: 1% per day',
+        `Interest Rate: ${roiPerDayText} per day`,
         `Processing Fee inclusive of GST: INR ${Number(totalFees || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
         'Late Fee: 1.9% per day on overdue amount',
-        'Maximum Interest Rate: 30.00% per month',
+        `Maximum Interest Rate: ${maxInterestRateText} per month`,
         '',
         'A. Details of the Loan / KFS',
         `Name of Lender: Pawansut Holding Limited`,
         `Name of Borrower: ${customerName || 'Customer'}`,
         `LSP / DLA: Finncube`,
         `Sanction Loan Amount: Rs. ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')}`,
-        `ROI (% per day): 1%`,
+        `ROI (% per day): ${roiPerDayText}`,
         `Total Interest Charge: Rs. ${Math.round(Number(totalInterestCharge || 0)).toLocaleString('en-IN')}`,
         `Processing Fee: Rs. ${Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
         `GST: Rs. ${Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
@@ -3373,9 +3446,23 @@ async function createSanctionLetterPdf(letterData, loanId) {
     const grievanceEmail = String(process.env.GRIEVANCE_EMAIL || process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'grievance@example.com').trim();
     const supportPhone = String(process.env.GRIEVANCE_PHONE || '').trim() || '--';
     const processingFeeInclusive = Number(letterData.totalFees || (Number(letterData.processingFee || 0) + Number(letterData.gstAmount || 0)));
+    const resolvedInterestPerDay = inferInterestPerDayRate({
+        totalInterestCharge: letterData.totalInterestCharge,
+        sanctionedAmount: letterData.sanctionedAmount,
+        tenureDays: letterData.tenureDays || DEFAULT_TENURE_DAYS
+    });
+    const resolvedProcessingFeeRate = inferProcessingFeeRate({
+        processingFee: letterData.processingFee,
+        sanctionedAmount: letterData.sanctionedAmount
+    });
+    const resolvedPenalInterestRate = DEFAULT_PENAL_INTEREST_RATE;
     const aprPercent = letterData.finalDisbursement > 0
         ? (((Number(letterData.totalInterestCharge || 0) + processingFeeInclusive) / Number(letterData.finalDisbursement || 1)) * (365 / Math.max(1, Number(letterData.tenureDays || DEFAULT_TENURE_DAYS))) * 100)
         : 0;
+    const roiPerDayText = formatPercent(resolvedInterestPerDay);
+    const processingFeePercentText = formatPercent(resolvedProcessingFeeRate);
+    const penalInterestRateText = formatPercent(resolvedPenalInterestRate);
+    const maxInterestRateText = formatPercentFromNumber(resolvedInterestPerDay * 30);
     const amountWords = `${convertNumberToIndianWords(Math.round(Number(letterData.sanctionedAmount || 0)))} Rupees Only`;
     const acceptedAt = new Date().toLocaleString('en-IN', {
         weekday: 'short',
@@ -3399,16 +3486,16 @@ async function createSanctionLetterPdf(letterData, loanId) {
         { text: `Date: ${letterData.today}` },
         { text: `Borrower Name: ${letterData.customerName || 'Customer'}` },
         { text: `Loan Amount: Rs. ${Math.round(Number(letterData.sanctionedAmount || 0)).toLocaleString('en-IN')} (${amountWords})` },
-        { text: 'Interest Rate: 1% per day' },
-        { text: `Processing Fee inclusive of GST: INR ${processingFeeInclusive.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` },
-        { text: 'Late Fee: 1.9% per day on overdue amount' },
-        { text: 'Maximum Interest Rate: 30% per month', gapAfter: 8 },
+        { text: `Interest Rate: ${roiPerDayText} per day` },
+        { text: `Processing Fee: INR ${Number(letterData.processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${processingFeePercentText}) | GST: INR ${Number(letterData.gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` },
+        { text: `Late Fee: ${penalInterestRateText} per day on overdue amount` },
+        { text: `Maximum Interest Rate: ${maxInterestRateText} per month`, gapAfter: 8 },
         { text: 'Key Fact Statement (KFS)', bold: true, size: 14 },
         { text: `Name of Lender: ${lenderName}` },
         { text: `Name of Borrower: ${letterData.customerName || 'Customer'}` },
         { text: `LSP / DLA: ${brandName}` },
         { text: `Sanctioned Amount: Rs. ${Math.round(Number(letterData.sanctionedAmount || 0)).toLocaleString('en-IN')}` },
-        { text: `ROI (% per day): 1%` },
+        { text: `ROI (% per day): ${roiPerDayText}` },
         { text: `Total Interest Charge: Rs. ${Math.round(Number(letterData.totalInterestCharge || 0)).toLocaleString('en-IN')}` },
         { text: `Processing Fee: Rs. ${Number(letterData.processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` },
         { text: `GST: Rs. ${Number(letterData.gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` },

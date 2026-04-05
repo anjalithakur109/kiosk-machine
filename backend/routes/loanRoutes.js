@@ -650,6 +650,9 @@ function registerLoanRoutes(app, deps) {
     const requestedAmount = Number(req.body?.requestedAmount || 0)
     const tenureDays = Math.max(1, Number(req.body?.tenureDays || DEFAULT_TENURE_DAYS))
     const bankName = String(req.body?.bankName || 'Pawansut Holding Limited').trim()
+    const interestPerDay = req.body?.interestPerDay != null ? Number(req.body.interestPerDay) : null
+    const processingFeePercent = req.body?.processingFeePercent != null ? Number(req.body.processingFeePercent) : null
+    const gstApplicable = req.body?.gstApplicable !== false
     const ifscCode = String(req.body?.ifscCode || '').trim().toUpperCase()
     const accountNumber = String(req.body?.accountNumber || '').replace(/\D/g, '')
     const customerName = String(req.body?.customerName || 'Customer').trim()
@@ -754,7 +757,10 @@ function registerLoanRoutes(app, deps) {
       const resolvedCustomerAddress = String(eAadhaarRow.address || customerAddress || '').trim()
       const resolvedDateOfBirth = String(eAadhaarRow.dob || dateOfBirth || '').trim()
       const aadhaarLast4 = String(eAadhaarRow.aadhaar_last4 || '').trim()
-      const { sanctionedAmount, processingFee, gstAmount, finalDisbursement } = buildLoanFinancials(requestedAmount)
+      const { sanctionedAmount, processingFee, gstAmount, finalDisbursement, processingFeeRate } = buildLoanFinancials(requestedAmount, {
+        processingFeeRate: processingFeePercent,
+        gstApplicable
+      })
       const sanctionLetter = buildSanctionLetterContent({
         loanId,
         customerName: resolvedCustomerName,
@@ -771,7 +777,9 @@ function registerLoanRoutes(app, deps) {
         processingFee,
         gstAmount,
         finalDisbursement,
-        tenureDays
+        tenureDays,
+        interestPerDay,
+        processingFeeRate
       })
 
       await db.execute(

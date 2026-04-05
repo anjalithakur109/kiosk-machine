@@ -10,6 +10,7 @@ import { isKioskBridgeAvailable, launchExternalJourneyInKioskWrapper } from './k
 
 const PROCESSING_FEE_RATE = 0.10;
 const GST_ON_FEE_RATE = 0.18;
+const DAILY_INTEREST_RATE = 0.01;
 const DIGILOCKER_SESSION_STORAGE_KEY = 'pendingDigilockerSession';
 const DIGILOCKER_POLL_LOCK_PREFIX = 'digilockerPollLock:';
 const CAMS_CALLBACK_STORAGE_PREFIX = 'camsConsentCallbackLogged:';
@@ -88,6 +89,12 @@ const clampLoanTenureDays = (value) => {
     const numeric = Number(value || 0);
     if (!Number.isFinite(numeric)) return 30;
     return Math.min(MAX_LOAN_TENURE_DAYS, Math.max(MIN_LOAN_TENURE_DAYS, Math.round(numeric)));
+};
+
+const normalizeRate = (value, fallback) => {
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric) || numeric < 0) return fallback;
+    return numeric > 1 ? numeric / 100 : numeric;
 };
 
 const getDisplayMessage = (message, fallback = 'Something went wrong.') => {
@@ -608,6 +615,24 @@ function LoanApplication() {
     const displayedJourneyAmount = hasBackendApprovedOffer
         ? requestedAmount
         : preApprovedJourneyAmount;
+    const currentOfferPricing = fetchedData?.currentOffer?.pricing || null;
+    const interestPerDayRate = normalizeRate(currentOfferPricing?.interestPerDay, DAILY_INTEREST_RATE);
+    const processingFeeRate = normalizeRate(
+        currentOfferPricing?.processingFeePercent != null
+            ? Number(currentOfferPricing.processingFeePercent) / 100
+            : null,
+        PROCESSING_FEE_RATE
+    );
+    const gstApplicableOnProcessingFee = currentOfferPricing?.gstApplicable !== false;
+    const processingFeePercentLabel = `${Math.round(processingFeeRate * 100)}%`;
+    const interestPerDayLabel = `${interestPerDayRate * 100}%`;
+    const resolvedDisbursementBankName = String(
+        loanJourney?.bankName ||
+        moneyOneState.selectedAccount?.bank ||
+        fetchedData?.camsProfile?.bankName ||
+        selectedOffer?.bank ||
+        ''
+    ).trim();
 
     useEffect(() => {
         let cancelled = false;
@@ -2355,10 +2380,13 @@ function LoanApplication() {
 
     const handleLoanSelectionSubmit = () => {
         const nextOffer = {
-            bank: 'Pawansut Holding Limited',
+            bank: resolvedDisbursementBankName || '--',
             amount: formatINR(selectedAmount),
             tenure: `${selectedTenure} Days`,
-            interest: '1% per day'
+            interest: `${interestPerDayLabel} per day`,
+            interestPerDay: interestPerDayRate,
+            processingFeePercent: processingFeeRate * 100,
+            gstApplicable: gstApplicableOnProcessingFee
         };
         setSelectedOffer(nextOffer);
         setStep(4);
@@ -2659,7 +2687,10 @@ function LoanApplication() {
                         aadhaarRequestId,
                         requestedAmount: requestAmount,
                         tenureDays,
-                        bankName: moneyOneState.selectedAccount?.bank || selectedOffer?.bank || 'Pawansut Holding Limited',
+                        bankName: resolvedDisbursementBankName || 'Pawansut Holding Limited',
+                        interestPerDay: interestPerDayRate,
+                        processingFeePercent: processingFeeRate * 100,
+                        gstApplicable: gstApplicableOnProcessingFee,
                         accountNumber: bankDetails.accountNumber,
                         ifscCode: bankDetails.ifscCode,
                         customerName: customerNameForLoan,
@@ -2741,13 +2772,13 @@ function LoanApplication() {
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
     const computeCharges = (amount) => {
-        let processingFee = amount * PROCESSING_FEE_RATE;
+        let processingFee = amount * processingFeeRate;
         // Apply 20% off processing fee if earned from spin wheel
         const hasProcessorFeeDiscount = localStorage.getItem('spin_reward_20_percent_fee') === 'true';
         if (hasProcessorFeeDiscount) {
             processingFee = processingFee * 0.8;
         }
-        const gst = processingFee * GST_ON_FEE_RATE;
+        const gst = gstApplicableOnProcessingFee ? processingFee * GST_ON_FEE_RATE : 0;
         return { processingFee, gst, hasProcessorFeeDiscount };
     };
 
@@ -2790,7 +2821,7 @@ function LoanApplication() {
     const processingFee = loanJourney?.processingFee ?? breakdown?.processingFee ?? 0;
     const gstAmount = loanJourney?.gstAmount ?? breakdown?.gst ?? 0;
     const finalDisbursement = loanJourney?.finalDisbursement ?? breakdown?.finalDisbursement ?? 0;
-    const totalInterestCharge = loanJourney?.totalInterestCharge ?? Math.round(sanctionedAmount * 0.01 * tenureDays);
+    const totalInterestCharge = loanJourney?.totalInterestCharge ?? Math.round(sanctionedAmount * interestPerDayRate * tenureDays);
     const totalRepaymentAmount = loanJourney?.totalRepaymentAmount ?? Math.round(sanctionedAmount + totalInterestCharge);
     const repaymentDate = loanJourney?.repaymentDate || (() => {
         const date = new Date();
@@ -2896,7 +2927,7 @@ function LoanApplication() {
 
                     <div style={{ background: '#ecfdf5', padding: '30px', borderRadius: '24px', display: 'inline-block', border: '2px dashed #10b981', margin: '20px 0' }}>
                         <p style={{ color: '#047857', fontSize: '1.2rem', margin: 0 }}>Amount Credited to Account:</p>
-                        <strong style={{ fontSize: '3.5rem', color: '#065f46' }}>{formatINR(breakdown?.finalDisbursement || 0)}</strong>
+                        <strong style={{ fontSize: '3.5rem', color: '#065f46' }}>{formatINR(finalDisbursement)}</strong>
                     </div>
 
                     <p style={{ color: '#64748b', fontSize: '1.1rem', marginTop: '40px' }}>
@@ -3112,7 +3143,7 @@ function LoanApplication() {
                                                 <strong style={{ color: '#1e293b' }}>{formatINR(displayedJourneyAmount)}</strong>
                                             </div>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
-                                                <span>{isHindi ? 'प्रोसेसिंग शुल्क (10%)' : 'Processing Fee (10%)'}{hasProcessorFeeDiscount && <span style={{ color: '#10b981', marginLeft: '6px', fontSize: '0.85rem' }}>{isHindi ? '🎁 20% छूट' : '🎁 20% OFF'}</span>}</span>
+                                                <span>{isHindi ? `प्रोसेसिंग शुल्क (${processingFeePercentLabel})` : `Processing Fee (${processingFeePercentLabel})`}{hasProcessorFeeDiscount && <span style={{ color: '#10b981', marginLeft: '6px', fontSize: '0.85rem' }}>{isHindi ? '🎁 20% छूट' : '🎁 20% OFF'}</span>}</span>
                                                 <strong style={{ color: '#ef4444' }}>− {fmt(processingFee)}</strong>
                                             </div>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
@@ -3120,7 +3151,7 @@ function LoanApplication() {
                                                 <strong style={{ color: '#ef4444' }}>− {fmt(gst)}</strong>
                                             </div>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '14px', paddingBottom: '14px', borderBottom: '1px dashed #e2e8f0', color: '#475569' }}>
-                                                <span>{isHindi ? `ब्याज (1%/दिन × ${tenure} दिन)` : `Interest (1%/day × ${tenure} days)`}</span>
+                                                <span>{isHindi ? `ब्याज (${interestPerDayLabel}/दिन × ${tenure} दिन)` : `Interest (${interestPerDayLabel}/day × ${tenure} days)`}</span>
                                                 <strong style={{ color: '#f59e0b' }}>+ {fmt(interest)}</strong>
                                             </div>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
@@ -3562,7 +3593,7 @@ function LoanApplication() {
                                             <strong style={{ color: '#1e293b' }}>{fmt(selectedAmount)}</strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
-                                            <span>{isHindi ? 'प्रोसेसिंग शुल्क (10%)' : 'Processing Fee (10%)'}{hasProcessorFeeDiscount && <span style={{ color: '#10b981', marginLeft: '6px', fontSize: '0.85rem' }}>{isHindi ? '🎁 20% छूट' : '🎁 20% OFF'}</span>}</span>
+                                            <span>{isHindi ? `प्रोसेसिंग शुल्क (${processingFeePercentLabel})` : `Processing Fee (${processingFeePercentLabel})`}{hasProcessorFeeDiscount && <span style={{ color: '#10b981', marginLeft: '6px', fontSize: '0.85rem' }}>{isHindi ? '🎁 20% छूट' : '🎁 20% OFF'}</span>}</span>
                                             <strong style={{ color: '#ef4444' }}>− {fmt(processingFee)}</strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
@@ -3570,7 +3601,7 @@ function LoanApplication() {
                                             <strong style={{ color: '#ef4444' }}>− {fmt(gst)}</strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '14px', paddingBottom: '14px', borderBottom: '1px dashed #e2e8f0', color: '#475569' }}>
-                                            <span>{isHindi ? `ब्याज (1%/दिन × ${selectedTenure} दिन)` : `Interest (1%/day × ${selectedTenure} days)`}</span>
+                                            <span>{isHindi ? `ब्याज (${interestPerDayLabel}/दिन × ${selectedTenure} दिन)` : `Interest (${interestPerDayLabel}/day × ${selectedTenure} days)`}</span>
                                             <strong style={{ color: '#f59e0b' }}>+ {fmt(interest)}</strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
@@ -3847,7 +3878,7 @@ function LoanApplication() {
                                     <strong style={{ color: '#1e293b' }}>{formatINR(sanctionedAmount)}</strong>
                                 </div>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
-                                    <span>Processing Fee (10%) {hasProcessorFeeDiscount && <span style={{ color: '#10b981', fontSize: '1rem' }}>🎁 20% OFF</span>}</span>
+                                    <span>Processing Fee ({processingFeePercentLabel}) {hasProcessorFeeDiscount && <span style={{ color: '#10b981', fontSize: '1rem' }}>🎁 20% OFF</span>}</span>
                                     <strong>- {formatINR(processingFee)}</strong>
                                 </div>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '20px', paddingBottom: '15px', borderBottom: '1px solid #e2e8f0' }}>
@@ -3932,13 +3963,13 @@ function LoanApplication() {
 
                             <div style={{ margin: '25px 0', borderTop: '1px solid #e2e8f0', paddingTop: '20px' }}>
                                 <small style={{ color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '1px' }}>Total Amount to be Disbursed</small>
-                                <div style={{ fontSize: '2.5rem', fontWeight: '800', color: '#10b981', marginTop: '5px' }}>{formatINR(breakdown?.finalDisbursement || 0)}</div>
+                                <div style={{ fontSize: '2.5rem', fontWeight: '800', color: '#10b981', marginTop: '5px' }}>{formatINR(finalDisbursement)}</div>
                             </div>
 
                             <div style={{ background: 'white', padding: '15px', borderRadius: '16px', textAlign: 'left', border: '1px solid #e2e8f0' }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
                                     <span style={{ color: '#64748b' }}>Bank</span>
-                                    <strong style={{ color: '#1e293b' }}>{selectedOffer?.bank}</strong>
+                                    <strong style={{ color: '#1e293b' }}>{resolvedDisbursementBankName || '--'}</strong>
                                 </div>
                                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                                     <span style={{ color: '#64748b' }}>Account</span>

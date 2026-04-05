@@ -147,16 +147,44 @@
         }
     };
 
+    const collectHintText = (element) => {
+        if (!element || typeof element.getAttribute !== 'function') {
+            return '';
+        }
+
+        const tokens = [
+            element.getAttribute('name'),
+            element.getAttribute('id'),
+            element.getAttribute('placeholder'),
+            element.getAttribute('aria-label'),
+            element.getAttribute('aria-labelledby'),
+            element.getAttribute('data-testid'),
+            element.getAttribute('class')
+        ];
+
+        const directLabel = element.labels && element.labels.length
+            ? Array.from(element.labels).map((label) => label.textContent || '')
+            : [];
+
+        const fieldContainer = element.closest?.('label, .form-group, .form-field, .field, .input-group, .otp, .pin, .mpin') || null;
+        if (fieldContainer) {
+            tokens.push(fieldContainer.textContent || '');
+        }
+
+        return [...tokens, ...directLabel]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+    };
+
     const detectLayout = (element) => {
         const type = String(element.getAttribute('type') || '').toLowerCase();
         const inputMode = String(element.getAttribute('inputmode') || '').toLowerCase();
-        const name = String(element.getAttribute('name') || '').toLowerCase();
-        const id = String(element.getAttribute('id') || '').toLowerCase();
-        const placeholder = String(element.getAttribute('placeholder') || '').toLowerCase();
         const autocomplete = String(element.getAttribute('autocomplete') || '').toLowerCase();
-        const ariaLabel = String(element.getAttribute('aria-label') || '').toLowerCase();
+        const maxLength = Number(element.getAttribute('maxlength') || element.maxLength || 0);
+        const hintText = collectHintText(element);
 
-        if (type === 'email' || name.includes('email') || id.includes('email')) {
+        if (type === 'email' || hintText.includes('email')) {
             return 'email';
         }
         if (
@@ -165,23 +193,23 @@
             inputMode === 'tel' ||
             type === 'number' ||
             type === 'tel' ||
-            name.includes('otp') ||
-            name.includes('pin') ||
-            name.includes('mobile') ||
-            name.includes('aadhaar') ||
-            name.includes('account') ||
-            id.includes('otp') ||
-            id.includes('pin') ||
-            id.includes('mobile') ||
-            id.includes('aadhaar') ||
-            id.includes('account') ||
-            placeholder.includes('otp') ||
-            placeholder.includes('one time') ||
-            placeholder.includes('pin') ||
+            hintText.includes('otp') ||
+            hintText.includes('one time') ||
+            hintText.includes('pin') ||
+            hintText.includes('mpin') ||
+            hintText.includes('m pin') ||
+            hintText.includes('passcode') ||
+            hintText.includes('mobile') ||
+            hintText.includes('aadhaar') ||
+            hintText.includes('account') ||
             autocomplete === 'one-time-code' ||
-            ariaLabel.includes('otp') ||
-            ariaLabel.includes('pin')
+            (type === 'password' && maxLength > 0 && maxLength <= 8)
         ) {
+            try {
+                element.setAttribute('inputmode', 'numeric');
+                element.setAttribute('pattern', '[0-9]*');
+            } catch (_error) {
+            }
             return 'numeric';
         }
         return 'alphanumeric';

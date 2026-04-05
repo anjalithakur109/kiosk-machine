@@ -3,15 +3,37 @@
  *
  * Purpose:
  * - infer a likely monthly salary from CAMS transactions
- * - expose a small set of CRIF-derived underwriting fields
- * - keep salary heuristics out of `server.js` so the route stays readable
- *
- * Design notes:
- * - this module is intentionally dependency-light
- * - DB access is injected from the caller to avoid tight coupling
- * - return values are normalized for direct use in `buildFinncubeUnderwritingSnapshot`
+ * - derive supplemental AA signals used by dynamic amount methods
+ * - expose a stronger set of CRIF-derived underwriting fields
+ * - keep heuristics out of route files so the flow stays readable
  */
 const { analyzeAaSalaryTransactions } = require('../businessRules/salaryRuleEngine')
+
+const SMALL_CREDIT_LENDER_KEYWORDS = [
+  'salary advance',
+  'payday',
+  'earlysalary',
+  'fibe',
+  'moneyview',
+  'money view',
+  'kreditbee',
+  'navi',
+  'mpokket',
+  'cashe',
+  'kissht',
+  'stashfin',
+  'truebalance',
+  'true balance',
+  'paytm postpaid',
+  'lazypay',
+  'lazy pay',
+  'slice',
+  'simpl',
+  'zestmoney',
+  'krazybee',
+  'bharatpe',
+  'loan'
+]
 
 function parseJsonObjectSafely(value) {
   if (!value) return null
@@ -21,6 +43,41 @@ function parseJsonObjectSafely(value) {
   } catch (_error) {
     return null
   }
+}
+
+function toNumber(value) {
+  if (value === null || typeof value === 'undefined' || value === '') return null
+  const parsed = Number(String(value).replace(/[^\d.-]/g, ''))
+  return Number.isFinite(parsed) ? parsed : null
+}
+
+function parseFlexibleDate(value) {
+  if (!value) return null
+  const raw = String(value).trim()
+  if (!raw) return null
+
+  const direct = new Date(raw)
+  if (!Number.isNaN(direct.getTime())) return direct
+
+  const dashMatch = raw.match(/^(\d{2})-(\d{2})-(\d{4})$/)
+  if (dashMatch) {
+    const parsed = new Date(`${dashMatch[3]}-${dashMatch[2]}-${dashMatch[1]}T00:00:00Z`)
+    return Number.isNaN(parsed.getTime()) ? null : parsed
+  }
+
+  const slashMatch = raw.match(/^(\d{2})\/(\d{2})\/(\d{4})$/)
+  if (slashMatch) {
+    const parsed = new Date(`${slashMatch[3]}-${slashMatch[2]}-${slashMatch[1]}T00:00:00Z`)
+    return Number.isNaN(parsed.getTime()) ? null : parsed
+  }
+
+  return null
+}
+
+function diffDays(laterDate, earlierDate) {
+  if (!laterDate || !earlierDate) return null
+  const ms = laterDate.getTime() - earlierDate.getTime()
+  return Number.isFinite(ms) ? Math.round(ms / (1000 * 60 * 60 * 24)) : null
 }
 
 function normalizeProcessedDataTransactionsFromPayload(payload = {}) {
@@ -41,14 +98,12 @@ function normalizeProcessedDataTransactionsFromPayload(payload = {}) {
 
       for (const [categoryName, categoryValue] of Object.entries(bucket)) {
         if (!categoryValue || typeof categoryValue !== 'object') continue
-
         const bucketTransactions = Array.isArray(categoryValue.transactions)
           ? categoryValue.transactions
           : []
 
         for (const txn of bucketTransactions) {
           if (!txn || typeof txn !== 'object') continue
-
           transactions.push({
             transactionTimestamp: txn.transactionTimestamp || null,
             txnType: String(txn.type || defaultTxnType).trim().toUpperCase() || defaultTxnType,
@@ -64,6 +119,162 @@ function normalizeProcessedDataTransactionsFromPayload(payload = {}) {
   }
 
   return transactions
+}
+
+function normalizeAaTransactions(transactions = []) {
+  return transactions
+    .map((txn) => {
+      const amount = toNumber(txn.amount)
+      const transactionDate = parseFlexibleDate(txn.transactionTimestamp)
+      const narration = String(txn.narration || '').trim()
+      const counterParty = String(txn.counterParty || '').trim()
+      const classification = String(txn.classification || '').trim()
+      const purpose = String(txn.purpose || '').trim()
+      const txnType = String(txn.txnType || '').trim().toUpperCase()
+      const combinedText = [narration, counterParty, classification, purpose].join(' ').toLowerCase()
+      return {
+        amount,
+        transactionDate,
+        transactionTimestamp: txn.transactionTimestamp || null,
+        narration,
+        counterParty,
+        classification,
+        purpose,
+        txnType,
+        combinedText
+      }
+    })
+    .filter((txn) => txn.txnType === 'CREDIT')
+    .filter((txn) => txn.amount != null && txn.amount > 0 && txn.transactionDate)
+}
+
+function buildAaSmallCreditSignals(transactions = []) {
+  const normalized = normalizeAaTransactions(transactions)
+  if (!normalized.length) {
+    return {
+      averageEligibleAaCreditsLast6Months: null
+    }
+  }
+
+  const sixMonthsAgo = new Date()
+  sixMonthsAgo.setUTCMonth(sixMonthsAgo.getUTCMonth() - 6)
+
+  const eligibleCredits = normalized.filter((txn) => {
+    if (txn.transactionDate < sixMonthsAgo) return false
+    if (!(txn.amount < 50000)) return false
+
+    const text = txn.combinedText
+    if (!text) return false
+    if (text.includes('salary') || text.includes('payroll')) return false
+    if (text.includes('refund') || text.includes('reversal') || text.includes('interest') || text.includes('cashback')) return false
+    if (text.includes('self') || text.includes('own account') || text.includes('transfer')) return false
+
+    return SMALL_CREDIT_LENDER_KEYWORDS.some((keyword) => text.includes(keyword))
+  })
+
+  if (!eligibleCredits.length) {
+    return {
+      averageEligibleAaCreditsLast6Months: null
+    }
+  }
+
+  const average = eligibleCredits.reduce((sum, item) => sum + item.amount, 0) / eligibleCredits.length
+  return {
+    averageEligibleAaCreditsLast6Months: Number(average.toFixed(2))
+  }
+}
+
+function buildAaBounceSignals(transactions = []) {
+  const normalized = transactions
+    .map((txn) => ({
+      transactionDate: parseFlexibleDate(txn.transactionTimestamp),
+      combinedText: [
+        String(txn.narration || '').trim(),
+        String(txn.counterParty || '').trim(),
+        String(txn.classification || '').trim(),
+        String(txn.purpose || '').trim()
+      ].join(' ').toLowerCase()
+    }))
+    .filter((txn) => txn.transactionDate && txn.combinedText)
+
+  if (!normalized.length) {
+    return {
+      aaBounceCountLast1Month: null,
+      aaBounceCountLast3Months: null
+    }
+  }
+
+  const oneMonthAgo = new Date()
+  oneMonthAgo.setUTCMonth(oneMonthAgo.getUTCMonth() - 1)
+  const threeMonthsAgo = new Date()
+  threeMonthsAgo.setUTCMonth(threeMonthsAgo.getUTCMonth() - 3)
+  const bounceKeywords = [
+    'bounce',
+    'bounced',
+    'return',
+    'returned',
+    'dishonour',
+    'dishonor',
+    'insufficient funds',
+    'rtn',
+    'ecs return',
+    'nach return',
+    'return charge'
+  ]
+
+  const bouncedTransactions = normalized.filter((txn) => bounceKeywords.some((keyword) => txn.combinedText.includes(keyword)))
+  return {
+    aaBounceCountLast1Month: bouncedTransactions.filter((txn) => txn.transactionDate >= oneMonthAgo).length,
+    aaBounceCountLast3Months: bouncedTransactions.filter((txn) => txn.transactionDate >= threeMonthsAgo).length
+  }
+}
+
+function buildAaCompositeSignal(transactions = [], fallbackProfile = null) {
+  const inferredSalary = analyzeAaSalaryTransactions(transactions)
+  const supplementalSignals = buildAaSmallCreditSignals(transactions)
+  const bounceSignals = buildAaBounceSignals(transactions)
+
+  if (inferredSalary) {
+    return {
+      ...inferredSalary,
+      ...supplementalSignals,
+      ...bounceSignals
+    }
+  }
+
+  if (fallbackProfile?.salary_amount != null && Number(fallbackProfile.salary_credit_count || 0) >= 3) {
+    return {
+      monthlySalary: Number(fallbackProfile.salary_amount),
+      totalSalary: Number(fallbackProfile.salary_amount),
+      salarySource: 'ACCOUNT_AGGREGATOR',
+      salaryDetectionMode: 'AA_PROFILE_STABLE_3M',
+      salaryCreditCountLast3Months: Number(fallbackProfile.salary_credit_count || 0),
+      matchedMonthCount: null,
+      inferredEmployerName: null,
+      latestSalaryAmount: fallbackProfile.latest_salary_amount == null ? null : Number(fallbackProfile.latest_salary_amount),
+      latestSalaryDate: fallbackProfile.latest_salary_date || null,
+      latestSalaryNarration: fallbackProfile.latest_salary_narration || null,
+      confidence: 'LOW',
+      ...supplementalSignals,
+      ...bounceSignals
+    }
+  }
+
+  return {
+    monthlySalary: null,
+    totalSalary: null,
+    salarySource: null,
+    salaryDetectionMode: null,
+    salaryCreditCountLast3Months: 0,
+    matchedMonthCount: 0,
+    inferredEmployerName: null,
+    latestSalaryAmount: null,
+    latestSalaryDate: null,
+    latestSalaryNarration: null,
+    confidence: 'LOW',
+    ...supplementalSignals,
+    ...bounceSignals
+  }
 }
 
 async function getRawProcessedDataSalarySignal({
@@ -109,12 +320,12 @@ async function getRawProcessedDataSalarySignal({
       if (!payload || typeof payload !== 'object') continue
 
       const transactions = normalizeProcessedDataTransactionsFromPayload(payload)
-      const inferredSalary = analyzeAaSalaryTransactions(transactions)
-      if (inferredSalary) {
+      const signal = buildAaCompositeSignal(transactions, null)
+      if (signal.monthlySalary != null || signal.averageEligibleAaCreditsLast6Months != null) {
         return {
-          ...inferredSalary,
-          salaryDetectionMode: `${inferredSalary.salaryDetectionMode}_RAW_WEBHOOK`,
-          confidence: inferredSalary.confidence === 'HIGH' ? 'HIGH' : 'MEDIUM'
+          ...signal,
+          salaryDetectionMode: signal.salaryDetectionMode ? `${signal.salaryDetectionMode}_RAW_WEBHOOK` : null,
+          confidence: signal.confidence === 'HIGH' ? 'HIGH' : (signal.monthlySalary != null ? 'MEDIUM' : 'LOW')
         }
       }
     }
@@ -125,50 +336,6 @@ async function getRawProcessedDataSalarySignal({
   return null
 }
 
-/**
- * Inspect recent AA/CAMS credits and estimate a salary when we find a stable
- * employer-like incoming pattern across at least 3 recent months within a
- * rolling 6-month lookback.
- */
-function buildSalaryInferenceFromTransactions(transactions = [], fallbackProfile = null) {
-  const inferredSalary = analyzeAaSalaryTransactions(transactions)
-  if (inferredSalary) return inferredSalary
-
-  if (fallbackProfile?.salary_amount != null && Number(fallbackProfile.salary_credit_count || 0) >= 3) {
-    return {
-      monthlySalary: Number(fallbackProfile.salary_amount),
-      totalSalary: Number(fallbackProfile.salary_amount),
-      salarySource: 'ACCOUNT_AGGREGATOR',
-      salaryDetectionMode: 'AA_PROFILE_STABLE_3M',
-      salaryCreditCountLast3Months: Number(fallbackProfile.salary_credit_count || 0),
-      matchedMonthCount: null,
-      inferredEmployerName: null,
-      latestSalaryAmount: fallbackProfile.latest_salary_amount == null ? null : Number(fallbackProfile.latest_salary_amount),
-      latestSalaryDate: fallbackProfile.latest_salary_date || null,
-      latestSalaryNarration: fallbackProfile.latest_salary_narration || null,
-      confidence: 'LOW'
-    }
-  }
-
-  return {
-    monthlySalary: null,
-    totalSalary: null,
-    salarySource: null,
-    salaryDetectionMode: null,
-    salaryCreditCountLast3Months: 0,
-    matchedMonthCount: 0,
-    inferredEmployerName: null,
-    latestSalaryAmount: null,
-    latestSalaryDate: null,
-    latestSalaryNarration: null,
-    confidence: 'LOW'
-  }
-}
-
-/**
- * Read the most recent CAMS batch for a user and derive reusable salary inputs
- * for the rule engine. The caller provides DB/profile dependencies.
- */
 async function getRecentCamsSalarySignal({
   mobileNumber,
   panNumber,
@@ -192,7 +359,7 @@ async function getRecentCamsSalarySignal({
         [batchId]
       )
 
-      const inferredFromBatch = buildSalaryInferenceFromTransactions((rows || []).map((row) => ({
+      const transactions = (rows || []).map((row) => ({
         transactionTimestamp: row.transaction_timestamp || null,
         txnType: row.txn_type || null,
         amount: row.amount,
@@ -200,9 +367,10 @@ async function getRecentCamsSalarySignal({
         counterParty: row.counter_party || null,
         narration: row.narration || null,
         purpose: row.purpose || null
-      })), null)
+      }))
+      const inferredFromBatch = buildAaCompositeSignal(transactions, null)
 
-      if (inferredFromBatch?.monthlySalary != null) {
+      if (inferredFromBatch?.monthlySalary != null || inferredFromBatch?.averageEligibleAaCreditsLast6Months != null) {
         return inferredFromBatch
       }
     } catch (error) {
@@ -218,51 +386,224 @@ async function getRecentCamsSalarySignal({
   })
   if (rawWebhookSignal) return rawWebhookSignal
 
-  return buildSalaryInferenceFromTransactions([], profile)
+  return buildAaCompositeSignal([], profile)
 }
 
-/**
- * Map currently-available CRIF fields into the underwriting snapshot.
- * This is intentionally conservative until deeper tradeline extraction is added.
- */
+function hasStatusKeyword(statusText, keywords) {
+  const normalized = String(statusText || '').trim().toLowerCase()
+  return keywords.some((keyword) => normalized.includes(keyword))
+}
+
+function getTradelineEventDate(tradeline) {
+  return parseFlexibleDate(tradeline?.closedDate || tradeline?.disbursedDate || null)
+}
+
+function isWithinMonths(date, months, referenceDate = new Date()) {
+  if (!date) return false
+  const cutoff = new Date(referenceDate)
+  cutoff.setUTCMonth(cutoff.getUTCMonth() - months)
+  return date >= cutoff
+}
+
+function classifyTradelineType(typeText = '') {
+  const normalized = String(typeText || '').toLowerCase()
+  if (normalized.includes('home') || normalized.includes('housing') || normalized.includes('mortgage') || normalized.includes('lap') || normalized.includes('property')) {
+    return 'HOME_LOAN'
+  }
+  if (normalized.includes('car') || normalized.includes('vehicle') || normalized.includes('auto') || normalized.includes('bike') || normalized.includes('two wheeler')) {
+    return 'CAR_LOAN'
+  }
+  if (normalized.includes('personal') || normalized.includes('payday') || normalized.includes('consumer') || normalized.includes('salary advance')) {
+    return 'PERSONAL_LOAN'
+  }
+  return 'OTHER_LOAN'
+}
+
+function derivePaydayLoanSignals(tradelines = []) {
+  const normalizedTradelines = Array.isArray(tradelines) ? tradelines : []
+  const paydayCandidates = normalizedTradelines
+    .map((tradeline) => {
+      const typeText = String(tradeline?.typeText || '').toLowerCase()
+      const amount = toNumber(tradeline?.amount)
+      const disbursedDate = parseFlexibleDate(tradeline?.disbursedDate)
+      const closedDate = parseFlexibleDate(tradeline?.closedDate)
+      const tenureDays = diffDays(closedDate, disbursedDate)
+      return {
+        typeText,
+        amount,
+        disbursedDate,
+        closedDate,
+        tenureDays
+      }
+    })
+    .filter((tradeline) => tradeline.amount != null && tradeline.amount > 0 && tradeline.amount <= 100000)
+    .filter((tradeline) => tradeline.disbursedDate && tradeline.closedDate)
+    .filter((tradeline) => tradeline.tenureDays != null && tradeline.tenureDays >= 0 && tradeline.tenureDays <= 45)
+    .filter((tradeline) => tradeline.typeText.includes('personal') || tradeline.typeText.includes('payday') || tradeline.typeText.includes('consumer') || tradeline.typeText.includes('loan'))
+    .sort((a, b) => b.disbursedDate.getTime() - a.disbursedDate.getTime())
+
+  if (paydayCandidates.length < 3) {
+    return {
+      estimatedSalaryFromBureau: null,
+      bureauEstimatedLoanAmount: null,
+      recentPersonalLoanAmountLast3Months: null
+    }
+  }
+
+  const lastThree = paydayCandidates.slice(0, 3)
+  const hasRequiredGap = lastThree.every((item, index) => {
+    if (index === lastThree.length - 1) return true
+    const next = lastThree[index + 1]
+    const gap = diffDays(item.disbursedDate, next.disbursedDate)
+    return gap != null && gap >= 45
+  })
+
+  if (!hasRequiredGap) {
+    return {
+      estimatedSalaryFromBureau: null,
+      bureauEstimatedLoanAmount: null,
+      recentPersonalLoanAmountLast3Months: null
+    }
+  }
+
+  const averageLoanAmount = lastThree.reduce((sum, item) => sum + item.amount, 0) / lastThree.length
+  const inferredSalary = averageLoanAmount / 0.4
+  const inferredSalaryRounded = Number(inferredSalary.toFixed(2))
+  const loanAmountRounded = Number(averageLoanAmount.toFixed(2))
+  const recentPersonalLoanAmountLast3Months = lastThree
+    .filter((item) => isWithinMonths(item.disbursedDate, 3) || isWithinMonths(item.closedDate, 3))
+    .reduce((max, item) => (max === null || item.amount > max ? item.amount : max), null)
+
+  if (!(inferredSalaryRounded >= 25000)) {
+    return {
+      estimatedSalaryFromBureau: inferredSalaryRounded,
+      bureauEstimatedLoanAmount: null,
+      recentPersonalLoanAmountLast3Months
+    }
+  }
+
+  return {
+    estimatedSalaryFromBureau: inferredSalaryRounded,
+    bureauEstimatedLoanAmount: loanAmountRounded,
+    recentPersonalLoanAmountLast3Months
+  }
+}
+
+function deriveActiveLoanAmountSignal(tradelines = []) {
+  const activeTradelines = (Array.isArray(tradelines) ? tradelines : [])
+    .filter((tradeline) => !tradeline?.isClosed)
+    .map((tradeline) => {
+      const loanType = classifyTradelineType(tradeline?.typeText)
+      const amount = toNumber(tradeline?.amount ?? tradeline?.currentBalance)
+      if (amount == null || amount <= 0) return null
+
+      if (loanType === 'HOME_LOAN') {
+        return {
+          loanType,
+          eligibleAmount: amount * 0.65
+        }
+      }
+
+      if (loanType === 'CAR_LOAN') {
+        const debtToIncomeRatio = 0.65
+        return {
+          loanType,
+          eligibleAmount: amount * debtToIncomeRatio
+        }
+      }
+
+      if (loanType === 'PERSONAL_LOAN') {
+        const debtToIncomeRatio = 0.55
+        return {
+          loanType,
+          eligibleAmount: amount * debtToIncomeRatio
+        }
+      }
+
+      return null
+    })
+    .filter(Boolean)
+    .filter((item) => item.eligibleAmount > 0)
+
+  if (!activeTradelines.length) return null
+  return Number(Math.min(...activeTradelines.map((item) => item.eligibleAmount)).toFixed(2))
+}
+
 function deriveCrifUnderwritingSignals(creditReport = {}) {
+  const normalizedTradelines = Array.isArray(creditReport?.normalizedTradelines) ? creditReport.normalizedTradelines : []
   const activeLoansCount = Number.isFinite(Number(creditReport?.activeLoansCount))
     ? Number(creditReport.activeLoansCount)
-    : 0
-  const totalBorrowingLast24Months = Number.isFinite(Number(creditReport?.maxAutoOrPersonalLoanAmount))
-    && Number(creditReport.maxAutoOrPersonalLoanAmount) > 0
-    ? Number(creditReport.maxAutoOrPersonalLoanAmount)
-    : null
-  const recentPersonalLoanAmountLast3Months = Number.isFinite(Number(creditReport?.maxAutoOrPersonalLoanAmount))
-    && Number(creditReport.maxAutoOrPersonalLoanAmount) > 0
-    ? Number(creditReport.maxAutoOrPersonalLoanAmount)
-    : null
+    : normalizedTradelines.filter((tradeline) => !tradeline?.isClosed).length
+
+  const paydaySignals = derivePaydayLoanSignals(normalizedTradelines)
+  const totalBorrowingLast24Months = normalizedTradelines
+    .map((tradeline) => ({
+      amount: toNumber(tradeline?.amount),
+      eventDate: getTradelineEventDate(tradeline)
+    }))
+    .filter((item) => item.amount != null && item.amount > 0 && isWithinMonths(item.eventDate, 24))
+    .reduce((sum, item) => sum + item.amount, 0) || null
+
+  const primarySummary = creditReport?.accountSummary?.['PRIMARY-ACCOUNTS-SUMMARY'] || {}
+  const currentOverdueAmount = toNumber(primarySummary?.['TOTAL-AMT-OVERDUE'])
+  const overdueAmountLast3Months = currentOverdueAmount == null ? (creditReport?.noCurrentOverdue === true ? 0 : null) : currentOverdueAmount
+  const overdueAmountLast6Months = currentOverdueAmount == null ? (creditReport?.noCurrentOverdue === true ? 0 : null) : currentOverdueAmount
+
+  const settlementLast3Months = normalizedTradelines.filter((tradeline) => {
+    const eventDate = getTradelineEventDate(tradeline)
+    return isWithinMonths(eventDate, 3) && hasStatusKeyword(tradeline?.accountStatus, ['settled', 'settlement'])
+  }).length
+
+  const settlementLast3Years = normalizedTradelines.filter((tradeline) => {
+    const eventDate = getTradelineEventDate(tradeline)
+    return isWithinMonths(eventDate, 36) && hasStatusKeyword(tradeline?.accountStatus, ['settled', 'settlement'])
+  }).length
+
+  const defaultLast3Months = normalizedTradelines.filter((tradeline) => {
+    const eventDate = getTradelineEventDate(tradeline)
+    return isWithinMonths(eventDate, 3) && hasStatusKeyword(tradeline?.accountStatus, ['default', 'suit filed'])
+  }).length
+
+  const writeOffLast3Months = normalizedTradelines.filter((tradeline) => {
+    const eventDate = getTradelineEventDate(tradeline)
+    return isWithinMonths(eventDate, 3) && hasStatusKeyword(tradeline?.accountStatus, ['written off', 'written-off', 'post write off', 'post-written off'])
+  }).length
+
+  const maxDpdLast3Months = creditReport?.goodRepaymentHistoryRecently === true ? 0 : null
+  const activeLoanBasedAmount = deriveActiveLoanAmountSignal(normalizedTradelines)
   const hasBureauLoanSignal = Boolean(
     creditReport?.hasHomeLoan
     || creditReport?.hasCarLoan
     || creditReport?.hasOtherLoan
     || activeLoansCount > 0
     || totalBorrowingLast24Months !== null
+    || paydaySignals.recentPersonalLoanAmountLast3Months !== null
   )
 
   return {
     cibilScore: creditReport?.creditScore ?? null,
-    overdueAmountLast6Months: creditReport?.noCurrentOverdue === false ? 1 : null,
-    estimatedSalaryFromBureau: null,
+    overdueAmountLast3Months,
+    overdueAmountLast6Months,
+    settlementLast3Months,
+    settlementLast3Years,
+    defaultLast3Months,
+    writeOffLast3Months,
+    estimatedSalaryFromBureau: paydaySignals.estimatedSalaryFromBureau,
+    bureauEstimatedLoanAmount: paydaySignals.bureauEstimatedLoanAmount,
     totalBorrowingLast24Months,
-    recentPersonalLoanAmountLast3Months,
+    recentPersonalLoanAmountLast3Months: paydaySignals.recentPersonalLoanAmountLast3Months,
     activeLoansCount,
     hasHomeLoan: Boolean(creditReport?.hasHomeLoan),
     hasCarLoan: Boolean(creditReport?.hasCarLoan),
     hasOtherLoan: Boolean(creditReport?.hasOtherLoan),
     detectedLoanTypes: Array.isArray(creditReport?.detectedLoanTypes) ? creditReport.detectedLoanTypes : [],
     hasBureauLoanSignal,
-    maxDpdLast3Months: creditReport?.goodRepaymentHistoryRecently === true ? 0 : null
+    maxDpdLast3Months,
+    netSurplusIncomeEstimateAmount: activeLoanBasedAmount
   }
 }
 
 module.exports = {
-  buildSalaryInferenceFromTransactions,
   getRecentCamsSalarySignal,
   deriveCrifUnderwritingSignals
 }

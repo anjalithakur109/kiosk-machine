@@ -40,6 +40,290 @@ function registerLoanRoutes(app, deps) {
     placeHubbleVoucherOrder
   } = deps
 
+  const safeDateFromRepaymentDate = (value) => {
+    const text = String(value || '').trim()
+    if (!text) return null
+    const direct = new Date(text)
+    if (!Number.isNaN(direct.getTime())) return direct
+    const [day, month, year] = text.split(/[/-]/).map((item) => Number(item))
+    if (day && month && year) {
+      const parsed = new Date(year, month - 1, day)
+      return Number.isNaN(parsed.getTime()) ? null : parsed
+    }
+    return null
+  }
+
+  const calculateDaysPastDue = (repaymentDate) => {
+    const dueDate = safeDateFromRepaymentDate(repaymentDate)
+    if (!dueDate) return 0
+    const today = new Date()
+    today.setHours(0, 0, 0, 0)
+    dueDate.setHours(0, 0, 0, 0)
+    return Math.max(0, Math.floor((today.getTime() - dueDate.getTime()) / (24 * 60 * 60 * 1000)))
+  }
+
+  const logJourneyStepEvent = async ({
+    userId = null,
+    mobileNumber = null,
+    panNumber = null,
+    loanId = null,
+    stepCode = '',
+    stepNumber = 1,
+    eventType = 'SAVED',
+    eventStatus = 'SUCCESS',
+    errorCode = null,
+    eventMessage = null,
+    requestPayload = null,
+    responsePayload = null
+  } = {}) => {
+    try {
+      if (!stepCode) return
+      await db.execute(
+        `INSERT INTO journey_step_events
+         (user_id, mobile_number, pan_number, loan_id, step_code, step_number, event_type, event_status, error_code, event_message, request_payload, response_payload)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          Number.isFinite(userId) ? userId : null,
+          mobileNumber || null,
+          panNumber || null,
+          loanId || null,
+          stepCode,
+          Number.isFinite(Number(stepNumber)) ? Number(stepNumber) : 1,
+          eventType,
+          eventStatus,
+          errorCode || null,
+          eventMessage || null,
+          requestPayload ? JSON.stringify(requestPayload) : null,
+          responsePayload ? JSON.stringify(responsePayload) : null
+        ]
+      )
+    } catch (error) {
+      console.error('Journey step event log error:', error.message)
+    }
+  }
+
+  const upsertPaymentAllocationsForSuccess = async (txnid) => {
+    try {
+      const rows = await db.query(
+        `SELECT pt.id, pt.loan_id, pt.amount,
+                lj.total_interest_charge, lj.total_repayment_amount, lj.processing_fee, lj.gst_amount
+         FROM payment_transactions pt
+         INNER JOIN loan_journeys lj ON lj.loan_id = pt.loan_id
+         WHERE pt.txnid = ?
+           AND pt.status = 'SUCCESS'
+         LIMIT 1`,
+        [txnid]
+      )
+
+      const paymentRow = rows[0]
+      if (!paymentRow?.id || !paymentRow?.loan_id) return
+
+      const existing = await db.query(
+        `SELECT COUNT(*) AS total
+         FROM payment_allocations
+         WHERE payment_transaction_id = ?`,
+        [paymentRow.id]
+      )
+      if (Number(existing[0]?.total || 0) > 0) return
+
+      const priorRows = await db.query(
+        `SELECT COALESCE(SUM(pa.allocated_amount), 0) AS allocated_total,
+                COALESCE(SUM(CASE WHEN pa.allocation_type = 'INTEREST' THEN pa.allocated_amount ELSE 0 END), 0) AS interest_paid,
+                COALESCE(SUM(CASE WHEN pa.allocation_type = 'PRINCIPAL' THEN pa.allocated_amount ELSE 0 END), 0) AS principal_paid
+         FROM payment_allocations pa
+         INNER JOIN payment_transactions pt ON pt.id = pa.payment_transaction_id
+         WHERE pa.loan_id = ?
+           AND pt.status = 'SUCCESS'
+           AND pt.id <> ?`,
+        [paymentRow.loan_id, paymentRow.id]
+      )
+
+      let remaining = Number(paymentRow.amount || 0)
+      const totalInterest = Math.max(0, Number(paymentRow.total_interest_charge || 0))
+      const totalRepayment = Math.max(0, Number(paymentRow.total_repayment_amount || 0))
+      const totalPrincipal = Math.max(0, totalRepayment - totalInterest)
+      const priorInterestPaid = Math.max(0, Number(priorRows[0]?.interest_paid || 0))
+      const priorPrincipalPaid = Math.max(0, Number(priorRows[0]?.principal_paid || 0))
+
+      const allocations = []
+      const remainingInterest = Math.max(0, totalInterest - priorInterestPaid)
+      const interestAllocation = Math.min(remaining, remainingInterest)
+      if (interestAllocation > 0) {
+        allocations.push(['INTEREST', interestAllocation])
+        remaining -= interestAllocation
+      }
+
+      const remainingPrincipal = Math.max(0, totalPrincipal - priorPrincipalPaid)
+      const principalAllocation = Math.min(remaining, remainingPrincipal)
+      if (principalAllocation > 0) {
+        allocations.push(['PRINCIPAL', principalAllocation])
+        remaining -= principalAllocation
+      }
+
+      if (remaining > 0) {
+        allocations.push(['OTHER', remaining])
+      }
+
+      for (const [allocationType, allocatedAmount] of allocations) {
+        await db.execute(
+          `INSERT INTO payment_allocations
+           (payment_transaction_id, loan_id, allocation_type, allocated_amount)
+           VALUES (?, ?, ?, ?)`,
+          [paymentRow.id, paymentRow.loan_id, allocationType, allocatedAmount]
+        )
+      }
+    } catch (error) {
+      console.error('Payment allocation update error:', error.message)
+    }
+  }
+
+  const refreshLoanOperationalState = async (loanId) => {
+    try {
+      const rows = await db.query(
+        `SELECT lj.id, lj.loan_id, lj.user_id, lj.repayment_date, lj.total_interest_charge,
+                lj.total_repayment_amount, lj.sanctioned_amount,
+                COALESCE(SUM(CASE WHEN pt.status = 'SUCCESS' THEN pt.amount ELSE 0 END), 0) AS total_paid,
+                MAX(CASE WHEN pt.status = 'SUCCESS' THEN pt.updated_at ELSE NULL END) AS last_payment_at
+         FROM loan_journeys lj
+         LEFT JOIN payment_transactions pt ON pt.loan_id = lj.loan_id
+         WHERE lj.loan_id = ?
+         GROUP BY lj.id, lj.loan_id, lj.user_id, lj.repayment_date, lj.total_interest_charge, lj.total_repayment_amount, lj.sanctioned_amount
+         LIMIT 1`,
+        [loanId]
+      )
+
+      const loan = rows[0]
+      if (!loan?.loan_id) return
+
+      const totalRepaymentAmount = Number(loan.total_repayment_amount || loan.sanctioned_amount || 0)
+      const totalPaid = Number(loan.total_paid || 0)
+      const outstanding = Math.max(0, totalRepaymentAmount - totalPaid)
+      const paymentStatus = outstanding <= 0 ? 'PAID' : totalPaid > 0 ? 'PARTIAL' : 'UNPAID'
+
+      await db.execute(
+        `UPDATE loan_journeys
+         SET payment_status = ?,
+             last_payment_at = ?,
+             closed_at = CASE WHEN ? = 'PAID' THEN COALESCE(closed_at, NOW()) ELSE NULL END,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE loan_id = ?`,
+        [paymentStatus, loan.last_payment_at || null, paymentStatus, loan.loan_id]
+      )
+
+      const daysPastDue = calculateDaysPastDue(loan.repayment_date)
+      if (outstanding > 0 && daysPastDue > 0) {
+        const principalOutstanding = Math.max(0, totalRepaymentAmount - Number(loan.total_interest_charge || 0) - totalPaid)
+        const interestOutstanding = Math.max(0, Math.min(Number(loan.total_interest_charge || 0), outstanding))
+        await db.execute(
+          `INSERT INTO collection_cases
+           (user_id, loan_id, status, bucket_code, days_past_due, total_outstanding, principal_outstanding, interest_outstanding, charges_outstanding, updated_at)
+           VALUES (?, ?, 'OPEN', ?, ?, ?, ?, ?, 0, CURRENT_TIMESTAMP)
+           ON DUPLICATE KEY UPDATE
+             status = CASE WHEN VALUES(total_outstanding) > 0 THEN 'OPEN' ELSE 'RESOLVED' END,
+             bucket_code = VALUES(bucket_code),
+             days_past_due = VALUES(days_past_due),
+             total_outstanding = VALUES(total_outstanding),
+             principal_outstanding = VALUES(principal_outstanding),
+             interest_outstanding = VALUES(interest_outstanding),
+             charges_outstanding = VALUES(charges_outstanding),
+             updated_at = CURRENT_TIMESTAMP`,
+          [
+            loan.user_id || null,
+            loan.loan_id,
+            daysPastDue >= 90 ? '90+' : daysPastDue >= 60 ? '60+' : daysPastDue >= 30 ? '30+' : '1-29',
+            daysPastDue,
+            outstanding,
+            Math.max(0, principalOutstanding),
+            Math.max(0, interestOutstanding)
+          ]
+        )
+      } else {
+        await db.execute(
+          `UPDATE collection_cases
+           SET status = CASE WHEN ? <= 0 THEN 'RESOLVED' ELSE 'CLOSED' END,
+               total_outstanding = ?,
+               principal_outstanding = 0,
+               interest_outstanding = 0,
+               charges_outstanding = 0,
+               days_past_due = ?,
+               updated_at = CURRENT_TIMESTAMP
+           WHERE loan_id = ?`,
+          [outstanding, outstanding, daysPastDue, loan.loan_id]
+        )
+      }
+    } catch (error) {
+      console.error('Loan operational state refresh error:', error.message)
+    }
+  }
+
+  const refreshAllOverdueCollectionCases = async () => {
+    try {
+      const rows = await db.query(
+        `SELECT loan_id
+         FROM loan_journeys
+         WHERE stage IN ('SUMMARY_CONFIRMED', 'DISBURSEMENT_READY', 'DISBURSED')
+           AND repayment_date IS NOT NULL`
+      )
+
+      for (const row of rows) {
+        const loanId = String(row.loan_id || '').trim()
+        if (!loanId) continue
+        await refreshLoanOperationalState(loanId)
+      }
+    } catch (error) {
+      console.error('Overdue collection refresh error:', error.message)
+    }
+  }
+
+  setTimeout(() => {
+    refreshAllOverdueCollectionCases().catch(() => {})
+  }, 3000)
+
+  const collectionRefreshIntervalMs = 15 * 60 * 1000
+  setInterval(() => {
+    refreshAllOverdueCollectionCases().catch(() => {})
+  }, collectionRefreshIntervalMs)
+
+  const findActiveLoan = async ({ userId = null, mobile = '', panNumber = '' } = {}) => {
+    const conditions = []
+    const params = []
+
+    if (Number.isFinite(userId)) {
+      conditions.push('lj.user_id = ?')
+      params.push(userId)
+    }
+    if (mobile) {
+      conditions.push('lj.mobile_number = ?')
+      params.push(mobile)
+    }
+    if (panNumber) {
+      conditions.push('lj.pan_number = ?')
+      params.push(panNumber)
+    }
+
+    if (!conditions.length) return null
+
+    const rows = await db.query(
+      `SELECT lj.loan_id, lj.repayment_date,
+              COALESCE(lj.total_repayment_amount, lj.sanctioned_amount, 0) AS total_repayment_amount,
+              COALESCE(payments.total_paid, 0) AS total_paid
+       FROM loan_journeys lj
+       LEFT JOIN (
+           SELECT loan_id, SUM(CASE WHEN status = 'SUCCESS' THEN amount ELSE 0 END) AS total_paid
+           FROM payment_transactions
+           GROUP BY loan_id
+       ) payments ON payments.loan_id = lj.loan_id
+       WHERE (${conditions.join(' OR ')})
+         AND lj.stage IN ('SUMMARY_CONFIRMED', 'DISBURSEMENT_READY', 'DISBURSED')
+         AND COALESCE(lj.total_repayment_amount, lj.sanctioned_amount, 0) > COALESCE(payments.total_paid, 0)
+       ORDER BY lj.created_at DESC, lj.id DESC
+       LIMIT 1`,
+      params
+    )
+
+    return rows[0] || null
+  }
+
   app.get('/api/repayments', async (req, res) => {
     const userId = req.query?.userId ? Number(req.query.userId) : null
     const mobile = String(req.query?.mobile || '').trim()
@@ -88,7 +372,8 @@ function registerLoanRoutes(app, deps) {
         (Array.isArray(payments) ? payments : []).map((row) => [
           String(row.loan_id || ''),
           {
-            totalPaid: Number(row.total_paid || 0)
+            totalPaid: Number(row.total_paid || 0),
+            latestUpdate: row.latest_update || null
           }
         ])
       )
@@ -105,10 +390,12 @@ function registerLoanRoutes(app, deps) {
           customerName: loan.customer_name,
           sanctionedAmount: Number(loan.sanctioned_amount || 0),
           totalRepaymentAmount,
+          totalPaid: Number(paymentSummary.totalPaid || 0),
           dueAmount,
           repaymentDate: loan.repayment_date || null,
           stage: loan.stage || null,
           createdAt: loan.created_at || null,
+          latestPaymentAt: paymentSummary.latestUpdate || null,
           paymentStatus: dueAmount <= 0 ? 'PAID' : 'PENDING'
         }
       })
@@ -123,6 +410,12 @@ function registerLoanRoutes(app, deps) {
     const loanId = String(req.body?.loanId || '').trim()
     const userId = req.body?.userId ? Number(req.body.userId) : null
     const mobile = String(req.body?.mobile || '').trim()
+    const requestedPaymentAmount = Number(
+      req.body?.paymentAmount
+      ?? req.body?.partialAmount
+      ?? req.body?.amount
+      ?? 0
+    )
 
     if (!loanId) {
       return res.status(400).json({ success: false, message: 'loanId is required' })
@@ -155,7 +448,24 @@ function registerLoanRoutes(app, deps) {
       }
 
       const loan = loans[0]
-      const amount = formatPayuAmount(loan.total_repayment_amount || loan.sanctioned_amount || 0)
+      const paymentRows = await db.query(
+        `SELECT SUM(CASE WHEN status = 'SUCCESS' THEN amount ELSE 0 END) AS total_paid
+         FROM payment_transactions
+         WHERE loan_id = ?`,
+        [loanId]
+      )
+      const totalRepaymentAmount = Number(loan.total_repayment_amount || loan.sanctioned_amount || 0)
+      const totalPaid = Number(paymentRows[0]?.total_paid || 0)
+      const dueAmount = Math.max(0, totalRepaymentAmount - totalPaid)
+
+      if (!(dueAmount > 0)) {
+        return res.status(409).json({ success: false, message: 'This loan is already fully paid', totalPaid, dueAmount: 0 })
+      }
+
+      const resolvedPaymentAmount = requestedPaymentAmount > 0
+        ? Math.min(requestedPaymentAmount, dueAmount)
+        : dueAmount
+      const amount = formatPayuAmount(resolvedPaymentAmount)
       const txnid = `PAY${Date.now()}${Math.floor(Math.random() * 1000)}`
       const paramsForPayu = {
         key: PAYU_KEY,
@@ -190,6 +500,11 @@ function registerLoanRoutes(app, deps) {
 
       return res.json({
         success: true,
+        totalRepaymentAmount,
+        totalPaid,
+        dueAmount,
+        requestedPaymentAmount: requestedPaymentAmount > 0 ? requestedPaymentAmount : dueAmount,
+        payableAmount: resolvedPaymentAmount,
         action: PAYU_PAYMENT_URL,
         ...paramsForPayu,
         hash
@@ -219,6 +534,26 @@ function registerLoanRoutes(app, deps) {
         responsePayload: payload,
         errorMessage: isValid ? null : 'Hash mismatch'
       })
+
+      if (isValid && status === 'SUCCESS') {
+        await upsertPaymentAllocationsForSuccess(txnid)
+        await refreshLoanOperationalState(loanId)
+        await logJourneyStepEvent({
+          userId: payload.udf2 ? Number(payload.udf2) : null,
+          mobileNumber: String(payload.udf3 || '').trim() || null,
+          loanId,
+          stepCode: 'PAYMENT_SUCCESS',
+          stepNumber: 8,
+          eventType: 'COMPLETED',
+          eventStatus: 'SUCCESS',
+          eventMessage: 'Payment completed successfully',
+          responsePayload: {
+            txnid,
+            status,
+            amount: payload.amount || 0
+          }
+        })
+      }
 
       const target = new URL(PAYU_SUCCESS_REDIRECT_URL)
       target.searchParams.set('txnid', txnid)
@@ -253,6 +588,19 @@ function registerLoanRoutes(app, deps) {
       errorMessage: reason
     })
 
+    await logJourneyStepEvent({
+      userId: payload.udf2 ? Number(payload.udf2) : null,
+      mobileNumber: String(payload.udf3 || '').trim() || null,
+      loanId,
+      stepCode: 'PAYMENT_FAILURE',
+      stepNumber: 8,
+      eventType: 'FAILED',
+      eventStatus: 'FAILED',
+      eventMessage: reason || 'Payment failed',
+      errorCode: 'PAYMENT_FAILED',
+      responsePayload: payload
+    })
+
     const target = new URL(PAYU_FAILURE_REDIRECT_URL)
     target.searchParams.set('txnid', txnid)
     target.searchParams.set('loanId', loanId)
@@ -268,26 +616,8 @@ function registerLoanRoutes(app, deps) {
         return res.status(400).json({ success: false, message: 'Valid userId is required' })
       }
 
-      const activeLoans = await db.query(
-        `SELECT lj.loan_id, lj.repayment_date,
-                COALESCE(lj.total_repayment_amount, lj.sanctioned_amount, 0) AS total_repayment_amount,
-                COALESCE(payments.total_paid, 0) AS total_paid
-         FROM loan_journeys lj
-         LEFT JOIN (
-             SELECT loan_id, SUM(CASE WHEN status = 'SUCCESS' THEN amount ELSE 0 END) AS total_paid
-             FROM payment_transactions
-             GROUP BY loan_id
-         ) payments ON payments.loan_id = lj.loan_id
-         WHERE lj.user_id = ?
-           AND lj.stage IN ('SUMMARY_CONFIRMED', 'DISBURSEMENT_READY', 'DISBURSED')
-           AND COALESCE(lj.total_repayment_amount, lj.sanctioned_amount, 0) > COALESCE(payments.total_paid, 0)
-         ORDER BY lj.created_at DESC, lj.id DESC
-         LIMIT 1`,
-        [normalizedUserId]
-      )
-
-      if (activeLoans.length) {
-        const activeLoan = activeLoans[0]
+      const activeLoan = await findActiveLoan({ userId: normalizedUserId })
+      if (activeLoan) {
         return res.status(409).json({
           success: false,
           message: 'You already have a running loan. Please clear your current loan first before applying for a new one.',
@@ -337,6 +667,26 @@ function registerLoanRoutes(app, deps) {
     const accountLast4 = accountNumber.length >= 4 ? accountNumber.slice(-4) : ''
 
     try {
+      const activeLoan = await findActiveLoan({
+        userId,
+        mobile,
+        panNumber
+      })
+      if (activeLoan) {
+        return res.status(409).json({
+          success: false,
+          message: 'You already have a running loan. Please clear your current loan first before creating a new loan journey.',
+          activeLoan: {
+            loanId: activeLoan.loan_id,
+            repaymentDate: activeLoan.repayment_date || null,
+            pendingAmount: Math.max(
+              0,
+              Number(activeLoan.total_repayment_amount || 0) - Number(activeLoan.total_paid || 0)
+            )
+          }
+        })
+      }
+
       let resolvedEmail = requestEmail
 
       if (!resolvedEmail && (Number.isFinite(userId) || mobile)) {
@@ -453,6 +803,23 @@ function registerLoanRoutes(app, deps) {
           sanctionLetter.html
         ]
       )
+
+      await logJourneyStepEvent({
+        userId,
+        mobileNumber: mobile || null,
+        panNumber: panNumber || null,
+        loanId,
+        stepCode: 'LOAN_JOURNEY_INITIATED',
+        stepNumber: 6,
+        eventType: 'COMPLETED',
+        eventStatus: 'SUCCESS',
+        eventMessage: 'Loan journey created successfully',
+        requestPayload: {
+          aadhaarRequestId,
+          requestedAmount,
+          tenureDays
+        }
+      })
 
       return res.json({
         success: true,
@@ -623,10 +990,27 @@ function registerLoanRoutes(app, deps) {
       if (markAsDisbursed) {
         await db.execute(
           `UPDATE loan_journeys
-           SET stage = 'DISBURSED'
+           SET stage = 'DISBURSED',
+               disbursed_at = COALESCE(disbursed_at, NOW())
            WHERE loan_id = ?`,
           [loanId]
         )
+        await refreshLoanOperationalState(loanId)
+        await logJourneyStepEvent({
+          userId: Number.isFinite(Number(loan.user_id)) ? Number(loan.user_id) : null,
+          mobileNumber: loan.mobile_number || null,
+          loanId,
+          stepCode: 'DISBURSAL_COMPLETED',
+          stepNumber: 7,
+          eventType: 'COMPLETED',
+          eventStatus: 'SUCCESS',
+          eventMessage: 'Loan marked as disbursed',
+          responsePayload: {
+            productId,
+            amount,
+            referenceId: voucherOrder?.reference_id || referenceId || null
+          }
+        })
       }
 
       return res.json({

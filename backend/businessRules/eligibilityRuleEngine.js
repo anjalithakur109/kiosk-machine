@@ -608,6 +608,7 @@ function buildFinncubeUnderwritingSnapshot({ creditReport = {}, reqBody = {}, ex
     aaBounceCountLast1Month: toNumber(reqBody.aaBounceCountLast1Month ?? extra.aaBounceCountLast1Month),
     aaBounceCountLast3Months: toNumber(reqBody.aaBounceCountLast3Months ?? extra.aaBounceCountLast3Months),
     estimatedSalaryFromBureau: toNumber(reqBody.estimatedSalaryFromBureau ?? extra.estimatedSalaryFromBureau),
+    bureauEstimatedLoanAmount: toNumber(reqBody.bureauEstimatedLoanAmount ?? extra.bureauEstimatedLoanAmount),
     averageEligibleAaCreditsLast6Months: toNumber(reqBody.averageEligibleAaCreditsLast6Months ?? extra.averageEligibleAaCreditsLast6Months),
     netSurplusIncomeEstimateAmount: toNumber(reqBody.netSurplusIncomeEstimateAmount ?? extra.netSurplusIncomeEstimateAmount),
     activeLoansCount: toNumber(reqBody.activeLoansCount ?? extra.activeLoansCount),

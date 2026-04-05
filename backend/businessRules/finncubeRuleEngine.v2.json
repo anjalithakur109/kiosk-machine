@@ -35,6 +35,7 @@
       "aaBounceCountLast1Month",
       "aaBounceCountLast3Months",
       "estimatedSalaryFromBureau",
+      "bureauEstimatedLoanAmount",
       "averageEligibleAaCreditsLast6Months",
       "netSurplusIncomeEstimateAmount",
       "activeLoansCount",
@@ -72,15 +73,13 @@
       },
       "productCode": "INSTANT_NEW_TO_CREDIT_SALARY_LINKED",
       "pricing": {
-        "interestPerDay": 0.0125,
-        "processingFeePercent": 12,
+        "interestPerDay": 0.01,
+        "processingFeePercent": 10,
         "gstApplicable": true
       },
       "approvalPolicy": {
-        "type": "SALARY_LINKED_CAPPED",
-        "salaryField": "monthlySalary",
-        "multiplier": 0.4,
-        "maxLoanAmount": 20000,
+        "type": "FIXED_AMOUNT",
+        "loanAmount": 10000,
         "maxTenureDays": 45
       },
       "mandatoryRules": [
@@ -306,11 +305,9 @@
           ]
         },
         {
-          "code": "AM_BUREAU_SALARY_40",
-          "type": "PERCENT_OF_FIELD",
-          "field": "estimatedSalaryFromBureau",
-          "multiplier": 0.4,
-          "minFieldValue": 25000,
+          "code": "AM_BUREAU_PAYDAY_AVG",
+          "type": "FIELD_VALUE",
+          "field": "bureauEstimatedLoanAmount",
           "cap": 50000,
           "missingDataBehavior": "SKIP_METHOD"
         },

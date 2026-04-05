@@ -272,6 +272,80 @@ function registerSupportRoutes(app, deps) {
     extractBearerToken
   } = deps
 
+  const inferJourneyStepCode = (currentStep, journeyState = {}) => {
+    const explicitStepCode = String(journeyState?.currentStepCode || '').trim()
+    if (explicitStepCode) return explicitStepCode
+
+    const stepMap = {
+      1: 'PROFILE_STARTED',
+      2: 'AA_CONSENT',
+      3: 'BANK_DETAILS',
+      4: 'SELFIE_CAPTURE',
+      5: 'DIGILOCKER_AADHAAR',
+      6: 'LOAN_SUMMARY',
+      7: 'DISBURSAL'
+    }
+
+    if (journeyState?.aadhaarFetchState?.fetched) return 'DIGILOCKER_AADHAAR'
+    if (journeyState?.verificationData?.faceMatchDone) return 'FACE_MATCH'
+    if (journeyState?.bankDetails?.accountNumber && journeyState?.bankDetails?.ifscCode) return 'BANK_DETAILS'
+    return stepMap[Number(currentStep)] || `STEP_${Number(currentStep) || 1}`
+  }
+
+  const extractJourneyError = (journeyState = {}) => {
+    const candidates = [
+      journeyState?.popup?.type === 'error' ? journeyState?.popup?.message : '',
+      journeyState?.aadhaarFetchState?.error,
+      journeyState?.digilockerState?.error,
+      journeyState?.moneyOneState?.error
+    ]
+    const message = String(candidates.find(Boolean) || '').trim()
+    return {
+      code: message ? 'JOURNEY_ERROR' : null,
+      message: message || null
+    }
+  }
+
+  const logJourneyStepEvent = async ({
+    userId = null,
+    mobileNumber = null,
+    panNumber = null,
+    loanId = null,
+    stepCode = '',
+    stepNumber = 1,
+    eventType = 'SAVED',
+    eventStatus = 'SUCCESS',
+    errorCode = null,
+    eventMessage = null,
+    requestPayload = null,
+    responsePayload = null
+  } = {}) => {
+    try {
+      if (!stepCode) return
+      await db.execute(
+        `INSERT INTO journey_step_events
+         (user_id, mobile_number, pan_number, loan_id, step_code, step_number, event_type, event_status, error_code, event_message, request_payload, response_payload)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          Number.isFinite(userId) ? userId : null,
+          mobileNumber || null,
+          panNumber || null,
+          loanId || null,
+          stepCode,
+          Number.isFinite(Number(stepNumber)) ? Number(stepNumber) : 1,
+          eventType,
+          eventStatus,
+          errorCode || null,
+          eventMessage || null,
+          requestPayload ? JSON.stringify(requestPayload) : null,
+          responsePayload ? JSON.stringify(responsePayload) : null
+        ]
+      )
+    } catch (error) {
+      console.error('Journey step event log error:', error.message)
+    }
+  }
+
   app.get('/api/health', async (_req, res) => {
     try {
       await db.query('SELECT 1 AS ok')
@@ -365,6 +439,10 @@ function registerSupportRoutes(app, deps) {
       const resolvedPan = normalizePanNumber(panNumber || user?.pan_number)
       const safeCurrentStep = Number.isFinite(Number(currentStep)) ? Number(currentStep) : 1
       const journeyStateJson = JSON.stringify(journeyState)
+      const stepCode = inferJourneyStepCode(safeCurrentStep, journeyState)
+      const journeyError = extractJourneyError(journeyState)
+      const completedAt = journeyError.message ? null : new Date()
+      const linkedLoanId = String(journeyState?.loanJourney?.loanId || '').trim() || null
 
       await db.execute(
         `INSERT INTO loan_application_progress (
@@ -373,17 +451,51 @@ function registerSupportRoutes(app, deps) {
             pan_number,
             current_step,
             journey_state_json,
-            status
-         ) VALUES (?, ?, ?, ?, ?, 'ACTIVE')
+            status,
+            last_completed_step_code,
+            last_completed_step_at,
+            last_error_code,
+            last_error_message
+         ) VALUES (?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
             user_id = VALUES(user_id),
             pan_number = VALUES(pan_number),
             current_step = VALUES(current_step),
             journey_state_json = VALUES(journey_state_json),
+            last_completed_step_code = VALUES(last_completed_step_code),
+            last_completed_step_at = VALUES(last_completed_step_at),
+            last_error_code = VALUES(last_error_code),
+            last_error_message = VALUES(last_error_message),
             status = 'ACTIVE',
             updated_at = CURRENT_TIMESTAMP`,
-        [user?.id || null, mobile, resolvedPan, safeCurrentStep, journeyStateJson]
+        [
+          user?.id || null,
+          mobile,
+          resolvedPan,
+          safeCurrentStep,
+          journeyStateJson,
+          stepCode,
+          completedAt,
+          journeyError.code,
+          journeyError.message
+        ]
       )
+
+      await logJourneyStepEvent({
+        userId: user?.id || null,
+        mobileNumber: mobile,
+        panNumber: resolvedPan,
+        loanId: linkedLoanId,
+        stepCode,
+        stepNumber: safeCurrentStep,
+        eventType: 'SAVED',
+        eventStatus: journeyError.message ? 'FAILED' : 'SUCCESS',
+        errorCode: journeyError.code,
+        eventMessage: journeyError.message || 'Journey progress saved',
+        requestPayload: {
+          currentStep: safeCurrentStep
+        }
+      })
 
       const savedRows = await db.query(
         `SELECT id, user_id, mobile_number, pan_number, current_step, journey_state_json, status, created_at, updated_at

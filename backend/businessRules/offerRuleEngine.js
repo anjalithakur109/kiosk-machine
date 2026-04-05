@@ -1,3 +1,17 @@
+/**
+ * Legacy offer rule engine.
+ *
+ * Status:
+ * - kept for rollback and fallback safety
+ * - not the primary source of truth for the current Finncube sheet rules
+ *
+ * The active detailed business rules now live in:
+ * - `backend/businessRules/finncubeRuleEngine.v2.json`
+ * - `backend/businessRules/eligibilityRuleEngine.js`
+ *
+ * This file should be treated as legacy fallback logic only.
+ */
+
 function envNumber(name, fallback) {
   const value = process.env[name];
   if (value === null || typeof value === 'undefined' || value === '') return fallback;

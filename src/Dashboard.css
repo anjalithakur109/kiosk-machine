@@ -727,14 +727,74 @@
 .repayment-loan-footer {
     display: flex;
     justify-content: space-between;
-    align-items: center;
+    align-items: flex-end;
     gap: 16px;
+}
+
+.repayment-loan-footer-meta {
+    min-width: 120px;
+}
+
+.repayment-payment-box {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex: 1;
+    align-items: flex-end;
+}
+
+.repayment-payment-label {
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: #475569;
+}
+
+.repayment-payment-controls {
+    display: flex;
+    gap: 10px;
+    width: 100%;
+    justify-content: flex-end;
+    align-items: center;
+}
+
+.repayment-payment-input {
+    width: min(220px, 100%);
+    border: 1px solid #cbd5e1;
+    border-radius: 14px;
+    padding: 12px 14px;
+    font-size: 0.98rem;
+    color: #0f172a;
+    background: #fff;
+}
+
+.repayment-payment-input:focus {
+    outline: none;
+    border-color: #10b981;
+    box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.12);
+}
+
+.repayment-payment-input:disabled {
+    background: #f8fafc;
+    color: #94a3b8;
+}
+
+.repayment-payment-hint {
+    margin: 0;
+    font-size: 0.78rem;
+    line-height: 1.5;
+    color: #64748b;
+    text-align: right;
 }
 
 .repayment-pay-btn {
     width: auto;
     margin-top: 0;
     padding-inline: 22px;
+}
+
+.repayment-pay-btn-secondary {
+    border-radius: 14px;
+    white-space: nowrap;
 }
 
 .journey-item.current {
@@ -1694,6 +1754,24 @@
     .repayment-loan-head {
         flex-direction: column;
         align-items: flex-start;
+    }
+
+    .repayment-payment-box,
+    .repayment-payment-controls {
+        width: 100%;
+        align-items: stretch;
+    }
+
+    .repayment-payment-box {
+        align-items: stretch;
+    }
+
+    .repayment-payment-input {
+        width: 100%;
+    }
+
+    .repayment-payment-hint {
+        text-align: left;
     }
 
     .repayment-pay-btn {

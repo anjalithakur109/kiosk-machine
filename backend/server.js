@@ -5635,10 +5635,6 @@ async function ensureOfferDecisionAuditLogsTable() {
             INDEX idx_offer_decision_audit_context_created (source_context, created_at)
         )
     `);
-    await db.execute(`
-        ALTER TABLE offer_decision_audit_logs
-        ADD COLUMN IF NOT EXISTS decision_basis_summary TEXT NULL AFTER reason
-    `);
 }
 
 function safeJsonStringify(value) {
@@ -5798,6 +5794,8 @@ async function ensureAdminOpsTables() {
     await safeMigrationExecute('ALTER TABLE admin_audit_logs ADD COLUMN state_diff JSON NULL');
     await safeMigrationExecute('ALTER TABLE admin_audit_logs ADD INDEX idx_admin_audit_created_at (created_at)');
     await safeMigrationExecute('ALTER TABLE admin_audit_logs ADD INDEX idx_admin_audit_action (action)');
+    await safeMigrationExecute('ALTER TABLE offer_decision_audit_logs ADD COLUMN decision_basis_summary TEXT NULL');
+
 
     await db.execute(`
         CREATE TABLE IF NOT EXISTS admin_approval_requests (

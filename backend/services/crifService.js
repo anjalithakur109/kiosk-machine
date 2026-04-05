@@ -56,6 +56,68 @@ function extractTradelineAmount(tradeline, parseNumberLike) {
   return null
 }
 
+function normalizeCrifDate(value) {
+  if (!value) return null
+  const raw = String(value).trim()
+  if (!raw) return null
+
+  const direct = new Date(raw)
+  if (!Number.isNaN(direct.getTime())) {
+    return direct.toISOString().slice(0, 10)
+  }
+
+  const dashMatch = raw.match(/^(\d{2})-(\d{2})-(\d{4})$/)
+  if (dashMatch) {
+    const parsed = new Date(`${dashMatch[3]}-${dashMatch[2]}-${dashMatch[1]}T00:00:00Z`)
+    return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString().slice(0, 10)
+  }
+
+  const slashMatch = raw.match(/^(\d{2})\/(\d{2})\/(\d{4})$/)
+  if (slashMatch) {
+    const parsed = new Date(`${slashMatch[3]}-${slashMatch[2]}-${slashMatch[1]}T00:00:00Z`)
+    return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString().slice(0, 10)
+  }
+
+  return null
+}
+
+function normalizeTradeline(tradeline, parseNumberLike) {
+  const amount = extractTradelineAmount(tradeline, parseNumberLike)
+  const currentBalance = parseNumberLike(
+    tradeline?.['CURRENT-BAL']
+    ?? tradeline?.['CURRENT-BALANCE']
+    ?? tradeline?.['BALANCE']
+    ?? tradeline?.['OUTSTANDING-BAL']
+    ?? tradeline?.['AMT-OVERDUE']
+  )
+  const disbursedDate = normalizeCrifDate(
+    tradeline?.['DATE-DISBURSED']
+    ?? tradeline?.['DISBURSED-DATE']
+    ?? tradeline?.['DATE OPENED']
+    ?? tradeline?.['DATE-OPENED']
+    ?? tradeline?.['DATE-REPORTED']
+    ?? null
+  )
+  const closedDate = normalizeCrifDate(
+    tradeline?.['DATE-CLOSED']
+    ?? tradeline?.['CLOSED-DATE']
+    ?? tradeline?.['DATE OF CLOSURE']
+    ?? null
+  )
+  const accountStatus = String(tradeline?.['ACCOUNT-STATUS'] ?? tradeline?.STATUS ?? '').trim().toLowerCase()
+
+  return {
+    typeText: extractTradelineTypeText(tradeline),
+    amount,
+    currentBalance,
+    disbursedDate,
+    closedDate,
+    accountStatus,
+    isClosed: Boolean(closedDate)
+      || ['closed', 'settled', 'written off', 'written-off', 'suit filed', 'post write off', 'post-written off'].includes(accountStatus)
+  }
+}
+
 function computeCrifSignals(tradelines, accountSummary, parseNumberLike) {
   const normalizedTradelines = Array.isArray(tradelines) ? tradelines : []
   const loanKeywords = ['auto', 'car', 'vehicle', 'personal']
@@ -222,6 +284,7 @@ function parseCrifResponseSummary(responseJson, rawText, fallbackInquiryRefNo, d
   const inquiryHistory = Array.isArray(standardData?.['INQUIRY-HISTORY']) ? standardData['INQUIRY-HISTORY'] : []
   const accountSummary = cirReport?.['REPORT-DATA']?.['ACCOUNTS-SUMMARY'] || null
   const signals = computeCrifSignals(tradelines, accountSummary, parseNumberLike)
+  const normalizedTradelines = tradelines.map((tradeline) => normalizeTradeline(tradeline, parseNumberLike))
   const bureauMobiles = extractBureauMobilesFromCrifResponse(cirReport, normalizeMobileForComparison)
 
   return {
@@ -236,6 +299,7 @@ function parseCrifResponseSummary(responseJson, rawText, fallbackInquiryRefNo, d
     tradelineCount: tradelines.length,
     inquiryHistoryCount: inquiryHistory.length,
     accountSummary,
+    normalizedTradelines,
     maxAutoOrPersonalLoanAmount: signals.maxAutoOrPersonalLoanAmount,
     hasLargeAutoOrPersonalLoan: signals.hasLargeAutoOrPersonalLoan,
     activeLoansCount: signals.activeLoansCount,
@@ -273,6 +337,7 @@ function buildCrifSummaryForStorage(summary, parseNumberLike) {
     tradelineCount: Number.isFinite(Number(summary?.tradelineCount)) ? Number(summary.tradelineCount) : 0,
     inquiryHistoryCount: Number.isFinite(Number(summary?.inquiryHistoryCount)) ? Number(summary.inquiryHistoryCount) : 0,
     accountSummary: summary?.accountSummary || null,
+    normalizedTradelines: Array.isArray(summary?.normalizedTradelines) ? summary.normalizedTradelines : [],
     maxAutoOrPersonalLoanAmount: parseNumberLike(summary?.maxAutoOrPersonalLoanAmount),
     hasLargeAutoOrPersonalLoan: Boolean(summary?.hasLargeAutoOrPersonalLoan),
     activeLoansCount: parseNumberLike(summary?.activeLoansCount),
@@ -302,6 +367,7 @@ function buildCrifClientResult(summary, extra = {}, parseNumberLike) {
     tradelineCount: Number.isFinite(Number(summary?.tradelineCount)) ? Number(summary.tradelineCount) : 0,
     inquiryHistoryCount: Number.isFinite(Number(summary?.inquiryHistoryCount)) ? Number(summary.inquiryHistoryCount) : 0,
     accountSummary: summary?.accountSummary || null,
+    normalizedTradelines: Array.isArray(summary?.normalizedTradelines) ? summary.normalizedTradelines : [],
     maxAutoOrPersonalLoanAmount: parseNumberLike(summary?.maxAutoOrPersonalLoanAmount),
     hasLargeAutoOrPersonalLoan: Boolean(summary?.hasLargeAutoOrPersonalLoan),
     activeLoansCount: parseNumberLike(summary?.activeLoansCount),
@@ -416,10 +482,11 @@ async function fetchAndStoreCrifCreditReport(params) {
       inquiryRefNo: cached.inquiry_ref_no || null,
       applicantName: cached.applicant_name || null,
       providerReferenceId: cached.provider_reference_id || cachedSummary?.providerReferenceId || null,
-      tradelineCount: cachedSummary?.tradelineCount || 0,
-      inquiryHistoryCount: cachedSummary?.inquiryHistoryCount || 0,
-      accountSummary: cachedSummary?.accountSummary || null,
-      maxAutoOrPersonalLoanAmount: cachedSummary?.maxAutoOrPersonalLoanAmount || null,
+        tradelineCount: cachedSummary?.tradelineCount || 0,
+        inquiryHistoryCount: cachedSummary?.inquiryHistoryCount || 0,
+        accountSummary: cachedSummary?.accountSummary || null,
+        normalizedTradelines: Array.isArray(cachedSummary?.normalizedTradelines) ? cachedSummary.normalizedTradelines : [],
+        maxAutoOrPersonalLoanAmount: cachedSummary?.maxAutoOrPersonalLoanAmount || null,
       hasLargeAutoOrPersonalLoan: Boolean(cachedSummary?.hasLargeAutoOrPersonalLoan),
       activeLoansCount: cachedSummary?.activeLoansCount || 0,
       hasHomeLoan: Boolean(cachedSummary?.hasHomeLoan),

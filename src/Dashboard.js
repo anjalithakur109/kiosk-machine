@@ -861,7 +861,7 @@ function Dashboard() {
             case 'repayment':
                 return (
                     <div className="profile-section">
-                        <div className="profile-header-card repayment-header-card" style={{ background: 'linear-gradient(135deg, #059669 0%, #10b981 100%)' }}>
+                        <div className="profile-header-card repayment-header-card" style={{ background: 'linear-gradient(135deg, #f97316 0%, #ea580c 100%)' }}>
                             <div className="profile-avatar repayment-avatar" style={{ background: 'rgba(255,255,255,0.2)', fontSize: '2.5rem' }}>💳</div>
                             <div className="profile-header-info repayment-header-info">
                                 <div className="repayment-header-top">
@@ -1259,7 +1259,7 @@ function Dashboard() {
             {showCongrats && (
                 <div className="popup-overlay">
                     <div className="popup-box congrats-modal">
-                        <div style={{ fontSize: '4rem', marginBottom: '10px' }}>🎊</div>
+                        <div className="congrats-emoji">👏</div>
                         <h2 className="congrats-title">
                             Congratulations, {(user.name && user.name.toLowerCase() !== 'new user') ? localizedFirstName : 'Customer'}!
                         </h2>

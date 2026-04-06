@@ -401,7 +401,7 @@
 }
 
 .loan-breakdown-row .disbursement {
-    color: #10b981;
+    color: #b98310;
     font-size: 1rem;
 }
 
@@ -531,7 +531,8 @@
     border: 1px solid rgba(0, 0, 0, 0.18);
     background: rgba(255, 251, 235, 0.92);
     color: #000;
-    font-weight: 700;
+    font-weight: 600;
+    font-size: 0.95rem;
     border-radius: 12px;
     padding: 14px 22px;
     cursor: pointer;
@@ -1812,9 +1813,9 @@
 
 .congrats-modal {
     max-width: 500px !important;
-    background: #000;
-    box-shadow: 0 25px 50px -12px rgba(31, 41, 55, 0.45);
-    border: 2px solid #374151;
+    background: linear-gradient(135deg, #f7c948 0%, #ffd54f 100%);
+    box-shadow: 0 25px 50px -12px rgba(245, 158, 11, 0.35);
+    border: 2px solid #fbbf24;
 }
 
 .congrats-title {
@@ -1833,6 +1834,36 @@
     color: #ea580c;
     margin: 15px 0;
     animation: bounce 0.6s cubic-bezier(0.175, 0.885, 0.32, 1.275) both;
+}
+
+.congrats-emoji {
+    font-size: 4rem;
+    margin-bottom: 10px;
+    display: inline-block;
+    transform-origin: center;
+    animation: congratsClap 1.2s ease-in-out infinite;
+}
+
+@keyframes congratsClap {
+    0% {
+        transform: translateY(0) scale(1) rotate(0deg);
+    }
+
+    25% {
+        transform: translateY(-6px) scale(1.08) rotate(-8deg);
+    }
+
+    50% {
+        transform: translateY(0) scale(1.02) rotate(0deg);
+    }
+
+    75% {
+        transform: translateY(-4px) scale(1.08) rotate(8deg);
+    }
+
+    100% {
+        transform: translateY(0) scale(1) rotate(0deg);
+    }
 }
 
 @keyframes bounce {

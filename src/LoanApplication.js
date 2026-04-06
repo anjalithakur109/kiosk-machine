@@ -745,7 +745,7 @@ function LoanApplication() {
         setVerificationData((prev) => ({
             ...prev,
             aadhaarRequestId: prev.aadhaarRequestId || 'DEMO-AADHAAR-REQ',
-            officialEmail: prev.officialEmail || storedUser.email || 'demo.disbursal@finncube.test',
+            officialEmail: prev.officialEmail || storedUserSnapshot.email || 'demo.disbursal@finncube.test',
             selfieTempUrl: prev.selfieTempUrl || 'demo-selfie.png',
             faceMatchDone: true,
             faceMatchSimilarity: prev.faceMatchSimilarity ?? 99

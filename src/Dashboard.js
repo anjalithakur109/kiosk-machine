@@ -607,7 +607,8 @@ function Dashboard() {
                                                 {hasCurrentOffer ? 'Continue Journey →' : 'Start / Continue Journey →'}
                                             </button>
                                             <button className="hero-ghost-btn" onClick={() => setActiveTab('profile')}>
-                                                View Profile
+                                                <span>View Profile</span>
+                                                <span className="hero-ghost-arrow" aria-hidden="true">→</span>
                                             </button>
                                         </div>
                                         {!hasCurrentOffer && (

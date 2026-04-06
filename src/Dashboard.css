@@ -534,9 +534,13 @@
     font-weight: 600;
     font-size: 0.95rem;
     border-radius: 12px;
-    padding: 14px 22px;
+    padding: 14px 48px 14px 22px;
     cursor: pointer;
     transition: all 0.2s ease;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
 }
 
 .hero-cta-row .apply-btn,
@@ -549,6 +553,18 @@
 
 .hero-ghost-btn:hover {
     background: #fffbeb;
+}
+
+.hero-ghost-btn span:first-child {
+    text-align: center;
+}
+
+.hero-ghost-arrow {
+    position: absolute;
+    right: 18px;
+    top: 50%;
+    transform: translateY(-50%);
+    font-size: 1rem;
 }
 
 .hero-visual-wrap {
@@ -1413,8 +1429,8 @@
     top: 0;
     bottom: 0;
     width: 80px;
-    background: white;
-    border-right: 1px solid #e2e8f0;
+    background: linear-gradient(135deg, #f7c948 0%, #ffd54f 100%);
+    border-right: 1px solid #fbbf24;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -1439,14 +1455,18 @@
     border-radius: 14px;
     display: grid;
     place-items: center;
-    background: #f8fafc;
-    color: #475569;
+    background: rgba(255, 251, 235, 0.92);
+    color: #000;
     cursor: pointer;
     transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .sidebar.expanded .sidebar-toggle {
     width: 100%;
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    padding-right: 18px;
 }
 
 .sidebar-toggle:hover {
@@ -1465,7 +1485,7 @@
     justify-content: center;
     font-size: 1.6rem;
     cursor: pointer;
-    color: #94a3b8;
+    color: #000;
     transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
     overflow: hidden;
     flex-shrink: 0;
@@ -2074,6 +2094,14 @@
         flex: 1 1 220px;
     }
 
+    .hero-ghost-btn {
+        padding-right: 40px;
+    }
+
+    .hero-ghost-arrow {
+        right: 14px;
+    }
+
     .profile-info-grid {
         grid-template-columns: 1fr;
     }
@@ -2084,6 +2112,28 @@
     }
 
     .profile-stat-divider {
+        display: none;
+    }
+}
+
+@media (max-width: 768px) {
+    .hero-ghost-btn {
+        padding-right: 34px;
+        font-size: 0.9rem;
+    }
+
+    .hero-ghost-arrow {
+        right: 12px;
+        font-size: 0.9rem;
+    }
+}
+
+@media (max-width: 520px) {
+    .hero-ghost-btn {
+        padding-right: 22px;
+    }
+
+    .hero-ghost-arrow {
         display: none;
     }
 }

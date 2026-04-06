@@ -3348,7 +3348,7 @@ function LoanApplication() {
                                 })()}
 
                                 <div className="details-action-row">
-                                    {renderDashboardSaveButton({ fullWidth: true, marginTop: 0 })}
+                                    {renderDashboardSaveButton({ fullWidth: true, marginTop: 0, justifyContent: 'center' })}
                                     <button className="action-btn details-action-btn" onClick={handleProceedFromDetails}>{isHindi ? 'आगे बढ़ें →' : 'Proceed →'}</button>
                                 </div>
                             </div>

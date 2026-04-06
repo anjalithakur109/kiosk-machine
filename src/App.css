@@ -24,7 +24,35 @@ body {
   overflow: hidden;
   background: var(--page-bg-gradient);
   /* Yellow Gradient */
-  color: #1e293b;
+  color: #000;
+}
+
+body,
+button,
+input,
+textarea,
+select,
+label,
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+p,
+span,
+a,
+strong,
+small,
+li,
+td,
+th {
+  color: #000 !important;
+}
+
+::placeholder {
+  color: #000 !important;
+  opacity: 1;
 }
 
 /* Kiosk Layout */

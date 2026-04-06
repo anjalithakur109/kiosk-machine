@@ -1264,14 +1264,14 @@ function Dashboard() {
                             Congratulations, {(user.name && user.name.toLowerCase() !== 'new user') ? localizedFirstName : 'Customer'}!
                         </h2>
                         <p style={{ fontSize: '1.2rem', margin: '10px 0' }}>We have something special for you.</p>
-                        <div style={{ padding: '20px', background: '#fff7ed', borderRadius: '20px', border: '1px dashed #f97316', margin: '20px 0' }}>
-                            <span style={{ color: '#94a3b8', fontSize: '0.9rem', textTransform: 'uppercase', letterSpacing: '1px' }}>
+                        <div style={{ padding: '20px', background: '#f3f4f6', borderRadius: '20px', border: '1px dashed #9ca3af', margin: '20px 0' }}>
+                            <span style={{ color: '#6b7280', fontSize: '0.9rem', textTransform: 'uppercase', letterSpacing: '1px' }}>
                                 {hasCurrentOffer ? 'Current Eligible Offer' : 'Pre-Qualified Journey Limit'}
                             </span>
                             <span className="congrats-amount">
                                 {`Up to ₹${displayedCongratsAmount.toLocaleString('en-IN')}`}
                             </span>
-                            <p style={{ color: hasCurrentOffer ? '#10b981' : '#64748b', fontWeight: '700', margin: 0 }}>
+                            <p style={{ color: hasCurrentOffer ? '#374151' : '#6b7280', fontWeight: '700', margin: 0 }}>
                                 {hasCurrentOffer ? '✓ Instant Disbursement Available' : 'Final eligible amount will be updated after AA verification'}
                             </p>
                         </div>

@@ -450,9 +450,9 @@ const LoginPage = () => {
 
             <div className="login-form-container">
                 <div className="form-wrapper">
-                    <p className="brand-tag">FinnCube Technologies</p>
+                    <p className="brand-tag">FinnCube Finserv pvt.ltd</p>
                     <h2>Get Started</h2>
-                    <p className="subtitle">Quick verify to check your limit.</p>
+                    <p className="subtitle">Check your loan limit instantly.</p>
 
                     <form onSubmit={handleSubmit} autoComplete="off">
                         {/* Common Fields: Mobile Number */}

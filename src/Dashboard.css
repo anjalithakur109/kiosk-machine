@@ -3,8 +3,7 @@
     padding: 30px;
     height: 100vh;
     overflow-y: auto;
-    /* transparent background to show body gradient */
-    /* Light grey background */
+    background: var(--page-bg-gradient);
     display: flex;
     flex-direction: column;
     gap: 30px;

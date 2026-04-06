@@ -1,7 +1,7 @@
 .loan-app-page {
     box-sizing: border-box;
     min-height: 100vh;
-    background: #f8fafc;
+    background: var(--page-bg-gradient);
     padding: 16px;
     overflow-x: hidden;
     overflow-y: auto;
@@ -14,9 +14,10 @@
     max-height: calc(100vh - 32px);
     margin: 0 auto;
     padding: 30px;
-    background: white;
+    background: var(--page-bg-gradient);
     border-radius: 20px;
-    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.05);
+    border: 1px solid rgba(251, 191, 36, 0.35);
+    box-shadow: 0 16px 40px rgba(180, 83, 9, 0.12);
     font-family: 'Inter', sans-serif;
     transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1);
     overflow-x: hidden;

@@ -7,7 +7,7 @@
     min-height: 100dvh;
     width: 100vw;
     min-width: 100vw;
-    background: linear-gradient(135deg, #fffbeb 0%, #fcd34d 100%);
+    background: var(--page-bg-gradient);
     overflow: hidden;
     transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -117,14 +117,17 @@
     padding: 20px;
     padding-top: 32px;
     overflow-y: auto;
+    background: var(--page-bg-gradient);
 }
 
 .form-wrapper {
     width: 100%;
     max-width: 850px;
     padding: 60px;
-    background: transparent;
+    background: var(--page-bg-gradient);
     border-radius: 24px;
+    border: 1px solid rgba(251, 191, 36, 0.35);
+    box-shadow: 0 16px 40px rgba(180, 83, 9, 0.12);
 }
 
 .brand-tag {

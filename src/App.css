@@ -1,4 +1,5 @@
 :root {
+  --page-bg-gradient: linear-gradient(135deg, #fffbeb 0%, #fcd34d 100%);
   --bg-1: #0f172a;
   /* Deep Slate */
   --bg-2: #1e293b;
@@ -21,7 +22,7 @@ body {
   margin: 0;
   font-family: 'Inter', sans-serif;
   overflow: hidden;
-  background: linear-gradient(135deg, #fffbeb 0%, #fcd34d 100%);
+  background: var(--page-bg-gradient);
   /* Yellow Gradient */
   color: #1e293b;
 }

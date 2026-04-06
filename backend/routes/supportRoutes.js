@@ -346,6 +346,8 @@ function registerSupportRoutes(app, deps) {
     getRecentCamsSalarySignal,
     deriveCrifUnderwritingSignals,
     buildFinncubeUnderwritingSnapshot,
+    findActiveBrePass,
+    applyBrePassToDecision,
     evaluateEligibilityDecision,
     PRE_APPROVED_LOAN_AMOUNT,
     logAaEvent,
@@ -800,10 +802,18 @@ function registerSupportRoutes(app, deps) {
           }
         })
         const breConfig = await getBreRuleConfigFromDb()
-        const { decision: currentOfferDecision } = evaluateEligibilityDecision({
+        const { decision: rawCurrentOfferDecision } = evaluateEligibilityDecision({
           creditReport: breInput,
           legacyConfig: breConfig,
           underwritingSnapshot
+        })
+        const brePassRow = await findActiveBrePass({
+          userId: user.id || null,
+          mobileNumber: mobile,
+          panNumber: user.pan_number || null
+        })
+        const currentOfferDecision = applyBrePassToDecision(rawCurrentOfferDecision, brePassRow, {
+          fallbackAmount: PRE_APPROVED_LOAN_AMOUNT
         })
         const currentOfferedAmount = Number(currentOfferDecision?.amount || PRE_APPROVED_LOAN_AMOUNT || 0)
         await insertOfferDecisionAuditLog({
@@ -830,7 +840,9 @@ function registerSupportRoutes(app, deps) {
             inquiryRefNo: latestCreditReport?.inquiryRefNo || null,
             bureauStatus: latestCreditReport?.bureauStatus || null,
             aaStatus: aaStatusPayload?.status || null,
-            aaPhase: aaStatusPayload?.phase || null
+            aaPhase: aaStatusPayload?.phase || null,
+            brePassApplied: Boolean(brePassRow),
+            brePassId: brePassRow?.id || null
           }
         })
 

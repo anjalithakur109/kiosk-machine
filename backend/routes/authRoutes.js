@@ -58,6 +58,8 @@ function registerAuthRoutes(app, deps) {
     deriveCrifUnderwritingSignals,
     buildFinncubeUnderwritingSnapshot,
     evaluateEligibilityDecision,
+    findActiveBrePass,
+    applyBrePassToDecision,
     evaluateOfferFromCreditReport,
     PRE_APPROVED_LOAN_AMOUNT,
     insertOfferDecisionAuditLog,
@@ -681,7 +683,12 @@ function registerAuthRoutes(app, deps) {
             message: PAN_MOBILE_MISMATCH_MESSAGE
           })
         }
-        const {
+        const brePassRow = await findActiveBrePass({
+          userId: targetUser.id || null,
+          mobileNumber: mobile,
+          panNumber
+        });
+        let {
           breInput,
           aaSignals,
           underwritingSnapshot,
@@ -694,7 +701,19 @@ function registerAuthRoutes(app, deps) {
           panNumber,
           panVerification,
           creditReport
-        })
+        });
+        offerDecision = applyBrePassToDecision(offerDecision, brePassRow, {
+          fallbackAmount: PRE_APPROVED_LOAN_AMOUNT
+        });
+        currentOffer = {
+          ...currentOffer,
+          ...offerDecision,
+          displayReason: getFriendlyDecisionReason({
+            ...offerDecision,
+            decisionStatus: offerDecision?.ruleCode === 'AGE_ABOVE_LIMIT' ? 'DECLINED' : 'APPROVED',
+            approved: Number(offerDecision?.amount || 0) > 0 && offerDecision?.ruleCode !== 'AGE_ABOVE_LIMIT'
+          })
+        };
         if (offerDecision.ruleCode === 'AGE_ABOVE_LIMIT') {
           return res.status(400).json({
             success: false,
@@ -730,7 +749,9 @@ function registerAuthRoutes(app, deps) {
             route: '/api/login',
             userType: 'existing',
             inquiryRefNo: breInput?.inquiryRefNo || creditReport?.inquiryRefNo || null,
-            bureauStatus: breInput?.bureauStatus || creditReport?.bureauStatus || null
+            bureauStatus: breInput?.bureauStatus || creditReport?.bureauStatus || null,
+            brePassApplied: Boolean(brePassRow),
+            brePassId: brePassRow?.id || null
           }
         })
 
@@ -831,7 +852,12 @@ function registerAuthRoutes(app, deps) {
             ]
           )
         }
-        const {
+        const brePassRow = await findActiveBrePass({
+          userId: insertResult.insertId || null,
+          mobileNumber: mobile,
+          panNumber
+        });
+        let {
           breInput,
           aaSignals,
           underwritingSnapshot,
@@ -844,7 +870,19 @@ function registerAuthRoutes(app, deps) {
           panNumber,
           panVerification,
           creditReport
-        })
+        });
+        offerDecision = applyBrePassToDecision(offerDecision, brePassRow, {
+          fallbackAmount: PRE_APPROVED_LOAN_AMOUNT
+        });
+        currentOffer = {
+          ...currentOffer,
+          ...offerDecision,
+          displayReason: getFriendlyDecisionReason({
+            ...offerDecision,
+            decisionStatus: offerDecision?.ruleCode === 'AGE_ABOVE_LIMIT' ? 'DECLINED' : 'APPROVED',
+            approved: Number(offerDecision?.amount || 0) > 0 && offerDecision?.ruleCode !== 'AGE_ABOVE_LIMIT'
+          })
+        };
         if (offerDecision.ruleCode === 'AGE_ABOVE_LIMIT') {
           return res.status(400).json({
             success: false,
@@ -880,7 +918,9 @@ function registerAuthRoutes(app, deps) {
             route: '/api/login',
             userType: 'new',
             inquiryRefNo: breInput?.inquiryRefNo || creditReport?.inquiryRefNo || null,
-            bureauStatus: breInput?.bureauStatus || creditReport?.bureauStatus || null
+            bureauStatus: breInput?.bureauStatus || creditReport?.bureauStatus || null,
+            brePassApplied: Boolean(brePassRow),
+            brePassId: brePassRow?.id || null
           }
         })
 

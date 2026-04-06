@@ -5576,6 +5576,105 @@ async function ensureBreRuleSettingsTable() {
     }
 }
 
+async function ensureBrePassTable() {
+    await db.execute(`
+        CREATE TABLE IF NOT EXISTS bre_pass (
+            id BIGINT AUTO_INCREMENT PRIMARY KEY,
+            user_id INT NULL,
+            mobile_number VARCHAR(15) NULL,
+            pan_number VARCHAR(10) NULL,
+            remarks VARCHAR(255) NULL,
+            created_by VARCHAR(100) NULL,
+            is_active BOOLEAN NOT NULL DEFAULT TRUE,
+            expires_at DATETIME NULL,
+            metadata JSON NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_bre_pass_user_active (user_id, is_active),
+            INDEX idx_bre_pass_mobile_active (mobile_number, is_active),
+            INDEX idx_bre_pass_pan_active (pan_number, is_active),
+            INDEX idx_bre_pass_expires_at (expires_at)
+        )
+    `);
+}
+
+async function findActiveBrePass({ userId = null, mobileNumber = null, panNumber = null } = {}) {
+    const normalizedMobile = String(mobileNumber || '').trim() || null;
+    const normalizedPan = String(panNumber || '').trim().toUpperCase() || null;
+    const numericUserId = Number.isFinite(Number(userId)) && Number(userId) > 0 ? Number(userId) : null;
+    const matchClauses = [];
+    const params = [];
+
+    if (numericUserId !== null) {
+        matchClauses.push(`user_id = ?`);
+        params.push(numericUserId);
+    }
+    if (normalizedMobile) {
+        matchClauses.push(`mobile_number = ?`);
+        params.push(normalizedMobile);
+    }
+    if (normalizedPan) {
+        matchClauses.push(`UPPER(pan_number) = ?`);
+        params.push(normalizedPan);
+    }
+
+    if (!matchClauses.length) return null;
+
+    const rows = await db.query(
+        `SELECT id, user_id, mobile_number, pan_number, remarks, created_by, expires_at, metadata, created_at, updated_at
+         FROM bre_pass
+         WHERE is_active = TRUE
+           AND (expires_at IS NULL OR expires_at > NOW())
+           AND (${matchClauses.join(' OR ')})
+         ORDER BY
+            CASE
+                WHEN user_id IS NOT NULL AND user_id = ? THEN 1
+                WHEN mobile_number IS NOT NULL AND mobile_number = ? THEN 2
+                WHEN pan_number IS NOT NULL AND UPPER(pan_number) = ? THEN 3
+                ELSE 4
+            END,
+            updated_at DESC,
+            id DESC
+         LIMIT 1`,
+        [
+            ...params,
+            numericUserId,
+            normalizedMobile,
+            normalizedPan
+        ]
+    );
+
+    return rows[0] || null;
+}
+
+function applyBrePassToDecision(decision = {}, brePassRow = null, { fallbackAmount = 0 } = {}) {
+    if (!brePassRow) return decision;
+
+    const existingAmount = Number(decision?.amount || decision?.offeredAmount || 0);
+    const approvedAmount = existingAmount > 0 ? existingAmount : Number(fallbackAmount || 0);
+    const remarks = String(brePassRow.remarks || '').trim();
+
+    return {
+        ...(decision || {}),
+        approved: true,
+        amount: approvedAmount,
+        offeredAmount: approvedAmount,
+        decisionStatus: 'APPROVED',
+        ruleCode: 'BRE_PASS',
+        reason: remarks || 'BRE bypass applied from bre_pass table',
+        displayReason: remarks || 'Your offer was approved through a BRE bypass override.',
+        brePassApplied: true,
+        brePassId: brePassRow.id || null,
+        brePassSource: {
+            userId: brePassRow.user_id || null,
+            mobileNumber: brePassRow.mobile_number || null,
+            panNumber: brePassRow.pan_number || null,
+            createdBy: brePassRow.created_by || null,
+            expiresAt: brePassRow.expires_at || null
+        }
+    };
+}
+
 function normalizeBreSettingValue(settingKey, rawValue) {
     const definition = BRE_SETTING_DEFINITIONS[settingKey];
     if (!definition) {
@@ -7137,6 +7236,9 @@ ensureCamsProcessedDataTables().catch((err) => {
 ensurePaymentTransactionsTable().catch((err) => {
     console.error('Payment Transactions Table Init Error:', err.message);
 });
+ensureBrePassTable().catch((err) => {
+    console.error('BRE Pass Table Init Error:', err.message);
+});
 ensureBreRuleSettingsTable().catch((err) => {
     console.error('BRE Rule Settings Table Init Error:', err.message);
 });
@@ -7448,6 +7550,8 @@ registerEligibilityRoutes(app, {
     getRecentCamsSalarySignal,
     deriveCrifUnderwritingSignals,
     buildFinncubeUnderwritingSnapshot,
+    findActiveBrePass,
+    applyBrePassToDecision,
     evaluateEligibilityDecision,
     PRE_APPROVED_LOAN_AMOUNT,
     insertOfferDecisionAuditLog
@@ -7672,6 +7776,8 @@ registerAuthRoutes(app, {
     deriveCrifUnderwritingSignals,
     buildFinncubeUnderwritingSnapshot,
     evaluateEligibilityDecision,
+    findActiveBrePass,
+    applyBrePassToDecision,
     evaluateOfferFromCreditReport,
     PRE_APPROVED_LOAN_AMOUNT,
     insertOfferDecisionAuditLog,
@@ -7696,6 +7802,8 @@ registerSupportRoutes(app, {
     getRecentCamsSalarySignal,
     deriveCrifUnderwritingSignals,
     buildFinncubeUnderwritingSnapshot,
+    findActiveBrePass,
+    applyBrePassToDecision,
     evaluateEligibilityDecision,
     PRE_APPROVED_LOAN_AMOUNT,
     logAaEvent,

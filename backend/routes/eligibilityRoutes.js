@@ -40,6 +40,8 @@ function registerEligibilityRoutes(app, deps) {
     getRecentCamsSalarySignal,
     deriveCrifUnderwritingSignals,
     buildFinncubeUnderwritingSnapshot,
+    findActiveBrePass,
+    applyBrePassToDecision,
     evaluateEligibilityDecision,
     PRE_APPROVED_LOAN_AMOUNT,
     insertOfferDecisionAuditLog
@@ -190,10 +192,18 @@ function registerEligibilityRoutes(app, deps) {
           ...aaSignals
         }
       })
-      const { decision: offerDecision, shadowDecision } = evaluateEligibilityDecision({
+      const { decision: rawOfferDecision, shadowDecision } = evaluateEligibilityDecision({
         creditReport: breInput,
         legacyConfig: breConfig,
         underwritingSnapshot
+      })
+      const brePassRow = await findActiveBrePass({
+        userId: userId || null,
+        mobileNumber: String(mobile || panData.mobile_number || panData.mobile || '').trim(),
+        panNumber
+      })
+      const offerDecision = applyBrePassToDecision(rawOfferDecision, brePassRow, {
+        fallbackAmount: PRE_APPROVED_LOAN_AMOUNT
       })
       await insertOfferDecisionAuditLog({
         userId: null,
@@ -219,7 +229,9 @@ function registerEligibilityRoutes(app, deps) {
           route: '/api/check-eligibility',
           inquiryRefNo: creditReport?.inquiryRefNo || null,
           bureauStatus: creditReport?.bureauStatus || null,
-          manualSalaryAccountMessage: underwritingSnapshot?.manualSalaryAccountMessage || null
+          manualSalaryAccountMessage: underwritingSnapshot?.manualSalaryAccountMessage || null,
+          brePassApplied: Boolean(brePassRow),
+          brePassId: brePassRow?.id || null
         }
       })
       if (offerDecision.ruleCode === 'AGE_ABOVE_LIMIT') {

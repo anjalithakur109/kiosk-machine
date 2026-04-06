@@ -66,6 +66,44 @@ function registerAuthRoutes(app, deps) {
   } = deps
 
   const TROUBLE_LOGIN_ALLOWED_EMAIL_SUFFIXES = ['.com', '.in', '.ai', '.online', '.co.in']
+  const DEMO_DISBURSAL_MOBILE = '9000000001'
+  const DEMO_DISBURSAL_PAN = 'ABCDE1234F'
+  const DEMO_DISBURSAL_OTP = '1234'
+  const DEMO_DISBURSAL_AMOUNT = 50000
+
+  function isDemoDisbursalCredential({ mobile, panNumber, otp }) {
+    return String(mobile || '').trim() === DEMO_DISBURSAL_MOBILE
+      && String(panNumber || '').trim().toUpperCase() === DEMO_DISBURSAL_PAN
+      && String(otp || '').trim() === DEMO_DISBURSAL_OTP
+  }
+
+  function buildDemoDisbursalUser() {
+    return {
+      id: 'demo-disbursal-user',
+      full_name: 'Demo Disbursal User',
+      mobile_number: DEMO_DISBURSAL_MOBILE,
+      pan_number: DEMO_DISBURSAL_PAN,
+      email: 'demo.disbursal@finncube.test',
+      marketing_limit: DEMO_DISBURSAL_AMOUNT,
+      loan_target: DEMO_DISBURSAL_AMOUNT,
+      cibil_score: 760,
+      current_offer: {
+        offeredAmount: DEMO_DISBURSAL_AMOUNT,
+        amount: DEMO_DISBURSAL_AMOUNT,
+        isEligible: true,
+        decisionStatus: 'APPROVED',
+        ruleCode: 'DEMO_DISBURSAL_FLOW',
+        reason: 'Demo credentials for kiosk disbursal page',
+        displayReason: 'Demo disbursal journey unlocked.',
+        pricing: {
+          interestPerDay: 1,
+          processingFeePercent: 10,
+          gstApplicable: true
+        },
+        maxTenureDays: 30
+      }
+    }
+  }
 
   function isAllowedTroubleLoginEmail(email) {
     const normalizedEmail = String(email || '').trim().toLowerCase()
@@ -168,6 +206,18 @@ function registerAuthRoutes(app, deps) {
   app.post('/api/send-otp', async (req, res) => {
     const { mobile, purpose } = req.body
     const panNumber = normalizePan(req.body?.pan || '')
+    if (
+      purpose === 'login'
+      && String(mobile || '').trim() === DEMO_DISBURSAL_MOBILE
+      && panNumber === DEMO_DISBURSAL_PAN
+    ) {
+      return res.json({
+        success: true,
+        message: 'Demo OTP generated successfully.',
+        otp: DEMO_DISBURSAL_OTP,
+        isDemoCredential: true
+      })
+    }
     const ip = getClientIp(req) || 'unknown'
     logOtpEvent('sms', 'triggered', { mobile, ip, purpose })
     if (!mobile || mobile.length !== 10) {
@@ -412,6 +462,23 @@ function registerAuthRoutes(app, deps) {
   app.post('/api/login', async (req, res) => {
     const { mobile, otp } = req.body
     if (!mobile || !otp) return res.status(400).json({ message: 'Mobile and OTP are required' })
+    const panNumber = req.body.pan ? normalizePan(req.body.pan) : null
+    if (isDemoDisbursalCredential({ mobile, panNumber, otp })) {
+      const accessToken = issueUserAccessToken({ mobile: DEMO_DISBURSAL_MOBILE })
+      const demoUser = buildDemoDisbursalUser()
+      return res.json({
+        success: true,
+        message: `Congratulations ${demoUser.full_name}, you are eligible for up to Rs.${DEMO_DISBURSAL_AMOUNT.toLocaleString('en-IN')} pre-approved loan`,
+        user: demoUser,
+        offeredAmount: DEMO_DISBURSAL_AMOUNT,
+        offerRule: demoUser.current_offer,
+        isNewUser: false,
+        token: accessToken.token,
+        tokenExpiresAt: accessToken.expiresAt,
+        tokenExpiresInSeconds: accessToken.expiresInSeconds,
+        demoDisbursalReady: true
+      })
+    }
     const normalizedLoginMobile = normalizeMobileForComparison(mobile)
     const ip = getClientIp(req) || 'unknown'
     const loginRateKey = `login-rate:${ip}:${mobile}`
@@ -449,7 +516,6 @@ function registerAuthRoutes(app, deps) {
       await db.execute('UPDATE otps SET is_used = TRUE WHERE id = ?', [results[0].id])
       clearAuthFailures(loginLockKey)
 
-      const panNumber = req.body.pan ? normalizePan(req.body.pan) : null
       const location = req.body.location || null
       let panVerification = null
       let panUser = null

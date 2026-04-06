@@ -30,6 +30,7 @@ const AA_STATUS_SETTLE_ATTEMPTS = 6;
 const JOURNEY_AUTOSAVE_DEBOUNCE_MS = 800;
 const DEFAULT_LOAN_PROGRESS_SAVE_ENABLED = false;
 const LOAN_PROGRESS_STORAGE_KEY = 'loan_application_saved_state';
+const DEMO_DISBURSAL_MOBILE = '9000000001';
 const JOURNEY_STAGES = [
     { id: 1, title: 'Profile Verified' },
     { id: 2, title: 'Bank Details' },
@@ -575,6 +576,7 @@ function LoanApplication() {
     const { language } = useLanguage();
     const isHindi = language === 'hi';
     const requestedAmountFromState = Number(location.state?.requestedAmount || 0);
+    const isDemoDisbursalFlow = Boolean(location.state?.demoDisbursal);
 
     const [step, setStep] = useState(1);
     const [loading, setLoading] = useState(false);
@@ -677,6 +679,82 @@ function LoanApplication() {
             return Math.min(current, approvedOfferAmount);
         });
     }, [hasBackendApprovedOffer, approvedOfferAmount, requestedAmount]);
+
+    useEffect(() => {
+        const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+        const isDemoUser = String(storedUser.mobile_number || '').trim() === DEMO_DISBURSAL_MOBILE;
+        if (!isDemoDisbursalFlow || !isDemoUser || !fetchedData) {
+            return;
+        }
+
+        const principal = Number(
+            requestedAmountFromState
+            || fetchedData?.currentOffer?.offeredAmount
+            || fetchedData?.currentOffer?.amount
+            || 50000
+        );
+        const tenureDays = 30;
+        const processingFee = principal * PROCESSING_FEE_RATE;
+        const gstAmount = processingFee * GST_ON_FEE_RATE;
+        const totalInterestCharge = principal * DAILY_INTEREST_RATE * tenureDays;
+        const finalDisbursement = principal - processingFee - gstAmount;
+
+        setSelectedAmount(principal);
+        setSelectedTenure(tenureDays);
+        setSelectedOffer({
+            bank: fetchedData?.camsProfile?.bankName || 'HDFC Bank',
+            amount: formatINR(principal),
+            tenure: `${tenureDays} Days`,
+            interest: `${DAILY_INTEREST_RATE * 100}% per day`,
+            interestPerDay: DAILY_INTEREST_RATE,
+            processingFeePercent: PROCESSING_FEE_RATE * 100,
+            gstApplicable: true
+        });
+        setBankDetails({
+            accountNumber: '123456789012',
+            ifscCode: fetchedData?.camsProfile?.ifscCode || 'HDFC0001234'
+        });
+        setVerificationData((prev) => ({
+            ...prev,
+            aadhaarRequestId: prev.aadhaarRequestId || 'DEMO-AADHAAR-REQ',
+            officialEmail: prev.officialEmail || storedUser.email || 'demo.disbursal@finncube.test',
+            selfieTempUrl: prev.selfieTempUrl || 'demo-selfie.png',
+            faceMatchDone: true,
+            faceMatchSimilarity: prev.faceMatchSimilarity ?? 99
+        }));
+        setLoanJourney({
+            loanId: 'DEMO-LOAN-50000',
+            stage: 'DISBURSEMENT_READY',
+            customerName: fetchedData?.name || storedUser.full_name || 'Demo Disbursal User',
+            customerAddress: fetchedData?.panAddress || 'Demo Address, Bengaluru, Karnataka, 560001',
+            dateOfBirth: fetchedData?.dob || '1995-01-15',
+            email: storedUser.email || 'demo.disbursal@finncube.test',
+            mobile: storedUser.mobile_number || DEMO_DISBURSAL_MOBILE,
+            panNumber: storedUser.pan_number || fetchedData?.pan || 'ABCDE1234F',
+            aadhaarRequestId: 'DEMO-AADHAAR-REQ',
+            aadhaarLast4: fetchedData?.aadhaarLast4 || '1234',
+            bankName: fetchedData?.camsProfile?.bankName || 'HDFC Bank',
+            ifscCode: fetchedData?.camsProfile?.ifscCode || 'HDFC0001234',
+            accountLast4: fetchedData?.camsProfile?.accountLast4 || '9012',
+            sanctionedAmount: principal,
+            processingFee,
+            gstAmount,
+            finalDisbursement,
+            sanctionDate: new Date().toISOString(),
+            repaymentDate: new Date(Date.now() + tenureDays * 24 * 60 * 60 * 1000).toISOString(),
+            tenureDays,
+            totalInterestCharge,
+            totalRepaymentAmount: principal + totalInterestCharge
+        });
+        setPennyDropStatus({
+            started: true,
+            completed: true,
+            message: 'Demo penny drop completed successfully.'
+        });
+        if (step < 8) {
+            setStep(8);
+        }
+    }, [isDemoDisbursalFlow, fetchedData, requestedAmountFromState, step]);
 
     useEffect(() => {
         setSelectedTenure((prev) => {

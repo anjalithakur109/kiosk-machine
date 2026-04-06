@@ -402,7 +402,18 @@ const LoginPage = () => {
                         ? `Congratulations ${localizedDisplayName}, your current eligible offer is up to ₹${offeredAmount.toLocaleString('en-IN')}`
                         : `Welcome ${localizedDisplayName}. No current offer is available yet. Please complete the required verification steps.`;
                     showPopup(congratsMsg, "success");
-                    setTimeout(() => navigate('/dashboard'), 1400);
+                    setTimeout(() => {
+                        if (data.demoDisbursalReady) {
+                            navigate('/apply-loan', {
+                                state: {
+                                    requestedAmount: offeredAmount,
+                                    demoDisbursal: true
+                                }
+                            });
+                            return;
+                        }
+                        navigate('/dashboard');
+                    }, 1400);
                 } else if (data.isNewUser) {
                     showPopup("Mobile number verified. Please complete your profile.", "info");
                     navigate('/dashboard');

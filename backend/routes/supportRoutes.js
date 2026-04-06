@@ -16,6 +16,89 @@ function parseJsonObjectSafely(value) {
   }
 }
 
+const DEMO_DISBURSAL_MOBILE = '9000000001'
+const DEMO_DISBURSAL_PAN = 'ABCDE1234F'
+const DEMO_DISBURSAL_AMOUNT = 50000
+
+function buildDemoDisbursalUserPayload() {
+  return {
+    id: 'demo-disbursal-user',
+    full_name: 'Demo Disbursal User',
+    mobile_number: DEMO_DISBURSAL_MOBILE,
+    pan_number: DEMO_DISBURSAL_PAN,
+    email: 'demo.disbursal@finncube.test',
+    dob: '1995-01-15',
+    aadhaar_last4: '1234',
+    pan_address: 'Demo Address, Bengaluru, Karnataka, 560001',
+    cibil_score: 760,
+    current_offer: {
+      offeredAmount: DEMO_DISBURSAL_AMOUNT,
+      amount: DEMO_DISBURSAL_AMOUNT,
+      isEligible: true,
+      decisionStatus: 'APPROVED',
+      ruleCode: 'DEMO_DISBURSAL_FLOW',
+      reason: 'Demo credentials for kiosk disbursal page',
+      displayReason: 'Demo disbursal journey unlocked.',
+      pricing: {
+        interestPerDay: 1,
+        processingFeePercent: 10,
+        gstApplicable: true
+      },
+      maxTenureDays: 30
+    },
+    marketing_limit: DEMO_DISBURSAL_AMOUNT,
+    credit_report: {
+      creditScore: 760,
+      applicantName: 'Demo Disbursal User'
+    },
+    aadhaar_verification: {
+      requestId: 'DEMO-AADHAAR-REQ',
+      maskedUid: 'XXXXXXXX1234',
+      aadhaarLast4: '1234'
+    },
+    saved_bank_suggestion: {
+      accountNumber: '123456789012',
+      accountLast4: '9012',
+      ifscCode: 'HDFC0001234',
+      beneficiaryName: 'Demo Disbursal User',
+      verifiedAt: '2026-01-01T10:00:00.000Z'
+    },
+    aa_status: {
+      status: 'VERIFIED',
+      phase: 'VERIFIED',
+      label: 'AA verified',
+      tone: 'success',
+      helperMessage: 'Demo AA verification ready.',
+      sourceDb: false,
+      consentStatus: 'CONSENT_APPROVED',
+      consentId: 'demo-consent-id',
+      consentHandle: 'demo-consent-handle',
+      hasFreshProfile: true,
+      hasPushData: true,
+      fiData: null,
+      updatedAt: '2026-01-01T10:00:00.000Z'
+    },
+    cams_profile: {
+      mobileNumber: DEMO_DISBURSAL_MOBILE,
+      panNumber: DEMO_DISBURSAL_PAN,
+      aadhaarLast4: '1234',
+      fullName: 'Demo Disbursal User',
+      bankName: 'HDFC Bank',
+      accountType: 'SAVINGS',
+      accountNumberMasked: 'XXXXXXXX9012',
+      accountLast4: '9012',
+      ifscCode: 'HDFC0001234',
+      salaryAmount: 45000,
+      latestSalaryAmount: 45000,
+      latestSalaryDate: '2026-01-01',
+      latestSalaryNarration: 'SALARY CREDIT',
+      salaryCreditCount: 6,
+      createdAt: '2026-01-01T10:00:00.000Z',
+      isFresh: true
+    }
+  }
+}
+
 function hasAaVerificationArtifact(record) {
   if (!record || typeof record !== 'object') return false
   const pdfBase64 = String(record.pdf_base64 || record.pdfBase64 || '').trim()
@@ -549,6 +632,13 @@ function registerSupportRoutes(app, deps) {
         success: false,
         message: 'Access token mobile does not match requested mobile',
         code: 'TOKEN_MOBILE_MISMATCH'
+      })
+    }
+
+    if (String(mobile || '').trim() === DEMO_DISBURSAL_MOBILE) {
+      return res.json({
+        success: true,
+        user: buildDemoDisbursalUserPayload()
       })
     }
 

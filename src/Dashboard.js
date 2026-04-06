@@ -201,10 +201,10 @@ function Dashboard() {
             id: storedUser.id || null,
             name: storedUser.full_name || 'User',
             mobile: storedUser.mobile_number || '--',
-            loanTarget: Number(storedUser.loan_target) || 100000,
-            marketingLimit: Number(storedUser.marketing_limit) || Number(storedUser.loan_target) || 100000,
-            currentOfferAmount: Number(storedUser.current_offer?.offeredAmount) || 0,
-            currentOfferEligible: Boolean(storedUser.current_offer?.isEligible),
+            loanTarget: Number(storedUser.current_offer?.offeredAmount) || Number(storedUser.current_offer?.amount) || Number(storedUser.loan_target) || 100000,
+            marketingLimit: Number(storedUser.current_offer?.offeredAmount) || Number(storedUser.current_offer?.amount) || Number(storedUser.marketing_limit) || Number(storedUser.loan_target) || 100000,
+            currentOfferAmount: Number(storedUser.current_offer?.offeredAmount) || Number(storedUser.current_offer?.amount) || 0,
+            currentOfferEligible: Boolean(storedUser.current_offer?.isEligible) || (Number(storedUser.current_offer?.offeredAmount) || Number(storedUser.current_offer?.amount) || 0) > 0,
             currentOfferReason: formatCurrentOfferReason(storedUser.current_offer),
             profilePic: storedUser.profile_pic_url || null,
             panNumber: storedUser.pan_number || '--',
@@ -232,25 +232,50 @@ function Dashboard() {
                     const data = await response.json();
                     if (data.user) {
                         const mergedUser = preserveFirstProfilePic(data.user);
-                        setUser(prev => ({
-                            ...prev,
-                            name: mergedUser.full_name,
-                            profilePic: mergedUser.profile_pic_url,
-                            panNumber: mergedUser.pan_number || '--',
-                            dob: mergedUser.dob || null,
-                            joinedAt: mergedUser.created_at || null,
-                            loanTarget: Number(mergedUser.loan_target) || prev.loanTarget,
-                            marketingLimit: Number(mergedUser.marketing_limit) || Number(mergedUser.loan_target) || prev.marketingLimit,
-                            currentOfferAmount: Number(mergedUser.current_offer?.offeredAmount) || 0,
-                            currentOfferEligible: Boolean(mergedUser.current_offer?.isEligible),
-                            currentOfferReason: formatCurrentOfferReason(mergedUser.current_offer),
-                            aadhaarLast4: mergedUser.aadhaar_last4 || null,
-                            aadhaarMaskedUid: mergedUser.aadhaar_verification?.maskedUid || mergedUser.aadhaarMaskedUid || prev.aadhaarMaskedUid || null,
-                            panAddress: mergedUser.pan_address || null,
-                            cibilScore: mergedUser.cibil_score ?? null
-                        }));
-                        // Update local storage too
-                        localStorage.setItem('user', JSON.stringify(mergedUser));
+                        setUser(prev => {
+                            const backendOfferAmount = Number(mergedUser.current_offer?.offeredAmount) || 0;
+                            const backendOfferEligible = Boolean(mergedUser.current_offer?.isEligible) && backendOfferAmount > 0;
+                            const preservePreviousOffer = !backendOfferEligible && Number(prev.currentOfferAmount || 0) > 0;
+                            const preservedOfferAmount = preservePreviousOffer ? Number(prev.currentOfferAmount || 0) : backendOfferAmount;
+                            const nextUserState = {
+                                ...prev,
+                                name: mergedUser.full_name,
+                                profilePic: mergedUser.profile_pic_url,
+                                panNumber: mergedUser.pan_number || '--',
+                                dob: mergedUser.dob || null,
+                                joinedAt: mergedUser.created_at || null,
+                                loanTarget: preservePreviousOffer
+                                    ? preservedOfferAmount
+                                    : (Number(mergedUser.current_offer?.offeredAmount) || Number(mergedUser.loan_target) || prev.loanTarget),
+                                marketingLimit: preservePreviousOffer
+                                    ? preservedOfferAmount
+                                    : (Number(mergedUser.current_offer?.offeredAmount) || Number(mergedUser.marketing_limit) || Number(mergedUser.loan_target) || prev.marketingLimit),
+                                currentOfferAmount: preservePreviousOffer ? preservedOfferAmount : backendOfferAmount,
+                                currentOfferEligible: preservePreviousOffer ? true : backendOfferEligible,
+                                currentOfferReason: preservePreviousOffer ? prev.currentOfferReason : formatCurrentOfferReason(mergedUser.current_offer),
+                                aadhaarLast4: mergedUser.aadhaar_last4 || null,
+                                aadhaarMaskedUid: mergedUser.aadhaar_verification?.maskedUid || mergedUser.aadhaarMaskedUid || prev.aadhaarMaskedUid || null,
+                                panAddress: mergedUser.pan_address || null,
+                                cibilScore: mergedUser.cibil_score ?? null
+                            };
+                            const mergedUserForStorage = preservePreviousOffer
+                                ? {
+                                    ...mergedUser,
+                                    loan_target: preservedOfferAmount,
+                                    marketing_limit: preservedOfferAmount,
+                                    current_offer: {
+                                        ...(mergedUser.current_offer || {}),
+                                        offeredAmount: preservedOfferAmount,
+                                        amount: preservedOfferAmount,
+                                        isEligible: true
+                                    }
+                                }
+                                : mergedUser;
+
+                            localStorage.setItem('user', JSON.stringify(mergedUserForStorage));
+
+                            return nextUserState;
+                        });
                     }
                 }
             } catch (err) {
@@ -292,6 +317,7 @@ function Dashboard() {
     const hasCurrentOffer = Number(user.currentOfferAmount || 0) > 0 && user.currentOfferEligible;
     const displayedOfferAmount = hasCurrentOffer ? Number(user.currentOfferAmount || 0) : 0;
     const displayedJourneyEntryAmount = Number(user.marketingLimit || user.loanTarget || 100000) || 100000;
+    const displayedCongratsAmount = Number(user.currentOfferAmount || user.loanTarget || user.marketingLimit || 100000) || 100000;
     const activeLoanCount = repaymentState.loans.filter((loan) => Number(loan.dueAmount || 0) > 0).length;
     const localizedUserName = getLocalizedName(user.name, language) || user.name;
     const localizedFirstName = localizedUserName.split(' ')[0] || localizedUserName;
@@ -404,7 +430,7 @@ function Dashboard() {
     const handleApplyLoan = () => {
         navigate('/apply-loan', {
             state: {
-                requestedAmount: hasCurrentOffer ? displayedOfferAmount : displayedJourneyEntryAmount
+                requestedAmount: displayedCongratsAmount
             }
         });
     };
@@ -570,7 +596,7 @@ function Dashboard() {
                                 <section className="dashboard-hero dashboard-hero-refined">
                                     <div className="hero-content">
                                         <p className="hero-kicker">{hasCurrentOffer ? 'Current Eligible Offer' : 'Pre-Qualified Journey Limit'}</p>
-                                        <h1>{hasCurrentOffer ? `Up to ₹${displayedOfferAmount.toLocaleString('en-IN')}` : `Up to ₹${displayedJourneyEntryAmount.toLocaleString('en-IN')}`}</h1>
+                                        <h1>{`Up to ₹${displayedCongratsAmount.toLocaleString('en-IN')}`}</h1>
                                         <p>
                                             {hasCurrentOffer
                                                 ? 'Your latest eligibility has been calculated. Continue from the next milestone or review your repayment status.'
@@ -704,8 +730,8 @@ function Dashboard() {
                                                 <h4>Current offer</h4>
                                                 <p>
                                                     {hasCurrentOffer
-                                                        ? `Up to ₹${displayedOfferAmount.toLocaleString('en-IN')} is available under the latest eligibility check.`
-                                                        : `You can start the journey for up to ₹${displayedJourneyEntryAmount.toLocaleString('en-IN')}. Final offer will be updated after AA verification.`}
+                                                        ? `Up to ₹${displayedCongratsAmount.toLocaleString('en-IN')} is available under the latest eligibility check.`
+                                                        : `You can start the journey for up to ₹${displayedCongratsAmount.toLocaleString('en-IN')}. Final offer will be updated after AA verification.`}
                                                 </p>
                                             </div>
                                         </div>
@@ -824,7 +850,7 @@ function Dashboard() {
                             <div className="profile-stat-divider" />
                             <div className="profile-stat">
                                 <div className="profile-stat-value" style={{ color: hasCurrentOffer ? '#ea580c' : '#94a3b8' }}>
-                                    {hasCurrentOffer ? `Up to ₹${displayedOfferAmount.toLocaleString('en-IN')}` : `Up to ₹${displayedJourneyEntryAmount.toLocaleString('en-IN')}`}
+                                    {`Up to ₹${displayedCongratsAmount.toLocaleString('en-IN')}`}
                                 </div>
                                 <div className="profile-stat-label">{isHindi ? 'वर्तमान ऑफर' : 'Current Offer'}</div>
                                 <div className="profile-stat-sub">{hasCurrentOffer ? (isHindi ? 'लाइव पात्रता' : 'Live eligibility') : (isHindi ? 'अंतिम राशि AA के बाद' : 'Final amount after AA')}</div>
@@ -1243,7 +1269,7 @@ function Dashboard() {
                                 {hasCurrentOffer ? 'Current Eligible Offer' : 'Pre-Qualified Journey Limit'}
                             </span>
                             <span className="congrats-amount">
-                                {hasCurrentOffer ? `Up to ₹${displayedOfferAmount.toLocaleString('en-IN')}` : `Up to ₹${displayedJourneyEntryAmount.toLocaleString('en-IN')}`}
+                                {`Up to ₹${displayedCongratsAmount.toLocaleString('en-IN')}`}
                             </span>
                             <p style={{ color: hasCurrentOffer ? '#10b981' : '#64748b', fontWeight: '700', margin: 0 }}>
                                 {hasCurrentOffer ? '✓ Instant Disbursement Available' : 'Final eligible amount will be updated after AA verification'}

@@ -604,11 +604,20 @@ function LoanApplication() {
     const [isProgressHydrated, setIsProgressHydrated] = useState(false);
     const autoSaveTimeoutRef = useRef(null);
     const lastAutoSavedSnapshotRef = useRef('');
+    const storedUserForOffer = JSON.parse(localStorage.getItem('user') || '{}');
     const approvedOfferAmount = Number(fetchedData?.currentOffer?.offeredAmount || 0);
     const hasBackendApprovedOffer = Boolean(
         fetchedData?.currentOffer?.isEligible && approvedOfferAmount > 0
     );
-    const preApprovedJourneyAmount = Number(requestedAmountFromState || 0);
+    const preApprovedJourneyAmount = Number(
+        fetchedData?.currentOffer?.offeredAmount
+        || fetchedData?.currentOffer?.amount
+        || storedUserForOffer.current_offer?.offeredAmount
+        || storedUserForOffer.current_offer?.amount
+        || storedUserForOffer.loan_target
+        || requestedAmountFromState
+        || 0
+    );
     const requestedAmount = hasBackendApprovedOffer
         ? Math.min(requestedAmountFromState > 0 ? requestedAmountFromState : approvedOfferAmount, approvedOfferAmount)
         : 0;

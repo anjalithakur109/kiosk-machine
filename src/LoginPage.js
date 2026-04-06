@@ -18,6 +18,14 @@ const preserveFirstProfilePic = (nextUser) => {
     return nextUser;
 };
 
+const extractOfferAmountFromMessage = (message) => {
+    const text = String(message || '');
+    const match = text.match(/(?:Rs\.?|₹)\s*([\d,]+)/i);
+    if (!match) return 0;
+    const numeric = Number(String(match[1] || '').replace(/,/g, ''));
+    return Number.isFinite(numeric) ? numeric : 0;
+};
+
 // Carousel and slides are intentionally commented out for LoginPage.
 // import Carousel from './Carousel';
 // import slide1 from './assets/slide1.png';
@@ -382,7 +390,14 @@ const LoginPage = () => {
                     }
                     const displayName = mergedUser.full_name || 'Customer';
                     const localizedDisplayName = getLocalizedName(displayName, language) || displayName;
-                    const offeredAmount = Number(data.offeredAmount || mergedUser.current_offer?.offeredAmount || 0);
+                    const offeredAmount = Number(
+                        data.offeredAmount
+                        || mergedUser.current_offer?.offeredAmount
+                        || mergedUser.current_offer?.amount
+                        || mergedUser.loan_target
+                        || extractOfferAmountFromMessage(data.message)
+                        || 0
+                    );
                     const congratsMsg = offeredAmount > 0
                         ? `Congratulations ${localizedDisplayName}, your current eligible offer is up to ₹${offeredAmount.toLocaleString('en-IN')}`
                         : `Welcome ${localizedDisplayName}. No current offer is available yet. Please complete the required verification steps.`;

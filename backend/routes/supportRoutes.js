@@ -764,7 +764,9 @@ function registerSupportRoutes(app, deps) {
               pricing: currentOfferDecision?.pricing || null,
               maxTenureDays: currentOfferDecision?.maxTenureDays || null
             },
-            marketing_limit: Number(user.loan_target || 0) || 100000,
+            marketing_limit: currentOfferDecision?.approved
+              ? currentOfferedAmount
+              : (Number(user.marketing_limit || 0) || 100000),
             credit_report: latestCreditReport,
             aadhaar_verification: aadhaarVerificationRows[0] ? mapEAadhaarRowToResponse(aadhaarVerificationRows[0]) : null,
             saved_bank_suggestion: savedBankSuggestion,

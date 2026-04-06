@@ -348,6 +348,38 @@ const shouldResetStaleAaSession = ({ aaStatus = null, camsProfile = null, moneyO
         && consentStatus === 'PENDING';
 };
 
+const buildDemoLoanJourney = ({ fetchedData, storedUser, principal, tenureDays }) => {
+    const processingFee = principal * PROCESSING_FEE_RATE;
+    const gstAmount = processingFee * GST_ON_FEE_RATE;
+    const totalInterestCharge = principal * DAILY_INTEREST_RATE * tenureDays;
+    const finalDisbursement = principal - processingFee - gstAmount;
+
+    return {
+        loanId: 'DEMO-LOAN-50000',
+        stage: 'DISBURSEMENT_READY',
+        customerName: fetchedData?.name || storedUser.full_name || 'Demo Disbursal User',
+        customerAddress: fetchedData?.panAddress || 'Demo Address, Bengaluru, Karnataka, 560001',
+        dateOfBirth: fetchedData?.dob || '1995-01-15',
+        email: storedUser.email || 'demo.disbursal@finncube.test',
+        mobile: storedUser.mobile_number || DEMO_DISBURSAL_MOBILE,
+        panNumber: storedUser.pan_number || fetchedData?.pan || 'ABCDE1234F',
+        aadhaarRequestId: 'DEMO-AADHAAR-REQ',
+        aadhaarLast4: fetchedData?.aadhaarLast4 || '1234',
+        bankName: fetchedData?.camsProfile?.bankName || 'HDFC Bank',
+        ifscCode: fetchedData?.camsProfile?.ifscCode || 'HDFC0001234',
+        accountLast4: fetchedData?.camsProfile?.accountLast4 || '9012',
+        sanctionedAmount: principal,
+        processingFee,
+        gstAmount,
+        finalDisbursement,
+        sanctionDate: new Date().toISOString(),
+        repaymentDate: new Date(Date.now() + tenureDays * 24 * 60 * 60 * 1000).toISOString(),
+        tenureDays,
+        totalInterestCharge,
+        totalRepaymentAmount: principal + totalInterestCharge
+    };
+};
+
 const getFirstSearchParam = (searchParams, keys = []) => {
     for (const key of keys) {
         const value = String(searchParams.get(key) || '').trim();
@@ -577,6 +609,8 @@ function LoanApplication() {
     const isHindi = language === 'hi';
     const requestedAmountFromState = Number(location.state?.requestedAmount || 0);
     const isDemoDisbursalFlow = Boolean(location.state?.demoDisbursal);
+    const storedUserSnapshot = JSON.parse(localStorage.getItem('user') || '{}');
+    const isDemoDisbursalUser = String(storedUserSnapshot.mobile_number || '').trim() === DEMO_DISBURSAL_MOBILE;
 
     const [step, setStep] = useState(1);
     const [loading, setLoading] = useState(false);
@@ -681,9 +715,7 @@ function LoanApplication() {
     }, [hasBackendApprovedOffer, approvedOfferAmount, requestedAmount]);
 
     useEffect(() => {
-        const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
-        const isDemoUser = String(storedUser.mobile_number || '').trim() === DEMO_DISBURSAL_MOBILE;
-        if (!isDemoDisbursalFlow || !isDemoUser || !fetchedData) {
+        if (!isDemoDisbursalFlow || !isDemoDisbursalUser || !fetchedData) {
             return;
         }
 
@@ -694,10 +726,6 @@ function LoanApplication() {
             || 50000
         );
         const tenureDays = 30;
-        const processingFee = principal * PROCESSING_FEE_RATE;
-        const gstAmount = processingFee * GST_ON_FEE_RATE;
-        const totalInterestCharge = principal * DAILY_INTEREST_RATE * tenureDays;
-        const finalDisbursement = principal - processingFee - gstAmount;
 
         setSelectedAmount(principal);
         setSelectedTenure(tenureDays);
@@ -722,39 +750,13 @@ function LoanApplication() {
             faceMatchDone: true,
             faceMatchSimilarity: prev.faceMatchSimilarity ?? 99
         }));
-        setLoanJourney({
-            loanId: 'DEMO-LOAN-50000',
-            stage: 'DISBURSEMENT_READY',
-            customerName: fetchedData?.name || storedUser.full_name || 'Demo Disbursal User',
-            customerAddress: fetchedData?.panAddress || 'Demo Address, Bengaluru, Karnataka, 560001',
-            dateOfBirth: fetchedData?.dob || '1995-01-15',
-            email: storedUser.email || 'demo.disbursal@finncube.test',
-            mobile: storedUser.mobile_number || DEMO_DISBURSAL_MOBILE,
-            panNumber: storedUser.pan_number || fetchedData?.pan || 'ABCDE1234F',
-            aadhaarRequestId: 'DEMO-AADHAAR-REQ',
-            aadhaarLast4: fetchedData?.aadhaarLast4 || '1234',
-            bankName: fetchedData?.camsProfile?.bankName || 'HDFC Bank',
-            ifscCode: fetchedData?.camsProfile?.ifscCode || 'HDFC0001234',
-            accountLast4: fetchedData?.camsProfile?.accountLast4 || '9012',
-            sanctionedAmount: principal,
-            processingFee,
-            gstAmount,
-            finalDisbursement,
-            sanctionDate: new Date().toISOString(),
-            repaymentDate: new Date(Date.now() + tenureDays * 24 * 60 * 60 * 1000).toISOString(),
-            tenureDays,
-            totalInterestCharge,
-            totalRepaymentAmount: principal + totalInterestCharge
-        });
-        setPennyDropStatus({
-            started: true,
-            completed: true,
-            message: 'Demo penny drop completed successfully.'
-        });
-        if (step < 8) {
-            setStep(8);
-        }
-    }, [isDemoDisbursalFlow, fetchedData, requestedAmountFromState, step]);
+        setLoanJourney(buildDemoLoanJourney({
+            fetchedData,
+            storedUser: storedUserSnapshot,
+            principal,
+            tenureDays
+        }));
+    }, [isDemoDisbursalFlow, isDemoDisbursalUser, fetchedData, requestedAmountFromState, step, storedUserSnapshot.email, storedUserSnapshot.full_name, storedUserSnapshot.mobile_number, storedUserSnapshot.pan_number]);
 
     useEffect(() => {
         setSelectedTenure((prev) => {
@@ -2326,6 +2328,15 @@ function LoanApplication() {
     // Real penny drop at Step 7 before disbursement
     useEffect(() => {
         if (step !== 7 || pennyDropStatus.started || pennyDropStatus.completed) return;
+        if (isDemoDisbursalUser) {
+            setPennyDropStatus({
+                started: true,
+                completed: true,
+                message: 'Demo account does not require penny drop.'
+            });
+            setStep(8);
+            return;
+        }
 
         const runPennyDrop = async () => {
             if (!validateEnteredAccountAgainstCamsEvent()) return;
@@ -2411,6 +2422,25 @@ function LoanApplication() {
         }
         if (!bankConsent) {
             showPopup("Please provide the consent to continue.", "error");
+            return;
+        }
+        if (isDemoDisbursalUser) {
+            const demoOfferAmount = Number(
+                fetchedData?.currentOffer?.offeredAmount
+                || fetchedData?.currentOffer?.amount
+                || requestedAmountFromState
+                || 50000
+            );
+            setSavedBankSuggestion({
+                accountNumber: bankDetails.accountNumber,
+                accountLast4: bankDetails.accountNumber.slice(-4),
+                ifscCode: bankDetails.ifscCode,
+                beneficiaryName: fetchedData?.name || storedUserSnapshot.full_name || '',
+                verifiedAt: new Date().toISOString()
+            });
+            setSelectedAmount(demoOfferAmount);
+            showPopup("Demo bank account verified successfully.", "success");
+            setStep(3);
             return;
         }
 
@@ -2547,6 +2577,18 @@ function LoanApplication() {
     const handleSelfieSubmit = async () => {
 
         if (!livePhoto) return;
+        if (isDemoDisbursalUser) {
+            setSelfieRecaptureBanner('');
+            setVerificationData((prev) => ({
+                ...prev,
+                selfieTempUrl: prev.selfieTempUrl || 'demo-selfie.png',
+                faceMatchDone: true,
+                faceMatchSimilarity: prev.faceMatchSimilarity ?? 99
+            }));
+            showPopup("Demo selfie verified successfully.", "success");
+            setStep(5);
+            return;
+        }
 
         setLoading(true);
         try {
@@ -2617,6 +2659,36 @@ function LoanApplication() {
         }
     };
     const handleCreateDigilockerUrl = async () => {
+        if (isDemoDisbursalUser) {
+            setVerificationData((prev) => ({
+                ...prev,
+                aadhaarRequestId: prev.aadhaarRequestId || 'DEMO-AADHAAR-REQ'
+            }));
+            setDigilockerState({
+                creating: false,
+                url: 'demo://digilocker',
+                requestId: 'DEMO-AADHAAR-REQ',
+                polling: false
+            });
+            setAadhaarFetchState({
+                loading: false,
+                fetched: true,
+                details: {
+                    name: fetchedData?.name || storedUserSnapshot.full_name || 'Demo Disbursal User',
+                    maskedUid: 'XXXX XXXX 1234',
+                    aadhaarLast4: '1234',
+                    dob: fetchedData?.dob || '1995-01-15',
+                    gender: 'MALE',
+                    address: fetchedData?.panAddress || 'Demo Address, Bengaluru, Karnataka, 560001',
+                    district: 'Bengaluru',
+                    state: 'Karnataka',
+                    pincode: '560001',
+                    validAadhaarDsc: 'YES'
+                }
+            });
+            showPopup("Demo Aadhaar verification completed.", "success");
+            return;
+        }
         const useKioskJourneyWindow = isKioskBridgeAvailable();
         const preparedPopup = useKioskJourneyWindow ? null : primeDigilockerPopup();
         setDigilockerState((prev) => ({ ...prev, creating: true }));
@@ -2720,6 +2792,21 @@ function LoanApplication() {
         (async () => {
             try {
                 const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+                if (isDemoDisbursalUser) {
+                    const demoPrincipal = Number(
+                        String(selectedOffer?.amount || '').replace(/[^\d.-]/g, '')
+                    ) || Number(selectedAmount || requestedAmount || 50000);
+                    setLoanJourney(buildDemoLoanJourney({
+                        fetchedData,
+                        storedUser,
+                        principal: demoPrincipal,
+                        tenureDays
+                    }));
+                    setShowSanctionPreview(true);
+                    showPopup("Demo final verification completed.", "success");
+                    setStep(6);
+                    return;
+                }
                 const email = String(verificationData.officialEmail || storedUser.email || '').trim();
                 const baseUrl = getApiBaseUrl();
                 const selfieUrl = String(verificationData.selfieTempUrl || '').trim();
@@ -2817,6 +2904,13 @@ function LoanApplication() {
     const handleConfirmAndVerifyAccount = async () => {
         if (!loanJourney?.loanId) {
             showPopup("Loan ID not found. Please retry verification step.", "error");
+            return;
+        }
+        if (isDemoDisbursalUser) {
+            setShowSanctionPreview(false);
+            showPopup("Demo sanction letter confirmed successfully.", "success");
+            setPennyDropStatus({ started: false, completed: false, message: '' });
+            setStep(7);
             return;
         }
         setLoading(true);

@@ -42,7 +42,7 @@
 }
 
 .carousel-text {
-  color: white;
+  color: #fff !important;
   /* font-size: clamp(2rem, 4vw, 3.5rem); */
    font-size: clamp(3rem, 6vw, 5rem);
   text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.7);

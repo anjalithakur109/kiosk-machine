@@ -29,8 +29,6 @@ body {
 
 body,
 button,
-input,
-textarea,
 select,
 label,
 h1,
@@ -50,8 +48,13 @@ th {
   color: #000 !important;
 }
 
+input,
+textarea {
+  color: #d1d5db !important;
+}
+
 ::placeholder {
-  color: #000 !important;
+  color: #d1d5db !important;
   opacity: 1;
 }
 

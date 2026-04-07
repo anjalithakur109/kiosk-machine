@@ -93,9 +93,10 @@ const clampLoanTenureDays = (value) => {
     return Math.min(MAX_LOAN_TENURE_DAYS, Math.max(MIN_LOAN_TENURE_DAYS, Math.round(numeric)));
 };
 
-const normalizeRate = (value, fallback) => {
+const normalizeRate = (value, fallback, { treatZeroAsMissing = false } = {}) => {
     const numeric = Number(value);
     if (!Number.isFinite(numeric) || numeric < 0) return fallback;
+    if (treatZeroAsMissing && numeric === 0) return fallback;
     return numeric > 1 ? numeric / 100 : numeric;
 };
 
@@ -685,12 +686,15 @@ function LoanApplication() {
         ? requestedAmount
         : preApprovedJourneyAmount;
     const currentOfferPricing = fetchedData?.currentOffer?.pricing || null;
-    const interestPerDayRate = normalizeRate(currentOfferPricing?.interestPerDay, DAILY_INTEREST_RATE);
+    const interestPerDayRate = normalizeRate(currentOfferPricing?.interestPerDay, DAILY_INTEREST_RATE, {
+        treatZeroAsMissing: true
+    });
     const processingFeeRate = normalizeRate(
         currentOfferPricing?.processingFeePercent != null
             ? Number(currentOfferPricing.processingFeePercent) / 100
             : null,
-        PROCESSING_FEE_RATE
+        PROCESSING_FEE_RATE,
+        { treatZeroAsMissing: true }
     );
     const gstApplicableOnProcessingFee = currentOfferPricing?.gstApplicable !== false;
     const processingFeePercentLabel = `${Math.round(processingFeeRate * 100)}%`;

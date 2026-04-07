@@ -90,9 +90,14 @@ const UiIcon = ({ name, size = 22, stroke = 'currentColor' }) => {
 
 const PAYU_POPUP_NAME = 'payuHostedCheckout';
 const JOURNEY_COMPLETION_STORAGE_PREFIX = 'loanJourneyCompleted:';
+const DASHBOARD_CONGRATS_DISMISSED_PREFIX = 'dashboardCongratsDismissed:';
 const getJourneyCompletionStorageKey = (mobile) => {
     const normalizedMobile = String(mobile || '').replace(/\D/g, '').trim();
     return normalizedMobile ? `${JOURNEY_COMPLETION_STORAGE_PREFIX}${normalizedMobile}` : '';
+};
+const getDashboardCongratsDismissedKey = (mobile) => {
+    const normalizedMobile = String(mobile || '').replace(/\D/g, '').trim();
+    return normalizedMobile ? `${DASHBOARD_CONGRATS_DISMISSED_PREFIX}${normalizedMobile}` : '';
 };
 
 const getAadhaarDisplayValue = (maskedUid, aadhaarLast4) => {
@@ -159,20 +164,24 @@ const getJourneyProgressMeta = ({ user, hasCurrentOffer, loanCount, hasJourneyCo
     if (hasDisbursedLoan) currentJourneyStep = 6;
 
     const journeySteps = [
-        { id: 1, title: 'Mobile OTP Verified', subtitle: hasMobile ? 'Login authentication completed' : 'Verify mobile OTP to begin' },
-        { id: 2, title: 'PAN Verified', subtitle: hasPan ? (user.panNumber || 'Identity verified successfully') : 'Complete PAN verification' },
-        { id: 3, title: 'KYC Completion', subtitle: hasKyc ? 'Aadhaar and profile KYC completed' : 'Complete Aadhaar verification to continue' },
-        { id: 4, title: 'Offer Ready', subtitle: hasCurrentOffer ? 'Eligible amount is available' : 'Offer will appear after BRE evaluation' },
-        { id: 5, title: 'Loan Selection', subtitle: hasCurrentOffer ? 'Choose amount and tenure' : 'Select terms after eligibility is available' },
-        { id: 6, title: 'Disbursement', subtitle: hasDisbursedLoan ? 'Loan has moved into repayment/disbursement lifecycle' : 'Amount credited to your bank account' }
+        { id: 1, title: 'Mobile OTP Verified'},
+        { id: 2, title: 'PAN Verified'},
+        { id: 3, title: 'Offer Details'},
+        { id: 4, title: 'Account Aggregator'},
+        { id: 5, title: 'Loan Details' },
+        {id: 6, title: 'Selfie Verification'},
+        { id: 7, title: 'Aadhaar E-KYC'},
+        { id: 8, title: 'Account Aggregator'},
+        {id: 9, title: 'Loan Details'},
+        { id: 10, title: 'Disbursement'}
     ];
 
     const nextMilestone = hasDisbursedLoan
         ? { title: 'Repayment Active', subtitle: 'Review due amount and repayment status' }
         : hasCurrentOffer
-            ? { title: 'Loan Selection', subtitle: 'Choose amount and tenure' }
+            ? { title: 'Loan Summary', subtitle: 'Choose amount and tenure' }
             : hasKyc
-                ? { title: 'Offer Ready', subtitle: 'Final BRE eligibility is being prepared' }
+                ? { title: 'Account Aggregator', subtitle: 'Final BRE eligibility is being prepared' }
                 : { title: 'Complete KYC', subtitle: 'Verify Aadhaar to continue' };
 
     return {
@@ -294,7 +303,12 @@ function Dashboard() {
 
     const [activeTab, setActiveTab] = useState('dashboard');
     const [isSidebarExpanded, setIsSidebarExpanded] = useState(false);
-    const [showCongrats, setShowCongrats] = useState(true);
+    const [showCongrats, setShowCongrats] = useState(() => {
+        const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+        const mobile = storedUser.mobile_number || '';
+        const dismissedKey = getDashboardCongratsDismissedKey(mobile);
+        return dismissedKey ? !sessionStorage.getItem(dismissedKey) : true;
+    });
     const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
     const [showSupportModal, setShowSupportModal] = useState(false);
     const [supportToast, setSupportToast] = useState({ show: false, message: '' });
@@ -326,6 +340,7 @@ function Dashboard() {
     const displayedJourneyEntryAmount = Number(user.marketingLimit || user.loanTarget || 100000) || 100000;
     const displayedCongratsAmount = Number(user.currentOfferAmount || user.loanTarget || user.marketingLimit || 100000) || 100000;
     const journeyCompletionStorageKey = getJourneyCompletionStorageKey(user.mobile);
+    const dashboardCongratsDismissedKey = getDashboardCongratsDismissedKey(user.mobile);
     const hasJourneyCompletionFlag = Boolean(
         journeyCompletionStorageKey && localStorage.getItem(journeyCompletionStorageKey)
     );
@@ -359,6 +374,14 @@ function Dashboard() {
         { key: 'profile', label: isHindi ? 'प्रोफाइल' : 'Profile', icon: 'profile' },
         { key: 'settings', label: isHindi ? 'सेटिंग्स' : 'Settings', icon: 'settings' }
     ];
+
+    useEffect(() => {
+        if (!dashboardCongratsDismissedKey) {
+            setShowCongrats(true);
+            return;
+        }
+        setShowCongrats(!sessionStorage.getItem(dashboardCongratsDismissedKey));
+    }, [dashboardCongratsDismissedKey]);
 
     useEffect(() => {
         const fetchRepayments = async () => {
@@ -439,7 +462,17 @@ function Dashboard() {
         }
     }, [showCongrats]);
 
+    const dismissCongratsPopup = () => {
+        if (dashboardCongratsDismissedKey) {
+            sessionStorage.setItem(dashboardCongratsDismissedKey, '1');
+        }
+        setShowCongrats(false);
+    };
+
     const handleApplyLoan = () => {
+        if (dashboardCongratsDismissedKey) {
+            sessionStorage.setItem(dashboardCongratsDismissedKey, '1');
+        }
         navigate('/apply-loan', {
             state: {
                 requestedAmount: displayedCongratsAmount
@@ -1288,7 +1321,7 @@ function Dashboard() {
                                 {hasCurrentOffer ? '✓ Instant Disbursement Available' : 'Final eligible amount will be updated after AA verification'}
                             </p>
                         </div>
-                        <button className="celebrate-btn" onClick={() => setShowCongrats(false)}>
+                        <button className="celebrate-btn" onClick={dismissCongratsPopup}>
                             {hasCurrentOffer ? 'Awesome! Check My Offer →' : 'Okay, Show Status →'}
                         </button>
                     </div>

@@ -50,7 +50,7 @@ th {
 
 input,
 textarea {
-  color: #d1d5db !important;
+  color: #000 !important;
 }
 
 ::placeholder {

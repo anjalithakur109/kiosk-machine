@@ -14,6 +14,42 @@ const SupportRequestForm = ({
     onSuccess,
     onCancel
 }) => {
+    const VisibilityIcon = ({ visible }) => (
+        <svg
+            viewBox="0 0 24 24"
+            width="24"
+            height="24"
+            aria-hidden="true"
+            focusable="false"
+        >
+            <path
+                d="M2 12C4.4 7.8 8 5.7 12 5.7S19.6 7.8 22 12c-2.4 4.2-6 6.3-10 6.3S4.4 16.2 2 12Z"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+            />
+            <circle
+                cx="12"
+                cy="12"
+                r="3"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+            />
+            {visible ? null : (
+                <path
+                    d="M4 4l16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                />
+            )}
+        </svg>
+    );
+
     const [formData, setFormData] = useState({
         email: '',
         contactNo: '',
@@ -22,10 +58,20 @@ const SupportRequestForm = ({
     });
     const [popup, setPopup] = useState({ show: false, message: '', type: 'info' });
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [showSensitiveFields, setShowSensitiveFields] = useState({
+        contactNo: false,
+        panNumber: false
+    });
 
     const navigate = useNavigate();
     const showPopup = (message, type = 'info') => setPopup({ show: true, message, type });
     const closePopup = () => setPopup((prev) => ({ ...prev, show: false }));
+    const toggleFieldVisibility = (fieldName) => {
+        setShowSensitiveFields((prev) => ({
+            ...prev,
+            [fieldName]: !prev[fieldName]
+        }));
+    };
 
     const recordLead = async (mobile, pan = '') => {
         if (!mobile || mobile.length !== 10) return;
@@ -143,24 +189,35 @@ const SupportRequestForm = ({
                     <form onSubmit={handleSubmit} autoComplete="off">
                         <div className="form-group">
                             <label htmlFor="contactNo">Contact Number</label>
-                            <input
-                                type="tel"
-                                id="contactNo"
-                                name="contactNo"
-                                placeholder="Enter your 10-digit mobile number"
-                                value={formData.contactNo}
-                                onChange={handleChange}
-                                required
-                                pattern="[0-9]{10}"
-                                title="Please enter a valid 10-digit mobile number"
-                                maxLength="10"
-                                inputMode="none"
-                                data-layout="numeric"
-                                autoComplete="off"
-                                autoCorrect="off"
-                                autoCapitalize="off"
-                                spellCheck="false"
-                            />
+                            <div className="input-with-toggle">
+                                <input
+                                    type={showSensitiveFields.contactNo ? 'tel' : 'password'}
+                                    id="contactNo"
+                                    name="contactNo"
+                                    placeholder="Enter your 10-digit mobile number"
+                                    value={formData.contactNo}
+                                    onChange={handleChange}
+                                    required
+                                    pattern="[0-9]{10}"
+                                    title="Please enter a valid 10-digit mobile number"
+                                    maxLength="10"
+                                    inputMode="none"
+                                    data-layout="numeric"
+                                    autoComplete="off"
+                                    autoCorrect="off"
+                                    autoCapitalize="off"
+                                    spellCheck="false"
+                                />
+                                <button
+                                    type="button"
+                                    className="visibility-toggle-btn"
+                                    onClick={() => toggleFieldVisibility('contactNo')}
+                                    aria-label={showSensitiveFields.contactNo ? 'Hide contact number' : 'Show contact number'}
+                                    aria-pressed={showSensitiveFields.contactNo}
+                                >
+                                    <VisibilityIcon visible={showSensitiveFields.contactNo} />
+                                </button>
+                            </div>
                         </div>
 
                         <div className="form-group">
@@ -182,24 +239,35 @@ const SupportRequestForm = ({
 
                         <div className="form-group">
                             <label htmlFor="panNumber">PAN Number</label>
-                            <input
-                                type="text"
-                                id="panNumber"
-                                name="panNumber"
-                                placeholder="Enter your 10-character PAN"
-                                value={formData.panNumber}
-                                onChange={handleChange}
-                                required
-                                maxLength="10"
-                                pattern="[A-Za-z]{5}[0-9]{4}[A-Za-z]{1}"
-                                title="PAN must be 10 characters in format ABCDE1234F"
-                                autoComplete="new-password"
-                                autoCorrect="off"
-                                autoCapitalize="characters"
-                                spellCheck="false"
-                                inputMode="none"
-                                data-layout="alphanumeric"
-                            />
+                            <div className="input-with-toggle">
+                                <input
+                                    type={showSensitiveFields.panNumber ? 'text' : 'password'}
+                                    id="panNumber"
+                                    name="panNumber"
+                                    placeholder="Enter your 10-character PAN"
+                                    value={formData.panNumber}
+                                    onChange={handleChange}
+                                    required
+                                    maxLength="10"
+                                    pattern="[A-Za-z]{5}[0-9]{4}[A-Za-z]{1}"
+                                    title="PAN must be 10 characters in format ABCDE1234F"
+                                    autoComplete="new-password"
+                                    autoCorrect="off"
+                                    autoCapitalize="characters"
+                                    spellCheck="false"
+                                    inputMode="none"
+                                    data-layout="alphanumeric"
+                                />
+                                <button
+                                    type="button"
+                                    className="visibility-toggle-btn"
+                                    onClick={() => toggleFieldVisibility('panNumber')}
+                                    aria-label={showSensitiveFields.panNumber ? 'Hide PAN number' : 'Show PAN number'}
+                                    aria-pressed={showSensitiveFields.panNumber}
+                                >
+                                    <VisibilityIcon visible={showSensitiveFields.panNumber} />
+                                </button>
+                            </div>
                         </div>
 
                         <div className="form-group">

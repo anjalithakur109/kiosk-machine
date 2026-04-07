@@ -211,23 +211,24 @@ select {
     border-radius: 14px;
     padding: 0;
     background: transparent;
-    color: #64748b;
+    color: #9ca3af;
     cursor: pointer;
-    transition: background 0.2s ease, color 0.2s ease, transform 0.2s ease;
+    transition: background 0.2s ease, color 0.2s ease;
 }
 
 .visibility-toggle-btn:hover {
-    background: rgba(245, 158, 11, 0.12);
-    color: #b45309;
+    background: rgba(148, 163, 184, 0.12);
+    color: #9ca3af;
 }
 
 .visibility-toggle-btn:focus-visible {
-    outline: 3px solid rgba(245, 158, 11, 0.35);
+    outline: 3px solid rgba(156, 163, 175, 0.35);
     outline-offset: 2px;
 }
 
 .visibility-toggle-btn:active {
-    transform: translateY(-50%) scale(0.96);
+    transform: translateY(-50%);
+    color: #9ca3af;
 }
 
 input:focus,

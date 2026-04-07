@@ -668,11 +668,15 @@ function LoanApplication() {
     const preApprovedJourneyAmount = Number(
         fetchedData?.currentOffer?.offeredAmount
         || fetchedData?.currentOffer?.amount
+        || fetchedData?.marketing_limit
+        || fetchedData?.loan_target
         || storedUserForOffer.current_offer?.offeredAmount
         || storedUserForOffer.current_offer?.amount
+        || storedUserForOffer.marketing_limit
         || storedUserForOffer.loan_target
+        || selectedAmount
+        || 50000
         || requestedAmountFromState
-        || 0
     );
     const requestedAmount = hasBackendApprovedOffer
         ? Math.min(requestedAmountFromState > 0 ? requestedAmountFromState : approvedOfferAmount, approvedOfferAmount)
@@ -2437,8 +2441,8 @@ function LoanApplication() {
             showPopup("Complete Bank AA validation first. We will check your salary from AA data and then show your offer.", "info");
             return;
         }
-        if (bankDetails.accountNumber.length < 10 || bankDetails.ifscCode.length !== 11) {
-            showPopup("Please enter valid salaried account number and 11-digit IFSC code.", "error");
+        if (bankDetails.accountNumber.length !== 16 || bankDetails.ifscCode.length !== 11) {
+            showPopup("Please enter a valid 16-digit salaried account number and 11-digit IFSC code.", "error");
             return;
         }
         if (!validateEnteredAccountAgainstCams()) {
@@ -3309,14 +3313,19 @@ function LoanApplication() {
                 )}
                 <div className="loan-app-header">
                     <h2>
-                        {step === 1 ? (isHindi ? 'लोन विवरण' : 'Loan Details') :
-                            step === 2 ? (isHindi ? 'सैलरी विश्लेषण' : 'Salary Analysis') :
-                                step === 3 ? (isHindi ? 'लोन राशि और अवधि चुनें' : 'Choose Loan Amount & Tenure') :
+                        {step === 1 ? (isHindi ? 'ऑफर विवरण' : 'Offer Details') :
+                            step === 2 ? (isHindi ? 'अकाउंट एग्रीगेटर' : 'Account Aggregator') :
+                                step === 3 ? (isHindi ? 'लोन विवरण' : 'Loan Details') :
                                     step === 4 ? (isHindi ? 'सत्यापन पूरा करें' : 'Selfie Verification') :
                                         step === 5 ? (isHindi ? 'आधार सत्यापन' : 'E-Aadhaar Verification') :
                                             step === 6 ? (isHindi ? 'लोन सारांश' : 'Loan Summary') :
                                                 step === 7 ? (isHindi ? 'पेनी ड्रॉप सत्यापन' : 'Penny Drop Verification') : (isHindi ? 'राशि वितरित करें' : 'Disburse Funds')}
                     </h2>
+                    {step === 3 && (
+                        <p className="loan-app-subtitle">
+                            {isHindi ? 'लोन राशि और अवधि चुनें' : 'Choose Loan Amount & Tenure'}
+                        </p>
+                    )}
                     {renderJourneyTracker()}
                 </div>
 
@@ -3632,7 +3641,7 @@ function LoanApplication() {
                                         Suggested verified bank details
                                     </div>
                                     <div style={{ fontSize: '0.9rem', color: '#334155', marginBottom: '10px' }}>
-                                        Account: {maskTrailingVisible(savedBankSuggestion.accountNumber)} | IFSC: {maskTrailingVisible(savedBankSuggestion.ifscCode)}
+                                        Salaried Account: {maskTrailingVisible(savedBankSuggestion.accountNumber)} | IFSC: {maskTrailingVisible(savedBankSuggestion.ifscCode)}
                                     </div>
                                     <button
                                         type="button"
@@ -3648,7 +3657,7 @@ function LoanApplication() {
                                 </div>
                             )}
                             <div className="form-group" ref={accountFieldRef}>
-                                <label htmlFor="accountNumber">Account Number</label>
+                                <label htmlFor="accountNumber">Enter Your Salaried Account Number Only</label>
                                 <div className="field-helper-text">Required for penny drop, bank verification, and disbursement. The account aggregator does not expose the full account number here.</div>
                                 {expectedAccountLast4 && (
                                     <div className="field-helper-text" style={{ color: '#0f766e' }}>
@@ -3659,7 +3668,7 @@ function LoanApplication() {
                                     <input
                                         type="tel"
                                         id="accountNumber"
-                                        placeholder="Enter your bank account number"
+                                        placeholder="Enter your salaried account number"
                                         value={
                                             showSensitiveFields.accountNumber || isAccountFocused
                                                 ? bankDetails.accountNumber
@@ -3668,7 +3677,7 @@ function LoanApplication() {
                                         onChange={(e) => {
                                             // Ignore onChange if we are showing the custom masked string
                                             if (!showSensitiveFields.accountNumber && !isAccountFocused) return;
-                                            setBankDetails({ ...bankDetails, accountNumber: e.target.value.replace(/\D/g, '') });
+                                            setBankDetails({ ...bankDetails, accountNumber: e.target.value.replace(/\D/g, '').slice(0, 16) });
                                         }}
                                         onFocus={() => {
                                             setIsAccountFocused(true);
@@ -3676,6 +3685,7 @@ function LoanApplication() {
                                         }}
                                         onBlur={() => setTimeout(() => setIsAccountFocused(false), 100)}
                                         required
+                                        maxLength="16"
                                         inputMode="numeric"
                                         data-layout="numeric"
                                         autoComplete="off"

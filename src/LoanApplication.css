@@ -36,6 +36,13 @@
     margin-bottom: 10px;
 }
 
+.loan-app-subtitle {
+    margin: 0 0 12px;
+    color: #475569;
+    font-size: 1.3rem;
+    font-weight: 600;
+}
+
 .journey-tracker-wrap {
     background: #f8fafc;
     border: 1px solid #e2e8f0;

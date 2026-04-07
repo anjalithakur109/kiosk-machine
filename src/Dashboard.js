@@ -164,16 +164,14 @@ const getJourneyProgressMeta = ({ user, hasCurrentOffer, loanCount, hasJourneyCo
     if (hasDisbursedLoan) currentJourneyStep = 6;
 
     const journeySteps = [
-        { id: 1, title: 'Mobile OTP Verified'},
-        { id: 2, title: 'PAN Verified'},
-        { id: 3, title: 'Offer Details'},
-        { id: 4, title: 'Account Aggregator'},
-        { id: 5, title: 'Loan Details' },
-        {id: 6, title: 'Selfie Verification'},
-        { id: 7, title: 'Aadhaar E-KYC'},
-        { id: 8, title: 'Account Aggregator'},
-        {id: 9, title: 'Loan Details'},
-        { id: 10, title: 'Disbursement'}
+        { id: 1, title: 'Mobile and PAN Verification' },
+        { id: 2, title: 'Offer Details'},
+        { id: 3, title: 'Account Aggregator'},
+        { id: 4, title: 'Loan Details' },
+        {id: 5, title: 'Selfie Verification'},
+        { id: 6, title: 'Aadhaar E-KYC'},
+        {id: 7, title: 'Loan Details'},
+        { id: 8, title: 'Disbursement'}
     ];
 
     const nextMilestone = hasDisbursedLoan

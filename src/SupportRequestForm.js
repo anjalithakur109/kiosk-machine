@@ -3,14 +3,10 @@ import { Link, useNavigate } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
 import './LoginPage.css';
 
-const ALLOWED_EMAIL_SUFFIXES = ['.com', '.in', '.ai', '.online', '.co.in'];
-
 const isAllowedTroubleLoginEmail = (email) => {
     const normalizedEmail = String(email || '').trim().toLowerCase();
-    const basicEmailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!basicEmailRegex.test(normalizedEmail)) return false;
-    const domain = normalizedEmail.split('@')[1] || '';
-    return ALLOWED_EMAIL_SUFFIXES.some((suffix) => domain.endsWith(suffix));
+    const emailWithDomainRegex = /^[^\s@]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
+    return emailWithDomainRegex.test(normalizedEmail);
 };
 
 const SupportRequestForm = ({
@@ -62,19 +58,27 @@ const SupportRequestForm = ({
 
     const handleChange = (e) => {
         const { name, value } = e.target;
-        if (name === 'panNumber') {
-            setFormData({ ...formData, [name]: value.toUpperCase() });
-        } else {
-            setFormData({ ...formData, [name]: value });
+        if (name === 'contactNo') {
+            const nextMobile = value.replace(/\D/g, '').slice(0, 10);
+            setFormData({ ...formData, [name]: nextMobile });
+            return;
         }
+
+        if (name === 'panNumber') {
+            const nextPan = value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
+            setFormData({ ...formData, [name]: nextPan });
+            return;
+        }
+
+        setFormData({ ...formData, [name]: value });
     };
 
     const handleSubmit = async (e) => {
         e.preventDefault();
 
-        const panRegex = /[A-Z]{5}[0-9]{4}[A-Z]{1}/;
+        const panRegex = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
         if (!panRegex.test(formData.panNumber)) {
-            showPopup('Please enter a valid PAN number.', 'error');
+            showPopup('Please enter a valid 10-character PAN (e.g. ABCDE1234F).', 'error');
             return;
         }
         if (!/^[6-9]\d{9}$/.test(formData.contactNo)) {
@@ -82,7 +86,7 @@ const SupportRequestForm = ({
             return;
         }
         if (!isAllowedTroubleLoginEmail(formData.email)) {
-            showPopup('Please enter an email ending with .com, .in, .ai, .online, or .co.in.', 'error');
+            showPopup('Please enter a valid email with a domain extension (e.g. .com, .in).', 'error');
             return;
         }
 
@@ -149,6 +153,7 @@ const SupportRequestForm = ({
                                 required
                                 pattern="[0-9]{10}"
                                 title="Please enter a valid 10-digit mobile number"
+                                maxLength="10"
                                 inputMode="none"
                                 data-layout="numeric"
                                 autoComplete="off"
@@ -168,8 +173,10 @@ const SupportRequestForm = ({
                                 value={formData.email}
                                 onChange={handleChange}
                                 required
+                                pattern="[^\s@]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}"
+                                title="Please enter a valid email (for example: name@example.com)"
                                 inputMode="none"
-                                data-layout="alphanumeric"
+                                data-layout="email"
                             />
                         </div>
 
@@ -184,6 +191,8 @@ const SupportRequestForm = ({
                                 onChange={handleChange}
                                 required
                                 maxLength="10"
+                                pattern="[A-Za-z]{5}[0-9]{4}[A-Za-z]{1}"
+                                title="PAN must be 10 characters in format ABCDE1234F"
                                 autoComplete="new-password"
                                 autoCorrect="off"
                                 autoCapitalize="characters"

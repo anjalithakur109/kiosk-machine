@@ -89,6 +89,12 @@ const UiIcon = ({ name, size = 22, stroke = 'currentColor' }) => {
 };
 
 const PAYU_POPUP_NAME = 'payuHostedCheckout';
+const JOURNEY_COMPLETION_STORAGE_PREFIX = 'loanJourneyCompleted:';
+const getJourneyCompletionStorageKey = (mobile) => {
+    const normalizedMobile = String(mobile || '').replace(/\D/g, '').trim();
+    return normalizedMobile ? `${JOURNEY_COMPLETION_STORAGE_PREFIX}${normalizedMobile}` : '';
+};
+
 const getAadhaarDisplayValue = (maskedUid, aadhaarLast4) => {
     const safeMaskedUid = String(maskedUid || '').trim();
     if (safeMaskedUid) return safeMaskedUid;
@@ -139,11 +145,11 @@ const getProfileCompletionMeta = (user, { hasReachedDisbursement = false } = {})
     return { percentage, helperText: 'Complete more profile details' };
 };
 
-const getJourneyProgressMeta = ({ user, hasCurrentOffer, loanCount }) => {
+const getJourneyProgressMeta = ({ user, hasCurrentOffer, loanCount, hasJourneyCompletionFlag }) => {
     const hasMobile = Boolean(String(user?.mobile || '').trim() && String(user?.mobile || '').trim() !== '--');
     const hasPan = Boolean(String(user?.panNumber || '').trim() && String(user?.panNumber || '').trim() !== '--');
     const hasKyc = Boolean(String(user?.aadhaarLast4 || '').trim() || String(user?.aadhaarMaskedUid || '').trim());
-    const hasDisbursedLoan = Number(loanCount || 0) > 0;
+    const hasDisbursedLoan = Boolean(hasJourneyCompletionFlag) || Number(loanCount || 0) > 0;
 
     let currentJourneyStep = 1;
     if (hasMobile) currentJourneyStep = 2;
@@ -173,7 +179,8 @@ const getJourneyProgressMeta = ({ user, hasCurrentOffer, loanCount }) => {
         currentJourneyStep,
         totalSteps: journeySteps.length,
         journeySteps,
-        nextMilestone
+        nextMilestone,
+        isJourneyCompleted: hasDisbursedLoan
     };
 };
 
@@ -318,10 +325,14 @@ function Dashboard() {
     const displayedOfferAmount = hasCurrentOffer ? Number(user.currentOfferAmount || 0) : 0;
     const displayedJourneyEntryAmount = Number(user.marketingLimit || user.loanTarget || 100000) || 100000;
     const displayedCongratsAmount = Number(user.currentOfferAmount || user.loanTarget || user.marketingLimit || 100000) || 100000;
+    const journeyCompletionStorageKey = getJourneyCompletionStorageKey(user.mobile);
+    const hasJourneyCompletionFlag = Boolean(
+        journeyCompletionStorageKey && localStorage.getItem(journeyCompletionStorageKey)
+    );
     const activeLoanCount = repaymentState.loans.filter((loan) => Number(loan.dueAmount || 0) > 0).length;
     const localizedUserName = getLocalizedName(user.name, language) || user.name;
     const localizedFirstName = localizedUserName.split(' ')[0] || localizedUserName;
-    const hasReachedDisbursement = repaymentState.loans.length > 0;
+    const hasReachedDisbursement = repaymentState.loans.length > 0 || hasJourneyCompletionFlag;
     const profileCompletionMetaBase = getProfileCompletionMeta(user, { hasReachedDisbursement });
     const profileCompletionMeta = {
         percentage: profileCompletionMetaBase.percentage,
@@ -338,7 +349,8 @@ function Dashboard() {
     const journeyProgressMeta = getJourneyProgressMeta({
         user,
         hasCurrentOffer,
-        loanCount: repaymentState.loans.length
+        loanCount: repaymentState.loans.length,
+        hasJourneyCompletionFlag
     });
     const sidebarItems = [
         { key: 'dashboard', label: isHindi ? 'डैशबोर्ड' : 'Dashboard', icon: 'home' },
@@ -588,14 +600,14 @@ function Dashboard() {
         switch (activeTab) {
             case 'dashboard':
                 {
-                    const { currentJourneyStep, journeySteps, totalSteps, nextMilestone } = journeyProgressMeta;
+                    const { currentJourneyStep, journeySteps, totalSteps, nextMilestone, isJourneyCompleted } = journeyProgressMeta;
 
                     return (
                         <>
                             <section className="dashboard-overview-grid">
                                 <section className="dashboard-hero dashboard-hero-refined">
                                     <div className="hero-content">
-                                        <p className="hero-kicker">{hasCurrentOffer ? 'Current Eligible Offer' : 'Pre-Qualified Journey Limit'}</p>
+                                        <p className="hero-kicker">{hasCurrentOffer ? 'Current Eligible Offer' : 'Pre-Qualified Loan Limit'}</p>
                                         <h1>{`Up to ₹${displayedCongratsAmount.toLocaleString('en-IN')}`}</h1>
                                         <p>
                                             {hasCurrentOffer
@@ -630,8 +642,8 @@ function Dashboard() {
                                     </div>
                                     <div className="journey-list">
                                         {journeySteps.map((step) => {
-                                            const isCompleted = step.id < currentJourneyStep;
-                                            const isCurrent = step.id === currentJourneyStep;
+                                            const isCompleted = isJourneyCompleted ? true : step.id < currentJourneyStep;
+                                            const isCurrent = isJourneyCompleted ? false : step.id === currentJourneyStep;
                                             return (
                                                 <div
                                                     key={step.id}
@@ -1267,7 +1279,7 @@ function Dashboard() {
                         <p style={{ fontSize: '1.2rem', margin: '10px 0' }}>We have something special for you.</p>
                         <div style={{ padding: '20px', background: '#f3f4f6', borderRadius: '20px', border: '1px dashed #9ca3af', margin: '20px 0' }}>
                             <span style={{ color: '#6b7280', fontSize: '0.9rem', textTransform: 'uppercase', letterSpacing: '1px' }}>
-                                {hasCurrentOffer ? 'Current Eligible Offer' : 'Pre-Qualified Journey Limit'}
+                                {hasCurrentOffer ? 'Current Eligible Offer' : 'Pre-Qualified Loan Limit'}
                             </span>
                             <span className="congrats-amount">
                                 {`Up to ₹${displayedCongratsAmount.toLocaleString('en-IN')}`}
@@ -1316,14 +1328,6 @@ function Dashboard() {
                                 <h3>Help & Support</h3>
                                 <p>Fill in all mandatory fields and send your request.</p>
                             </div>
-                            <button
-                                type="button"
-                                className="support-modal-close"
-                                aria-label="Close help and support"
-                                onClick={() => setShowSupportModal(false)}
-                            >
-                                ×
-                            </button>
                         </div>
                         <SupportRequestForm
                             embedded

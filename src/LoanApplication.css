@@ -346,6 +346,48 @@
     font-size: 1.1rem;
 }
 
+.detail-card-value-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.detail-card-value-row strong {
+    margin: 0;
+}
+
+.detail-visibility-btn {
+    width: 44px;
+    height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    border-radius: 10px;
+    background: #fff;
+    color: #64748b;
+    cursor: pointer;
+    padding: 0;
+    flex-shrink: 0;
+    transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+}
+
+.detail-visibility-btn svg {
+    width: 22px;
+    height: 22px;
+}
+
+.detail-visibility-btn:hover {
+    color: #b45309;
+    background: #fff7ed;
+}
+
+.detail-visibility-btn:focus-visible {
+    outline: 3px solid rgba(245, 158, 11, 0.3);
+    outline-offset: 1px;
+}
+
 /* Step 2: Offers */
 .offers-grid {
     display: grid;
@@ -501,6 +543,11 @@
     width: min(100%, 340px);
 }
 
+.retake-btn,
+.retake-btn span {
+    color: #fff !important;
+}
+
 .doc-uploads {
     display: grid;
     gap: 15px;
@@ -545,13 +592,12 @@
 
 .details-action-row {
     display: flex;
+    width: 100%;
+    grid-column: 1 / -1;
     gap: 14px;
     align-items: stretch;
     justify-content: center;
-    margin-top: 12px;
-    width: fit-content;
-    margin-left: auto;
-    margin-right: auto;
+    margin: 12px auto 0;
 }
 
 .details-action-row > div,
@@ -573,6 +619,10 @@
     font-size: 1rem;
     font-weight: 600;
     line-height: 1.2;
+}
+
+.details-action-row > div {
+    margin: 0 !important;
 }
 
 .field-helper-text {

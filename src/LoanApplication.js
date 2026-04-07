@@ -31,6 +31,7 @@ const JOURNEY_AUTOSAVE_DEBOUNCE_MS = 800;
 const DEFAULT_LOAN_PROGRESS_SAVE_ENABLED = false;
 const LOAN_PROGRESS_STORAGE_KEY = 'loan_application_saved_state';
 const DEMO_DISBURSAL_MOBILE = '9000000001';
+const JOURNEY_COMPLETION_STORAGE_PREFIX = 'loanJourneyCompleted:';
 const JOURNEY_STAGES = [
     { id: 1, title: 'Profile Verified' },
     { id: 2, title: 'Bank Details' },
@@ -134,6 +135,25 @@ const maskTrailingVisible = (value, visibleCount = 4, maskChar = '*') => {
     }
 
     return `${maskChar.repeat(normalized.length - visibleCount)}${normalized.slice(-visibleCount)}`;
+};
+
+const maskMobileNumber = (value) => {
+    const digits = String(value || '').replace(/\D/g, '');
+    if (!digits) return '';
+    if (digits.length <= 4) return digits;
+    return `${'•'.repeat(digits.length - 4)}${digits.slice(-4)}`;
+};
+
+const maskPanNumber = (value) => {
+    const normalized = String(value || '').trim().toUpperCase();
+    if (!normalized) return '';
+    if (normalized.length <= 4) return normalized;
+    return `${'•'.repeat(normalized.length - 4)}${normalized.slice(-4)}`;
+};
+
+const getJourneyCompletionStorageKey = (mobile) => {
+    const normalizedMobile = String(mobile || '').replace(/\D/g, '').trim();
+    return normalizedMobile ? `${JOURNEY_COMPLETION_STORAGE_PREFIX}${normalizedMobile}` : '';
 };
 
 const normalizeMoneyoneAccounts = (payload) => {
@@ -923,7 +943,9 @@ function LoanApplication() {
     // UI states for sensitive fields
     const [showSensitiveFields, setShowSensitiveFields] = useState({
         accountNumber: false,
-        ifscCode: false
+        ifscCode: false,
+        mobileNumber: false,
+        panNumber: false
     });
 
     const handleBackToDashboard = async () => {
@@ -1041,6 +1063,8 @@ function LoanApplication() {
     const expectedAccountLast4 = moneyOneState.selectedAccount?.maskedAccountNumber
         ? getLast4FromMaskedAccount(moneyOneState.selectedAccount.maskedAccountNumber)
         : String(fetchedData?.camsProfile?.accountLast4 || '').trim();
+    const displayMobileNumber = String(fetchedData?.mobile || '').trim();
+    const displayPanNumber = String(fetchedData?.pan || '').trim().toUpperCase();
 
     const validateEnteredAccountAgainstCams = () => {
         if (!expectedAccountLast4) return true;
@@ -2896,6 +2920,20 @@ function LoanApplication() {
     const handleDisburse = () => {
         setLoading(true);
         setTimeout(() => {
+            const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+            const completionMobile = String(
+                fetchedData?.mobile
+                || storedUser.mobile_number
+                || ''
+            ).trim();
+            const completionKey = getJourneyCompletionStorageKey(completionMobile);
+
+            if (completionKey) {
+                try {
+                    localStorage.setItem(completionKey, String(Date.now()));
+                } catch (_error) {
+                }
+            }
             setLoading(false);
             setStep(9);
         }, 2000);
@@ -3294,14 +3332,42 @@ function LoanApplication() {
                                 </div>
                                 <div className="detail-card">
                                     <label>{isHindi ? 'मोबाइल नंबर' : 'Mobile Number'}</label>
-                                    <strong>{fetchedData?.mobile}</strong>
+                                    <div className="detail-card-value-row">
+                                        <strong>{showSensitiveFields.mobileNumber ? displayMobileNumber : maskMobileNumber(displayMobileNumber)}</strong>
+                                        {displayMobileNumber && (
+                                            <button
+                                                type="button"
+                                                className="detail-visibility-btn"
+                                                onClick={() => toggleFieldVisibility('mobileNumber')}
+                                                aria-label={showSensitiveFields.mobileNumber
+                                                    ? (isHindi ? 'मोबाइल नंबर छुपाएं' : 'Hide mobile number')
+                                                    : (isHindi ? 'मोबाइल नंबर दिखाएं' : 'Show mobile number')}
+                                            >
+                                                <VisibilityIcon visible={showSensitiveFields.mobileNumber} />
+                                            </button>
+                                        )}
+                                    </div>
                                 </div>
                                 <div className="detail-card">
                                     <label>{isHindi ? 'पैन नंबर' : 'PAN Number'}</label>
-                                    <strong>{fetchedData?.pan}</strong>
+                                    <div className="detail-card-value-row">
+                                        <strong>{showSensitiveFields.panNumber ? displayPanNumber : maskPanNumber(displayPanNumber)}</strong>
+                                        {displayPanNumber && (
+                                            <button
+                                                type="button"
+                                                className="detail-visibility-btn"
+                                                onClick={() => toggleFieldVisibility('panNumber')}
+                                                aria-label={showSensitiveFields.panNumber
+                                                    ? (isHindi ? 'पैन नंबर छुपाएं' : 'Hide PAN number')
+                                                    : (isHindi ? 'पैन नंबर दिखाएं' : 'Show PAN number')}
+                                            >
+                                                <VisibilityIcon visible={showSensitiveFields.panNumber} />
+                                            </button>
+                                        )}
+                                    </div>
                                 </div>
                                 <div className="detail-card" style={{ background: '#fff7ed', borderColor: '#fed7aa' }}>
-                                    <label style={{ color: '#ea580c' }}>{isHindi ? 'यात्रा सीमा' : 'Journey Limit'}</label>
+                                    <label style={{ color: '#ea580c' }}>{isHindi ? 'ऋण सीमा' : 'Loan Limit'}</label>
                                     <strong style={{ color: '#c2410c' }}>{formatINR(displayedJourneyAmount)}</strong>
                                 </div>
                                 <div className="detail-card" style={{ gridColumn: '1 / -1', background: '#ecfdf5', borderColor: '#10b981' }}>
@@ -3320,7 +3386,7 @@ function LoanApplication() {
                                         <div style={{ gridColumn: '1 / -1', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '20px', fontSize: '0.9rem' }}>
                                             <p style={{ fontWeight: '700', color: '#1e293b', margin: '0 0 14px', fontSize: '1rem' }}>{isHindi ? '📋 सांकेतिक लोन ब्रेकडाउन' : '📋 Indicative Loan Breakdown'}</p>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', color: '#475569' }}>
-                                                <span>{isHindi ? 'यात्रा सीमा' : 'Journey Limit'}</span>
+                                                <span>{isHindi ? 'ऋण सीमा' : 'Loan Limit'}</span>
                                                 <strong style={{ color: '#1e293b' }}>{formatINR(displayedJourneyAmount)}</strong>
                                             </div>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>

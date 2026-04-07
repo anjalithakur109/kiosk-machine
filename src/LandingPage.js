@@ -34,7 +34,7 @@ const TRANSLATIONS = {
       { image: slide3, text: 'No CIBIL Required \n Apply now' },
       { image: process.env.PUBLIC_URL + '/image3_corporate_final.png', text: 'Zero Paperwork for Salaried Employees \n Apply now' },
       { image: process.env.PUBLIC_URL + '/Rahul_Sir1.png', text: 'Simple Process. Quick Disbursal. Trusted by Professionals \n Apply now' },
-      { image: process.env.PUBLIC_URL + '/Depresd.png', text: 'Expenses More Than Salary? Get a Top-up instantly! \n Apply now' },
+      { image: process.env.PUBLIC_URL + '/depressed1.png', text: 'Expenses More Than Salary? Get a Top-up instantly! \n Apply now' },
       { image: slide1, text: 'Upgrade Your Lifestyle Today \n Apply now' },
       { image: process.env.PUBLIC_URL + '/travling.jpg', text: 'Salary khatam ho gayi,Pahado pe jana hai \n Apply now' },
       { image: process.env.PUBLIC_URL + '/indian_parents.png', text: 'Salary khatam ho gayi! \n Mummy papa ko anniversary gift Dena hai? \n Apply now' },

@@ -694,7 +694,7 @@ function LoanApplication() {
     );
     const gstApplicableOnProcessingFee = currentOfferPricing?.gstApplicable !== false;
     const processingFeePercentLabel = `${Math.round(processingFeeRate * 100)}%`;
-    const interestPerDayLabel = `${interestPerDayRate * 100}%`;
+    const interestPerDayLabel = `${interestPerDayRate >= 1 ? interestPerDayRate : interestPerDayRate * 100}%`;
     const resolvedDisbursementBankName = String(
         loanJourney?.bankName ||
         moneyOneState.selectedAccount?.bank ||
@@ -2441,8 +2441,8 @@ function LoanApplication() {
             showPopup("Complete Bank AA validation first. We will check your salary from AA data and then show your offer.", "info");
             return;
         }
-        if (bankDetails.accountNumber.length !== 16 || bankDetails.ifscCode.length !== 11) {
-            showPopup("Please enter a valid 16-digit salaried account number and 11-digit IFSC code.", "error");
+        if (bankDetails.accountNumber.length < 10 || bankDetails.accountNumber.length > 20 || bankDetails.ifscCode.length !== 11) {
+            showPopup("Please enter a valid salaried account number of up to 20 digits and an 11-digit IFSC code.", "error");
             return;
         }
         if (!validateEnteredAccountAgainstCams()) {
@@ -3677,7 +3677,7 @@ function LoanApplication() {
                                         onChange={(e) => {
                                             // Ignore onChange if we are showing the custom masked string
                                             if (!showSensitiveFields.accountNumber && !isAccountFocused) return;
-                                            setBankDetails({ ...bankDetails, accountNumber: e.target.value.replace(/\D/g, '').slice(0, 16) });
+                                            setBankDetails({ ...bankDetails, accountNumber: e.target.value.replace(/\D/g, '').slice(0, 20) });
                                         }}
                                         onFocus={() => {
                                             setIsAccountFocused(true);
@@ -3685,7 +3685,7 @@ function LoanApplication() {
                                         }}
                                         onBlur={() => setTimeout(() => setIsAccountFocused(false), 100)}
                                         required
-                                        maxLength="16"
+                                        maxLength="20"
                                         inputMode="numeric"
                                         data-layout="numeric"
                                         autoComplete="off"

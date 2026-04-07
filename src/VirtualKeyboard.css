@@ -29,8 +29,9 @@
     margin: 0 auto;
     display: flex;
     flex-direction: column;
+    align-items: center;
     gap: 4px;
-    padding-right: 56px;
+    padding: 0;
 }
 
 
@@ -104,6 +105,7 @@
     gap: 8px;
     max-width: 360px;
     margin: 0 auto;
+    justify-content: center;
 }
 
 .numeric-layout .key {
@@ -127,34 +129,9 @@
     font-size: 1rem;
 }
 
-
-/* Close/Hide Button */
-.keyboard-hide-btn {
-    position: absolute;
-    top: -8px;
-    right: 12px;
-    background: #1e293b;
-    color: white;
-    border: none;
-    width: 36px;
-    height: 36px;
-    border-radius: 50%;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    font-size: 1rem;
-    cursor: pointer;
-    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2);
-    z-index: 2;
-}
-
 @media (max-width: 768px) {
     .keyboard-inner {
-        padding-right: 44px;
-    }
-
-    .keyboard-hide-btn {
-        right: 8px;
+        padding: 0;
     }
 }
 

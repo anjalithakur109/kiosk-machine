@@ -273,8 +273,6 @@ const VirtualKeyboard = () => {
             ref={keyboardRef}
             onMouseDown={(e) => e.preventDefault()} // Prevent losing focus from input
         >
-            <button className="keyboard-hide-btn" onClick={closeKeyboard}>×</button>
-
             <div className="keyboard-inner">
                 {layout === 'numeric' ? (
                     <div className="numeric-layout">

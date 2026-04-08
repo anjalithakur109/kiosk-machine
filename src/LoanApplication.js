@@ -3057,7 +3057,7 @@ function LoanApplication() {
         <div style="margin:0;padding:20px;background:#f8fafc;font-family:Arial,sans-serif;color:#0f172a;">
             <div style="max-width:720px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
                 <div style="padding:18px 22px;background:#fff7ed;border-bottom:1px solid #fed7aa;">
-                    <div style="font-size:20px;font-weight:800;color:#9a3412;">Sanction Letter Cum Key Fact Statement</div>
+                    <div style="font-size:20px;font-weight:800;color:#9a3412;">Sanction Letter Cam Key Fact Statement</div>
                     <div style="font-size:13px;color:#7c2d12;margin-top:4px;">Reference: ${escapePreviewHtml(loanJourney?.loanId || '--')} | Date: ${escapePreviewHtml(loanJourney?.sanctionDate || formatDate(new Date()))}</div>
                 </div>
                 <div style="padding:22px;">

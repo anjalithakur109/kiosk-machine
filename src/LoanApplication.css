@@ -188,6 +188,7 @@
 .sanction-preview-header h3 {
     margin: 0 0 4px;
     color: #111827;
+    white-space: nowrap;
 }
 
 .sanction-preview-header p {

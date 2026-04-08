@@ -764,6 +764,25 @@ function LoanApplication() {
     }, [hasBackendApprovedOffer, approvedLimitAmount, requestedAmount]);
 
     useEffect(() => {
+        if (!hasBackendApprovedOffer || !approvedLimitAmount) {
+            return;
+        }
+
+        setSelectedOffer((prev) => {
+            if (!prev) return prev;
+            const previousAmount = Number(String(prev.amount || '').replace(/[^\d.-]/g, '')) || 0;
+            if (!(previousAmount > approvedLimitAmount)) {
+                return prev;
+            }
+
+            return {
+                ...prev,
+                amount: formatINR(approvedLimitAmount)
+            };
+        });
+    }, [hasBackendApprovedOffer, approvedLimitAmount]);
+
+    useEffect(() => {
         if (!isDemoDisbursalFlow || !isDemoDisbursalUser || !fetchedData) {
             return;
         }
@@ -862,8 +881,29 @@ function LoanApplication() {
                         details: savedState.aadhaarFetchState.details || null
                     }
                     : DEFAULT_AADHAAR_FETCH_STATE);
-                setSelectedOffer(savedState.selectedOffer || null);
-                setSelectedAmount(savedState.selectedAmount || requestedAmount);
+                const savedApprovedLimit = Number(
+                    savedState.fetchedData?.currentOffer?.offeredAmount
+                    || savedState.fetchedData?.currentOffer?.amount
+                    || 0
+                );
+                const hydratedSelectedAmount = Number(savedState.selectedAmount || requestedAmount || 0);
+                const cappedHydratedAmount = savedApprovedLimit > 0
+                    ? Math.min(hydratedSelectedAmount || savedApprovedLimit, savedApprovedLimit)
+                    : hydratedSelectedAmount;
+                const hydratedSelectedOfferAmount = Number(
+                    String(savedState.selectedOffer?.amount || '').replace(/[^\d.-]/g, '')
+                ) || 0;
+                const hydratedSelectedOffer = savedState.selectedOffer
+                    ? {
+                        ...savedState.selectedOffer,
+                        amount: savedApprovedLimit > 0 && hydratedSelectedOfferAmount > savedApprovedLimit
+                            ? formatINR(savedApprovedLimit)
+                            : savedState.selectedOffer.amount
+                    }
+                    : null;
+
+                setSelectedOffer(hydratedSelectedOffer);
+                setSelectedAmount(cappedHydratedAmount || requestedAmount);
                 setSelectedTenure(clampLoanTenureDays(savedState.selectedTenure || 30));
                 setLoanJourney(savedState.loanJourney || null);
                 setBankDetails(savedState.bankDetails || DEFAULT_BANK_DETAILS);
@@ -2552,6 +2592,7 @@ function LoanApplication() {
                 return;
             }
 
+            setSelectedOffer(null);
             setSelectedAmount(refreshedOfferAmount);
             showPopup(
                 aaCrifFallbackMessage || data.message || "Bank account verified successfully. Your latest offer is ready.",
@@ -2864,9 +2905,12 @@ function LoanApplication() {
             try {
                 const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
                 if (isDemoDisbursalUser) {
-                    const demoPrincipal = Number(
+                    const demoSelectedAmount = Number(
                         String(selectedOffer?.amount || '').replace(/[^\d.-]/g, '')
                     ) || Number(selectedAmount || approvedLimitAmount || requestedAmount || 50000);
+                    const demoPrincipal = approvedLimitAmount > 0
+                        ? Math.min(demoSelectedAmount, approvedLimitAmount)
+                        : demoSelectedAmount;
                     setLoanJourney(buildDemoLoanJourney({
                         fetchedData,
                         storedUser,
@@ -2914,7 +2958,10 @@ function LoanApplication() {
                     }));
                 }
                 const selectedOfferAmount = Number(String(selectedOffer?.amount || '').replace(/[^\d.-]/g, '')) || 0;
-                const requestAmount = Number(selectedOfferAmount || approvedLimitAmount || requestedAmount || 0);
+                const requestedJourneyAmount = Number(selectedOfferAmount || selectedAmount || approvedLimitAmount || requestedAmount || 0);
+                const requestAmount = approvedLimitAmount > 0
+                    ? Math.min(requestedJourneyAmount, approvedLimitAmount)
+                    : requestedJourneyAmount;
                 const customerNameForLoan = String(
                     fetchedData?.creditReport?.applicant_name ||
                     fetchedData?.name ||

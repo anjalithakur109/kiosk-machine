@@ -4061,9 +4061,9 @@ function LoanApplication() {
                                     <label className="email-section-label">Email</label>
                                     <div className="email-verification-card">
                                         <div className="email-verification-card__header">
-                                            <div className={`email-verification-chip ${isValidEmail(verificationData.officialEmail) ? 'email-verification-chip--success' : 'email-verification-chip--idle'}`}>
+                                            {/* <div className={`email-verification-chip ${isValidEmail(verificationData.officialEmail) ? 'email-verification-chip--success' : 'email-verification-chip--idle'}`}>
                                                 {isValidEmail(verificationData.officialEmail) ? 'Added' : 'Required'}
-                                            </div>
+                                            </div> */}
                                         </div>
 
                                         <div className="email-verification-card__body">

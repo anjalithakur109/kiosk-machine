@@ -449,7 +449,7 @@ const LoginPage = () => {
                     <form onSubmit={handleSubmit} autoComplete="off">
                         {/* Common Fields: Mobile Number */}
                         <div className="form-group" style={{ marginTop: '20px' }}>
-                            <label htmlFor="mobile">Mobile Number <span className="required">*</span></label>
+                            <label htmlFor="mobile" className="login-primary-label">Mobile Number <span className="required">*</span></label>
                             <div className="input-with-toggle">
                                 <input
                                     type={showSensitiveFields.mobile ? 'text' : 'password'}
@@ -481,7 +481,7 @@ const LoginPage = () => {
                         
                         {/* Common Fields: PAN Number */}
                         <div className="form-group">
-                            <label htmlFor="panNumber">PAN Number <span className="required">*</span></label>
+                            <label htmlFor="panNumber" className="login-primary-label">PAN Number <span className="required">*</span></label>
                             <div className="input-with-toggle">
                                 <input
                                     type={showSensitiveFields.panNumber ? 'text' : 'password'}

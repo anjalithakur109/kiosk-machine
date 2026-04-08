@@ -789,7 +789,7 @@ function LoanApplication() {
         });
         setBankDetails({
             accountNumber: '123456789012',
-            ifscCode: fetchedData?.camsProfile?.ifscCode || 'HDFC0001234'
+            ifscCode: ''
         });
         setVerificationData((prev) => ({
             ...prev,
@@ -1042,26 +1042,7 @@ function LoanApplication() {
             selectedAccount: prev.selectedAccount || camsAccount
         }));
 
-        if (camsAccount.ifscCode) {
-            setBankDetails((prev) => ({
-                ...prev,
-                ifscCode: prev.ifscCode || camsAccount.ifscCode
-            }));
-        }
     }, [fetchedData?.camsProfile, hasVerifiedAaData]);
-
-    useEffect(() => {
-        if (!preferredAaIfscCode) return;
-        setBankDetails((prev) => {
-            if (String(prev.ifscCode || '').trim()) {
-                return prev;
-            }
-            return {
-                ...prev,
-                ifscCode: preferredAaIfscCode
-            };
-        });
-    }, [preferredAaIfscCode]);
 
     const toggleFieldVisibility = (fieldName) => {
         setShowSensitiveFields((prev) => ({
@@ -1486,12 +1467,6 @@ function LoanApplication() {
                     officialEmail: prev.officialEmail || d.user.email || storedUser.email || '',
                     aadhaarRequestId: prev.aadhaarRequestId || savedAadhaar?.requestId || ''
                 }));
-                if (camsProfile?.ifscCode) {
-                    setBankDetails((prev) => ({
-                        ...prev,
-                        ifscCode: prev.ifscCode || camsProfile.ifscCode
-                    }));
-                }
                 if (camsProfile?.accountNumberMasked) {
                     setMoneyOneState((prev) => {
                         if (prev.accounts.length) return prev;
@@ -2327,9 +2302,6 @@ function LoanApplication() {
             selectedLinkRefNumber: account.linkRefNumber,
             selectedAccount: account
         }));
-        if (account.ifscCode) {
-            setBankDetails((prev) => ({ ...prev, ifscCode: account.ifscCode }));
-        }
         showPopup("Account selected. Enter full account number for penny drop and verification.", "success");
     };
 
@@ -3700,7 +3672,7 @@ function LoanApplication() {
                                 {moneyOneState.selectedAccount && (
                                     <div className="moneyone-selection-note">
                                         Selected account: {moneyOneState.selectedAccount.bank || '--'} | {moneyOneState.selectedAccount.maskedAccountNumber || '--'}
-                                        {moneyOneState.selectedAccount.ifscCode ? ` | IFSC prefilled: ${moneyOneState.selectedAccount.ifscCode}` : ''}
+                                        {moneyOneState.selectedAccount.ifscCode ? ` | IFSC reference: ${moneyOneState.selectedAccount.ifscCode}` : ''}
                                     </div>
                                 )}
                                 {fetchedData?.camsProfile && (
@@ -3743,7 +3715,7 @@ function LoanApplication() {
                                 </div>
                             )}
                             <div className="form-group" ref={accountFieldRef}>
-                                <label htmlFor="accountNumber">Enter Your Salaried Account Number Only</label>
+                                <label htmlFor="accountNumber" className="bank-field-heading">Enter Your Salaried Account Number Only</label>
                                 <div className="field-helper-text">Required for penny drop, bank verification, and disbursement. The account aggregator does not expose the full account number here.</div>
                                 {expectedAccountLast4 && (
                                     <div className="field-helper-text" style={{ color: '#0f766e' }}>
@@ -3779,11 +3751,11 @@ function LoanApplication() {
                                 </div>
                             </div>
                             <div className="form-group" ref={ifscFieldRef}>
-                                <label htmlFor="ifscCode">IFSC Code</label>
+                                <label htmlFor="ifscCode" className="bank-field-heading">IFSC Code</label>
                                 <div className="field-helper-text">
                                     {preferredAaIfscCode
-                                        ? `Auto-filled from AA data: ${preferredAaIfscCode}. You can still edit it manually if needed.`
-                                        : 'If the account aggregator provides IFSC for the selected account, it will be prefilled here and can still be edited manually.'}
+                                        ? `AA profile IFSC: ${preferredAaIfscCode}. Please enter IFSC manually below.`
+                                        : 'Enter your IFSC manually. If available, AA profile IFSC will be shown here for reference only.'}
                                 </div>
                                 <div className="input-with-toggle">
                                     <input
@@ -4014,8 +3986,8 @@ function LoanApplication() {
                         </div>
 
                         <div style={{ display: 'flex', gap: '15px' }}>
-                            <button className="secondary-btn" onClick={() => setStep(3)} style={{ flex: 0.3 }}>Back</button>
-                            <button className="action-btn" onClick={handleSelfieSubmit} disabled={!livePhoto} style={{ flex: 1, marginTop: 0 }}>
+                            <button className="secondary-btn" onClick={() => setStep(3)} style={{ flex: 1, minHeight: '88px', fontSize: '1rem', fontWeight: 600, letterSpacing: 0, textTransform: 'none' }}>Back</button>
+                            <button className="action-btn" onClick={handleSelfieSubmit} disabled={!livePhoto} style={{ flex: 1, minHeight: '88px', marginTop: 0, fontSize: '1rem', fontWeight: 600, letterSpacing: 0, textTransform: 'none' }}>
                                 {livePhoto ? 'Verify Selfie →' : 'Proceed'}
                             </button>
                         </div>
@@ -4039,10 +4011,9 @@ function LoanApplication() {
 
                             <form onSubmit={handleFinalVerificationSubmit} noValidate>
                                 <div className="form-group">
-                                    <label>Email</label>
+                                    <label className="email-section-label">Email</label>
                                     <div className="email-verification-card">
                                         <div className="email-verification-card__header">
-                                            <h4>Enter email</h4>
                                             <div className={`email-verification-chip ${isValidEmail(verificationData.officialEmail) ? 'email-verification-chip--success' : 'email-verification-chip--idle'}`}>
                                                 {isValidEmail(verificationData.officialEmail) ? 'Added' : 'Required'}
                                             </div>

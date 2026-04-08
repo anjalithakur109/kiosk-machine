@@ -681,6 +681,10 @@
     line-height: 1.4;
 }
 
+.bank-field-heading {
+    font-weight: 800;
+}
+
 .moneyone-panel {
     border: 1px solid #dbeafe;
     background:
@@ -898,13 +902,12 @@
 }
 
 .moneyone-account-card__eyebrow {
-    display: inline-flex;
-    align-items: center;
-    width: fit-content;
-    padding: 4px 10px;
-    border-radius: 999px;
-    background: #eff6ff;
-    color: #2563eb;
+    display: block;
+    width: auto;
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
+    color: #0f172a;
     font-size: 0.72rem;
     font-weight: 700;
     letter-spacing: 0.02em;
@@ -1139,6 +1142,7 @@
 .aadhaar-consent-card {
     display: flex;
     align-items: center;
+    flex-wrap: nowrap;
     gap: 14px;
     padding: 18px 20px;
     border-radius: 16px;
@@ -1148,6 +1152,21 @@
     font-size: 1rem;
     line-height: 1.55;
     cursor: pointer;
+}
+
+.bank-form .aadhaar-consent-card {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+}
+
+.aadhaar-consent-group .aadhaar-consent-card {
+    display: flex !important;
+    align-items: center !important;
+    flex-wrap: nowrap !important;
+    column-gap: 16px !important;
+    row-gap: 0 !important;
+    margin-bottom: 0 !important;
 }
 
 .aadhaar-consent-check {
@@ -1172,8 +1191,16 @@
 }
 
 .aadhaar-consent-text {
-    display: block;
+    display: inline;
+    margin: 0;
     font-weight: 600;
+    white-space: nowrap;
+    line-height: 1.35;
+}
+
+.aadhaar-consent-group .aadhaar-consent-text {
+    display: inline !important;
+    margin: 0 !important;
 }
 
 .email-verification-card {
@@ -1184,6 +1211,12 @@
     display: flex;
     flex-direction: column;
     gap: 16px;
+}
+
+.email-section-label {
+    font-size: 1.5rem;
+    font-weight: 800;
+    color: #111827;
 }
 
 .email-verification-card__header {

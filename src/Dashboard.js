@@ -1384,7 +1384,7 @@ function Dashboard() {
             <nav className={`sidebar ${isSidebarExpanded ? 'expanded' : ''}`}>
                 <button
                     type="button"
-                    className="sidebar-toggle"
+                    className="sidebar-icon sidebar-toggle"
                     onClick={() => setIsSidebarExpanded((prev) => !prev)}
                     aria-pressed={isSidebarExpanded}
                     aria-label={isSidebarExpanded

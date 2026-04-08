@@ -175,6 +175,10 @@ label {
     font-size: 1.45rem;
 }
 
+.login-primary-label {
+    font-size: 1.85rem;
+}
+
 input,
 textarea,
 select {

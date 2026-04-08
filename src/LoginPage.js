@@ -520,8 +520,8 @@ const LoginPage = () => {
                         </div>
 
                         <div className="form-group" style={{ marginTop: '-4px' }}>
-                            <label style={{ marginBottom: '15px', color: '#000', fontSize: '1.8rem', fontWeight: 700 }}>Consent <span className="required">*</span></label>
-                            <label htmlFor="consent" style={{ display: 'flex', alignItems: 'center', gap: '16px', color: '#000', fontSize: '1.7rem', cursor: 'pointer', lineHeight: 1.6 }}>
+                            <label style={{ marginBottom: '15px', color: '#000', fontSize: '1.45rem', fontWeight: 700 }}>Consent <span className="required">*</span></label>
+                            <label htmlFor="consent" style={{ display: 'flex', alignItems: 'center', gap: '16px', color: '#000', fontSize: '1.35rem', cursor: 'pointer', lineHeight: 1.6 }}>
                                 <input
                                     type="checkbox"
                                     id="consent"

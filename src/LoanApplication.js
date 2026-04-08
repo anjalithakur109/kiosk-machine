@@ -3864,8 +3864,8 @@ function LoanApplication() {
                                 );
                             })()}
                             <div style={{ display: 'flex', gap: '15px', marginTop: '24px' }}>
-                                <button type="button" className="secondary-btn" onClick={() => setStep(2)} style={{ flex: 0.35 }}>Back</button>
-                                <button type="button" className="action-btn" onClick={handleLoanSelectionSubmit} style={{ flex: 1, marginTop: 0 }}>Proceed to Selfie Verification →</button>
+                                <button type="button" className="secondary-btn" onClick={() => setStep(2)} style={{ flex: 0.35, fontSize: '1rem', fontWeight: 600, letterSpacing: 0, textTransform: 'none' }}>Back</button>
+                                <button type="button" className="action-btn" onClick={handleLoanSelectionSubmit} style={{ flex: 1, marginTop: 0, fontSize: '1rem', fontWeight: 600, letterSpacing: 0, textTransform: 'none' }}>Proceed to Selfie Verification →</button>
                             </div>
                             <div style={{ marginTop: '12px', display: 'flex', justifyContent: 'flex-start' }}>
                                 <button type="button" className="secondary-btn dashboard-save-btn" onClick={handleBackToDashboard} style={{ color: '#000' }} disabled={isSavingProgress}>

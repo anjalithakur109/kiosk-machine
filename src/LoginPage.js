@@ -401,7 +401,7 @@ const LoginPage = () => {
                     const congratsMsg = offeredAmount > 0
                         ? `Congratulations ${localizedDisplayName}, your current eligible offer is up to ₹${offeredAmount.toLocaleString('en-IN')}`
                         : `Welcome ${localizedDisplayName}. No current offer is available yet. Please complete the required verification steps.`;
-                    showPopup(congratsMsg, "success");
+                    // showPopup(congratsMsg, "success");
                     setTimeout(() => {
                         if (data.demoDisbursalReady) {
                             navigate('/apply-loan', {

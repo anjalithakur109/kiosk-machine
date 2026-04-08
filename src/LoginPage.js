@@ -323,6 +323,11 @@ const LoginPage = () => {
     const handleSubmit = async (e) => {
         e.preventDefault();
 
+        if (!formData.consent) {
+            showPopup("Please provide consent to continue.", "error");
+            return;
+        }
+
         if (!String(formData.mobile || '').trim()) {
             showPopup("Please enter your mobile number.", "error");
             return;
@@ -351,11 +356,6 @@ const LoginPage = () => {
             showPopup("Please enter a valid 4-digit OTP.", "error");
             return;
         }
-        if (!formData.consent) {
-            showPopup("Please provide consent to continue.", "error");
-            return;
-        }
-
         setIsSubmitting(true);
         try {
             const baseUrl = getApiBaseUrl();
@@ -450,7 +450,7 @@ const LoginPage = () => {
 
             <div className="login-form-container">
                 <div className="form-wrapper">
-                    <p className="brand-tag">FinnCube Finserv pvt.ltd</p>
+                    <p className="brand-tag">FinnCube Financial Services Pvt. Ltd.</p>
                     <h2>Get Started</h2>
                     <p className="subtitle">Check your loan limit instantly.</p>
 

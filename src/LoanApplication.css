@@ -179,9 +179,10 @@
     align-items: flex-start;
     justify-content: space-between;
     gap: 16px;
-    padding: 18px 22px;
+    padding: 18px 56px 18px 22px;
     border-bottom: 1px solid #e2e8f0;
     background: #fffaf5;
+    position: relative;
 }
 
 .sanction-preview-header h3 {
@@ -196,13 +197,24 @@
 }
 
 .sanction-preview-close {
+    position: absolute;
+    top: 6px;
+    right: 14px;
+    width: auto !important;
+    min-width: 0 !important;
+    height: auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     border: none;
     background: transparent;
     color: #475569;
     font-size: 1.8rem;
     line-height: 1;
     cursor: pointer;
-    padding: 0;
+    padding: 0 !important;
+    letter-spacing: 0;
+    text-transform: none;
 }
 
 .sanction-preview-body {
@@ -217,6 +229,23 @@
     padding: 18px 22px 22px;
     border-top: 1px solid #e2e8f0;
     background: #fff;
+}
+
+.sanction-preview-actions .action-btn,
+.sanction-preview-actions .secondary-btn {
+    flex: 1 1 0;
+    width: auto;
+    min-height: 56px;
+    margin-top: 0;
+    padding: 14px 18px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1rem;
+    font-weight: 700;
+    line-height: 1.2;
+    letter-spacing: 0;
+    text-transform: none;
 }
 
 .sanction-preview-inline {
@@ -241,6 +270,17 @@
     margin: 0;
     color: #64748b;
     font-size: 0.9rem;
+}
+
+.sanction-preview-inline .secondary-btn {
+    width: min(310px, 100%);
+    margin-top: 0;
+    padding: 12px 16px;
+    font-size: 0.88rem;
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: 0.02em;
+    box-shadow: 0 0 0 1px #cbd5e1 inset, 0 8px 16px rgba(15, 23, 42, 0.08);
 }
 
 .sanction-preview-embed {
@@ -615,6 +655,7 @@
 }
 
 .details-action-row .action-btn,
+.details-action-row .secondary-btn,
 .dashboard-save-btn--full-width {
     width: 100%;
     margin-top: 0;

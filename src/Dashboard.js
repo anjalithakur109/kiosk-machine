@@ -647,11 +647,10 @@ function Dashboard() {
                                         </p>
                                         <div className="hero-cta-row">
                                             <button className="apply-btn" onClick={handleApplyLoan}>
-                                                {hasCurrentOffer ? 'Continue Journey →' : 'Start / Continue Journey →'}
+                                                {hasCurrentOffer ? 'Continue Journey' : 'Start / Continue Journey'}
                                             </button>
                                             <button className="hero-ghost-btn" onClick={() => setActiveTab('profile')}>
                                                 <span>View Profile</span>
-                                                <span className="hero-ghost-arrow" aria-hidden="true">→</span>
                                             </button>
                                         </div>
                                         {!hasCurrentOffer && (

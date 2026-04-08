@@ -33,9 +33,9 @@ const LOAN_PROGRESS_STORAGE_KEY = 'loan_application_saved_state';
 const DEMO_DISBURSAL_MOBILE = '9000000001';
 const JOURNEY_COMPLETION_STORAGE_PREFIX = 'loanJourneyCompleted:';
 const JOURNEY_STAGES = [
-    { id: 1, title: 'Profile Verified' },
-    { id: 2, title: 'Bank Details' },
-    { id: 3, title: 'Loan Selection' },
+    { id: 1, title: 'Offer Details' },
+    { id: 2, title: 'Account Aggregator' },
+    { id: 3, title: 'Loan Details' },
     { id: 4, title: 'Selfie KYC' },
     { id: 5, title: 'Aadhaar Verification' },
     { id: 6, title: 'Loan Summary' },
@@ -989,8 +989,6 @@ function LoanApplication() {
             </button>
         </div>
     );
-    const [isAccountFocused, setIsAccountFocused] = useState(false);
-    const [isIfscFocused, setIsIfscFocused] = useState(false);
     const hasFreshAaProfile = isWithinLast24Hours(fetchedData?.camsProfile?.createdAt);
     const hasVerifiedAaData = isAaVerified({
         aaStatus: fetchedData?.aaStatus,
@@ -2803,16 +2801,16 @@ function LoanApplication() {
         const { aadhaarRequestId } = verificationData;
         const officialEmail = String(verificationData.officialEmail || '').trim().toLowerCase();
 
+        if (!aadhaarConsent) {
+            showPopup("Please provide the consent to continue.", "error");
+            return;
+        }
         if (!aadhaarRequestId) {
             showPopup("Please complete Digilocker Aadhaar verification before continuing.", "error");
             return;
         }
         if (!isValidEmail(officialEmail)) {
-            showPopup("Please enter your official email address.", "error");
-            return;
-        }
-        if (!aadhaarConsent) {
-            showPopup("Please provide the consent to continue.", "error");
+            showPopup("Please enter a valid email address.", "error");
             return;
         }
         if (!aadhaarFetchState.fetched || !aadhaarFetchState.details?.aadhaarLast4) {
@@ -3277,7 +3275,7 @@ function LoanApplication() {
                 {showSanctionPreview && step === 6 && (
                     <div className="sanction-preview-overlay">
                         <div className="sanction-preview-window">
-                            <div className="sanction-preview-header">
+                            <div className="sanction-preview-header" style={{ position: 'relative', paddingRight: '56px' }}>
                                 <div>
                                     <h3>Sanction Letter Preview</h3>
                                     <p>{resolvedCustomerName} | {loanJourney?.loanId || 'Pending Loan ID'}</p>
@@ -3439,7 +3437,7 @@ function LoanApplication() {
 
                 {step === 2 && (
                     <div className="bank-details-section">
-                        <form className="bank-form" onSubmit={handleBankDetailsSubmit}>
+                        <form className="bank-form" onSubmit={handleBankDetailsSubmit} noValidate>
                             <div className="moneyone-panel">
                                 {(() => {
                                     const aaVerifiedToday = hasVerifiedAaData;
@@ -3670,24 +3668,16 @@ function LoanApplication() {
                                 )}
                                 <div className="input-with-toggle">
                                     <input
-                                        type="tel"
+                                        type={showSensitiveFields.accountNumber ? 'tel' : 'password'}
                                         id="accountNumber"
                                         placeholder="Enter your salaried account number"
-                                        value={
-                                            showSensitiveFields.accountNumber || isAccountFocused
-                                                ? bankDetails.accountNumber
-                                                : (bankDetails.accountNumber ? '•'.repeat(Math.max(0, bankDetails.accountNumber.length - 4)) + bankDetails.accountNumber.slice(-4) : '')
-                                        }
+                                        value={bankDetails.accountNumber}
                                         onChange={(e) => {
-                                            // Ignore onChange if we are showing the custom masked string
-                                            if (!showSensitiveFields.accountNumber && !isAccountFocused) return;
                                             setBankDetails({ ...bankDetails, accountNumber: e.target.value.replace(/\D/g, '').slice(0, 20) });
                                         }}
                                         onFocus={() => {
-                                            setIsAccountFocused(true);
                                             scrollFieldIntoKeyboardView(accountFieldRef);
                                         }}
-                                        onBlur={() => setTimeout(() => setIsAccountFocused(false), 100)}
                                         required
                                         maxLength="20"
                                         inputMode="numeric"
@@ -3713,16 +3703,14 @@ function LoanApplication() {
                                 </div>
                                 <div className="input-with-toggle">
                                     <input
-                                        type={showSensitiveFields.ifscCode || isIfscFocused ? 'text' : 'password'}
+                                        type={showSensitiveFields.ifscCode ? 'text' : 'password'}
                                         id="ifscCode"
                                         placeholder="e.g. HDFC0001234"
                                         value={bankDetails.ifscCode}
                                         onChange={(e) => setBankDetails({ ...bankDetails, ifscCode: e.target.value.toUpperCase().slice(0, 11) })}
                                         onFocus={() => {
-                                            setIsIfscFocused(true);
                                             scrollFieldIntoKeyboardView(ifscFieldRef);
                                         }}
-                                        onBlur={() => setTimeout(() => setIsIfscFocused(false), 100)}
                                         required
                                         autoComplete="off"
                                         spellCheck="false"
@@ -3748,7 +3736,6 @@ function LoanApplication() {
                                         name="bankConsent"
                                         checked={bankConsent}
                                         onChange={(e) => setBankConsent(e.target.checked)}
-                                        required
                                         style={{ display: 'none' }}
                                     />
                                     <span
@@ -3772,7 +3759,7 @@ function LoanApplication() {
                                     I consent to bank account verification and data processing.
                                 </label>
                             </div>
-                            <div style={{ display: 'flex', gap: '15px' }}>
+                            <div className="details-action-row">
                                 <button type="button" className="secondary-btn" onClick={() => setStep(1)} style={{ flex: 0.35 }}>Back</button>
                                 <button type="submit" className="action-btn" style={{ flex: 1, marginTop: 0 }}>Verify Account & Continue →</button>
                             </div>
@@ -3966,12 +3953,12 @@ function LoanApplication() {
                                 Complete Digilocker Aadhaar verification to initiate disbursement.
                             </p>
 
-                            <form onSubmit={handleFinalVerificationSubmit}>
+                            <form onSubmit={handleFinalVerificationSubmit} noValidate>
                                 <div className="form-group">
-                                    <label>Official Email</label>
+                                    <label>Email</label>
                                     <div className="email-verification-card">
                                         <div className="email-verification-card__header">
-                                            <h4>Enter official email</h4>
+                                            <h4>Enter email</h4>
                                             <div className={`email-verification-chip ${isValidEmail(verificationData.officialEmail) ? 'email-verification-chip--success' : 'email-verification-chip--idle'}`}>
                                                 {isValidEmail(verificationData.officialEmail) ? 'Added' : 'Required'}
                                             </div>
@@ -3983,7 +3970,7 @@ function LoanApplication() {
                                                     type="email"
                                                     id="officialEmail"
                                                     className="email-verification-card__input"
-                                                    placeholder="Enter official email"
+                                                    placeholder="Enter email"
                                                     value={verificationData.officialEmail}
                                                     onChange={(e) => {
                                                         const nextEmail = e.target.value.toLowerCase();
@@ -4000,13 +3987,15 @@ function LoanApplication() {
                                                         }));
                                                     }}
                                                     required
+                                                    pattern="[^\s@]+@[^\s@]+\.[^\s@]{2,}"
+                                                    title="Please enter a valid email address."
                                                     autoComplete="email"
                                                 />
                                             </div>
                                             <span className="email-verification-card__hint">
                                                 {isValidEmail(verificationData.officialEmail)
                                                     ? 'This email is ready for loan communication.'
-                                                    : 'Enter the official email address for loan communication.'}
+                                                    : 'Enter the email address for loan communication.'}
                                             </span>
                                         </div>
                                     </div>
@@ -4051,7 +4040,7 @@ function LoanApplication() {
                                     </div>
                                 </div>
 
-                                {aadhaarFetchState.fetched && aadhaarFetchState.details && (
+                                {/* {aadhaarFetchState.fetched && aadhaarFetchState.details && (
                                     <div className="form-group slide-down">
                                         <label>Verified e-Aadhaar Details</label>
                                         <div className="digilocker-result-card">
@@ -4065,7 +4054,7 @@ function LoanApplication() {
                                             <div><strong>DSC Valid:</strong> {aadhaarFetchState.details.validAadhaarDsc || '--'}</div>
                                         </div>
                                     </div>
-                                )}
+                                )} */}
 
                                 <div className="form-group aadhaar-consent-group">
                                     <label className="aadhaar-consent-title">Consent <span style={{ color: '#ef4444' }}>*</span></label>
@@ -4076,7 +4065,6 @@ function LoanApplication() {
                                             name="aadhaarConsent"
                                             checked={aadhaarConsent}
                                             onChange={(e) => setAadhaarConsent(e.target.checked)}
-                                            required
                                             style={{ display: 'none' }}
                                         />
                                         <span className={`aadhaar-consent-check ${aadhaarConsent ? 'aadhaar-consent-check--checked' : ''}`}>

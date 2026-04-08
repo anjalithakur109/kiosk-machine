@@ -6068,6 +6068,8 @@ function normalizeFinalOfferDecision(decision = {}, context = {}) {
     const decisionStatus = approved
         ? 'APPROVED'
         : (String(normalized?.decisionStatus || '').trim().toUpperCase() || 'DECLINED');
+    const underwritingSnapshot = context?.underwritingSnapshot || null;
+    const manualSalaryAccountMessage = String(underwritingSnapshot?.manualSalaryAccountMessage || '').trim() || null;
     const explanation = buildDecisionExplanation({
         decision: {
             ...normalized,
@@ -6090,6 +6092,8 @@ function normalizeFinalOfferDecision(decision = {}, context = {}) {
         decisionExplanation: explanation.text,
         decisionMethod: explanation.method,
         decisionSignalSummary: explanation.signalSummary,
+        manualSalaryAccountMessage,
+        fallbackFromAaToCrif: Boolean(underwritingSnapshot?.fallbackFromAaToCrif),
         maxAllowedLoanAmount: GLOBAL_MAX_LOAN_AMOUNT
     };
 }

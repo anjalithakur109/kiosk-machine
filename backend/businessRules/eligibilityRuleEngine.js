@@ -545,10 +545,23 @@ function getScoreEvaluationStatus(score) {
   return numericScore === null || numericScore <= 0 ? 'NO_SCORE' : 'SCORED'
 }
 
+function buildManualSalaryAccountMessage({
+  hasProvidedAaAccount = false,
+  hasAaSalary = false,
+  hasBureauLoanSignal = false,
+  scoreEvaluationStatus = 'NO_SCORE'
+} = {}) {
+  if (!hasProvidedAaAccount || hasAaSalary) return null
+  if (scoreEvaluationStatus === 'NO_SCORE') return null
+  if (!hasBureauLoanSignal) return null
+  return 'We did not detect salary credits in the AA account you provided. We are checking your eligibility from the CRIF report instead.'
+}
+
 function deriveIncomeValidationStatus(snapshot = {}) {
   const monthlySalary = toNumber(snapshot.monthlySalary ?? snapshot.totalSalary)
   const hasAaSalary = monthlySalary !== null && String(snapshot.salarySource || '').trim().toUpperCase() === 'ACCOUNT_AGGREGATOR'
   const scoreEvaluationStatus = getScoreEvaluationStatus(snapshot.cibilScore)
+  const hasProvidedAaAccount = Boolean(snapshot.hasProvidedAaAccount)
   const hasBureauLoanSignal = Boolean(
     snapshot.hasBureauLoanSignal
     || snapshot.hasHomeLoan
@@ -564,7 +577,8 @@ function deriveIncomeValidationStatus(snapshot = {}) {
       scoreEvaluationStatus,
       incomeValidationStatus: 'AA_SALARY_VERIFIED',
       needsManualSalaryAccountReview: false,
-      manualSalaryAccountMessage: null
+      manualSalaryAccountMessage: null,
+      fallbackFromAaToCrif: false
     }
   }
 
@@ -573,7 +587,8 @@ function deriveIncomeValidationStatus(snapshot = {}) {
       scoreEvaluationStatus,
       incomeValidationStatus: 'AA_SALARY_NOT_DETECTED',
       needsManualSalaryAccountReview: false,
-      manualSalaryAccountMessage: null
+      manualSalaryAccountMessage: null,
+      fallbackFromAaToCrif: false
     }
   }
 
@@ -582,7 +597,13 @@ function deriveIncomeValidationStatus(snapshot = {}) {
       scoreEvaluationStatus,
       incomeValidationStatus: 'CRIF_LOAN_FALLBACK',
       needsManualSalaryAccountReview: false,
-      manualSalaryAccountMessage: null
+      manualSalaryAccountMessage: buildManualSalaryAccountMessage({
+        hasProvidedAaAccount,
+        hasAaSalary,
+        hasBureauLoanSignal,
+        scoreEvaluationStatus
+      }),
+      fallbackFromAaToCrif: hasProvidedAaAccount && !hasAaSalary
     }
   }
 
@@ -590,7 +611,8 @@ function deriveIncomeValidationStatus(snapshot = {}) {
     scoreEvaluationStatus,
     incomeValidationStatus: 'AA_SALARY_NOT_DETECTED',
     needsManualSalaryAccountReview: false,
-    manualSalaryAccountMessage: null
+    manualSalaryAccountMessage: null,
+    fallbackFromAaToCrif: false
   }
 }
 
@@ -616,6 +638,7 @@ function buildFinncubeUnderwritingSnapshot({ creditReport = {}, reqBody = {}, ex
     netSurplusIncomeEstimateAmount: toNumber(reqBody.netSurplusIncomeEstimateAmount ?? extra.netSurplusIncomeEstimateAmount),
     activeLoansCount: toNumber(reqBody.activeLoansCount ?? extra.activeLoansCount),
     settlementLast3Years: toNumber(reqBody.settlementLast3Years ?? extra.settlementLast3Years),
+    hasProvidedAaAccount: Boolean(reqBody.hasProvidedAaAccount ?? extra.hasProvidedAaAccount),
     hasHomeLoan: Boolean(reqBody.hasHomeLoan ?? extra.hasHomeLoan),
     hasCarLoan: Boolean(reqBody.hasCarLoan ?? extra.hasCarLoan),
     hasOtherLoan: Boolean(reqBody.hasOtherLoan ?? extra.hasOtherLoan),

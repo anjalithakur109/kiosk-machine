@@ -238,6 +238,18 @@ const getFriendlyOfferDeclineMessage = (currentOffer) => {
     return 'We could not approve an offer after reviewing the available information.';
 };
 
+const buildAaCrifFallbackPopupMessage = (currentOffer) => {
+    const baseMessage = String(currentOffer?.manualSalaryAccountMessage || '').trim();
+    if (!baseMessage) return '';
+
+    const offeredAmount = Number(currentOffer?.offeredAmount || currentOffer?.amount || 0);
+    if (offeredAmount > 0) {
+        return `${baseMessage} Based on your CRIF report, your eligible amount is ₹${offeredAmount.toLocaleString('en-IN')}.`;
+    }
+
+    return `${baseMessage} We could not approve an offer from the CRIF report at this time.`;
+};
+
 const buildMoneyoneAccountFromCamsProfile = (camsProfile) => {
     if (!camsProfile?.accountNumberMasked) return null;
     const accountLast4 = String(camsProfile.accountLast4 || '').trim() || getLast4FromMaskedAccount(camsProfile.accountNumberMasked);
@@ -666,6 +678,7 @@ function LoanApplication() {
     const hasBackendApprovedOffer = Boolean(
         fetchedData?.currentOffer?.isEligible && approvedOfferAmount > 0
     );
+    const approvedLimitAmount = hasBackendApprovedOffer ? approvedOfferAmount : 0;
     const preApprovedJourneyAmount = Number(
         fetchedData?.currentOffer?.offeredAmount
         || fetchedData?.currentOffer?.amount
@@ -680,7 +693,7 @@ function LoanApplication() {
         || requestedAmountFromState
     );
     const requestedAmount = hasBackendApprovedOffer
-        ? Math.min(requestedAmountFromState > 0 ? requestedAmountFromState : approvedOfferAmount, approvedOfferAmount)
+        ? Math.min(requestedAmountFromState > 0 ? requestedAmountFromState : approvedLimitAmount, approvedLimitAmount)
         : 0;
     const displayedJourneyAmount = hasBackendApprovedOffer
         ? requestedAmount
@@ -738,9 +751,9 @@ function LoanApplication() {
             if (!hasBackendApprovedOffer) return 0;
             const current = Number(prev || 0);
             if (!(current > 0)) return requestedAmount;
-            return Math.min(current, approvedOfferAmount);
+            return Math.min(current, approvedLimitAmount);
         });
-    }, [hasBackendApprovedOffer, approvedOfferAmount, requestedAmount]);
+    }, [hasBackendApprovedOffer, approvedLimitAmount, requestedAmount]);
 
     useEffect(() => {
         if (!isDemoDisbursalFlow || !isDemoDisbursalUser || !fetchedData) {
@@ -1541,6 +1554,26 @@ function LoanApplication() {
             if (withLoading) {
                 setLoading(false);
             }
+        }
+    });
+    const fetchActiveRepaymentLoan = useEffectEvent(async () => {
+        const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+        const query = new URLSearchParams();
+        if (storedUser.id) {
+            query.set('userId', String(storedUser.id));
+        } else if (storedUser.mobile_number || fetchedData?.mobile) {
+            query.set('mobile', String(storedUser.mobile_number || fetchedData?.mobile || '').trim());
+        }
+
+        if (![...query.keys()].length) return null;
+
+        try {
+            const response = await fetch(`${getApiBaseUrl()}/api/repayments?${query.toString()}`);
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || !data.success) return null;
+            return (Array.isArray(data.loans) ? data.loans : []).find((loan) => Number(loan?.dueAmount || 0) > 0) || null;
+        } catch (_error) {
+            return null;
         }
     });
     const refreshAaStatus = useEffectEvent(async () => {
@@ -2432,6 +2465,20 @@ function LoanApplication() {
     }, [step, navigate]);
 
     const handleProceedFromDetails = async () => {
+        const activeLoan = await fetchActiveRepaymentLoan();
+        if (activeLoan) {
+            const dueAmount = Number(activeLoan.dueAmount || 0);
+            showPopup(
+                dueAmount > 0
+                    ? `You already have a running loan with ₹${dueAmount.toLocaleString('en-IN')} pending. Please complete repayment before applying again.`
+                    : "You already have a running loan. Please complete repayment before applying again.",
+                "error"
+            );
+            window.setTimeout(() => {
+                navigate('/dashboard');
+            }, 800);
+            return;
+        }
         setSelectedAmount(requestedAmount > 0 ? requestedAmount : approvedOfferAmount);
         setSelectedTenure(clampLoanTenureDays(30));
         setStep(2);
@@ -2507,15 +2554,19 @@ function LoanApplication() {
             const latestData = await refreshUserData({ withLoading: false });
             const refreshedOfferAmount = Number(latestData?.currentOffer?.offeredAmount || 0);
             const refreshedEligible = Boolean(latestData?.currentOffer?.isEligible && refreshedOfferAmount > 0);
+            const aaCrifFallbackMessage = buildAaCrifFallbackPopupMessage(latestData?.currentOffer);
 
             if (!refreshedEligible || refreshedOfferAmount <= 0) {
                 const declineReason = getFriendlyOfferDeclineMessage(latestData?.currentOffer);
-                showPopup(declineReason, "error");
+                showPopup(aaCrifFallbackMessage || declineReason, "error");
                 return;
             }
 
             setSelectedAmount(refreshedOfferAmount);
-            showPopup(data.message || "Bank account verified successfully. Your latest offer is ready.", "success");
+            showPopup(
+                aaCrifFallbackMessage || data.message || "Bank account verified successfully. Your latest offer is ready.",
+                "success"
+            );
             setStep(3);
         } catch (error) {
             console.error("Bank verification failed:", error);
@@ -2825,7 +2876,7 @@ function LoanApplication() {
                 if (isDemoDisbursalUser) {
                     const demoPrincipal = Number(
                         String(selectedOffer?.amount || '').replace(/[^\d.-]/g, '')
-                    ) || Number(selectedAmount || requestedAmount || 50000);
+                    ) || Number(selectedAmount || approvedLimitAmount || requestedAmount || 50000);
                     setLoanJourney(buildDemoLoanJourney({
                         fetchedData,
                         storedUser,
@@ -2873,7 +2924,7 @@ function LoanApplication() {
                     }));
                 }
                 const selectedAmount = Number(String(selectedOffer?.amount || '').replace(/[^\d.-]/g, '')) || 0;
-                const requestAmount = Number(selectedAmount || requestedAmount || 0);
+                const requestAmount = Number(selectedAmount || approvedLimitAmount || requestedAmount || 0);
                 const customerNameForLoan = String(
                     fetchedData?.creditReport?.applicant_name ||
                     fetchedData?.name ||
@@ -2983,7 +3034,7 @@ function LoanApplication() {
     };
 
     const formatINR = (amt) => `₹${Number(amt).toLocaleString('en-IN')}`;
-    const minimumSelectableAmount = Math.min(5000, requestedAmount);
+    const minimumSelectableAmount = Math.min(5000, approvedLimitAmount || requestedAmount);
     const formatDate = (value) => {
         if (!value) return '--';
         const date = new Date(value);
@@ -3782,7 +3833,7 @@ function LoanApplication() {
                                 Choose the amount and tenure after AA verification and final eligibility.
                             </p>
                             <div style={{ background: '#fff7ed', color: '#9a3412', padding: '10px 14px', borderRadius: '999px', display: 'inline-flex', margin: '0 auto 24px', fontWeight: '700' }}>
-                                Approved limit: {formatINR(requestedAmount)}
+                                Approved limit: {formatINR(approvedLimitAmount)}
                             </div>
                             <div className="form-group">
                                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#1e293b', fontWeight: '700' }}>
@@ -3792,18 +3843,18 @@ function LoanApplication() {
                                 <input
                                     type="range"
                                     min={minimumSelectableAmount}
-                                    max={requestedAmount}
+                                    max={approvedLimitAmount}
                                     step="500"
                                     value={selectedAmount}
                                     onChange={(e) => setSelectedAmount(Number(e.target.value))}
                                     className="loan-range amount-range"
                                     style={{
-                                        background: `linear-gradient(to right, #ea580c 0%, #ea580c ${(selectedAmount / Math.max(requestedAmount, 1)) * 100}%, #e2e8f0 ${(selectedAmount / Math.max(requestedAmount, 1)) * 100}%, #e2e8f0 100%)`
+                                        background: `linear-gradient(to right, #ea580c 0%, #ea580c ${(selectedAmount / Math.max(approvedLimitAmount, 1)) * 100}%, #e2e8f0 ${(selectedAmount / Math.max(approvedLimitAmount, 1)) * 100}%, #e2e8f0 100%)`
                                     }}
                                 />
                                 <div style={{ display: 'flex', justifyContent: 'space-between', color: '#64748b', fontSize: '0.9rem' }}>
                                     <span>{formatINR(minimumSelectableAmount)}</span>
-                                    <span>{formatINR(requestedAmount)}</span>
+                                    <span>{formatINR(approvedLimitAmount)}</span>
                                 </div>
                             </div>
                             <div className="form-group">

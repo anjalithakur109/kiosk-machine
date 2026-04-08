@@ -192,7 +192,8 @@ function registerEligibilityRoutes(app, deps) {
         reqBody: req.body,
         extra: {
           ...crifSignals,
-          ...aaSignals
+          ...aaSignals,
+          hasProvidedAaAccount: Boolean(latestCamsProfile)
         }
       })
       const brePassRow = await findActiveBrePass({

@@ -450,6 +450,16 @@ function Dashboard() {
     };
 
     const handleApplyLoan = () => {
+        if (activeLoanCount > 0) {
+            setActiveTab('repayment');
+            setSupportToast({
+                show: true,
+                message: isHindi
+                    ? 'नया लोन लेने से पहले मौजूदा लोन का पुनर्भुगतान पूरा करें।'
+                    : 'Please complete repayment of your existing loan before starting another loan journey.'
+            });
+            return;
+        }
         if (dashboardCongratsDismissedKey) {
             sessionStorage.setItem(dashboardCongratsDismissedKey, '1');
         }

@@ -152,7 +152,8 @@ function registerAuthRoutes(app, deps) {
       creditReport: breInput,
       extra: {
         ...crifSignals,
-        ...aaSignals
+        ...aaSignals,
+        hasProvidedAaAccount: Boolean(latestCamsProfile)
       }
     })
     const {

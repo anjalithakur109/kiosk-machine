@@ -801,7 +801,8 @@ function registerSupportRoutes(app, deps) {
           creditReport: breInput,
           extra: {
             ...crifSignals,
-            ...aaSignals
+            ...aaSignals,
+            hasProvidedAaAccount: Boolean(latestCamsProfile)
           }
         })
         const breConfig = await getBreRuleConfigFromDb()
@@ -886,6 +887,8 @@ function registerSupportRoutes(app, deps) {
               decisionExplanation: currentOfferDecision?.decisionExplanation || null,
               decisionMethod: currentOfferDecision?.decisionMethod || null,
               decisionSignalSummary: currentOfferDecision?.decisionSignalSummary || null,
+              manualSalaryAccountMessage: currentOfferDecision?.manualSalaryAccountMessage || null,
+              fallbackFromAaToCrif: Boolean(currentOfferDecision?.fallbackFromAaToCrif),
               pricing: currentOfferDecision?.pricing || null,
               maxTenureDays: currentOfferDecision?.maxTenureDays || null
             },

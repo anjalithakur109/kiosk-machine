@@ -1384,7 +1384,7 @@ function Dashboard() {
             <nav className={`sidebar ${isSidebarExpanded ? 'expanded' : ''}`}>
                 <button
                     type="button"
-                    className="sidebar-icon sidebar-toggle"
+                    className="sidebar-toggle"
                     onClick={() => setIsSidebarExpanded((prev) => !prev)}
                     aria-pressed={isSidebarExpanded}
                     aria-label={isSidebarExpanded
@@ -1395,11 +1395,6 @@ function Dashboard() {
                         : (isHindi ? 'साइडबार फैलाएं' : 'Expand sidebar')}
                 >
                     <UiIcon name={isSidebarExpanded ? 'chevron-left' : 'chevron-right'} />
-                    <span className="sidebar-toggle-label">
-                        {isSidebarExpanded
-                            ? (isHindi ? 'छोटा करें' : 'Collapse')
-                            : (isHindi ? 'मेनू' : 'Menu')}
-                    </span>
                 </button>
                 {sidebarItems.map((item) => (
                     <div

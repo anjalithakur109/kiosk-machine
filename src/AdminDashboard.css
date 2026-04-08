@@ -44,7 +44,7 @@
     padding: 30px 12px;
 }
 
-.sidebar-toggle {
+.admin-sidebar .sidebar-toggle {
     position: absolute;
     right: -12px;
     top: 32px;

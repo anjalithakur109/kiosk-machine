@@ -351,7 +351,6 @@ function registerSupportRoutes(app, deps) {
     applyBrePassToUnderwritingSnapshot,
     applyBrePassToDecision,
     normalizeFinalOfferDecision,
-    noteBrePassUsage,
     evaluateEligibilityDecision,
     logAaEvent,
     getRuntimeFeatureConfigFromDb,
@@ -820,7 +819,8 @@ function registerSupportRoutes(app, deps) {
         const { decision: rawCurrentOfferDecision, activeEngineVersion } = evaluateEligibilityDecision({
           creditReport: breInput,
           legacyConfig: breConfig,
-          underwritingSnapshot: effectiveUnderwritingSnapshot
+          underwritingSnapshot: effectiveUnderwritingSnapshot,
+          fallbackToLegacyOnInsufficientData: false
         })
         const currentOfferDecision = normalizeFinalOfferDecision(applyBrePassToDecision(rawCurrentOfferDecision, brePassRow), {
           underwritingSnapshot: effectiveUnderwritingSnapshot,

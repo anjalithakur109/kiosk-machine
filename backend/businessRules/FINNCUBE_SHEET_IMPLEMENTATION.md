@@ -14,8 +14,8 @@ The existing code partially matches the sheet.
 
 Fully or mostly aligned:
 - `510-599` segment
-- `600-750` segment mandatory checks
-- `>750` segment core gates
+- `600-700` segment mandatory checks
+- `>700` segment core gates
 
 Not yet aligned:
 - `No Score / New to Credit` fixed-10K behavior
@@ -58,7 +58,7 @@ Implementation intent:
 - keep `SALARY_LINKED_CAPPED`
 - keep AA salary or CRIF loan fallback income-path rule
 
-### 3. CIBIL 600-750
+### 3. CIBIL 600-700
 - Personal loan in last 3 months `>= 20000`
 - Total borrowing in last 2 years `>= 50000`
 - CIBIL score should satisfy segment rule
@@ -115,7 +115,7 @@ Implementation intent:
 - choose the lowest positive eligible amount
 - round down to nearest `1000`
 
-### 4. CIBIL Greater Than 750
+### 4. CIBIL Greater Than 700
 - Loan amount up to `80000`
 - Minimum salary: `150000`
 - No active loans
@@ -137,9 +137,9 @@ Changes needed:
 - change NTC segment from salary-linked capped to fixed `10000`
 - update NTC pricing to `1%` per day and `10%` PF
 - keep `510-599` segment largely as-is
-- keep `600-750` mandatory rules but ensure score wording matches business expectation
-- preserve `600-750` dynamic amount selection
-- keep `>750` segment with fixed `80000`
+- keep `600-700` mandatory rules but ensure score wording matches business expectation
+- preserve `600-700` dynamic amount selection
+- keep `>700` segment with fixed `80000`
 
 ### B. Add Bureau Salary Estimation
 Files:
@@ -239,12 +239,12 @@ Required behavior:
 - score `550`, salary `40000`, clean bureau -> approve `16000`
 - score `550`, settlement last 3 months `1` -> reject
 
-### 600-750
+### 600-700
 - score `680`, all mandatory checks pass, AA total salary `90000` -> salary method gives `36000`
 - score `680`, bureau salary estimate only `42000` -> bureau method gives `16000`
 - multiple methods available -> choose lowest positive eligible amount
 
-### >750
+### >700
 - score `780`, salary `160000`, no active loans, no settlement in 3 years, AA salary -> approve `80000`
 - score `780`, active loans `1` -> reject
 

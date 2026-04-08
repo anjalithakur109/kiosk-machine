@@ -171,12 +171,12 @@
       ]
     },
     {
-      "segmentCode": "CIBIL_600_750",
-      "segmentName": "600-750 CIBIL",
+      "segmentCode": "CIBIL_600_700",
+      "segmentName": "600-700 CIBIL",
       "scoreBand": {
         "type": "CIBIL_RANGE",
         "min": 600,
-        "max": 750
+        "max": 700
       },
       "productCode": "INSTANT_PRIME_DYNAMIC_50K",
       "pricing": {
@@ -328,11 +328,11 @@
       ]
     },
     {
-      "segmentCode": "CIBIL_GT_750",
-      "segmentName": "Above 750 CIBIL",
+      "segmentCode": "CIBIL_GT_700",
+      "segmentName": "Above 700 CIBIL",
       "scoreBand": {
         "type": "CIBIL_GT",
-        "minExclusive": 750
+        "minExclusive": 700
       },
       "productCode": "INSTANT_SUPER_PRIME_80K",
       "pricing": {

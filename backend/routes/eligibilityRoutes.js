@@ -210,7 +210,8 @@ function registerEligibilityRoutes(app, deps) {
       const { decision: rawOfferDecision, shadowDecision, activeEngineVersion } = evaluateEligibilityDecision({
         creditReport: breInput,
         legacyConfig: breConfig,
-        underwritingSnapshot: effectiveUnderwritingSnapshot
+        underwritingSnapshot: effectiveUnderwritingSnapshot,
+        fallbackToLegacyOnInsufficientData: false
       })
       const offerDecision = normalizeFinalOfferDecision(applyBrePassToDecision(rawOfferDecision, brePassRow), {
         underwritingSnapshot: effectiveUnderwritingSnapshot,

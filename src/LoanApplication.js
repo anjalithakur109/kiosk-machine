@@ -204,41 +204,6 @@ const isMissingTempSelfieErrorMessage = (message) => {
         || (normalized.includes('face match failed') && normalized.includes('enoent'));
 };
 
-const getFriendlyOfferDeclineMessage = (currentOffer) => {
-    const backendDisplayReason = String(currentOffer?.displayReason || '').trim();
-    if (backendDisplayReason) {
-        return backendDisplayReason;
-    }
-
-    const exactBackendReason = [
-        String(currentOffer?.ruleCode || '').trim(),
-        String(currentOffer?.reason || '').trim()
-    ].filter(Boolean).join(': ');
-    if (exactBackendReason) {
-        return exactBackendReason;
-    }
-
-    const ruleCode = String(currentOffer?.ruleCode || '').trim().toUpperCase();
-
-    if (ruleCode === 'PR_INCOME_PATH') {
-        return 'We could not confirm enough regular income from the available records to show your final loan offer right now.';
-    }
-
-    if (ruleCode === 'NTC_INCOME_PATH') {
-        return 'We could not verify regular income from the available records, so we are unable to show your final loan offer right now.';
-    }
-
-    if (ruleCode === 'AGE_ABOVE_LIMIT') {
-        return 'We are unable to continue because the applicant age is outside the allowed limit.';
-    }
-
-    if (String(currentOffer?.decisionStatus || '').trim().toUpperCase() === 'INSUFFICIENT_DATA') {
-        return 'We need a little more verified information before we can show your final loan offer.';
-    }
-
-    return 'We could not approve an offer after reviewing the available information.';
-};
-
 const buildAaCrifFallbackPopupMessage = (currentOffer) => {
     const baseMessage = String(currentOffer?.manualSalaryAccountMessage || '').trim();
     if (!baseMessage) return '';
@@ -253,6 +218,8 @@ const buildAaCrifFallbackPopupMessage = (currentOffer) => {
 
 const AA_CRIF_LOADER_MESSAGE = 'No salary found in the provided account. Checking your eligibility from the CRIF report...';
 const AA_CRIF_LOADER_MIN_MS = 3000;
+const TEAM_CONTACT_LOGOUT_MESSAGE = 'Thank you for choosing us. Our team will get in touch soon. You will be logged out in 10 seconds.';
+const TEAM_CONTACT_LOGOUT_DELAY_MS = 10000;
 
 const buildMoneyoneAccountFromCamsProfile = (camsProfile) => {
     if (!camsProfile?.accountNumberMasked) return null;
@@ -268,6 +235,13 @@ const buildMoneyoneAccountFromCamsProfile = (camsProfile) => {
         holderName: camsProfile.fullName || '',
         source: 'CAMS_PROFILE'
     };
+};
+
+const scheduleTeamContactLogout = ({ clearUserSession, navigate }) => {
+    window.setTimeout(() => {
+        clearUserSession();
+        navigate('/login', { replace: true });
+    }, TEAM_CONTACT_LOGOUT_DELAY_MS);
 };
 
 const formatElapsedAaTime = (seconds) => {
@@ -2585,8 +2559,8 @@ function LoanApplication() {
             const aaCrifFallbackMessage = buildAaCrifFallbackPopupMessage(latestData?.currentOffer);
 
             if (!refreshedEligible || refreshedOfferAmount <= 0) {
-                const declineReason = getFriendlyOfferDeclineMessage(latestData?.currentOffer);
-                showPopup(aaCrifFallbackMessage || declineReason, "error");
+                showPopup(TEAM_CONTACT_LOGOUT_MESSAGE, "info");
+                scheduleTeamContactLogout({ clearUserSession, navigate });
                 return;
             }
 
@@ -3725,7 +3699,6 @@ function LoanApplication() {
                                         CAMS profile: {fetchedData.camsProfile.bankName || '--'}
                                         {fetchedData.camsProfile.accountNumberMasked ? ` | Account: ${fetchedData.camsProfile.accountNumberMasked}` : ''}
                                         {fetchedData.camsProfile.ifscCode ? ` | IFSC: ${fetchedData.camsProfile.ifscCode}` : ''}
-                                        {fetchedData.camsProfile.salaryAmount ? ` | Salary: ₹${Number(fetchedData.camsProfile.salaryAmount).toLocaleString('en-IN')}` : ''}
                                         {fetchedData.camsProfile.aadhaarLast4 ? ` | Aadhaar: XXXX ${fetchedData.camsProfile.aadhaarLast4}` : ''}
                                     </div>
                                 )}

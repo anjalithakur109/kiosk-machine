@@ -31,6 +31,7 @@ const JOURNEY_AUTOSAVE_DEBOUNCE_MS = 800;
 const DEFAULT_LOAN_PROGRESS_SAVE_ENABLED = false;
 const LOAN_PROGRESS_STORAGE_KEY = 'loan_application_saved_state';
 const DEMO_DISBURSAL_MOBILE = '9000000001';
+const PRE_AA_INDICATIVE_LOAN_LIMIT = 10000;
 const JOURNEY_COMPLETION_STORAGE_PREFIX = 'loanJourneyCompleted:';
 const JOURNEY_STAGES = [
     { id: 1, title: 'Offer Details' },
@@ -698,6 +699,9 @@ function LoanApplication() {
     const displayedJourneyAmount = hasBackendApprovedOffer
         ? requestedAmount
         : preApprovedJourneyAmount;
+    const offerDetailsPreviewAmount = hasVerifiedAaData
+        ? displayedJourneyAmount
+        : PRE_AA_INDICATIVE_LOAN_LIMIT;
     const currentOfferPricing = fetchedData?.currentOffer?.pricing || null;
     const interestPerDayRate = normalizeRate(currentOfferPricing?.interestPerDay, DAILY_INTEREST_RATE, {
         treatZeroAsMissing: true
@@ -3430,26 +3434,36 @@ function LoanApplication() {
                                 </div>
                                 <div className="detail-card" style={{ background: '#fff7ed', borderColor: '#fed7aa' }}>
                                     <label style={{ color: '#ea580c' }}>{isHindi ? 'ऋण सीमा' : 'Loan Limit'}</label>
-                                    <strong style={{ color: '#c2410c' }}>{formatINR(displayedJourneyAmount)}</strong>
+                                    <strong style={{ color: '#c2410c' }}>{formatINR(offerDetailsPreviewAmount)}</strong>
                                 </div>
                                 <div className="detail-card" style={{ gridColumn: '1 / -1', background: '#ecfdf5', borderColor: '#10b981' }}>
                                     <label style={{ color: '#047857' }}>{isHindi ? 'सिबिल स्कोर' : 'CIBIL Score'}</label>
                                     <strong style={{ color: '#065f46', fontSize: '1.5rem' }}>{fetchedData?.cibil}</strong>
                                 </div>
+                                {!hasVerifiedAaData && (
+                                    <div className="detail-card" style={{ gridColumn: '1 / -1', background: '#eff6ff', borderColor: '#93c5fd' }}>
+                                        <label style={{ color: '#1d4ed8' }}>{isHindi ? 'महत्वपूर्ण सूचना' : 'Important Note'}</label>
+                                        <strong style={{ color: '#1e3a8a', fontSize: '1rem' }}>
+                                            {isHindi
+                                                ? 'यह केवल प्रारंभिक सीमा है। अकाउंट एग्रीगेटर देने के बाद वास्तविक पात्र राशि दिखाई जाएगी।'
+                                                : 'This is only an indicative limit. After Account Aggregator verification, the actual eligible amount will be shown.'}
+                                        </strong>
+                                    </div>
+                                )}
                                 {/* Indicative Loan Breakdown Summary */}
                                 {(() => {
                                     const tenure = selectedTenure;
-                                    const { processingFee, gst } = computeCharges(displayedJourneyAmount);
-                                    const interest = displayedJourneyAmount * 0.01 * tenure;
-                                    const youReceive = displayedJourneyAmount - processingFee - gst;
-                                    const totalRepayable = displayedJourneyAmount + interest;
+                                    const { processingFee, gst } = computeCharges(offerDetailsPreviewAmount);
+                                    const interest = offerDetailsPreviewAmount * 0.01 * tenure;
+                                    const youReceive = offerDetailsPreviewAmount - processingFee - gst;
+                                    const totalRepayable = offerDetailsPreviewAmount + interest;
                                     const fmt = (n) => `₹${Math.round(n).toLocaleString('en-IN')}`;
                                     return (
                                         <div style={{ gridColumn: '1 / -1', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '20px', fontSize: '0.9rem' }}>
                                             <p style={{ fontWeight: '700', color: '#1e293b', margin: '0 0 14px', fontSize: '1rem' }}>{isHindi ? '📋 सांकेतिक लोन ब्रेकडाउन' : '📋 Indicative Loan Breakdown'}</p>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', color: '#475569' }}>
                                                 <span>{isHindi ? 'ऋण सीमा' : 'Loan Limit'}</span>
-                                                <strong style={{ color: '#1e293b' }}>{formatINR(displayedJourneyAmount)}</strong>
+                                                <strong style={{ color: '#1e293b' }}>{formatINR(offerDetailsPreviewAmount)}</strong>
                                             </div>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
                                                 <span>{isHindi ? `प्रोसेसिंग शुल्क (${processingFeePercentLabel})` : `Processing Fee (${processingFeePercentLabel})`}{hasProcessorFeeDiscount && <span style={{ color: '#10b981', marginLeft: '6px', fontSize: '0.85rem' }}>{isHindi ? '🎁 20% छूट' : '🎁 20% OFF'}</span>}</span>

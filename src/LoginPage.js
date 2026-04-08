@@ -3,8 +3,6 @@ import './LoginPage.css';
 import { Link, useNavigate } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
 import { clearUserSession } from './authSession';
-import { useLanguage } from './languageContext';
-import { getLocalizedName } from './nameLocalization';
 
 const preserveFirstProfilePic = (nextUser) => {
     const existingUser = JSON.parse(localStorage.getItem('user') || '{}');
@@ -55,7 +53,6 @@ const extractOfferAmountFromMessage = (message) => {
 // ];
 
 const LoginPage = () => {
-    const { language } = useLanguage();
     const VisibilityIcon = ({ visible }) => (
         <svg
             viewBox="0 0 24 24"
@@ -388,8 +385,6 @@ const LoginPage = () => {
                     if (data.token) {
                         localStorage.setItem('token', data.token);
                     }
-                    const displayName = mergedUser.full_name || 'Customer';
-                    const localizedDisplayName = getLocalizedName(displayName, language) || displayName;
                     const offeredAmount = Number(
                         data.offeredAmount
                         || mergedUser.current_offer?.offeredAmount
@@ -398,9 +393,6 @@ const LoginPage = () => {
                         || extractOfferAmountFromMessage(data.message)
                         || 0
                     );
-                    const congratsMsg = offeredAmount > 0
-                        ? `Congratulations ${localizedDisplayName}, your current eligible offer is up to ₹${offeredAmount.toLocaleString('en-IN')}`
-                        : `Welcome ${localizedDisplayName}. No current offer is available yet. Please complete the required verification steps.`;
                     // showPopup(congratsMsg, "success");
                     setTimeout(() => {
                         if (data.demoDisbursalReady) {

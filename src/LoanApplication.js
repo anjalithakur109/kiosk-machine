@@ -644,6 +644,10 @@ function LoanApplication() {
     const requestedAmountFromState = Number(location.state?.requestedAmount || 0);
     const isDemoDisbursalFlow = Boolean(location.state?.demoDisbursal);
     const storedUserSnapshot = JSON.parse(localStorage.getItem('user') || '{}');
+    const storedUserSnapshotEmail = String(storedUserSnapshot.email || '').trim();
+    const storedUserSnapshotFullName = String(storedUserSnapshot.full_name || '').trim();
+    const storedUserSnapshotMobile = String(storedUserSnapshot.mobile_number || '').trim();
+    const storedUserSnapshotPan = String(storedUserSnapshot.pan_number || '').trim();
     const isDemoDisbursalUser = String(storedUserSnapshot.mobile_number || '').trim() === DEMO_DISBURSAL_MOBILE;
 
     const [step, setStep] = useState(1);
@@ -699,9 +703,6 @@ function LoanApplication() {
     const displayedJourneyAmount = hasBackendApprovedOffer
         ? requestedAmount
         : preApprovedJourneyAmount;
-    const offerDetailsPreviewAmount = hasVerifiedAaData
-        ? displayedJourneyAmount
-        : PRE_AA_INDICATIVE_LOAN_LIMIT;
     const currentOfferPricing = fetchedData?.currentOffer?.pricing || null;
     const interestPerDayRate = normalizeRate(currentOfferPricing?.interestPerDay, DAILY_INTEREST_RATE, {
         treatZeroAsMissing: true
@@ -790,18 +791,23 @@ function LoanApplication() {
         setVerificationData((prev) => ({
             ...prev,
             aadhaarRequestId: prev.aadhaarRequestId || 'DEMO-AADHAAR-REQ',
-            officialEmail: prev.officialEmail || storedUserSnapshot.email || 'demo.disbursal@finncube.test',
+            officialEmail: prev.officialEmail || storedUserSnapshotEmail || 'demo.disbursal@finncube.test',
             selfieTempUrl: prev.selfieTempUrl || 'demo-selfie.png',
             faceMatchDone: true,
             faceMatchSimilarity: prev.faceMatchSimilarity ?? 99
         }));
         setLoanJourney(buildDemoLoanJourney({
             fetchedData,
-            storedUser: storedUserSnapshot,
+            storedUser: {
+                email: storedUserSnapshotEmail,
+                full_name: storedUserSnapshotFullName,
+                mobile_number: storedUserSnapshotMobile,
+                pan_number: storedUserSnapshotPan
+            },
             principal,
             tenureDays
         }));
-    }, [isDemoDisbursalFlow, isDemoDisbursalUser, fetchedData, requestedAmountFromState, step, storedUserSnapshot.email, storedUserSnapshot.full_name, storedUserSnapshot.mobile_number, storedUserSnapshot.pan_number]);
+    }, [isDemoDisbursalFlow, isDemoDisbursalUser, fetchedData, requestedAmountFromState, step, storedUserSnapshotEmail, storedUserSnapshotFullName, storedUserSnapshotMobile, storedUserSnapshotPan]);
 
     useEffect(() => {
         setSelectedTenure((prev) => {
@@ -1012,6 +1018,9 @@ function LoanApplication() {
         hasFreshAaProfile,
         moneyOneState
     });
+    const offerDetailsPreviewAmount = hasVerifiedAaData
+        ? displayedJourneyAmount
+        : PRE_AA_INDICATIVE_LOAN_LIMIT;
     const preferredAaIfscCode = String(
         moneyOneState.selectedAccount?.ifscCode
         || fetchedData?.camsProfile?.ifscCode
@@ -2443,7 +2452,7 @@ function LoanApplication() {
         };
 
         runPennyDrop();
-    }, [step, pennyDropStatus.started, pennyDropStatus.completed, bankDetails.accountNumber, bankDetails.ifscCode, fetchedData, expectedAccountLast4, validateEnteredAccountAgainstCamsEvent]);
+    }, [step, pennyDropStatus.started, pennyDropStatus.completed, bankDetails.accountNumber, bankDetails.ifscCode, fetchedData, expectedAccountLast4, validateEnteredAccountAgainstCamsEvent, isDemoDisbursalUser]);
 
     // Celebration effect for final step
     useEffect(() => {
@@ -2927,8 +2936,8 @@ function LoanApplication() {
                         selfieTempUrl: faceMatchPayload?.selfieUrl || selfieUrl
                     }));
                 }
-                const selectedAmount = Number(String(selectedOffer?.amount || '').replace(/[^\d.-]/g, '')) || 0;
-                const requestAmount = Number(selectedAmount || approvedLimitAmount || requestedAmount || 0);
+                const selectedOfferAmount = Number(String(selectedOffer?.amount || '').replace(/[^\d.-]/g, '')) || 0;
+                const requestAmount = Number(selectedOfferAmount || approvedLimitAmount || requestedAmount || 0);
                 const customerNameForLoan = String(
                     fetchedData?.creditReport?.applicant_name ||
                     fetchedData?.name ||
@@ -3093,7 +3102,6 @@ function LoanApplication() {
     const displayCustomerName = resolvedCustomerName.split(' ')[0] || 'Customer';
     const localizedDisplayCustomerName = getLocalizedName(displayCustomerName, language) || displayCustomerName;
     const localizedFetchedName = getLocalizedName(fetchedData?.name || '', language) || fetchedData?.name || '--';
-    const localizedAadhaarName = getLocalizedName(aadhaarFetchState.details?.name || '', language) || aadhaarFetchState.details?.name || '--';
     const tenureDays = clampLoanTenureDays(
         Number(String(loanJourney?.tenureDays || selectedOffer?.tenure || selectedTenure || '30').replace(/\D/g, '')) || 30
     );

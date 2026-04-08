@@ -30,7 +30,7 @@ const TRANSLATIONS = {
     modalApply: 'Apply Now ->',
     close: 'Close',
     slides: [
-      { image: process.env.PUBLIC_URL + '/nbfc.jpeg' },
+      { image: process.env.PUBLIC_URL + '/nbfc1.png' },
       { image: slide3, text: 'No CIBIL Required \n Apply now' },
       { image: process.env.PUBLIC_URL + '/image3_corporate_final.png', text: 'Zero Paperwork for Salaried Employees \n Apply now' },
       { image: process.env.PUBLIC_URL + '/Rahul_Sir1.png', text: 'Simple Process. Quick Disbursal. Trusted by Professionals \n Apply now' },
@@ -39,10 +39,10 @@ const TRANSLATIONS = {
       { image: process.env.PUBLIC_URL + '/travling.jpg', text: 'Salary khatam ho gayi,Pahado pe jana hai \n Apply now' },
       { image: process.env.PUBLIC_URL + '/indian_parents.png', text: 'Salary khatam ho gayi! \n Mummy papa ko anniversary gift Dena hai? \n Apply now' },
       { image: process.env.PUBLIC_URL + '/Dating+blog1.webp', text: 'Salary khatam ho gayi! \n Date pe jana hai \n Apply now' },
-      { image: process.env.PUBLIC_URL + '/Birthday3.png', text: 'Apke bacche ka birthday hai \n Salary khatam ho gayi \n Apply now' },
+      { image: process.env.PUBLIC_URL + '/birthday3.png', text: 'Apke bacche ka birthday hai \n Salary khatam ho gayi \n Apply now' },
       { image: process.env.PUBLIC_URL + '/school.jpg', text: 'Bacche ki school fees bharni hai? \n Salary khatam ho gayi \n Apply now' },
-      { image: process.env.PUBLIC_URL + '/hospital.jpg', text: 'Medical Emergency? \n We are here to help \n Apply now' },
-      { image: process.env.PUBLIC_URL + '/loan_rejection.png', text: "Loan Rejection se Pareshan Don't worry meri jaan? \n Apply now" },
+      { image: process.env.PUBLIC_URL + '/hospital1.png', text: 'Medical Emergency? \n We are here to help \n Apply now' },
+      { image: process.env.PUBLIC_URL + '/loan_rejection1.png', text: "Loan Rejection se Pareshan Don't worry meri jaan? \n Apply now" },
       { image: process.env.PUBLIC_URL + '/Insurance_Due.png', text: 'Insurance Premium due Pareshan Kyu? \n Apply now' }
     ],
     segmentLabels: {

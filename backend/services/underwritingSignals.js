@@ -528,6 +528,31 @@ function deriveSecuredLoanSalarySignals(tradelines = []) {
   }
 }
 
+function deriveSummaryBackedSecuredLoanSalarySignals(creditReport = {}) {
+  const maxAutoOrPersonalLoanAmount = toNumber(creditReport?.maxAutoOrPersonalLoanAmount)
+  const hasCarLoan = Boolean(creditReport?.hasCarLoan)
+
+  if (!hasCarLoan || maxAutoOrPersonalLoanAmount == null || maxAutoOrPersonalLoanAmount <= 0) {
+    return {
+      estimatedSalaryFromBureau: null,
+      bureauEstimatedLoanAmount: null
+    }
+  }
+
+  const inferredSalary = Number((maxAutoOrPersonalLoanAmount / 10).toFixed(2))
+  if (!(inferredSalary > 0)) {
+    return {
+      estimatedSalaryFromBureau: null,
+      bureauEstimatedLoanAmount: null
+    }
+  }
+
+  return {
+    estimatedSalaryFromBureau: inferredSalary,
+    bureauEstimatedLoanAmount: Number((inferredSalary * 0.4).toFixed(2))
+  }
+}
+
 function deriveActiveLoanAmountSignal(tradelines = []) {
   const activeTradelines = (Array.isArray(tradelines) ? tradelines : [])
     .filter((tradeline) => !tradeline?.isClosed)
@@ -637,6 +662,7 @@ function deriveCrifUnderwritingSignals(creditReport = {}) {
 
   const paydaySignals = derivePaydayLoanSignals(normalizedTradelines)
   const securedLoanSignals = deriveSecuredLoanSalarySignals(normalizedTradelines)
+  const summaryBackedSecuredLoanSignals = deriveSummaryBackedSecuredLoanSalarySignals(creditReport)
   const totalBorrowingLast24Months = normalizedTradelines
     .map((tradeline) => ({
       amount: toNumber(tradeline?.amount),
@@ -683,13 +709,20 @@ function deriveCrifUnderwritingSignals(creditReport = {}) {
 
   const paydayEstimatedSalary = toNumber(paydaySignals.estimatedSalaryFromBureau)
   const securedEstimatedSalary = toNumber(securedLoanSignals.estimatedSalaryFromBureau)
-  const useSecuredLoanSignals = securedEstimatedSalary !== null
-    && (paydayEstimatedSalary === null || securedEstimatedSalary > paydayEstimatedSalary)
+  const summaryBackedSecuredEstimatedSalary = toNumber(summaryBackedSecuredLoanSignals.estimatedSalaryFromBureau)
+  const preferredSecuredSignals = securedEstimatedSalary !== null
+    ? securedLoanSignals
+    : summaryBackedSecuredLoanSignals
+  const preferredSecuredEstimatedSalary = securedEstimatedSalary !== null
+    ? securedEstimatedSalary
+    : summaryBackedSecuredEstimatedSalary
+  const useSecuredLoanSignals = preferredSecuredEstimatedSalary !== null
+    && (paydayEstimatedSalary === null || preferredSecuredEstimatedSalary > paydayEstimatedSalary)
   const estimatedSalaryFromBureau = useSecuredLoanSignals
-    ? securedLoanSignals.estimatedSalaryFromBureau
+    ? preferredSecuredSignals.estimatedSalaryFromBureau
     : paydaySignals.estimatedSalaryFromBureau
   const bureauEstimatedLoanAmount = useSecuredLoanSignals
-    ? securedLoanSignals.bureauEstimatedLoanAmount
+    ? preferredSecuredSignals.bureauEstimatedLoanAmount
     : paydaySignals.bureauEstimatedLoanAmount
 
   return {

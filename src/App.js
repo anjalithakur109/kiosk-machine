@@ -4,6 +4,7 @@ import LandingPage from './LandingPage';
 import LoginPage from './LoginPage';
 import EligibilityPage from './EligibilityPage';
 import Dashboard from './Dashboard';
+import AdminDashboard from './AdminDashboard';
 import LoanApplication from './LoanApplication';
 import TroubleLoginPage from './TroubleLoginPage';
 import ESignPage from './ESignPage';
@@ -82,6 +83,7 @@ function App() {
             <Route path="/login" element={<LoginPage />} />
             <Route path="/check-eligibility" element={<EligibilityPage />} />
             <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+            <Route path="/admin" element={<AdminDashboard />} />
             <Route path="/apply-loan" element={<ProtectedRoute><LoanApplication /></ProtectedRoute>} />
             <Route path="/esign" element={<ProtectedRoute><ESignPage /></ProtectedRoute>} />
             <Route path="/payment-success" element={<PaymentSuccess />} />

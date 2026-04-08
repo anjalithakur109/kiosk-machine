@@ -6,6 +6,158 @@
  * - keep kiosk heartbeat and setup operations grouped with admin tooling
  */
 
+function parseJsonSafely(value, fallback = null) {
+  if (value == null) return fallback
+  if (typeof value === 'object') return value
+  try {
+    return JSON.parse(value)
+  } catch (_error) {
+    return fallback
+  }
+}
+
+function normalizeBrePassMode(value) {
+  const normalized = String(value || '').trim().toUpperCase()
+  if (['FULL_APPROVE', 'FEATURE_OVERRIDE_ONLY', 'DECLINE_OVERRIDE'].includes(normalized)) return normalized
+  return 'FULL_APPROVE'
+}
+
+function normalizeOptionalInteger(value) {
+  if (value === '' || value == null) return null
+  const parsed = Number(value)
+  return Number.isInteger(parsed) ? parsed : null
+}
+
+function normalizeScopeValue(value) {
+  if (value == null || value === '') return null
+  if (Array.isArray(value)) {
+    const normalized = value.map((item) => String(item || '').trim()).filter(Boolean)
+    return normalized.length ? normalized.join(',') : null
+  }
+  const normalized = String(value || '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)
+  return normalized.length ? normalized.join(',') : null
+}
+
+function normalizePanNumber(value) {
+  const normalized = String(value || '').trim().toUpperCase()
+  return normalized || null
+}
+
+function normalizeMobileNumber(value) {
+  const normalized = String(value || '').trim()
+  return normalized || null
+}
+
+function normalizeBrePassPayload(rawPayload = {}) {
+  const featureOverrides = rawPayload.feature_overrides && typeof rawPayload.feature_overrides === 'object'
+    ? rawPayload.feature_overrides
+    : (rawPayload.metadata?.featureOverrides && typeof rawPayload.metadata.featureOverrides === 'object'
+      ? rawPayload.metadata.featureOverrides
+      : {})
+
+  const decisionOverrides = rawPayload.decision_overrides && typeof rawPayload.decision_overrides === 'object'
+    ? rawPayload.decision_overrides
+    : (rawPayload.decision_override_payload && typeof rawPayload.decision_override_payload === 'object'
+      ? rawPayload.decision_override_payload
+      : null)
+
+  const conditions = rawPayload.conditions && typeof rawPayload.conditions === 'object'
+    ? rawPayload.conditions
+    : (rawPayload.conditions_json && typeof rawPayload.conditions_json === 'object'
+      ? rawPayload.conditions_json
+      : null)
+
+  const normalized = {
+    user_id: normalizeOptionalInteger(rawPayload.user_id),
+    mobile_number: normalizeMobileNumber(rawPayload.mobile_number),
+    pan_number: normalizePanNumber(rawPayload.pan_number),
+    pass_mode: normalizeBrePassMode(rawPayload.pass_mode),
+    priority: Number.isFinite(Number(rawPayload.priority)) ? Number(rawPayload.priority) : 0,
+    rule_scope: normalizeScopeValue(rawPayload.rule_scope),
+    engine_scope: normalizeScopeValue(rawPayload.engine_scope),
+    valid_from: rawPayload.valid_from ? String(rawPayload.valid_from).trim() : null,
+    expires_at: rawPayload.expires_at ? String(rawPayload.expires_at).trim() : null,
+    max_usage_count: normalizeOptionalInteger(rawPayload.max_usage_count),
+    is_active: rawPayload.is_active == null ? true : Boolean(rawPayload.is_active),
+    remarks: String(rawPayload.remarks || '').trim() || null,
+    created_by: String(rawPayload.created_by || rawPayload.performedBy || 'System').trim() || 'System',
+    approved_by: String(rawPayload.approved_by || '').trim() || null,
+    reference_id: String(rawPayload.reference_id || '').trim() || null,
+    metadata: { featureOverrides },
+    decision_override_payload: decisionOverrides,
+    conditions_json: conditions
+  }
+
+  return normalized
+}
+
+function validateBrePassPayload(payload = {}, { isCreate = false } = {}) {
+  if (!payload.user_id && !payload.mobile_number && !payload.pan_number) {
+    return 'At least one of user_id, mobile_number, or pan_number is required'
+  }
+  if (payload.pass_mode === 'FEATURE_OVERRIDE_ONLY') {
+    const hasFeatureOverrides = Object.keys(payload.metadata?.featureOverrides || {}).length > 0
+    const hasDecisionOverrides = Boolean(payload.decision_override_payload && Object.keys(payload.decision_override_payload).length)
+    if (!hasFeatureOverrides && !hasDecisionOverrides) {
+      return 'FEATURE_OVERRIDE_ONLY requires feature_overrides or decision_overrides'
+    }
+  }
+  if (payload.max_usage_count !== null && payload.max_usage_count <= 0) {
+    return 'max_usage_count must be greater than 0 when provided'
+  }
+  if (isCreate && !payload.created_by) {
+    return 'created_by or performedBy is required'
+  }
+  return null
+}
+
+function mapBrePassRow(row = {}) {
+  const metadata = parseJsonSafely(row.metadata, {}) || {}
+  const conditions = parseJsonSafely(row.conditions_json, null)
+  const decisionOverrides = parseJsonSafely(row.decision_override_payload, null)
+  const now = Date.now()
+  const validFromTs = row.valid_from ? new Date(row.valid_from).getTime() : null
+  const expiresAtTs = row.expires_at ? new Date(row.expires_at).getTime() : null
+  const usedCount = Number(row.used_count || 0)
+  const maxUsageCount = row.max_usage_count == null ? null : Number(row.max_usage_count)
+
+  return {
+    id: Number(row.id),
+    user_id: row.user_id == null ? null : Number(row.user_id),
+    mobile_number: row.mobile_number || null,
+    pan_number: row.pan_number || null,
+    pass_mode: normalizeBrePassMode(row.pass_mode),
+    priority: Number(row.priority || 0),
+    rule_scope: row.rule_scope ? String(row.rule_scope).split(',').map((item) => item.trim()).filter(Boolean) : [],
+    engine_scope: row.engine_scope ? String(row.engine_scope).split(',').map((item) => item.trim()).filter(Boolean) : [],
+    valid_from: row.valid_from || null,
+    expires_at: row.expires_at || null,
+    remarks: row.remarks || null,
+    created_by: row.created_by || null,
+    approved_by: row.approved_by || null,
+    reference_id: row.reference_id || null,
+    is_active: Boolean(row.is_active),
+    max_usage_count: maxUsageCount,
+    used_count: usedCount,
+    last_used_at: row.last_used_at || null,
+    metadata,
+    feature_overrides: metadata.featureOverrides && typeof metadata.featureOverrides === 'object' ? metadata.featureOverrides : {},
+    conditions_json: conditions,
+    conditions,
+    decision_override_payload: decisionOverrides,
+    created_at: row.created_at || null,
+    updated_at: row.updated_at || null,
+    status: {
+      is_expired: expiresAtTs != null && expiresAtTs < now,
+      is_scheduled: validFromTs != null && validFromTs > now,
+      usage_exhausted: maxUsageCount != null && usedCount >= maxUsageCount
+    }
+  }
+}
+
 function registerAdminRoutes(app, deps) {
   const {
     db,
@@ -658,6 +810,466 @@ function registerAdminRoutes(app, deps) {
         message: 'Client controls updated',
         client: { id: clientId, is_blocked: is_blocked ? 1 : 0, risk_level: normalizedRisk, admin_note: safeNote }
       })
+    } catch (err) {
+      res.status(500).json({ success: false, error: err.message })
+    }
+  })
+
+  app.get('/api/admin/crif-reports', async (req, res) => {
+    try {
+      const { page, pageSize, offset } = getPaginationQuery(req)
+      const search = String(req.query.search || '').trim()
+      const bureauStatus = String(req.query.bureau_status || '').trim()
+      const decodedType = String(req.query.decoded_report_type || '').trim().toLowerCase()
+      const sortDir = String(req.query.sortDir || 'DESC').toUpperCase() === 'ASC' ? 'ASC' : 'DESC'
+      const allowedSort = {
+        created_at: 'c.created_at',
+        report_generated_at: 'c.report_generated_at',
+        credit_score: 'c.credit_score',
+        applicant_name: 'c.applicant_name'
+      }
+      const sortBy = allowedSort[req.query.sortBy] || 'c.created_at'
+      const where = []
+      const params = []
+
+      if (search) {
+        where.push('(c.mobile_number LIKE ? OR c.pan_number LIKE ? OR c.inquiry_ref_no LIKE ? OR c.applicant_name LIKE ? OR u.full_name LIKE ?)')
+        params.push(safeLikeValue(search), safeLikeValue(search), safeLikeValue(search), safeLikeValue(search), safeLikeValue(search))
+      }
+      if (bureauStatus) {
+        where.push('c.bureau_status = ?')
+        params.push(bureauStatus)
+      }
+      if (decodedType) {
+        if (decodedType === 'html') {
+          where.push("(EXISTS (SELECT 1 FROM credit_bureau_reports r WHERE r.credit_bureau_check_id = c.id AND r.report_type = 'html') OR c.decoded_report_type = 'html')")
+        } else if (decodedType === 'pdf') {
+          where.push("c.decoded_report_type = 'pdf'")
+        }
+      }
+
+      const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : ''
+      const totalRows = await db.query(
+        `SELECT COUNT(*) AS total
+         FROM credit_bureau_checks c
+         LEFT JOIN users u ON u.id = c.user_id
+         ${whereSql}`,
+        params
+      )
+
+      const rows = await db.query(
+        `SELECT c.id, c.user_id, c.mobile_number, c.pan_number, c.provider_name, c.inquiry_ref_no, c.provider_reference_id,
+                c.bureau_status, c.credit_score, c.applicant_name, c.report_generated_at, c.decoded_report_type, c.created_at,
+                u.full_name AS user_full_name,
+                EXISTS (
+                  SELECT 1
+                  FROM credit_bureau_reports r
+                  WHERE r.credit_bureau_check_id = c.id
+                    AND r.report_type = 'html'
+                ) AS has_html_report,
+                CASE
+                  WHEN c.decoded_report_type = 'pdf' AND c.decoded_report_content IS NOT NULL THEN TRUE
+                  ELSE FALSE
+                END AS has_pdf_report,
+                c.parsed_summary
+         FROM credit_bureau_checks c
+         LEFT JOIN users u ON u.id = c.user_id
+         ${whereSql}
+         ORDER BY ${sortBy} ${sortDir}
+         LIMIT ? OFFSET ?`,
+        [...params, pageSize, offset]
+      )
+
+      const mappedRows = rows.map((row) => ({
+        id: Number(row.id),
+        user_id: row.user_id == null ? null : Number(row.user_id),
+        user_full_name: row.user_full_name || null,
+        mobile_number: row.mobile_number || null,
+        pan_number: row.pan_number || null,
+        provider_name: row.provider_name || null,
+        inquiry_ref_no: row.inquiry_ref_no || null,
+        provider_reference_id: row.provider_reference_id || null,
+        bureau_status: row.bureau_status || null,
+        credit_score: row.credit_score == null ? null : Number(row.credit_score),
+        applicant_name: row.applicant_name || null,
+        report_generated_at: row.report_generated_at || null,
+        decoded_report_type: row.decoded_report_type || null,
+        created_at: row.created_at || null,
+        has_html_report: Boolean(row.has_html_report),
+        has_pdf_report: Boolean(row.has_pdf_report),
+        parsed_summary: parseJsonSafely(row.parsed_summary, {}) || {}
+      }))
+
+      const paged = buildPagedResponse(mappedRows, totalRows[0]?.total || 0, page, pageSize)
+      res.json({ success: true, rows: paged.rows, reports: paged.rows, pagination: paged })
+    } catch (err) {
+      res.status(500).json({ success: false, error: err.message })
+    }
+  })
+
+  app.get('/api/admin/crif-reports/:id', async (req, res) => {
+    const reportId = Number(req.params.id)
+    if (!Number.isInteger(reportId) || reportId <= 0) {
+      return res.status(400).json({ success: false, message: 'Invalid CRIF report id' })
+    }
+
+    try {
+      const rows = await db.query(
+        `SELECT c.*, u.full_name AS user_full_name, u.email AS user_email
+         FROM credit_bureau_checks c
+         LEFT JOIN users u ON u.id = c.user_id
+         WHERE c.id = ?
+         LIMIT 1`,
+        [reportId]
+      )
+      if (!rows.length) {
+        return res.status(404).json({ success: false, message: 'CRIF report not found' })
+      }
+
+      const row = rows[0]
+      const htmlRows = await db.query(
+        `SELECT id, report_type
+         FROM credit_bureau_reports
+         WHERE credit_bureau_check_id = ?
+           AND report_type = 'html'
+         ORDER BY id DESC
+         LIMIT 1`,
+        [reportId]
+      )
+
+      const parsedSummary = parseJsonSafely(row.parsed_summary, {}) || {}
+      const responsePayload = parseJsonSafely(row.response_payload, null)
+      const requestPayload = parseJsonSafely(row.request_payload, null)
+
+      res.json({
+        success: true,
+        report: {
+          id: Number(row.id),
+          user_id: row.user_id == null ? null : Number(row.user_id),
+          user_full_name: row.user_full_name || null,
+          user_email: row.user_email || null,
+          mobile_number: row.mobile_number || null,
+          pan_number: row.pan_number || null,
+          provider_name: row.provider_name || null,
+          inquiry_ref_no: row.inquiry_ref_no || null,
+          provider_reference_id: row.provider_reference_id || null,
+          bureau_status: row.bureau_status || null,
+          credit_score: row.credit_score == null ? null : Number(row.credit_score),
+          applicant_name: row.applicant_name || null,
+          report_generated_at: row.report_generated_at || null,
+          decoded_report_type: row.decoded_report_type || null,
+          created_at: row.created_at || null,
+          parsed_summary: parsedSummary,
+          request_payload: requestPayload,
+          response_payload: responsePayload,
+          has_html_report: htmlRows.length > 0,
+          has_pdf_report: row.decoded_report_type === 'pdf' && Boolean(row.decoded_report_content),
+          view_url: `/api/admin/crif-reports/${row.id}/download`,
+          download_url: `/api/admin/crif-reports/${row.id}/download?download=1`
+        }
+      })
+    } catch (err) {
+      res.status(500).json({ success: false, error: err.message })
+    }
+  })
+
+  app.get('/api/admin/crif-reports/:id/download', async (req, res) => {
+    const reportId = Number(req.params.id)
+    if (!Number.isInteger(reportId) || reportId <= 0) {
+      return res.status(400).json({ success: false, message: 'Invalid CRIF report id' })
+    }
+
+    try {
+      const htmlRows = await db.query(
+        `SELECT report_content
+         FROM credit_bureau_reports
+         WHERE credit_bureau_check_id = ?
+           AND report_type = 'html'
+         ORDER BY id DESC
+         LIMIT 1`,
+        [reportId]
+      )
+
+      if (htmlRows.length && htmlRows[0].report_content) {
+        const rows = await db.query(
+          `SELECT id, inquiry_ref_no
+           FROM credit_bureau_checks
+           WHERE id = ?
+           LIMIT 1`,
+          [reportId]
+        )
+        if (!rows.length) {
+          return res.status(404).json({ success: false, message: 'CRIF report not found' })
+        }
+        const row = rows[0]
+        const download = String(req.query.download || '').trim() === '1'
+        res.setHeader('Content-Type', 'text/html; charset=utf-8')
+        res.setHeader('Content-Disposition', `${download ? 'attachment' : 'inline'}; filename="crif-report-${row.inquiry_ref_no || row.id}.html"`)
+        return res.send(htmlRows[0].report_content)
+      }
+
+      const rows = await db.query(
+        `SELECT id, inquiry_ref_no, decoded_report_type, decoded_report_content
+         FROM credit_bureau_checks
+         WHERE id = ?
+         LIMIT 1`,
+        [reportId]
+      )
+      if (!rows.length) {
+        return res.status(404).json({ success: false, message: 'CRIF report not found' })
+      }
+      const row = rows[0]
+      const download = String(req.query.download || '').trim() === '1'
+      if (row.decoded_report_type === 'pdf' && row.decoded_report_content) {
+        res.setHeader('Content-Type', 'application/pdf')
+        res.setHeader('Content-Disposition', `${download ? 'attachment' : 'inline'}; filename="crif-report-${row.inquiry_ref_no || row.id}.pdf"`)
+        return res.send(row.decoded_report_content)
+      }
+
+      return res.status(404).json({ success: false, message: 'Decoded report content not available for this CRIF report' })
+    } catch (err) {
+      res.status(500).json({ success: false, error: err.message })
+    }
+  })
+
+  app.get('/api/admin/bre-pass', async (req, res) => {
+    try {
+      const { page, pageSize, offset } = getPaginationQuery(req)
+      const search = String(req.query.search || '').trim()
+      const passMode = String(req.query.pass_mode || '').trim().toUpperCase()
+      const isActive = String(req.query.is_active || '').trim().toLowerCase()
+      const expired = String(req.query.expired || '').trim().toLowerCase()
+      const scheduled = String(req.query.scheduled || '').trim().toLowerCase()
+      const usageExhausted = String(req.query.usage_exhausted || '').trim().toLowerCase()
+      const approvedBy = String(req.query.approved_by || '').trim()
+      const referenceId = String(req.query.reference_id || '').trim()
+      const ruleScope = String(req.query.rule_scope || '').trim()
+      const engineScope = String(req.query.engine_scope || '').trim()
+      const sortDir = String(req.query.sortDir || 'DESC').toUpperCase() === 'ASC' ? 'ASC' : 'DESC'
+      const allowedSort = {
+        created_at: 'created_at',
+        updated_at: 'updated_at',
+        priority: 'priority',
+        used_count: 'used_count',
+        expires_at: 'expires_at'
+      }
+      const sortBy = allowedSort[req.query.sortBy] || 'updated_at'
+      const where = []
+      const params = []
+
+      if (search) {
+        where.push('(CAST(id AS CHAR) LIKE ? OR mobile_number LIKE ? OR pan_number LIKE ? OR reference_id LIKE ? OR remarks LIKE ?)')
+        params.push(safeLikeValue(search), safeLikeValue(search), safeLikeValue(search), safeLikeValue(search), safeLikeValue(search))
+      }
+      if (passMode) {
+        where.push('pass_mode = ?')
+        params.push(passMode)
+      }
+      if (isActive === 'true' || isActive === 'false') {
+        where.push('is_active = ?')
+        params.push(isActive === 'true' ? 1 : 0)
+      }
+      if (approvedBy) {
+        where.push('approved_by LIKE ?')
+        params.push(safeLikeValue(approvedBy))
+      }
+      if (referenceId) {
+        where.push('reference_id LIKE ?')
+        params.push(safeLikeValue(referenceId))
+      }
+      if (ruleScope) {
+        where.push('rule_scope LIKE ?')
+        params.push(safeLikeValue(ruleScope))
+      }
+      if (engineScope) {
+        where.push('engine_scope LIKE ?')
+        params.push(safeLikeValue(engineScope))
+      }
+      if (expired === 'true') where.push('expires_at IS NOT NULL AND expires_at < NOW()')
+      if (expired === 'false') where.push('(expires_at IS NULL OR expires_at >= NOW())')
+      if (scheduled === 'true') where.push('valid_from IS NOT NULL AND valid_from > NOW()')
+      if (scheduled === 'false') where.push('(valid_from IS NULL OR valid_from <= NOW())')
+      if (usageExhausted === 'true') where.push('max_usage_count IS NOT NULL AND used_count >= max_usage_count')
+      if (usageExhausted === 'false') where.push('(max_usage_count IS NULL OR used_count < max_usage_count)')
+
+      const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : ''
+      const totalRows = await db.query(`SELECT COUNT(*) AS total FROM bre_pass ${whereSql}`, params)
+      const rows = await db.query(
+        `SELECT *
+         FROM bre_pass
+         ${whereSql}
+         ORDER BY ${sortBy} ${sortDir}
+         LIMIT ? OFFSET ?`,
+        [...params, pageSize, offset]
+      )
+      const mappedRows = rows.map(mapBrePassRow)
+      const paged = buildPagedResponse(mappedRows, totalRows[0]?.total || 0, page, pageSize)
+      res.json({ success: true, rows: paged.rows, brePasses: paged.rows, pagination: paged })
+    } catch (err) {
+      res.status(500).json({ success: false, error: err.message })
+    }
+  })
+
+  app.get('/api/admin/bre-pass/:id', async (req, res) => {
+    const brePassId = Number(req.params.id)
+    if (!Number.isInteger(brePassId) || brePassId <= 0) {
+      return res.status(400).json({ success: false, message: 'Invalid BRE pass id' })
+    }
+    try {
+      const rows = await db.query('SELECT * FROM bre_pass WHERE id = ? LIMIT 1', [brePassId])
+      if (!rows.length) return res.status(404).json({ success: false, message: 'BRE pass not found' })
+      res.json({ success: true, brePass: mapBrePassRow(rows[0]) })
+    } catch (err) {
+      res.status(500).json({ success: false, error: err.message })
+    }
+  })
+
+  app.post('/api/admin/bre-pass', async (req, res) => {
+    const payload = normalizeBrePassPayload(req.body || {})
+    const validationError = validateBrePassPayload(payload, { isCreate: true })
+    if (validationError) {
+      return res.status(400).json({ success: false, message: validationError })
+    }
+
+    try {
+      const result = await db.execute(
+        `INSERT INTO bre_pass
+         (user_id, mobile_number, pan_number, pass_mode, priority, rule_scope, engine_scope, valid_from, remarks, created_by, approved_by, reference_id, is_active, expires_at, max_usage_count, metadata, conditions_json, decision_override_payload)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          payload.user_id,
+          payload.mobile_number,
+          payload.pan_number,
+          payload.pass_mode,
+          payload.priority,
+          payload.rule_scope,
+          payload.engine_scope,
+          payload.valid_from,
+          payload.remarks,
+          payload.created_by,
+          payload.approved_by,
+          payload.reference_id,
+          payload.is_active ? 1 : 0,
+          payload.expires_at,
+          payload.max_usage_count,
+          JSON.stringify(payload.metadata || {}),
+          payload.conditions_json ? JSON.stringify(payload.conditions_json) : null,
+          payload.decision_override_payload ? JSON.stringify(payload.decision_override_payload) : null
+        ]
+      )
+      const rows = await db.query('SELECT * FROM bre_pass WHERE id = ? LIMIT 1', [result.insertId])
+      const brePass = mapBrePassRow(rows[0] || {})
+      await logAudit(req, payload.created_by || 'System', `bre_pass:${brePass.id}`, 'BRE_PASS_CREATE', { reference_id: brePass.reference_id || null }, null, brePass)
+      res.json({ success: true, message: 'BRE pass created', brePass })
+    } catch (err) {
+      res.status(500).json({ success: false, error: err.message })
+    }
+  })
+
+  app.post('/api/admin/bre-pass/:id', async (req, res) => {
+    const brePassId = Number(req.params.id)
+    if (!Number.isInteger(brePassId) || brePassId <= 0) {
+      return res.status(400).json({ success: false, message: 'Invalid BRE pass id' })
+    }
+
+    const payload = normalizeBrePassPayload(req.body || {})
+    const validationError = validateBrePassPayload(payload)
+    if (validationError) {
+      return res.status(400).json({ success: false, message: validationError })
+    }
+
+    try {
+      const beforeRows = await db.query('SELECT * FROM bre_pass WHERE id = ? LIMIT 1', [brePassId])
+      if (!beforeRows.length) return res.status(404).json({ success: false, message: 'BRE pass not found' })
+      const before = mapBrePassRow(beforeRows[0])
+
+      await db.execute(
+        `UPDATE bre_pass
+         SET user_id = ?, mobile_number = ?, pan_number = ?, pass_mode = ?, priority = ?, rule_scope = ?, engine_scope = ?,
+             valid_from = ?, remarks = ?, created_by = COALESCE(created_by, ?), approved_by = ?, reference_id = ?, is_active = ?,
+             expires_at = ?, max_usage_count = ?, metadata = ?, conditions_json = ?, decision_override_payload = ?
+         WHERE id = ?`,
+        [
+          payload.user_id,
+          payload.mobile_number,
+          payload.pan_number,
+          payload.pass_mode,
+          payload.priority,
+          payload.rule_scope,
+          payload.engine_scope,
+          payload.valid_from,
+          payload.remarks,
+          payload.created_by,
+          payload.approved_by,
+          payload.reference_id,
+          payload.is_active ? 1 : 0,
+          payload.expires_at,
+          payload.max_usage_count,
+          JSON.stringify(payload.metadata || {}),
+          payload.conditions_json ? JSON.stringify(payload.conditions_json) : null,
+          payload.decision_override_payload ? JSON.stringify(payload.decision_override_payload) : null,
+          brePassId
+        ]
+      )
+
+      const afterRows = await db.query('SELECT * FROM bre_pass WHERE id = ? LIMIT 1', [brePassId])
+      const brePass = mapBrePassRow(afterRows[0] || {})
+      await logAudit(req, String(req.body?.performedBy || payload.created_by || 'System').trim() || 'System', `bre_pass:${brePass.id}`, 'BRE_PASS_UPDATE', { reference_id: brePass.reference_id || null }, before, brePass)
+      res.json({ success: true, message: 'BRE pass updated', brePass })
+    } catch (err) {
+      res.status(500).json({ success: false, error: err.message })
+    }
+  })
+
+  app.post('/api/admin/bre-pass/:id/toggle', async (req, res) => {
+    const brePassId = Number(req.params.id)
+    if (!Number.isInteger(brePassId) || brePassId <= 0) {
+      return res.status(400).json({ success: false, message: 'Invalid BRE pass id' })
+    }
+
+    const isActive = req.body?.is_active
+    if (typeof isActive === 'undefined') {
+      return res.status(400).json({ success: false, message: 'is_active is required' })
+    }
+
+    try {
+      const beforeRows = await db.query('SELECT * FROM bre_pass WHERE id = ? LIMIT 1', [brePassId])
+      if (!beforeRows.length) return res.status(404).json({ success: false, message: 'BRE pass not found' })
+      const before = mapBrePassRow(beforeRows[0])
+
+      await db.execute('UPDATE bre_pass SET is_active = ? WHERE id = ?', [isActive ? 1 : 0, brePassId])
+      const afterRows = await db.query('SELECT * FROM bre_pass WHERE id = ? LIMIT 1', [brePassId])
+      const brePass = mapBrePassRow(afterRows[0] || {})
+      await logAudit(req, String(req.body?.performedBy || 'System').trim() || 'System', `bre_pass:${brePass.id}`, 'BRE_PASS_TOGGLE', {}, before, brePass)
+      res.json({ success: true, message: `BRE pass ${isActive ? 'activated' : 'deactivated'}`, brePass })
+    } catch (err) {
+      res.status(500).json({ success: false, error: err.message })
+    }
+  })
+
+  app.post('/api/admin/bre-pass/:id/reset-usage', async (req, res) => {
+    const brePassId = Number(req.params.id)
+    if (!Number.isInteger(brePassId) || brePassId <= 0) {
+      return res.status(400).json({ success: false, message: 'Invalid BRE pass id' })
+    }
+
+    try {
+      const beforeRows = await db.query('SELECT * FROM bre_pass WHERE id = ? LIMIT 1', [brePassId])
+      if (!beforeRows.length) return res.status(404).json({ success: false, message: 'BRE pass not found' })
+      const before = mapBrePassRow(beforeRows[0])
+
+      await db.execute(
+        `UPDATE bre_pass
+         SET used_count = 0,
+             last_used_at = NULL
+         WHERE id = ?`,
+        [brePassId]
+      )
+
+      const afterRows = await db.query('SELECT * FROM bre_pass WHERE id = ? LIMIT 1', [brePassId])
+      const brePass = mapBrePassRow(afterRows[0] || {})
+      await logAudit(req, String(req.body?.performedBy || 'System').trim() || 'System', `bre_pass:${brePass.id}`, 'BRE_PASS_RESET_USAGE', {}, before, brePass)
+      res.json({ success: true, message: 'BRE pass usage reset', brePass })
     } catch (err) {
       res.status(500).json({ success: false, error: err.message })
     }

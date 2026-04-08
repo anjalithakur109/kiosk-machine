@@ -285,7 +285,10 @@ function resolveApprovedAmount(segment, snapshot, schema) {
         }]
       }
     }
-    const rawAmount = Math.min(salaryValue * Number(approvalPolicy.multiplier || 0), Number(approvalPolicy.maxLoanAmount || 0))
+    const configuredCap = toNumber(approvalPolicy.maxLoanAmount)
+    const rawAmount = configuredCap === null
+      ? salaryValue * Number(approvalPolicy.multiplier || 0)
+      : Math.min(salaryValue * Number(approvalPolicy.multiplier || 0), configuredCap)
     return {
       amount: roundDownToNearest(rawAmount, roundingNearest),
       calculation: 'SALARY_LINKED_CAPPED'

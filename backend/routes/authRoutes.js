@@ -54,14 +54,16 @@ function registerAuthRoutes(app, deps) {
     parseJsonObject,
     buildCamsProcessedDataModel,
     buildCamsSalaryProfile,
+    ACTIVE_BRE_ENGINE_VERSION,
     getRecentCamsSalarySignal,
     deriveCrifUnderwritingSignals,
     buildFinncubeUnderwritingSnapshot,
     evaluateEligibilityDecision,
     findActiveBrePass,
+    applyBrePassToUnderwritingSnapshot,
     applyBrePassToDecision,
-    evaluateOfferFromCreditReport,
-    PRE_APPROVED_LOAN_AMOUNT,
+    normalizeFinalOfferDecision,
+    noteBrePassUsage,
     insertOfferDecisionAuditLog,
     getFriendlyDecisionReason,
     issueUserAccessToken
@@ -121,22 +123,14 @@ function registerAuthRoutes(app, deps) {
     mobile,
     panNumber,
     panVerification,
-    creditReport
+    creditReport,
+    brePassRow = null
   }) {
     const breInput = {
       ...(creditReport || {}),
       dateOfBirth: panVerification?.dob || panVerification?.responseJson?.result?.dob || null
     }
     const breConfig = await getBreRuleConfigFromDb()
-    const legacyOfferDecision = evaluateOfferFromCreditReport(breInput, breConfig)
-    const legacyOfferWithDisplayReason = {
-      ...legacyOfferDecision,
-      displayReason: getFriendlyDecisionReason({
-        ...legacyOfferDecision,
-        decisionStatus: legacyOfferDecision?.ruleCode === 'AGE_ABOVE_LIMIT' ? 'DECLINED' : 'APPROVED',
-        approved: Number(legacyOfferDecision?.amount || 0) > 0 && legacyOfferDecision?.ruleCode !== 'AGE_ABOVE_LIMIT'
-      })
-    }
     const latestCamsProfile = await getLatestCamsSalaryProfile({
       mobileNumber: mobile,
       panNumber,
@@ -161,35 +155,32 @@ function registerAuthRoutes(app, deps) {
         ...aaSignals
       }
     })
-    const { decision, shadowDecision } = evaluateEligibilityDecision({
+    const {
+      underwritingSnapshot: effectiveUnderwritingSnapshot,
+      appliedOverrides: brePassFeatureOverrides
+    } = applyBrePassToUnderwritingSnapshot(underwritingSnapshot, brePassRow)
+    const { decision, shadowDecision, activeEngineVersion } = evaluateEligibilityDecision({
       creditReport: breInput,
       legacyConfig: breConfig,
-      underwritingSnapshot
+      underwritingSnapshot: effectiveUnderwritingSnapshot
     })
-    const fallbackToLegacy = !decision?.approved
-      && legacyOfferDecision?.ruleCode !== 'AGE_ABOVE_LIMIT'
-      && Number(legacyOfferDecision?.amount || 0) > 0
-    const effectiveDecision = fallbackToLegacy
-      ? {
-          ...legacyOfferWithDisplayReason,
-          approved: true,
-          decisionStatus: 'APPROVED',
-          offeredAmount: Number(legacyOfferDecision?.amount || 0),
-          isEligible: true
-        }
-      : decision
+    const effectiveDecision = normalizeFinalOfferDecision(decision, {
+      underwritingSnapshot: effectiveUnderwritingSnapshot,
+      creditScore: breInput?.creditScore ?? null,
+      salaryAmount: aaSignals?.monthlySalary ?? effectiveUnderwritingSnapshot?.monthlySalary ?? effectiveUnderwritingSnapshot?.totalSalary ?? null,
+      salarySource: aaSignals?.salarySource || effectiveUnderwritingSnapshot?.salarySource || null,
+      salaryDetectionMode: aaSignals?.salaryDetectionMode || effectiveUnderwritingSnapshot?.salaryDetectionMode || null
+    })
 
     return {
       breInput,
       aaSignals,
-      underwritingSnapshot,
+      underwritingSnapshot: effectiveUnderwritingSnapshot,
+      brePassFeatureOverrides,
+      activeEngineVersion,
       offerDecision: effectiveDecision,
       shadowDecision,
-      currentOffer: {
-        ...effectiveDecision,
-        offeredAmount: Number(effectiveDecision?.amount || 0),
-        isEligible: Number(effectiveDecision?.amount || 0) > 0
-      }
+      currentOffer: effectiveDecision
     }
   }
 
@@ -686,12 +677,16 @@ function registerAuthRoutes(app, deps) {
         const brePassRow = await findActiveBrePass({
           userId: targetUser.id || null,
           mobileNumber: mobile,
-          panNumber
+          panNumber,
+          sourceContext: 'auth_login_existing_user',
+          engineVersion: ACTIVE_BRE_ENGINE_VERSION
         });
         let {
           breInput,
           aaSignals,
           underwritingSnapshot,
+          brePassFeatureOverrides,
+          activeEngineVersion,
           offerDecision,
           shadowDecision,
           currentOffer
@@ -700,18 +695,26 @@ function registerAuthRoutes(app, deps) {
           mobile,
           panNumber,
           panVerification,
-          creditReport
+          creditReport,
+          brePassRow
         });
-        offerDecision = applyBrePassToDecision(offerDecision, brePassRow, {
-          fallbackAmount: PRE_APPROVED_LOAN_AMOUNT
+        offerDecision = normalizeFinalOfferDecision(applyBrePassToDecision(offerDecision, brePassRow), {
+          underwritingSnapshot,
+          creditScore: creditReport?.creditScore ?? null,
+          salaryAmount: aaSignals?.monthlySalary ?? underwritingSnapshot?.monthlySalary ?? underwritingSnapshot?.totalSalary ?? null,
+          salarySource: aaSignals?.salarySource || underwritingSnapshot?.salarySource || null,
+          salaryDetectionMode: aaSignals?.salaryDetectionMode || underwritingSnapshot?.salaryDetectionMode || null
         });
+        if (brePassRow) {
+          await noteBrePassUsage(brePassRow)
+        }
         currentOffer = {
           ...currentOffer,
           ...offerDecision,
           displayReason: getFriendlyDecisionReason({
             ...offerDecision,
             decisionStatus: offerDecision?.ruleCode === 'AGE_ABOVE_LIMIT' ? 'DECLINED' : 'APPROVED',
-            approved: Number(offerDecision?.amount || 0) > 0 && offerDecision?.ruleCode !== 'AGE_ABOVE_LIMIT'
+            approved: Boolean(offerDecision?.approved) && offerDecision?.ruleCode !== 'AGE_ABOVE_LIMIT'
           })
         };
         if (offerDecision.ruleCode === 'AGE_ABOVE_LIMIT') {
@@ -721,9 +724,7 @@ function registerAuthRoutes(app, deps) {
             offerRule: currentOffer
           })
         }
-        const offeredAmount = offerDecision?.approved
-          ? Number(offerDecision?.amount || 0)
-          : 0
+        const offeredAmount = Number(offerDecision?.offeredAmount || offerDecision?.amount || 0)
         const accessToken = issueUserAccessToken({ mobile })
         await insertOfferDecisionAuditLog({
           userId: targetUser.id || null,
@@ -750,8 +751,12 @@ function registerAuthRoutes(app, deps) {
             userType: 'existing',
             inquiryRefNo: breInput?.inquiryRefNo || creditReport?.inquiryRefNo || null,
             bureauStatus: breInput?.bureauStatus || creditReport?.bureauStatus || null,
+            activeEngineVersion,
             brePassApplied: Boolean(brePassRow),
-            brePassId: brePassRow?.id || null
+            brePassId: brePassRow?.id || null,
+            brePassMode: brePassRow?.pass_mode || null,
+            brePassFeatureOverridesApplied: Object.keys(brePassFeatureOverrides || {}).length > 0,
+            brePassFeatureOverrideFields: Object.keys(brePassFeatureOverrides || {})
           }
         })
 
@@ -855,12 +860,16 @@ function registerAuthRoutes(app, deps) {
         const brePassRow = await findActiveBrePass({
           userId: insertResult.insertId || null,
           mobileNumber: mobile,
-          panNumber
+          panNumber,
+          sourceContext: 'auth_login_new_user',
+          engineVersion: ACTIVE_BRE_ENGINE_VERSION
         });
         let {
           breInput,
           aaSignals,
           underwritingSnapshot,
+          brePassFeatureOverrides,
+          activeEngineVersion,
           offerDecision,
           shadowDecision,
           currentOffer
@@ -869,18 +878,26 @@ function registerAuthRoutes(app, deps) {
           mobile,
           panNumber,
           panVerification,
-          creditReport
+          creditReport,
+          brePassRow
         });
-        offerDecision = applyBrePassToDecision(offerDecision, brePassRow, {
-          fallbackAmount: PRE_APPROVED_LOAN_AMOUNT
+        offerDecision = normalizeFinalOfferDecision(applyBrePassToDecision(offerDecision, brePassRow), {
+          underwritingSnapshot,
+          creditScore: creditReport?.creditScore ?? null,
+          salaryAmount: aaSignals?.monthlySalary ?? underwritingSnapshot?.monthlySalary ?? underwritingSnapshot?.totalSalary ?? null,
+          salarySource: aaSignals?.salarySource || underwritingSnapshot?.salarySource || null,
+          salaryDetectionMode: aaSignals?.salaryDetectionMode || underwritingSnapshot?.salaryDetectionMode || null
         });
+        if (brePassRow) {
+          await noteBrePassUsage(brePassRow)
+        }
         currentOffer = {
           ...currentOffer,
           ...offerDecision,
           displayReason: getFriendlyDecisionReason({
             ...offerDecision,
             decisionStatus: offerDecision?.ruleCode === 'AGE_ABOVE_LIMIT' ? 'DECLINED' : 'APPROVED',
-            approved: Number(offerDecision?.amount || 0) > 0 && offerDecision?.ruleCode !== 'AGE_ABOVE_LIMIT'
+            approved: Boolean(offerDecision?.approved) && offerDecision?.ruleCode !== 'AGE_ABOVE_LIMIT'
           })
         };
         if (offerDecision.ruleCode === 'AGE_ABOVE_LIMIT') {
@@ -890,9 +907,7 @@ function registerAuthRoutes(app, deps) {
             offerRule: currentOffer
           })
         }
-        const offeredAmount = offerDecision?.approved
-          ? Number(offerDecision?.amount || 0)
-          : 0
+        const offeredAmount = Number(offerDecision?.offeredAmount || offerDecision?.amount || 0)
         const accessToken = issueUserAccessToken({ mobile })
         await insertOfferDecisionAuditLog({
           userId: insertResult.insertId || null,
@@ -919,8 +934,12 @@ function registerAuthRoutes(app, deps) {
             userType: 'new',
             inquiryRefNo: breInput?.inquiryRefNo || creditReport?.inquiryRefNo || null,
             bureauStatus: breInput?.bureauStatus || creditReport?.bureauStatus || null,
+            activeEngineVersion,
             brePassApplied: Boolean(brePassRow),
-            brePassId: brePassRow?.id || null
+            brePassId: brePassRow?.id || null,
+            brePassMode: brePassRow?.pass_mode || null,
+            brePassFeatureOverridesApplied: Object.keys(brePassFeatureOverrides || {}).length > 0,
+            brePassFeatureOverrideFields: Object.keys(brePassFeatureOverrides || {})
           }
         })
 

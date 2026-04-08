@@ -137,6 +137,7 @@ From `creditReport`:
 ## 4. Configurable Parameters (Env-Based)
 
 Configured via `.env` (backend-loaded):
+- `BRE_OFFER_LOW_SCORE_AMOUNT` (default `10000`)
 - `BRE_OFFER_HIGH_TIER_AMOUNT` (default `50000`)
 - `BRE_OFFER_SCORE_700_PLUS_AMOUNT` (default `40000`)
 - `BRE_OFFER_SCORE_650_699_AMOUNT` (default `40000`)

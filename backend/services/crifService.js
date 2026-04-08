@@ -81,6 +81,94 @@ function normalizeCrifDate(value) {
   return null
 }
 
+function collectScalarValues(node, collector = []) {
+  if (node === null || typeof node === 'undefined') return collector
+  if (Array.isArray(node)) {
+    node.forEach((item) => collectScalarValues(item, collector))
+    return collector
+  }
+  if (typeof node === 'object') {
+    Object.values(node).forEach((value) => collectScalarValues(value, collector))
+    return collector
+  }
+  collector.push(node)
+  return collector
+}
+
+function normalizePaymentHistoryToken(token) {
+  const normalized = String(token || '').trim().toUpperCase()
+  if (!normalized) return null
+  if (['STD', '000', '0', 'XXX', 'NA', 'N/A'].includes(normalized)) return 0
+  if (['SMA', 'SUB', 'DBT', 'LSS', 'WOF', 'SET', 'LOSS'].includes(normalized)) return 90
+  if (/^\d{1,3}$/.test(normalized)) return Number(normalized)
+  return null
+}
+
+function extractRecentDpdFromHistoryValue(value) {
+  if (value === null || typeof value === 'undefined') return null
+  const scalars = collectScalarValues(value, [])
+  const candidates = []
+
+  for (const scalar of scalars) {
+    const raw = String(scalar || '').trim()
+    if (!raw) continue
+
+    if (/^[A-Za-z0-9|/, -]+$/.test(raw)) {
+      const tokens = raw
+        .split(/[\s|,/-]+/)
+        .map((token) => normalizePaymentHistoryToken(token))
+        .filter((token) => token !== null)
+      if (tokens.length) {
+        candidates.push(...tokens.slice(0, 3))
+      }
+    }
+  }
+
+  if (!candidates.length) return null
+  return Math.max(...candidates)
+}
+
+function extractRecentDpdSignals(tradeline, parseNumberLike) {
+  const directLast3MonthKeys = [
+    'MAX-DPD-LAST-3-MONTHS',
+    'MAX DPD LAST 3 MONTHS',
+    'MAX-DPD-3M',
+    'DPD-LAST-3-MONTHS',
+    'DPD IN LAST 3 MONTHS',
+    'DAYS-PAST-DUE-LAST-3-MONTHS'
+  ]
+
+  for (const key of directLast3MonthKeys) {
+    const numeric = parseNumberLike(tradeline?.[key])
+    if (numeric !== null) {
+      return {
+        maxDpdLast3Months: numeric,
+        dpdSource: key
+      }
+    }
+  }
+
+  const paymentHistoryCandidates = Object.entries(tradeline || {})
+    .filter(([key]) => /(PAYMENT|HISTORY|DPD|PAST DUE|DAYS PAST DUE)/i.test(String(key || '')))
+
+  let maxDpdLast3Months = null
+  let dpdSource = null
+
+  for (const [key, value] of paymentHistoryCandidates) {
+    const derived = extractRecentDpdFromHistoryValue(value)
+    if (derived === null) continue
+    if (maxDpdLast3Months === null || derived > maxDpdLast3Months) {
+      maxDpdLast3Months = derived
+      dpdSource = key
+    }
+  }
+
+  return {
+    maxDpdLast3Months,
+    dpdSource
+  }
+}
+
 function normalizeTradeline(tradeline, parseNumberLike) {
   const amount = extractTradelineAmount(tradeline, parseNumberLike)
   const currentBalance = parseNumberLike(
@@ -105,6 +193,7 @@ function normalizeTradeline(tradeline, parseNumberLike) {
     ?? null
   )
   const accountStatus = String(tradeline?.['ACCOUNT-STATUS'] ?? tradeline?.STATUS ?? '').trim().toLowerCase()
+  const dpdSignals = extractRecentDpdSignals(tradeline, parseNumberLike)
 
   return {
     typeText: extractTradelineTypeText(tradeline),
@@ -113,6 +202,8 @@ function normalizeTradeline(tradeline, parseNumberLike) {
     disbursedDate,
     closedDate,
     accountStatus,
+    maxDpdLast3Months: dpdSignals.maxDpdLast3Months,
+    dpdSource: dpdSignals.dpdSource,
     isClosed: Boolean(closedDate)
       || ['closed', 'settled', 'written off', 'written-off', 'suit filed', 'post write off', 'post-written off'].includes(accountStatus)
   }

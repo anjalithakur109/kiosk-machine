@@ -336,6 +336,7 @@ function registerSupportRoutes(app, deps) {
     parseJsonObject,
     buildCamsProcessedDataModel,
     buildCamsSalaryProfile,
+    ACTIVE_BRE_ENGINE_VERSION,
     getLatestCamsPushDataRecord,
     getSimpleAaStatus,
     SIMPLE_AA_STATUS,
@@ -347,9 +348,11 @@ function registerSupportRoutes(app, deps) {
     deriveCrifUnderwritingSignals,
     buildFinncubeUnderwritingSnapshot,
     findActiveBrePass,
+    applyBrePassToUnderwritingSnapshot,
     applyBrePassToDecision,
+    normalizeFinalOfferDecision,
+    noteBrePassUsage,
     evaluateEligibilityDecision,
-    PRE_APPROVED_LOAN_AMOUNT,
     logAaEvent,
     getRuntimeFeatureConfigFromDb,
     insertOfferDecisionAuditLog,
@@ -802,20 +805,30 @@ function registerSupportRoutes(app, deps) {
           }
         })
         const breConfig = await getBreRuleConfigFromDb()
-        const { decision: rawCurrentOfferDecision } = evaluateEligibilityDecision({
-          creditReport: breInput,
-          legacyConfig: breConfig,
-          underwritingSnapshot
-        })
         const brePassRow = await findActiveBrePass({
           userId: user.id || null,
           mobileNumber: mobile,
-          panNumber: user.pan_number || null
+          panNumber: user.pan_number || null,
+          sourceContext: 'user_data_current_offer',
+          engineVersion: ACTIVE_BRE_ENGINE_VERSION
         })
-        const currentOfferDecision = applyBrePassToDecision(rawCurrentOfferDecision, brePassRow, {
-          fallbackAmount: PRE_APPROVED_LOAN_AMOUNT
+        const {
+          underwritingSnapshot: effectiveUnderwritingSnapshot,
+          appliedOverrides: brePassFeatureOverrides
+        } = applyBrePassToUnderwritingSnapshot(underwritingSnapshot, brePassRow)
+        const { decision: rawCurrentOfferDecision, activeEngineVersion } = evaluateEligibilityDecision({
+          creditReport: breInput,
+          legacyConfig: breConfig,
+          underwritingSnapshot: effectiveUnderwritingSnapshot
         })
-        const currentOfferedAmount = Number(currentOfferDecision?.amount || PRE_APPROVED_LOAN_AMOUNT || 0)
+        const currentOfferDecision = normalizeFinalOfferDecision(applyBrePassToDecision(rawCurrentOfferDecision, brePassRow), {
+          underwritingSnapshot: effectiveUnderwritingSnapshot,
+          creditScore: latestCreditReport?.creditScore ?? resolvedCibilScore ?? null,
+          salaryAmount: aaSignals?.monthlySalary ?? effectiveUnderwritingSnapshot?.monthlySalary ?? effectiveUnderwritingSnapshot?.totalSalary ?? null,
+          salarySource: aaSignals?.salarySource || effectiveUnderwritingSnapshot?.salarySource || null,
+          salaryDetectionMode: aaSignals?.salaryDetectionMode || effectiveUnderwritingSnapshot?.salaryDetectionMode || null
+        })
+        const currentOfferedAmount = Number(currentOfferDecision?.offeredAmount || currentOfferDecision?.amount || 0)
         await insertOfferDecisionAuditLog({
           userId: user.id || null,
           mobileNumber: mobile,
@@ -830,19 +843,23 @@ function registerSupportRoutes(app, deps) {
           segmentCode: currentOfferDecision?.segment || currentOfferDecision?.segmentCode || null,
           productCode: currentOfferDecision?.product || currentOfferDecision?.productCode || null,
           creditScore: latestCreditReport?.creditScore ?? null,
-          salaryAmount: aaSignals?.monthlySalary ?? underwritingSnapshot?.salaryAmount ?? null,
-          salarySource: aaSignals?.salarySource || underwritingSnapshot?.salarySource || null,
+          salaryAmount: aaSignals?.monthlySalary ?? effectiveUnderwritingSnapshot?.salaryAmount ?? null,
+          salarySource: aaSignals?.salarySource || effectiveUnderwritingSnapshot?.salarySource || null,
           salaryDetectionMode: aaSignals?.salaryDetectionMode || null,
-          underwritingSnapshot,
+          underwritingSnapshot: effectiveUnderwritingSnapshot,
           decisionPayload: currentOfferDecision,
           metadata: {
             route: '/api/user-data',
             inquiryRefNo: latestCreditReport?.inquiryRefNo || null,
             bureauStatus: latestCreditReport?.bureauStatus || null,
+            activeEngineVersion,
             aaStatus: aaStatusPayload?.status || null,
             aaPhase: aaStatusPayload?.phase || null,
             brePassApplied: Boolean(brePassRow),
-            brePassId: brePassRow?.id || null
+            brePassId: brePassRow?.id || null,
+            brePassMode: brePassRow?.pass_mode || null,
+            brePassFeatureOverridesApplied: Object.keys(brePassFeatureOverrides || {}).length > 0,
+            brePassFeatureOverrideFields: Object.keys(brePassFeatureOverrides || {})
           }
         })
 
@@ -857,18 +874,24 @@ function registerSupportRoutes(app, deps) {
             pan_address: panAddress,
             cibil_score: resolvedCibilScore,
             current_offer: {
+              approved: Boolean(currentOfferDecision?.approved),
+              amount: currentOfferDecision?.approved ? currentOfferedAmount : 0,
               offeredAmount: currentOfferDecision?.approved ? currentOfferedAmount : 0,
               isEligible: Boolean(currentOfferDecision?.approved),
               decisionStatus: currentOfferDecision?.decisionStatus || null,
               ruleCode: currentOfferDecision?.ruleCode || null,
               reason: currentOfferDecision?.reason || null,
               displayReason: currentOfferDecision?.displayReason || null,
+              decisionExplanationTitle: currentOfferDecision?.decisionExplanationTitle || null,
+              decisionExplanation: currentOfferDecision?.decisionExplanation || null,
+              decisionMethod: currentOfferDecision?.decisionMethod || null,
+              decisionSignalSummary: currentOfferDecision?.decisionSignalSummary || null,
               pricing: currentOfferDecision?.pricing || null,
               maxTenureDays: currentOfferDecision?.maxTenureDays || null
             },
             marketing_limit: currentOfferDecision?.approved
               ? currentOfferedAmount
-              : (Number(user.marketing_limit || 0) || 100000),
+              : 0,
             credit_report: latestCreditReport,
             aadhaar_verification: aadhaarVerificationRows[0] ? mapEAadhaarRowToResponse(aadhaarVerificationRows[0]) : null,
             saved_bank_suggestion: savedBankSuggestion,

@@ -20,7 +20,7 @@ function envNumber(name, fallback) {
 }
 
 const DEFAULT_OFFER_RULE_CONFIG = {
-  lowScoreAmount: envNumber('BRE_OFFER_LOW_SCORE_AMOUNT', 5000),
+  lowScoreAmount: envNumber('BRE_OFFER_LOW_SCORE_AMOUNT', 10000),
   defaultAmount: envNumber('BRE_OFFER_DEFAULT_AMOUNT', 10000),
   highTierAmount: envNumber('BRE_OFFER_HIGH_TIER_AMOUNT', 50000),
   score700TierAmount: envNumber('BRE_OFFER_SCORE_700_PLUS_AMOUNT', 40000),

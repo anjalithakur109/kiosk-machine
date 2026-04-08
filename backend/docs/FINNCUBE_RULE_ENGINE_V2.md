@@ -141,3 +141,19 @@ New fields:
 - V2 is strict about missing underwriting fields and returns `INSUFFICIENT_DATA` rather than silently approving.
 - The super-prime `>750` segment intentionally keeps pricing unset until business finalizes it.
 - Current login and onboarding flows still use the legacy rule path; only `/api/check-eligibility` is version-switched in this change.
+
+## Active Rule Summary
+- No Score / New to Credit:
+  salary must be `>= 25000`, salary must come from AA, loan amount is fixed `10000`, interest `1%` per day, PF `10%`.
+- `510-599` CIBIL:
+  salary must be `>= 25000`, no settlement/default in last 3 months, overdue in last 3 months must be `<= 5000`, loan amount is `40%` of salary capped at `20000`, interest `1.25%` per day, PF `12%`.
+- `600-750` CIBIL:
+  must pass bureau + AA hygiene checks, loan amount is the lowest eligible amount from AA salary, bureau payday-loan average, AA small-credit average, or active-loan-based estimate, capped at `50000`, interest `1%` per day, PF `10%`.
+- `>750` CIBIL:
+  salary must be `>= 150000`, salary must be from AA, no active loans, no settlement in 3 years, loan amount `80000`.
+
+## Policy Control
+The system is rule-driven, not self-learning:
+- it will follow the central rule schema in `backend/businessRules/finncubeRuleEngine.v2.json`
+- it can infer underwriting signals from AA and CRIF data
+- it should not change lending policy automatically without an approved rule update

@@ -494,29 +494,43 @@ function deriveActiveLoanAmountSignal(tradelines = []) {
     .filter((tradeline) => !tradeline?.isClosed)
     .map((tradeline) => {
       const loanType = classifyTradelineType(tradeline?.typeText)
-      const amount = toNumber(tradeline?.amount ?? tradeline?.currentBalance)
+      const amount = toNumber(tradeline?.currentBalance ?? tradeline?.amount)
       if (amount == null || amount <= 0) return null
 
+      const isSmallTicket = amount < 50000
+
       if (loanType === 'HOME_LOAN') {
+        const emiPercent = 0.0075
+        const debtToIncomeRatio = 0.65
+        const estimatedEmi = amount * emiPercent
+        const estimatedIncome = estimatedEmi / debtToIncomeRatio
         return {
           loanType,
-          eligibleAmount: amount * 0.65
+          eligibleAmount: estimatedIncome * 0.4,
+          estimatedEmi,
+          estimatedIncome
         }
       }
 
       if (loanType === 'CAR_LOAN') {
+        const emiPercent = isSmallTicket ? 0.025 : 0.015
         const debtToIncomeRatio = 0.65
         return {
           loanType,
-          eligibleAmount: amount * debtToIncomeRatio
+          eligibleAmount: ((amount * emiPercent) / debtToIncomeRatio) * 0.4,
+          estimatedEmi: amount * emiPercent,
+          estimatedIncome: (amount * emiPercent) / debtToIncomeRatio
         }
       }
 
       if (loanType === 'PERSONAL_LOAN') {
+        const emiPercent = isSmallTicket ? 0.05 : 0.03
         const debtToIncomeRatio = 0.55
         return {
           loanType,
-          eligibleAmount: amount * debtToIncomeRatio
+          eligibleAmount: ((amount * emiPercent) / debtToIncomeRatio) * 0.4,
+          estimatedEmi: amount * emiPercent,
+          estimatedIncome: (amount * emiPercent) / debtToIncomeRatio
         }
       }
 
@@ -527,6 +541,53 @@ function deriveActiveLoanAmountSignal(tradelines = []) {
 
   if (!activeTradelines.length) return null
   return Number(Math.min(...activeTradelines.map((item) => item.eligibleAmount)).toFixed(2))
+}
+
+function deriveMaxDpdLast3Months(creditReport = {}, normalizedTradelines = []) {
+  const tradelineDpds = (Array.isArray(normalizedTradelines) ? normalizedTradelines : [])
+    .map((tradeline) => toNumber(tradeline?.maxDpdLast3Months))
+    .filter((value) => value !== null)
+
+  if (tradelineDpds.length) {
+    return Math.max(...tradelineDpds)
+  }
+
+  const performAttributes = Array.isArray(creditReport?.accountSummary?.['PERFORM-ATTRIBUTES'])
+    ? creditReport.accountSummary['PERFORM-ATTRIBUTES']
+    : []
+  const attrMap = {}
+  for (const item of performAttributes) {
+    const key = String(item?.['ATTR-NAME'] || '').trim().toUpperCase()
+    if (!key) continue
+    attrMap[key] = item?.['ATTR-VALUE']
+  }
+
+  const directAttributeKeys = [
+    'MAX-DPD-LAST-3-MONTHS',
+    'MAX-DPD-IN-LAST-3-MONTHS',
+    'MAX DAYS PAST DUE IN LAST 3 MONTHS'
+  ]
+  for (const key of directAttributeKeys) {
+    const numeric = toNumber(attrMap[key])
+    if (numeric !== null) return numeric
+  }
+
+  const delinquencySignals = [
+    toNumber(attrMap['NEW-DELINQ-ACCOUNT-IN-LAST-SIX-MONTHS']),
+    toNumber(attrMap['NUMBER-OF-LOANS-DELINQUENT-IN-LAST-12-MONTHS']),
+    toNumber(attrMap['MAX-DELINQ-INCREASE-12-MONTHS']),
+    toNumber(attrMap['TOTAL-DELINQ-INCREASE-12-MONTHS'])
+  ].filter((value) => value !== null)
+
+  if (delinquencySignals.some((value) => value > 0)) {
+    return 30
+  }
+
+  if (creditReport?.goodRepaymentHistoryRecently === true) {
+    return 0
+  }
+
+  return null
 }
 
 function deriveCrifUnderwritingSignals(creditReport = {}) {
@@ -569,7 +630,7 @@ function deriveCrifUnderwritingSignals(creditReport = {}) {
     return isWithinMonths(eventDate, 3) && hasStatusKeyword(tradeline?.accountStatus, ['written off', 'written-off', 'post write off', 'post-written off'])
   }).length
 
-  const maxDpdLast3Months = creditReport?.goodRepaymentHistoryRecently === true ? 0 : null
+  const maxDpdLast3Months = deriveMaxDpdLast3Months(creditReport, normalizedTradelines)
   const activeLoanBasedAmount = deriveActiveLoanAmountSignal(normalizedTradelines)
   const hasBureauLoanSignal = Boolean(
     creditReport?.hasHomeLoan

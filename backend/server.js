@@ -15,7 +15,7 @@ const os = require('os');
 const nodemailer = require('nodemailer');
 const { loadEnv } = require('./loadEnv');
 const { DEFAULT_OFFER_RULE_CONFIG, evaluateOfferFromCreditReport } = require('./businessRules/offerRuleEngine');
-const { buildFinncubeUnderwritingSnapshot, evaluateEligibilityDecision, getFriendlyDecisionReason } = require('./businessRules/eligibilityRuleEngine');
+const { ENGINE_VERSIONS, buildFinncubeUnderwritingSnapshot, evaluateEligibilityDecision, getFriendlyDecisionReason } = require('./businessRules/eligibilityRuleEngine');
 const { analyzeAaSalaryTransactions } = require('./businessRules/salaryRuleEngine');
 const { getRecentCamsSalarySignal, deriveCrifUnderwritingSignals } = require('./services/underwritingSignals');
 const { fetchAndStoreCrifCreditReport: fetchAndStoreCrifCreditReportService } = require('./services/crifService');
@@ -38,6 +38,10 @@ const { registerSupportRoutes } = require('./routes/supportRoutes');
 const { registerMediaRoutes } = require('./routes/mediaRoutes');
 const { registerVoucherRoutes } = require('./routes/voucherRoutes');
 const { registerWebhookRoutes } = require('./routes/webhookRoutes');
+
+const ACTIVE_BRE_ENGINE_VERSION = String(process.env.BRE_ENGINE_VERSION || ENGINE_VERSIONS.FINNCUBE_V2).trim().toUpperCase() === ENGINE_VERSIONS.LEGACY_V1
+    ? ENGINE_VERSIONS.LEGACY_V1
+    : ENGINE_VERSIONS.FINNCUBE_V2;
 const {
     logBankVerificationEvent,
     logBankVerificationDetails,
@@ -63,6 +67,7 @@ const getUserByMobile = (mobile) => getUserByMobileService(mobile, { db });
 
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 const PRE_APPROVED_LOAN_AMOUNT = 100000;
+const GLOBAL_MAX_LOAN_AMOUNT = 100000;
 const PROCESSING_FEE_RATE = 0.10;
 const GST_ON_FEE_RATE = 0.18;
 const requestContextStorage = new AsyncLocalStorage();
@@ -5531,6 +5536,7 @@ async function insertFaceMatchLog({
 }
 
 const BRE_SETTING_DEFINITIONS = {
+    lowScoreAmount: { valueType: 'number', defaultValue: DEFAULT_OFFER_RULE_CONFIG.lowScoreAmount, description: 'Minimum offer amount for bureau score below the low-score threshold' },
     defaultAmount: { valueType: 'number', defaultValue: DEFAULT_OFFER_RULE_CONFIG.defaultAmount, description: 'Fallback offer amount when no higher rule matches' },
     highTierAmount: { valueType: 'number', defaultValue: DEFAULT_OFFER_RULE_CONFIG.highTierAmount, description: 'Offer amount for top-tier borrowers' },
     score700TierAmount: { valueType: 'number', defaultValue: DEFAULT_OFFER_RULE_CONFIG.score700TierAmount, description: 'Offer amount for bureau score >= 700' },
@@ -5583,22 +5589,133 @@ async function ensureBrePassTable() {
             user_id INT NULL,
             mobile_number VARCHAR(15) NULL,
             pan_number VARCHAR(10) NULL,
+            pass_mode VARCHAR(50) NOT NULL DEFAULT 'FULL_APPROVE',
+            priority INT NOT NULL DEFAULT 0,
+            rule_scope VARCHAR(255) NULL,
+            engine_scope VARCHAR(255) NULL,
+            valid_from DATETIME NULL,
             remarks VARCHAR(255) NULL,
             created_by VARCHAR(100) NULL,
+            approved_by VARCHAR(100) NULL,
+            reference_id VARCHAR(150) NULL,
             is_active BOOLEAN NOT NULL DEFAULT TRUE,
             expires_at DATETIME NULL,
+            max_usage_count INT NULL,
+            used_count INT NOT NULL DEFAULT 0,
+            last_used_at DATETIME NULL,
             metadata JSON NULL,
+            conditions_json JSON NULL,
+            decision_override_payload JSON NULL,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
             INDEX idx_bre_pass_user_active (user_id, is_active),
             INDEX idx_bre_pass_mobile_active (mobile_number, is_active),
             INDEX idx_bre_pass_pan_active (pan_number, is_active),
+            INDEX idx_bre_pass_priority (priority),
             INDEX idx_bre_pass_expires_at (expires_at)
         )
     `);
+
+    await ensureTableColumn('bre_pass', 'pass_mode', "VARCHAR(50) NOT NULL DEFAULT 'FULL_APPROVE'");
+    await ensureTableColumn('bre_pass', 'priority', 'INT NOT NULL DEFAULT 0');
+    await ensureTableColumn('bre_pass', 'rule_scope', 'VARCHAR(255) NULL');
+    await ensureTableColumn('bre_pass', 'engine_scope', 'VARCHAR(255) NULL');
+    await ensureTableColumn('bre_pass', 'valid_from', 'DATETIME NULL');
+    await ensureTableColumn('bre_pass', 'approved_by', 'VARCHAR(100) NULL');
+    await ensureTableColumn('bre_pass', 'reference_id', 'VARCHAR(150) NULL');
+    await ensureTableColumn('bre_pass', 'max_usage_count', 'INT NULL');
+    await ensureTableColumn('bre_pass', 'used_count', 'INT NOT NULL DEFAULT 0');
+    await ensureTableColumn('bre_pass', 'last_used_at', 'DATETIME NULL');
+    await ensureTableColumn('bre_pass', 'conditions_json', 'JSON NULL');
+    await ensureTableColumn('bre_pass', 'decision_override_payload', 'JSON NULL');
+
+    const safeMigrationExecute = async (sql) => {
+        try {
+            await db.getPool().execute(sql);
+        } catch (error) {
+            if (error && (error.code === 'ER_DUP_KEYNAME' || error.code === 'ER_DUP_FIELDNAME')) return;
+            throw error;
+        }
+    };
+
+    await safeMigrationExecute('ALTER TABLE bre_pass ADD INDEX idx_bre_pass_priority (priority)');
 }
 
-async function findActiveBrePass({ userId = null, mobileNumber = null, panNumber = null } = {}) {
+const BRE_PASS_MODES = Object.freeze({
+    FULL_APPROVE: 'FULL_APPROVE',
+    FEATURE_OVERRIDE_ONLY: 'FEATURE_OVERRIDE_ONLY',
+    DECLINE_OVERRIDE: 'DECLINE_OVERRIDE'
+});
+
+function parseBrePassJson(rawValue) {
+    if (!rawValue) return null;
+    if (typeof rawValue === 'object') return rawValue;
+    try {
+        return JSON.parse(rawValue);
+    } catch (_error) {
+        return null;
+    }
+}
+
+function parseBrePassScopeList(rawValue) {
+    if (!rawValue) return [];
+    if (Array.isArray(rawValue)) {
+        return rawValue.map((item) => String(item || '').trim()).filter(Boolean);
+    }
+    return String(rawValue || '')
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean);
+}
+
+function normalizeBrePassMode(rawValue) {
+    const normalized = String(rawValue || '').trim().toUpperCase();
+    if (normalized === BRE_PASS_MODES.FEATURE_OVERRIDE_ONLY) return BRE_PASS_MODES.FEATURE_OVERRIDE_ONLY;
+    if (normalized === BRE_PASS_MODES.DECLINE_OVERRIDE) return BRE_PASS_MODES.DECLINE_OVERRIDE;
+    return BRE_PASS_MODES.FULL_APPROVE;
+}
+
+function isBrePassScopeMatch(scopeValue, contextValue) {
+    const scopes = parseBrePassScopeList(scopeValue);
+    if (!scopes.length) return true;
+    if (!contextValue) return false;
+
+    const normalizedContext = String(contextValue || '').trim().toLowerCase();
+    return scopes.some((scope) => {
+        const normalizedScope = String(scope || '').trim().toLowerCase();
+        return normalizedScope === '*'
+            || normalizedScope === 'all'
+            || normalizedScope === normalizedContext;
+    });
+}
+
+function isBrePassConditionMatch(row, { sourceContext = null, engineVersion = null } = {}) {
+    const conditions = parseBrePassJson(row?.conditions_json);
+    if (!conditions || typeof conditions !== 'object' || Array.isArray(conditions)) return true;
+
+    if (!isBrePassScopeMatch(conditions.sourceContext || conditions.source_context || conditions.route, sourceContext)) {
+        return false;
+    }
+
+    if (!isBrePassScopeMatch(conditions.engineVersion || conditions.engine_version, engineVersion)) {
+        return false;
+    }
+
+    return true;
+}
+
+function getBrePassSpecificity(row, { userId = null, mobileNumber = null, panNumber = null } = {}) {
+    const normalizedMobile = String(mobileNumber || '').trim();
+    const normalizedPan = String(panNumber || '').trim().toUpperCase();
+    const numericUserId = Number.isFinite(Number(userId)) && Number(userId) > 0 ? Number(userId) : null;
+
+    if (numericUserId !== null && Number(row?.user_id) === numericUserId) return 3;
+    if (normalizedMobile && String(row?.mobile_number || '').trim() === normalizedMobile) return 2;
+    if (normalizedPan && String(row?.pan_number || '').trim().toUpperCase() === normalizedPan) return 1;
+    return 0;
+}
+
+async function findActiveBrePass({ userId = null, mobileNumber = null, panNumber = null, sourceContext = null, engineVersion = null } = {}) {
     const normalizedMobile = String(mobileNumber || '').trim() || null;
     const normalizedPan = String(panNumber || '').trim().toUpperCase() || null;
     const numericUserId = Number.isFinite(Number(userId)) && Number(userId) > 0 ? Number(userId) : null;
@@ -5621,58 +5738,373 @@ async function findActiveBrePass({ userId = null, mobileNumber = null, panNumber
     if (!matchClauses.length) return null;
 
     const rows = await db.query(
-        `SELECT id, user_id, mobile_number, pan_number, remarks, created_by, expires_at, metadata, created_at, updated_at
+        `SELECT id, user_id, mobile_number, pan_number, pass_mode, priority, rule_scope, engine_scope, valid_from, remarks,
+                created_by, approved_by, reference_id, is_active, expires_at, max_usage_count, used_count, last_used_at,
+                metadata, conditions_json, decision_override_payload, created_at, updated_at
          FROM bre_pass
          WHERE is_active = TRUE
+           AND (valid_from IS NULL OR valid_from <= NOW())
            AND (expires_at IS NULL OR expires_at > NOW())
+           AND (max_usage_count IS NULL OR used_count < max_usage_count)
            AND (${matchClauses.join(' OR ')})
-         ORDER BY
-            CASE
-                WHEN user_id IS NOT NULL AND user_id = ? THEN 1
-                WHEN mobile_number IS NOT NULL AND mobile_number = ? THEN 2
-                WHEN pan_number IS NOT NULL AND UPPER(pan_number) = ? THEN 3
-                ELSE 4
-            END,
-            updated_at DESC,
-            id DESC
-         LIMIT 1`,
-        [
-            ...params,
-            numericUserId,
-            normalizedMobile,
-            normalizedPan
-        ]
+         ORDER BY priority DESC, updated_at DESC, id DESC`,
+        params
     );
 
-    return rows[0] || null;
+    const candidates = rows
+        .filter((row) => isBrePassScopeMatch(row.rule_scope, sourceContext))
+        .filter((row) => isBrePassScopeMatch(row.engine_scope, engineVersion))
+        .filter((row) => isBrePassConditionMatch(row, { sourceContext, engineVersion }))
+        .sort((left, right) => {
+            const priorityDiff = Number(right?.priority || 0) - Number(left?.priority || 0);
+            if (priorityDiff !== 0) return priorityDiff;
+
+            const specificityDiff = getBrePassSpecificity(right, { userId: numericUserId, mobileNumber: normalizedMobile, panNumber: normalizedPan })
+                - getBrePassSpecificity(left, { userId: numericUserId, mobileNumber: normalizedMobile, panNumber: normalizedPan });
+            if (specificityDiff !== 0) return specificityDiff;
+
+            const leftUpdatedAt = new Date(left?.updated_at || 0).getTime();
+            const rightUpdatedAt = new Date(right?.updated_at || 0).getTime();
+            if (rightUpdatedAt !== leftUpdatedAt) return rightUpdatedAt - leftUpdatedAt;
+
+            return Number(right?.id || 0) - Number(left?.id || 0);
+        });
+
+    return candidates[0] || null;
+}
+
+const BRE_PASS_OVERRIDE_FIELD_DEFINITIONS = {
+    cibilScore: 'number',
+    monthlySalary: 'number',
+    totalSalary: 'number',
+    salarySource: 'string',
+    settlementLast3Months: 'number',
+    defaultLast3Months: 'number',
+    overdueAmountLast3Months: 'number',
+    recentPersonalLoanAmountLast3Months: 'number',
+    totalBorrowingLast24Months: 'number',
+    overdueAmountLast6Months: 'number',
+    maxDpdLast3Months: 'number',
+    writeOffLast3Months: 'number',
+    aaBounceCountLast1Month: 'number',
+    aaBounceCountLast3Months: 'number',
+    estimatedSalaryFromBureau: 'number',
+    bureauEstimatedLoanAmount: 'number',
+    averageEligibleAaCreditsLast6Months: 'number',
+    netSurplusIncomeEstimateAmount: 'number',
+    activeLoansCount: 'number',
+    settlementLast3Years: 'number',
+    hasHomeLoan: 'boolean',
+    hasCarLoan: 'boolean',
+    hasOtherLoan: 'boolean',
+    hasBureauLoanSignal: 'boolean',
+    detectedLoanTypes: 'array'
+};
+
+const BRE_PASS_OVERRIDE_ALIASES = {
+    isSettlementLast3Months: 'settlementLast3Months',
+    isDefaultLast3Months: 'defaultLast3Months',
+    isWriteOffLast3Months: 'writeOffLast3Months',
+    isHomeLoan: 'hasHomeLoan',
+    isCarLoan: 'hasCarLoan',
+    isOtherLoan: 'hasOtherLoan'
+};
+
+function parseBrePassMetadata(rawMetadata) {
+    const parsed = parseBrePassJson(rawMetadata);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+}
+
+function normalizeBrePassOverrideValue(fieldName, rawValue) {
+    const valueType = BRE_PASS_OVERRIDE_FIELD_DEFINITIONS[fieldName];
+    if (!valueType) return undefined;
+
+    if (valueType === 'number') {
+        if (typeof rawValue === 'boolean') {
+            return rawValue ? 1 : 0;
+        }
+        const parsed = Number(rawValue);
+        return Number.isFinite(parsed) ? parsed : undefined;
+    }
+
+    if (valueType === 'boolean') {
+        if (typeof rawValue === 'boolean') return rawValue;
+        const normalized = String(rawValue || '').trim().toLowerCase();
+        if (['true', '1', 'yes', 'y'].includes(normalized)) return true;
+        if (['false', '0', 'no', 'n'].includes(normalized)) return false;
+        return undefined;
+    }
+
+    if (valueType === 'array') {
+        if (Array.isArray(rawValue)) {
+            return rawValue.map((item) => String(item || '').trim()).filter(Boolean);
+        }
+        if (typeof rawValue === 'string') {
+            return rawValue.split(',').map((item) => item.trim()).filter(Boolean);
+        }
+        return undefined;
+    }
+
+    if (valueType === 'string') {
+        const normalized = String(rawValue || '').trim();
+        return normalized || undefined;
+    }
+
+    return undefined;
+}
+
+function extractBrePassFeatureOverrides(brePassRow = null) {
+    if (!brePassRow) return {};
+
+    const metadata = parseBrePassMetadata(brePassRow.metadata);
+    const rawOverrides = metadata.featureOverrides
+        || metadata.feature_overrides
+        || metadata.underwritingSnapshotOverrides
+        || metadata.underwriting_snapshot_overrides
+        || {};
+
+    if (!rawOverrides || typeof rawOverrides !== 'object' || Array.isArray(rawOverrides)) {
+        return {};
+    }
+
+    const normalizedOverrides = {};
+    for (const [rawFieldName, rawValue] of Object.entries(rawOverrides)) {
+        const fieldName = BRE_PASS_OVERRIDE_ALIASES[rawFieldName] || rawFieldName;
+        const normalizedValue = normalizeBrePassOverrideValue(fieldName, rawValue);
+        if (normalizedValue !== undefined) {
+            normalizedOverrides[fieldName] = normalizedValue;
+        }
+    }
+
+    return normalizedOverrides;
+}
+
+function applyBrePassToUnderwritingSnapshot(underwritingSnapshot = {}, brePassRow = null) {
+    const overrides = extractBrePassFeatureOverrides(brePassRow);
+    const overrideFields = Object.keys(overrides);
+
+    if (!overrideFields.length) {
+        return {
+            underwritingSnapshot,
+            appliedOverrides: {}
+        };
+    }
+
+    return {
+        underwritingSnapshot: {
+            ...(underwritingSnapshot || {}),
+            ...overrides
+        },
+        appliedOverrides: overrides
+    };
+}
+
+function applyBrePassDecisionOverridePayload(decision = {}, brePassRow = null) {
+    const payload = parseBrePassJson(brePassRow?.decision_override_payload);
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return decision;
+
+    const merged = {
+        ...(decision || {}),
+        ...payload
+    };
+
+    if (payload.amount != null || payload.offeredAmount != null) {
+        const amount = Number(payload.amount ?? payload.offeredAmount);
+        if (Number.isFinite(amount)) {
+            merged.amount = amount;
+            merged.offeredAmount = amount;
+        }
+    }
+
+    if (payload.approved != null) {
+        merged.approved = Boolean(payload.approved);
+    }
+
+    if (payload.decisionStatus != null) {
+        merged.decisionStatus = String(payload.decisionStatus);
+    }
+
+    return {
+        ...merged,
+        brePassDecisionOverrideApplied: true
+    };
 }
 
 function applyBrePassToDecision(decision = {}, brePassRow = null, { fallbackAmount = 0 } = {}) {
     if (!brePassRow) return decision;
 
+    const passMode = normalizeBrePassMode(brePassRow.pass_mode);
     const existingAmount = Number(decision?.amount || decision?.offeredAmount || 0);
-    const approvedAmount = existingAmount > 0 ? existingAmount : Number(fallbackAmount || 0);
     const remarks = String(brePassRow.remarks || '').trim();
+    let nextDecision = { ...(decision || {}) };
+
+    if (passMode === BRE_PASS_MODES.FULL_APPROVE) {
+        nextDecision = {
+            ...nextDecision,
+            approved: true,
+            amount: existingAmount > 0 ? existingAmount : 0,
+            offeredAmount: existingAmount > 0 ? existingAmount : 0,
+            decisionStatus: 'APPROVED',
+            ruleCode: 'BRE_PASS',
+            reason: remarks || 'BRE bypass applied from bre_pass table',
+            displayReason: remarks || 'Your offer was approved through a BRE bypass override.'
+        };
+    } else if (passMode === BRE_PASS_MODES.DECLINE_OVERRIDE) {
+        nextDecision = {
+            ...nextDecision,
+            approved: false,
+            amount: 0,
+            offeredAmount: 0,
+            decisionStatus: 'DECLINED',
+            ruleCode: 'BRE_PASS_DECLINE',
+            reason: remarks || 'BRE decline override applied from bre_pass table',
+            displayReason: remarks || 'Your offer was declined through a BRE override.'
+        };
+    }
+
+    nextDecision = applyBrePassDecisionOverridePayload(nextDecision, brePassRow);
 
     return {
-        ...(decision || {}),
-        approved: true,
-        amount: approvedAmount,
-        offeredAmount: approvedAmount,
-        decisionStatus: 'APPROVED',
-        ruleCode: 'BRE_PASS',
-        reason: remarks || 'BRE bypass applied from bre_pass table',
-        displayReason: remarks || 'Your offer was approved through a BRE bypass override.',
+        ...nextDecision,
         brePassApplied: true,
         brePassId: brePassRow.id || null,
+        brePassMode: passMode,
         brePassSource: {
             userId: brePassRow.user_id || null,
             mobileNumber: brePassRow.mobile_number || null,
             panNumber: brePassRow.pan_number || null,
             createdBy: brePassRow.created_by || null,
-            expiresAt: brePassRow.expires_at || null
+            approvedBy: brePassRow.approved_by || null,
+            referenceId: brePassRow.reference_id || null,
+            expiresAt: brePassRow.expires_at || null,
+            validFrom: brePassRow.valid_from || null,
+            priority: Number(brePassRow.priority || 0)
         }
     };
+}
+
+function summarizeUnderwritingSignals(snapshot = {}) {
+    if (!snapshot || typeof snapshot !== 'object') return '';
+    const parts = [];
+    const score = Number(snapshot.cibilScore ?? snapshot.creditScore);
+    if (Number.isFinite(score) && score > 0) parts.push(`score ${score}`);
+    const salaryAmount = Number(snapshot.monthlySalary ?? snapshot.totalSalary);
+    if (Number.isFinite(salaryAmount) && salaryAmount > 0) {
+        parts.push(`salary Rs.${salaryAmount.toLocaleString('en-IN')}`);
+    }
+    if (snapshot.salarySource) parts.push(`salary source ${snapshot.salarySource}`);
+    if (Number.isFinite(Number(snapshot.recentPersonalLoanAmountLast3Months))) {
+        parts.push(`recent PL Rs.${Number(snapshot.recentPersonalLoanAmountLast3Months).toLocaleString('en-IN')}`);
+    }
+    if (Number.isFinite(Number(snapshot.totalBorrowingLast24Months))) {
+        parts.push(`24M borrowing Rs.${Number(snapshot.totalBorrowingLast24Months).toLocaleString('en-IN')}`);
+    }
+    if (Number.isFinite(Number(snapshot.maxDpdLast3Months))) parts.push(`max DPD ${Number(snapshot.maxDpdLast3Months)}`);
+    if (Number.isFinite(Number(snapshot.overdueAmountLast6Months))) {
+        parts.push(`6M overdue Rs.${Number(snapshot.overdueAmountLast6Months).toLocaleString('en-IN')}`);
+    }
+    if (Number.isFinite(Number(snapshot.aaBounceCountLast1Month))) parts.push(`AA bounce 1M ${Number(snapshot.aaBounceCountLast1Month)}`);
+    if (Number.isFinite(Number(snapshot.aaBounceCountLast3Months))) parts.push(`AA bounce 3M ${Number(snapshot.aaBounceCountLast3Months)}`);
+    return parts.join(', ');
+}
+
+function buildDecisionExplanation({ decision = {}, underwritingSnapshot = null, creditScore = null, salaryAmount = null, salarySource = null, salaryDetectionMode = null } = {}) {
+    const normalizedDecision = decision && typeof decision === 'object' ? decision : {};
+    const amount = Number(normalizedDecision?.offeredAmount ?? normalizedDecision?.amount ?? 0);
+    const approved = Boolean(normalizedDecision?.approved) && amount > 0;
+    const segmentCode = String(normalizedDecision?.segmentCode || normalizedDecision?.segment || '').trim() || 'UNMATCHED';
+    const ruleCode = String(normalizedDecision?.ruleCode || '').trim() || 'UNKNOWN_RULE';
+    const method = String(normalizedDecision?.checks?.amountCalculation || '').trim() || 'RULE_EVALUATION';
+    const score = Number(creditScore ?? underwritingSnapshot?.cibilScore ?? underwritingSnapshot?.creditScore);
+    const resolvedSalary = Number(salaryAmount ?? underwritingSnapshot?.monthlySalary ?? underwritingSnapshot?.totalSalary);
+    const resolvedSalarySource = String(salarySource || underwritingSnapshot?.salarySource || '').trim() || null;
+    const resolvedSalaryDetectionMode = String(salaryDetectionMode || underwritingSnapshot?.salaryDetectionMode || '').trim() || null;
+    const signalSummary = summarizeUnderwritingSignals({
+        ...(underwritingSnapshot || {}),
+        cibilScore: Number.isFinite(score) ? score : underwritingSnapshot?.cibilScore,
+        monthlySalary: Number.isFinite(resolvedSalary) ? resolvedSalary : underwritingSnapshot?.monthlySalary,
+        totalSalary: Number.isFinite(resolvedSalary) ? resolvedSalary : underwritingSnapshot?.totalSalary,
+        salarySource: resolvedSalarySource || underwritingSnapshot?.salarySource || null
+    });
+
+    const title = approved
+        ? `Offer approved under ${segmentCode}`
+        : `Offer ${String(normalizedDecision?.decisionStatus || 'DECLINED').toUpperCase()} under ${segmentCode}`;
+
+    const lines = [];
+    lines.push(approved
+        ? `Final eligible offer is Rs.${amount.toLocaleString('en-IN')} under rule ${ruleCode}.`
+        : `Offer was not approved under rule ${ruleCode}.`);
+    if (Number.isFinite(score) && score > 0) {
+        lines.push(`Credit score considered was ${score}.`);
+    } else {
+        lines.push('Credit score was unavailable or not usable.');
+    }
+    if (Number.isFinite(resolvedSalary) && resolvedSalary > 0) {
+        const salaryVia = [resolvedSalarySource, resolvedSalaryDetectionMode].filter(Boolean).join(' / ');
+        lines.push(`Income signal used was Rs.${resolvedSalary.toLocaleString('en-IN')}${salaryVia ? ` via ${salaryVia}` : ''}.`);
+    } else {
+        lines.push('No verified salary amount was available in the final decision path.');
+    }
+    if (signalSummary) {
+        lines.push(`Key signals: ${signalSummary}.`);
+    }
+    lines.push(`Decision method: ${method}.`);
+
+    return {
+        title,
+        text: lines.join(' '),
+        method,
+        signalSummary: signalSummary || null
+    };
+}
+
+function normalizeFinalOfferDecision(decision = {}, context = {}) {
+    const normalized = { ...(decision || {}) };
+    const rawAmount = Number(normalized?.amount ?? normalized?.offeredAmount ?? 0);
+    const amount = Number.isFinite(rawAmount) && rawAmount > 0 ? Math.min(rawAmount, GLOBAL_MAX_LOAN_AMOUNT) : 0;
+    const explicitlyApproved = normalized?.approved === true || String(normalized?.decisionStatus || '').trim().toUpperCase() === 'APPROVED';
+    const approved = explicitlyApproved && amount > 0;
+    const decisionStatus = approved
+        ? 'APPROVED'
+        : (String(normalized?.decisionStatus || '').trim().toUpperCase() || 'DECLINED');
+    const explanation = buildDecisionExplanation({
+        decision: {
+            ...normalized,
+            approved,
+            amount: approved ? amount : 0,
+            offeredAmount: approved ? amount : 0,
+            decisionStatus
+        },
+        ...context
+    });
+
+    return {
+        ...normalized,
+        approved,
+        isEligible: approved,
+        amount: approved ? amount : 0,
+        offeredAmount: approved ? amount : 0,
+        decisionStatus,
+        decisionExplanationTitle: explanation.title,
+        decisionExplanation: explanation.text,
+        decisionMethod: explanation.method,
+        decisionSignalSummary: explanation.signalSummary,
+        maxAllowedLoanAmount: GLOBAL_MAX_LOAN_AMOUNT
+    };
+}
+
+async function noteBrePassUsage(brePassRow = null) {
+    const brePassId = Number(brePassRow?.id || 0);
+    if (!brePassId) return;
+
+    await db.execute(
+        `UPDATE bre_pass
+         SET used_count = used_count + 1,
+             last_used_at = NOW()
+         WHERE id = ?`,
+        [brePassId]
+    );
 }
 
 function normalizeBreSettingValue(settingKey, rawValue) {
@@ -5806,6 +6238,10 @@ async function ensureOfferDecisionAuditLogsTable() {
             rule_code VARCHAR(100) NULL,
             reason VARCHAR(500) NULL,
             decision_basis_summary TEXT NULL,
+            decision_explanation_title VARCHAR(255) NULL,
+            decision_explanation_text TEXT NULL,
+            decision_method VARCHAR(150) NULL,
+            decision_signal_summary TEXT NULL,
             segment_code VARCHAR(100) NULL,
             product_code VARCHAR(150) NULL,
             credit_score INT NULL,
@@ -5894,6 +6330,24 @@ async function insertOfferDecisionAuditLog(payload = {}) {
     const creditScore = payload.creditScore == null ? null : Number(payload.creditScore);
     const salaryAmount = payload.salaryAmount == null ? null : Number(payload.salaryAmount);
     const decisionBasisSummary = String(payload.decisionBasisSummary || '').trim() || buildOfferDecisionBasisSummary(payload);
+    const explanation = buildDecisionExplanation({
+        decision: payload.decisionPayload || {
+            approved: payload.approved,
+            amount: payload.offeredAmount,
+            offeredAmount: payload.offeredAmount,
+            decisionStatus: payload.decisionStatus,
+            ruleCode: payload.ruleCode,
+            segmentCode: payload.segmentCode,
+            checks: {
+                amountCalculation: payload.metadata?.amountCalculation || null
+            }
+        },
+        underwritingSnapshot: payload.underwritingSnapshot || null,
+        creditScore,
+        salaryAmount,
+        salarySource: payload.salarySource || null,
+        salaryDetectionMode: payload.salaryDetectionMode || null
+    });
 
     await db.execute(
         `INSERT INTO offer_decision_audit_logs (
@@ -5908,6 +6362,10 @@ async function insertOfferDecisionAuditLog(payload = {}) {
             rule_code,
             reason,
             decision_basis_summary,
+            decision_explanation_title,
+            decision_explanation_text,
+            decision_method,
+            decision_signal_summary,
             segment_code,
             product_code,
             credit_score,
@@ -5918,7 +6376,7 @@ async function insertOfferDecisionAuditLog(payload = {}) {
             decision_payload,
             shadow_decision_payload,
             metadata
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
             payload.userId || null,
             payload.mobileNumber || null,
@@ -5931,6 +6389,10 @@ async function insertOfferDecisionAuditLog(payload = {}) {
             payload.ruleCode || null,
             payload.reason || null,
             decisionBasisSummary,
+            explanation.title,
+            explanation.text,
+            explanation.method,
+            explanation.signalSummary,
             payload.segmentCode || null,
             payload.productCode || null,
             Number.isFinite(creditScore) ? creditScore : null,
@@ -5982,6 +6444,10 @@ async function ensureAdminOpsTables() {
     await safeMigrationExecute('ALTER TABLE admin_audit_logs ADD INDEX idx_admin_audit_created_at (created_at)');
     await safeMigrationExecute('ALTER TABLE admin_audit_logs ADD INDEX idx_admin_audit_action (action)');
     await safeMigrationExecute('ALTER TABLE offer_decision_audit_logs ADD COLUMN decision_basis_summary TEXT NULL');
+    await safeMigrationExecute('ALTER TABLE offer_decision_audit_logs ADD COLUMN decision_explanation_title VARCHAR(255) NULL');
+    await safeMigrationExecute('ALTER TABLE offer_decision_audit_logs ADD COLUMN decision_explanation_text TEXT NULL');
+    await safeMigrationExecute('ALTER TABLE offer_decision_audit_logs ADD COLUMN decision_method VARCHAR(150) NULL');
+    await safeMigrationExecute('ALTER TABLE offer_decision_audit_logs ADD COLUMN decision_signal_summary TEXT NULL');
 
 
     await db.execute(`
@@ -7547,11 +8013,15 @@ registerEligibilityRoutes(app, {
     parseJsonObject,
     buildCamsProcessedDataModel,
     buildCamsSalaryProfile,
+    ACTIVE_BRE_ENGINE_VERSION,
     getRecentCamsSalarySignal,
     deriveCrifUnderwritingSignals,
     buildFinncubeUnderwritingSnapshot,
     findActiveBrePass,
+    applyBrePassToUnderwritingSnapshot,
     applyBrePassToDecision,
+    normalizeFinalOfferDecision,
+    noteBrePassUsage,
     evaluateEligibilityDecision,
     PRE_APPROVED_LOAN_AMOUNT,
     insertOfferDecisionAuditLog
@@ -7772,12 +8242,16 @@ registerAuthRoutes(app, {
     parseJsonObject,
     buildCamsProcessedDataModel,
     buildCamsSalaryProfile,
+    ACTIVE_BRE_ENGINE_VERSION,
     getRecentCamsSalarySignal,
     deriveCrifUnderwritingSignals,
     buildFinncubeUnderwritingSnapshot,
     evaluateEligibilityDecision,
     findActiveBrePass,
+    applyBrePassToUnderwritingSnapshot,
     applyBrePassToDecision,
+    normalizeFinalOfferDecision,
+    noteBrePassUsage,
     evaluateOfferFromCreditReport,
     PRE_APPROVED_LOAN_AMOUNT,
     insertOfferDecisionAuditLog,
@@ -7792,6 +8266,7 @@ registerSupportRoutes(app, {
     parseJsonObject,
     buildCamsProcessedDataModel,
     buildCamsSalaryProfile,
+    ACTIVE_BRE_ENGINE_VERSION,
     getLatestCamsPushDataRecord,
     getSimpleAaStatus,
     SIMPLE_AA_STATUS,
@@ -7803,7 +8278,10 @@ registerSupportRoutes(app, {
     deriveCrifUnderwritingSignals,
     buildFinncubeUnderwritingSnapshot,
     findActiveBrePass,
+    applyBrePassToUnderwritingSnapshot,
     applyBrePassToDecision,
+    normalizeFinalOfferDecision,
+    noteBrePassUsage,
     evaluateEligibilityDecision,
     PRE_APPROVED_LOAN_AMOUNT,
     logAaEvent,

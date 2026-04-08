@@ -14,6 +14,8 @@ import { getLocalizedName } from './nameLocalization';
 import SupportRequestForm from './SupportRequestForm';
 
 const formatCurrentOfferReason = (offer) => {
+    const explanation = String(offer?.decisionExplanationTitle || offer?.decisionExplanation || '').trim();
+    if (explanation) return explanation;
     const ruleCode = String(offer?.ruleCode || '').trim();
     const reason = String(offer?.reason || '').trim();
     return [ruleCode, reason].filter(Boolean).join(': ');
@@ -215,8 +217,8 @@ function Dashboard() {
             id: storedUser.id || null,
             name: storedUser.full_name || 'User',
             mobile: storedUser.mobile_number || '--',
-            loanTarget: Number(storedUser.current_offer?.offeredAmount) || Number(storedUser.current_offer?.amount) || Number(storedUser.loan_target) || 100000,
-            marketingLimit: Number(storedUser.current_offer?.offeredAmount) || Number(storedUser.current_offer?.amount) || Number(storedUser.marketing_limit) || Number(storedUser.loan_target) || 100000,
+            loanTarget: Number(storedUser.current_offer?.offeredAmount) || Number(storedUser.current_offer?.amount) || Number(storedUser.loan_target) || 0,
+            marketingLimit: Number(storedUser.current_offer?.offeredAmount) || Number(storedUser.current_offer?.amount) || Number(storedUser.marketing_limit) || Number(storedUser.loan_target) || 0,
             currentOfferAmount: Number(storedUser.current_offer?.offeredAmount) || Number(storedUser.current_offer?.amount) || 0,
             currentOfferEligible: Boolean(storedUser.current_offer?.isEligible) || (Number(storedUser.current_offer?.offeredAmount) || Number(storedUser.current_offer?.amount) || 0) > 0,
             currentOfferReason: formatCurrentOfferReason(storedUser.current_offer),
@@ -249,8 +251,6 @@ function Dashboard() {
                         setUser(prev => {
                             const backendOfferAmount = Number(mergedUser.current_offer?.offeredAmount) || 0;
                             const backendOfferEligible = Boolean(mergedUser.current_offer?.isEligible) && backendOfferAmount > 0;
-                            const preservePreviousOffer = !backendOfferEligible && Number(prev.currentOfferAmount || 0) > 0;
-                            const preservedOfferAmount = preservePreviousOffer ? Number(prev.currentOfferAmount || 0) : backendOfferAmount;
                             const nextUserState = {
                                 ...prev,
                                 name: mergedUser.full_name,
@@ -258,35 +258,17 @@ function Dashboard() {
                                 panNumber: mergedUser.pan_number || '--',
                                 dob: mergedUser.dob || null,
                                 joinedAt: mergedUser.created_at || null,
-                                loanTarget: preservePreviousOffer
-                                    ? preservedOfferAmount
-                                    : (Number(mergedUser.current_offer?.offeredAmount) || Number(mergedUser.loan_target) || prev.loanTarget),
-                                marketingLimit: preservePreviousOffer
-                                    ? preservedOfferAmount
-                                    : (Number(mergedUser.current_offer?.offeredAmount) || Number(mergedUser.marketing_limit) || Number(mergedUser.loan_target) || prev.marketingLimit),
-                                currentOfferAmount: preservePreviousOffer ? preservedOfferAmount : backendOfferAmount,
-                                currentOfferEligible: preservePreviousOffer ? true : backendOfferEligible,
-                                currentOfferReason: preservePreviousOffer ? prev.currentOfferReason : formatCurrentOfferReason(mergedUser.current_offer),
+                                loanTarget: Number(mergedUser.current_offer?.offeredAmount) || Number(mergedUser.loan_target) || 0,
+                                marketingLimit: Number(mergedUser.current_offer?.offeredAmount) || Number(mergedUser.marketing_limit) || Number(mergedUser.loan_target) || 0,
+                                currentOfferAmount: backendOfferAmount,
+                                currentOfferEligible: backendOfferEligible,
+                                currentOfferReason: formatCurrentOfferReason(mergedUser.current_offer),
                                 aadhaarLast4: mergedUser.aadhaar_last4 || null,
                                 aadhaarMaskedUid: mergedUser.aadhaar_verification?.maskedUid || mergedUser.aadhaarMaskedUid || prev.aadhaarMaskedUid || null,
                                 panAddress: mergedUser.pan_address || null,
                                 cibilScore: mergedUser.cibil_score ?? null
                             };
-                            const mergedUserForStorage = preservePreviousOffer
-                                ? {
-                                    ...mergedUser,
-                                    loan_target: preservedOfferAmount,
-                                    marketing_limit: preservedOfferAmount,
-                                    current_offer: {
-                                        ...(mergedUser.current_offer || {}),
-                                        offeredAmount: preservedOfferAmount,
-                                        amount: preservedOfferAmount,
-                                        isEligible: true
-                                    }
-                                }
-                                : mergedUser;
-
-                            localStorage.setItem('user', JSON.stringify(mergedUserForStorage));
+                            localStorage.setItem('user', JSON.stringify(mergedUser));
 
                             return nextUserState;
                         });

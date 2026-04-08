@@ -218,8 +218,8 @@ function Dashboard() {
             id: storedUser.id || null,
             name: storedUser.full_name || 'User',
             mobile: storedUser.mobile_number || '--',
-            loanTarget: Number(storedUser.current_offer?.offeredAmount) || Number(storedUser.current_offer?.amount) || Number(storedUser.loan_target) || 0,
-            marketingLimit: Number(storedUser.current_offer?.offeredAmount) || Number(storedUser.current_offer?.amount) || Number(storedUser.marketing_limit) || Number(storedUser.loan_target) || 0,
+            loanTarget: Number(storedUser.loan_target) || Number(storedUser.marketing_limit) || Number(storedUser.current_offer?.offeredAmount) || Number(storedUser.current_offer?.amount) || 0,
+            marketingLimit: Number(storedUser.marketing_limit) || Number(storedUser.loan_target) || Number(storedUser.current_offer?.offeredAmount) || Number(storedUser.current_offer?.amount) || 0,
             currentOfferAmount: Number(storedUser.current_offer?.offeredAmount) || Number(storedUser.current_offer?.amount) || 0,
             currentOfferEligible: Boolean(storedUser.current_offer?.isEligible) || (Number(storedUser.current_offer?.offeredAmount) || Number(storedUser.current_offer?.amount) || 0) > 0,
             currentOfferReason: formatCurrentOfferReason(storedUser.current_offer),
@@ -259,8 +259,8 @@ function Dashboard() {
                                 panNumber: mergedUser.pan_number || '--',
                                 dob: mergedUser.dob || null,
                                 joinedAt: mergedUser.created_at || null,
-                                loanTarget: Number(mergedUser.current_offer?.offeredAmount) || Number(mergedUser.loan_target) || 0,
-                                marketingLimit: Number(mergedUser.current_offer?.offeredAmount) || Number(mergedUser.marketing_limit) || Number(mergedUser.loan_target) || 0,
+                                loanTarget: Number(prev.loanTarget) || Number(mergedUser.loan_target) || Number(mergedUser.marketing_limit) || Number(mergedUser.current_offer?.offeredAmount) || 0,
+                                marketingLimit: Number(prev.marketingLimit) || Number(mergedUser.marketing_limit) || Number(mergedUser.loan_target) || Number(mergedUser.current_offer?.offeredAmount) || 0,
                                 currentOfferAmount: backendOfferAmount,
                                 currentOfferEligible: backendOfferEligible,
                                 currentOfferReason: formatCurrentOfferReason(mergedUser.current_offer),
@@ -325,7 +325,7 @@ function Dashboard() {
     const hasCurrentOffer = Number(user.currentOfferAmount || 0) > 0 && user.currentOfferEligible;
     const displayedOfferAmount = hasCurrentOffer ? Number(user.currentOfferAmount || 0) : 0;
     const displayedJourneyEntryAmount = Number(user.marketingLimit || user.loanTarget || 100000) || 100000;
-    const displayedCongratsAmount = Number(user.currentOfferAmount || user.loanTarget || user.marketingLimit || 100000) || 100000;
+    const displayedCongratsAmount = Number(user.marketingLimit || user.loanTarget || user.currentOfferAmount || 100000) || 100000;
     const journeyCompletionStorageKey = getJourneyCompletionStorageKey(user.mobile);
     const dashboardCongratsDismissedKey = getDashboardCongratsDismissedKey(user.mobile);
     const hasJourneyCompletionFlag = Boolean(

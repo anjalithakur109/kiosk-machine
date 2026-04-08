@@ -37,6 +37,22 @@ function getFriendlyDecisionReason(decision = {}) {
     return 'We are unable to continue because the applicant age is outside the allowed limit.'
   }
 
+  if (ruleCode === 'SP_001') {
+    return 'We could not approve this offer band because the verified income did not meet the minimum salary requirement.'
+  }
+
+  if (ruleCode === 'SP_002') {
+    return 'We found an active loan in the bureau report, so this offer band is not eligible right now.'
+  }
+
+  if (ruleCode === 'SP_003') {
+    return 'We could not approve this offer band because the bureau report shows a recent settlement history.'
+  }
+
+  if (ruleCode === 'SP_004') {
+    return 'We could not confirm the required income from the available AA or CRIF records for this offer band.'
+  }
+
   if (decisionStatus === 'INSUFFICIENT_DATA') {
     return 'We need a little more verified information before we can show your final loan offer.'
   }
@@ -112,6 +128,38 @@ function normalizeMissingDataBehavior(value, fallback = 'INSUFFICIENT_DATA') {
   return 'INSUFFICIENT_DATA'
 }
 
+function describeRuleFailure(rule, actualValue) {
+  const ruleCode = String(rule?.code || '').trim().toUpperCase()
+  const operator = String(rule?.operator || '').trim().toUpperCase()
+  const expectedValue = rule?.value
+  const fieldLabel = String(rule?.field || 'field').trim()
+
+  if (ruleCode === 'SP_002') {
+    const activeLoansCount = toNumber(actualValue)
+    const resolvedCount = Number.isFinite(activeLoansCount) ? activeLoansCount : actualValue
+    return `Active loans found in bureau report: ${resolvedCount}. This offer band requires no active loans.`
+  }
+
+  if (ruleCode === 'SP_004') {
+    return 'Salary could not be verified from the available AA or CRIF income records for this offer band.'
+  }
+
+  if (operator === '==') {
+    return `Rule ${rule?.code || fieldLabel} failed because ${fieldLabel} was ${actualValue}, expected ${expectedValue}.`
+  }
+
+  if (['>=', '>', '<=', '<'].includes(operator)) {
+    return `Rule ${rule?.code || fieldLabel} failed because ${fieldLabel} was ${actualValue}, required ${operator} ${expectedValue}.`
+  }
+
+  if (operator === 'IN') {
+    const expectedItems = Array.isArray(expectedValue) ? expectedValue.join(', ') : String(expectedValue || '')
+    return `Rule ${rule?.code || fieldLabel} failed because ${fieldLabel} was ${actualValue}, expected one of: ${expectedItems}.`
+  }
+
+  return rule?.description || `Rule ${rule?.code || fieldLabel} failed`
+}
+
 function evaluateRule(rule, snapshot, fallbackMissingDataBehavior) {
   const actualValue = getFieldValue(snapshot, rule.field)
   const missingDataBehavior = normalizeMissingDataBehavior(rule.missingDataBehavior, fallbackMissingDataBehavior)
@@ -149,7 +197,8 @@ function evaluateRule(rule, snapshot, fallbackMissingDataBehavior) {
     outcome: 'DECLINE',
     reason: {
       ...baseReason,
-      category: 'RULE_FAIL'
+      category: 'RULE_FAIL',
+      message: describeRuleFailure(rule, actualValue)
     }
   }
 }
@@ -557,6 +606,25 @@ function buildManualSalaryAccountMessage({
   return 'We did not detect salary credits in the AA account you provided. We are checking your eligibility from the CRIF report instead.'
 }
 
+function deriveSalaryFromCrifFallback(snapshot = {}) {
+  const estimatedSalaryFromBureau = toNumber(snapshot.estimatedSalaryFromBureau)
+  if (estimatedSalaryFromBureau !== null && estimatedSalaryFromBureau > 0) {
+    return estimatedSalaryFromBureau
+  }
+
+  const bureauEstimatedLoanAmount = toNumber(snapshot.bureauEstimatedLoanAmount)
+  if (bureauEstimatedLoanAmount !== null && bureauEstimatedLoanAmount > 0) {
+    return Number((bureauEstimatedLoanAmount / 0.4).toFixed(2))
+  }
+
+  const netSurplusIncomeEstimateAmount = toNumber(snapshot.netSurplusIncomeEstimateAmount)
+  if (netSurplusIncomeEstimateAmount !== null && netSurplusIncomeEstimateAmount > 0) {
+    return Number((netSurplusIncomeEstimateAmount / 0.4).toFixed(2))
+  }
+
+  return null
+}
+
 function deriveIncomeValidationStatus(snapshot = {}) {
   const monthlySalary = toNumber(snapshot.monthlySalary ?? snapshot.totalSalary)
   const hasAaSalary = monthlySalary !== null && String(snapshot.salarySource || '').trim().toUpperCase() === 'ACCOUNT_AGGREGATOR'
@@ -646,9 +714,22 @@ function buildFinncubeUnderwritingSnapshot({ creditReport = {}, reqBody = {}, ex
     hasBureauLoanSignal: Boolean(reqBody.hasBureauLoanSignal ?? extra.hasBureauLoanSignal)
   }
 
+  const aaSalarySource = String(baseSnapshot.salarySource || '').trim().toUpperCase()
+  const hasAaSalary = (baseSnapshot.monthlySalary !== null || baseSnapshot.totalSalary !== null)
+    && aaSalarySource === 'ACCOUNT_AGGREGATOR'
+  const crifDerivedSalary = hasAaSalary ? null : deriveSalaryFromCrifFallback(baseSnapshot)
+  const effectiveSnapshot = (!hasAaSalary && crifDerivedSalary !== null)
+    ? {
+      ...baseSnapshot,
+      monthlySalary: baseSnapshot.monthlySalary ?? crifDerivedSalary,
+      totalSalary: baseSnapshot.totalSalary ?? baseSnapshot.monthlySalary ?? crifDerivedSalary,
+      salarySource: baseSnapshot.salarySource || 'CRIF_REPORT'
+    }
+    : baseSnapshot
+
   return {
-    ...baseSnapshot,
-    ...deriveIncomeValidationStatus(baseSnapshot)
+    ...effectiveSnapshot,
+    ...deriveIncomeValidationStatus(effectiveSnapshot)
   }
 }
 

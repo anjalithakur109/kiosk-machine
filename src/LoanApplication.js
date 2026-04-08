@@ -205,17 +205,17 @@ const isMissingTempSelfieErrorMessage = (message) => {
 };
 
 const getFriendlyOfferDeclineMessage = (currentOffer) => {
+    const backendDisplayReason = String(currentOffer?.displayReason || '').trim();
+    if (backendDisplayReason) {
+        return backendDisplayReason;
+    }
+
     const exactBackendReason = [
         String(currentOffer?.ruleCode || '').trim(),
         String(currentOffer?.reason || '').trim()
     ].filter(Boolean).join(': ');
     if (exactBackendReason) {
         return exactBackendReason;
-    }
-
-    const backendDisplayReason = String(currentOffer?.displayReason || '').trim();
-    if (backendDisplayReason) {
-        return backendDisplayReason;
     }
 
     const ruleCode = String(currentOffer?.ruleCode || '').trim().toUpperCase();
@@ -250,6 +250,9 @@ const buildAaCrifFallbackPopupMessage = (currentOffer) => {
 
     return `${baseMessage} We could not approve an offer from the CRIF report at this time.`;
 };
+
+const AA_CRIF_LOADER_MESSAGE = 'No salary found in the provided account. Checking your eligibility from the CRIF report...';
+const AA_CRIF_LOADER_MIN_MS = 3000;
 
 const buildMoneyoneAccountFromCamsProfile = (camsProfile) => {
     if (!camsProfile?.accountNumberMasked) return null;
@@ -1107,7 +1110,7 @@ function LoanApplication() {
     };
     const validateEnteredAccountAgainstCamsEvent = useEffectEvent(() => validateEnteredAccountAgainstCams());
     const showPopup = (message, type = 'info') => setPopup({ show: true, message: getDisplayMessage(message), type });
-    const closePopup = () => setPopup(p => ({ ...p, show: false }));
+    const closePopup = () => setPopup((p) => (p.type === 'loading' ? p : { ...p, show: false }));
     const closeMoneyOneModal = () => {
         setMoneyOneModal({ open: false, url: '' });
         setMoneyOneState((prev) => ({
@@ -2564,6 +2567,8 @@ function LoanApplication() {
                 verifiedAt: new Date().toISOString()
             });
 
+            showPopup(AA_CRIF_LOADER_MESSAGE, "loading");
+            await new Promise((resolve) => window.setTimeout(resolve, AA_CRIF_LOADER_MIN_MS));
             const latestData = await refreshUserData({ withLoading: false });
             const refreshedOfferAmount = Number(latestData?.currentOffer?.offeredAmount || 0);
             const refreshedEligible = Boolean(latestData?.currentOffer?.isEligible && refreshedOfferAmount > 0);
@@ -3245,11 +3250,17 @@ function LoanApplication() {
                 {popup.show && (
                     <div className="popup-overlay">
                         <div className={`popup-box ${popup.type}`}>
-                            <div className="popup-icon">
-                                {popup.type === 'success' ? '✓' : popup.type === 'error' ? '✕' : '!'}
-                            </div>
+                            {popup.type === 'loading' ? (
+                                <div className="popup-loading-wrap">
+                                    <div className="spinner popup-spinner"></div>
+                                </div>
+                            ) : (
+                                <div className="popup-icon">
+                                    {popup.type === 'success' ? '✓' : popup.type === 'error' ? '✕' : '!'}
+                                </div>
+                            )}
                             <p>{popup.message}</p>
-                            <button onClick={closePopup}>OK</button>
+                            {popup.type === 'loading' ? null : <button onClick={closePopup}>OK</button>}
                         </div>
                     </div>
                 )}

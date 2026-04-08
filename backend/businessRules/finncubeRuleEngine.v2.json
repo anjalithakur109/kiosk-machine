@@ -341,8 +341,9 @@
         "gstApplicable": true
       },
       "approvalPolicy": {
-        "type": "FIXED_AMOUNT",
-        "loanAmount": 80000,
+        "type": "MULTI_METHOD_DYNAMIC",
+        "selection": "LOWEST_POSITIVE_ELIGIBLE_AMOUNT",
+        "maxLoanAmount": 80000,
         "maxTenureDays": 45
       },
       "mandatoryRules": [
@@ -361,17 +362,9 @@
           "code": "SP_001",
           "field": "monthlySalary",
           "operator": ">=",
-          "value": 150000,
+          "value": 25000,
           "missingDataBehavior": "INSUFFICIENT_DATA",
-          "description": "Minimum salary must be INR 1.5 lakh."
-        },
-        {
-          "code": "SP_002",
-          "field": "activeLoansCount",
-          "operator": "==",
-          "value": 0,
-          "missingDataBehavior": "INSUFFICIENT_DATA",
-          "description": "No active loans."
+          "description": "Minimum salary must be INR 25,000."
         },
         {
           "code": "SP_003",
@@ -386,10 +379,41 @@
           "field": "salarySource",
           "operator": "IN",
           "value": [
-            "ACCOUNT_AGGREGATOR"
+            "ACCOUNT_AGGREGATOR",
+            "CRIF_REPORT"
           ],
           "missingDataBehavior": "INSUFFICIENT_DATA",
-          "description": "Salary must be validated through Account Aggregator."
+          "description": "Salary must be validated through Account Aggregator or CRIF fallback."
+        }
+      ],
+      "amountMethods": [
+        {
+          "code": "AM_GT750_VERIFIED_INCOME_40",
+          "type": "PERCENT_OF_FIELD",
+          "field": "totalSalary",
+          "multiplier": 0.4,
+          "minFieldValue": 25000,
+          "cap": 80000,
+          "missingDataBehavior": "SKIP_METHOD",
+          "eligibilityRules": [
+            {
+              "code": "AM_GT750_SALARY_SOURCE",
+              "field": "salarySource",
+              "operator": "IN",
+              "value": [
+                "ACCOUNT_AGGREGATOR",
+                "CRIF_REPORT"
+              ],
+              "missingDataBehavior": "SKIP_METHOD"
+            }
+          ]
+        },
+        {
+          "code": "AM_GT750_BUREAU_PAYDAY_AVG",
+          "type": "FIELD_VALUE",
+          "field": "bureauEstimatedLoanAmount",
+          "cap": 80000,
+          "missingDataBehavior": "SKIP_METHOD"
         }
       ],
       "notes": [

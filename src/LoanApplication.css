@@ -1478,3 +1478,18 @@
         padding: 14px 16px;
     }
 }
+.popup-box.loading {
+    max-width: 420px;
+}
+
+.popup-loading-wrap {
+    display: flex;
+    justify-content: center;
+    margin-bottom: 18px;
+}
+
+.popup-spinner {
+    width: 48px;
+    height: 48px;
+    border-top-color: #ea580c;
+}

@@ -1475,31 +1475,53 @@
 }
 
 .sidebar-toggle {
-    width: 50px;
-    height: 50px;
-    border: none;
+    width: 58px;
+    height: 58px;
+    border: 1px solid rgba(234, 88, 12, 0.18);
     border-radius: 14px;
-    display: grid;
-    place-items: center;
-    background: rgba(255, 251, 235, 0.92);
-    color: #000;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    background: #ffffff;
+    color: #9a3412;
     cursor: pointer;
     transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    box-shadow: 0 10px 24px rgba(234, 88, 12, 0.12);
+    position: relative;
+    z-index: 2;
 }
 
 .sidebar.expanded .sidebar-toggle {
     width: 100%;
     display: flex;
-    justify-content: flex-end;
+    justify-content: space-between;
     align-items: center;
-    padding-right: 18px;
+    padding: 0 18px;
 }
 
 .sidebar-toggle:hover {
     background: #fff7ed;
     color: #ea580c;
     transform: translateY(-2px);
-    box-shadow: 0 4px 12px rgba(234, 88, 12, 0.15);
+    box-shadow: 0 14px 28px rgba(234, 88, 12, 0.18);
+}
+
+.sidebar-toggle:focus-visible {
+    outline: 3px solid rgba(59, 130, 246, 0.35);
+    outline-offset: 3px;
+}
+
+.sidebar-toggle-label {
+    display: none;
+    font-size: 0.92rem;
+    font-weight: 800;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+}
+
+.sidebar.expanded .sidebar-toggle-label {
+    display: inline;
 }
 
 .sidebar-icon {

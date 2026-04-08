@@ -93,6 +93,7 @@ const UiIcon = ({ name, size = 22, stroke = 'currentColor' }) => {
 const PAYU_POPUP_NAME = 'payuHostedCheckout';
 const JOURNEY_COMPLETION_STORAGE_PREFIX = 'loanJourneyCompleted:';
 const DASHBOARD_CONGRATS_DISMISSED_PREFIX = 'dashboardCongratsDismissed:';
+const DASHBOARD_SIDEBAR_EXPANDED_STORAGE_KEY = 'dashboardSidebarExpanded';
 const getJourneyCompletionStorageKey = (mobile) => {
     const normalizedMobile = String(mobile || '').replace(/\D/g, '').trim();
     return normalizedMobile ? `${JOURNEY_COMPLETION_STORAGE_PREFIX}${normalizedMobile}` : '';
@@ -282,7 +283,13 @@ function Dashboard() {
     }, [navigate, user.mobile]);
 
     const [activeTab, setActiveTab] = useState('dashboard');
-    const [isSidebarExpanded, setIsSidebarExpanded] = useState(false);
+    const [isSidebarExpanded, setIsSidebarExpanded] = useState(() => {
+        try {
+            return localStorage.getItem(DASHBOARD_SIDEBAR_EXPANDED_STORAGE_KEY) === '1';
+        } catch (_error) {
+            return false;
+        }
+    });
     const [showCongrats, setShowCongrats] = useState(() => {
         const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
         const mobile = storedUser.mobile_number || '';
@@ -511,6 +518,13 @@ function Dashboard() {
         }, 2200);
         return () => window.clearTimeout(timer);
     }, [supportToast.show]);
+
+    useEffect(() => {
+        try {
+            localStorage.setItem(DASHBOARD_SIDEBAR_EXPANDED_STORAGE_KEY, isSidebarExpanded ? '1' : '0');
+        } catch (_error) {
+        }
+    }, [isSidebarExpanded]);
 
     const submitPaymentToPopup = (params) => {
         if (!params?.action) {
@@ -1372,6 +1386,7 @@ function Dashboard() {
                     type="button"
                     className="sidebar-toggle"
                     onClick={() => setIsSidebarExpanded((prev) => !prev)}
+                    aria-pressed={isSidebarExpanded}
                     aria-label={isSidebarExpanded
                         ? (isHindi ? 'साइडबार छोटा करें' : 'Collapse sidebar')
                         : (isHindi ? 'साइडबार फैलाएं' : 'Expand sidebar')}
@@ -1380,6 +1395,11 @@ function Dashboard() {
                         : (isHindi ? 'साइडबार फैलाएं' : 'Expand sidebar')}
                 >
                     <UiIcon name={isSidebarExpanded ? 'chevron-left' : 'chevron-right'} />
+                    <span className="sidebar-toggle-label">
+                        {isSidebarExpanded
+                            ? (isHindi ? 'छोटा करें' : 'Collapse')
+                            : (isHindi ? 'मेनू' : 'Menu')}
+                    </span>
                 </button>
                 {sidebarItems.map((item) => (
                     <div

@@ -489,6 +489,45 @@ function derivePaydayLoanSignals(tradelines = []) {
   }
 }
 
+function deriveSecuredLoanSalarySignals(tradelines = []) {
+  const securedCandidates = (Array.isArray(tradelines) ? tradelines : [])
+    .filter((tradeline) => !tradeline?.isClosed)
+    .map((tradeline) => {
+      const loanType = classifyTradelineType(tradeline?.typeText)
+      if (!['HOME_LOAN', 'CAR_LOAN'].includes(loanType)) return null
+
+      const sanctionedAmount = toNumber(tradeline?.amount)
+      const fallbackAmount = toNumber(tradeline?.currentBalance)
+      const principalAmount = sanctionedAmount ?? fallbackAmount
+      if (principalAmount == null || principalAmount <= 0) return null
+
+      const salaryMultiple = loanType === 'HOME_LOAN' ? 100 : 10
+      const inferredSalary = principalAmount / salaryMultiple
+      if (!(inferredSalary > 0)) return null
+
+      return {
+        loanType,
+        principalAmount,
+        inferredSalary: Number(inferredSalary.toFixed(2)),
+        inferredLoanAmount: Number((inferredSalary * 0.4).toFixed(2))
+      }
+    })
+    .filter(Boolean)
+
+  if (!securedCandidates.length) {
+    return {
+      estimatedSalaryFromBureau: null,
+      bureauEstimatedLoanAmount: null
+    }
+  }
+
+  const bestCandidate = securedCandidates.sort((left, right) => right.inferredSalary - left.inferredSalary)[0]
+  return {
+    estimatedSalaryFromBureau: bestCandidate.inferredSalary,
+    bureauEstimatedLoanAmount: bestCandidate.inferredLoanAmount
+  }
+}
+
 function deriveActiveLoanAmountSignal(tradelines = []) {
   const activeTradelines = (Array.isArray(tradelines) ? tradelines : [])
     .filter((tradeline) => !tradeline?.isClosed)
@@ -597,6 +636,7 @@ function deriveCrifUnderwritingSignals(creditReport = {}) {
     : normalizedTradelines.filter((tradeline) => !tradeline?.isClosed).length
 
   const paydaySignals = derivePaydayLoanSignals(normalizedTradelines)
+  const securedLoanSignals = deriveSecuredLoanSalarySignals(normalizedTradelines)
   const totalBorrowingLast24Months = normalizedTradelines
     .map((tradeline) => ({
       amount: toNumber(tradeline?.amount),
@@ -641,6 +681,17 @@ function deriveCrifUnderwritingSignals(creditReport = {}) {
     || paydaySignals.recentPersonalLoanAmountLast3Months !== null
   )
 
+  const paydayEstimatedSalary = toNumber(paydaySignals.estimatedSalaryFromBureau)
+  const securedEstimatedSalary = toNumber(securedLoanSignals.estimatedSalaryFromBureau)
+  const useSecuredLoanSignals = securedEstimatedSalary !== null
+    && (paydayEstimatedSalary === null || securedEstimatedSalary > paydayEstimatedSalary)
+  const estimatedSalaryFromBureau = useSecuredLoanSignals
+    ? securedLoanSignals.estimatedSalaryFromBureau
+    : paydaySignals.estimatedSalaryFromBureau
+  const bureauEstimatedLoanAmount = useSecuredLoanSignals
+    ? securedLoanSignals.bureauEstimatedLoanAmount
+    : paydaySignals.bureauEstimatedLoanAmount
+
   return {
     cibilScore: creditReport?.creditScore ?? null,
     overdueAmountLast3Months,
@@ -649,8 +700,8 @@ function deriveCrifUnderwritingSignals(creditReport = {}) {
     settlementLast3Years,
     defaultLast3Months,
     writeOffLast3Months,
-    estimatedSalaryFromBureau: paydaySignals.estimatedSalaryFromBureau,
-    bureauEstimatedLoanAmount: paydaySignals.bureauEstimatedLoanAmount,
+    estimatedSalaryFromBureau,
+    bureauEstimatedLoanAmount,
     totalBorrowingLast24Months,
     recentPersonalLoanAmountLast3Months: paydaySignals.recentPersonalLoanAmountLast3Months,
     activeLoansCount,

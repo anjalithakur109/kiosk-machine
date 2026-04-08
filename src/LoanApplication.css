@@ -991,6 +991,7 @@
     padding: 18px 22px;
     border-bottom: 1px solid #e2e8f0;
     background: linear-gradient(180deg, #f8fbff 0%, #eef6ff 100%);
+    position: relative;
 }
 
 .moneyone-modal__header h3 {
@@ -1013,6 +1014,18 @@
     line-height: 1;
     cursor: pointer;
     padding: 0;
+    position: absolute;
+    top: 10px;
+    right: 14px;
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    max-width: 36px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0;
+    flex: 0 0 auto;
 }
 
 .moneyone-modal__body {

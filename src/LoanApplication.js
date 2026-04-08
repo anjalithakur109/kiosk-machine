@@ -31,7 +31,7 @@ const JOURNEY_AUTOSAVE_DEBOUNCE_MS = 800;
 const DEFAULT_LOAN_PROGRESS_SAVE_ENABLED = false;
 const LOAN_PROGRESS_STORAGE_KEY = 'loan_application_saved_state';
 const DEMO_DISBURSAL_MOBILE = '9000000001';
-const PRE_AA_INDICATIVE_LOAN_LIMIT = 10000;
+const FIXED_LOAN_LIMIT_UPTO_AMOUNT = 100000;
 const JOURNEY_COMPLETION_STORAGE_PREFIX = 'loanJourneyCompleted:';
 const JOURNEY_STAGES = [
     { id: 1, title: 'Offer Details' },
@@ -1061,9 +1061,7 @@ function LoanApplication() {
         hasFreshAaProfile,
         moneyOneState
     });
-    const offerDetailsPreviewAmount = hasVerifiedAaData
-        ? displayedJourneyAmount
-        : PRE_AA_INDICATIVE_LOAN_LIMIT;
+    const offerDetailsPreviewAmount = FIXED_LOAN_LIMIT_UPTO_AMOUNT;
     const preferredAaIfscCode = String(
         moneyOneState.selectedAccount?.ifscCode
         || fetchedData?.camsProfile?.ifscCode
@@ -3471,7 +3469,7 @@ function LoanApplication() {
                                     </div>
                                 </div>
                                 <div className="detail-card" style={{ background: '#fff7ed', borderColor: '#fed7aa' }}>
-                                    <label style={{ color: '#ea580c' }}>{isHindi ? 'ऋण सीमा' : 'Loan Limit'}</label>
+                                    <label style={{ color: '#ea580c' }}>{isHindi ? 'ऋण सीमा तक' : 'Loan Limit Upto'}</label>
                                     <strong style={{ color: '#c2410c' }}>{formatINR(offerDetailsPreviewAmount)}</strong>
                                 </div>
                                 <div className="detail-card" style={{ gridColumn: '1 / -1', background: '#ecfdf5', borderColor: '#10b981' }}>
@@ -3500,7 +3498,7 @@ function LoanApplication() {
                                         <div style={{ gridColumn: '1 / -1', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '20px', fontSize: '0.9rem' }}>
                                             <p style={{ fontWeight: '700', color: '#1e293b', margin: '0 0 14px', fontSize: '1rem' }}>{isHindi ? '📋 सांकेतिक लोन ब्रेकडाउन' : '📋 Indicative Loan Breakdown'}</p>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', color: '#475569' }}>
-                                                <span>{isHindi ? 'ऋण सीमा' : 'Loan Limit'}</span>
+                                                <span>{isHindi ? 'ऋण सीमा तक' : 'Loan Limit Upto'}</span>
                                                 <strong style={{ color: '#1e293b' }}>{formatINR(offerDetailsPreviewAmount)}</strong>
                                             </div>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>

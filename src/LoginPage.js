@@ -583,7 +583,7 @@ const LoginPage = () => {
                                 <span>
                                     {/* <span style={{ display: 'block', fontWeight: 800, color: '#f97316', letterSpacing: '0.3px' }}>CONSENT REQUIRED</span> */}
                                     <span>
-                                        I agree to the <span style={{ color: '#f97316', fontWeight: 700, }}>Terms &amp; Conditions</span> and <span style={{ color: '#f97316', fontWeight: 700 }}>Privacy Policy</span>.
+                                        I agree to the <a href="https://www.finncube.com/#/terms-and-conditions" target="_blank" rel="noopener noreferrer" className="consent-link">Terms &amp; Conditions</a> and <a href="https://www.finncube.com/#/privacy-policy" target="_blank" rel="noopener noreferrer" className="consent-link">Privacy Policy</a>.
                                     </span>
                                 </span>
                             </label>

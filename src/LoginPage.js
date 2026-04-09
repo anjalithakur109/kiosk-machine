@@ -93,7 +93,8 @@ const LoginPage = () => {
         panNumber: '',
         mobile: '',
         mobileOtp: '',
-        consent: false
+        consent: false,
+        consentTerms: false
     });
 
     const [otpSent, setOtpSent] = useState({
@@ -206,8 +207,8 @@ const LoginPage = () => {
     const handleChange = (e) => {
         const { name, value, checked, type } = e.target;
 
-        if (name === 'consent' && type === 'checkbox') {
-            setFormData({ ...formData, consent: checked });
+        if ((name === 'consent' || name === 'consentTerms') && type === 'checkbox') {
+            setFormData((prev) => ({ ...prev, [name]: checked }));
             return;
         }
 
@@ -262,6 +263,10 @@ const LoginPage = () => {
             }
             if (!formData.consent) {
                 showPopup("Please provide consent before requesting OTP.", "error");
+                return;
+            }
+            if (!formData.consentTerms) {
+                showPopup("Please accept Terms & Conditions and Privacy Policy before requesting OTP.", "error");
                 return;
             }
         }
@@ -322,6 +327,10 @@ const LoginPage = () => {
 
         if (!formData.consent) {
             showPopup("Please provide consent to continue.", "error");
+            return;
+        }
+        if (!formData.consentTerms) {
+            showPopup("Please accept Terms & Conditions and Privacy Policy to continue.", "error");
             return;
         }
 
@@ -542,6 +551,42 @@ const LoginPage = () => {
                                 </span>
                                 I consent to data processing and credit assessment.
                             </label>
+                            <label htmlFor="consentTerms" style={{ display: 'flex', alignItems: 'flex-start', gap: '16px', color: '#000', fontSize: '1.35rem', cursor: 'pointer', lineHeight: 1.6, marginTop: '12px' }}>
+                                <input
+                                    type="checkbox"
+                                    id="consentTerms"
+                                    name="consentTerms"
+                                    checked={formData.consentTerms}
+                                    onChange={handleChange}
+                                    style={{ display: 'none' }}
+                                />
+                                <span
+                                    style={{
+                                        width: '32px',
+                                        height: '32px',
+                                        border: '2px solid #64748b',
+                                        borderRadius: '4px',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        background: formData.consentTerms ? '#16a34a' : '#fff',
+                                        color: '#fff',
+                                        fontWeight: '800',
+                                        fontSize: '24px',
+                                        lineHeight: 1,
+                                        marginTop: '2px',
+                                        flexShrink: 0
+                                    }}
+                                >
+                                    {formData.consentTerms ? '✓' : ''}
+                                </span>
+                                <span>
+                                    {/* <span style={{ display: 'block', fontWeight: 800, color: '#f97316', letterSpacing: '0.3px' }}>CONSENT REQUIRED</span> */}
+                                    <span>
+                                        I agree to the <span style={{ color: '#f97316', fontWeight: 700, }}>Terms &amp; Conditions</span> and <span style={{ color: '#f97316', fontWeight: 700 }}>Privacy Policy</span>.
+                                    </span>
+                                </span>
+                            </label>
                         </div>
 
                         {!otpSent.mobile && (
@@ -551,7 +596,7 @@ const LoginPage = () => {
                                     className="secondary-btn"
                                     style={{ width: '100%', borderRadius: '12px' }}
                                     onClick={() => handleSendOtp('mobile')}
-                                    disabled={isSendingOtp || otpCooldown > 0 || !formData.consent}
+                                    disabled={isSendingOtp || otpCooldown > 0}
                                 >
                                     {isSendingOtp
                                         ? 'Sending OTP...'
@@ -583,7 +628,7 @@ const LoginPage = () => {
                                         type="button"
                                         className="secondary-btn otp-resend-btn"
                                         onClick={() => handleSendOtp('mobile')}
-                                        disabled={isSendingOtp || otpCooldown > 0 || !formData.consent}
+                                        disabled={isSendingOtp || otpCooldown > 0}
                                     >
                                         {isSendingOtp
                                             ? 'Sending OTP...'

@@ -637,6 +637,7 @@ function LoanApplication() {
     const [verificationData, setVerificationData] = useState(DEFAULT_VERIFICATION_DATA);
     const [bankConsent, setBankConsent] = useState(false);
     const [aadhaarConsent, setAadhaarConsent] = useState(false);
+    const [sanctionConsent, setSanctionConsent] = useState(false);
     const [aadhaarFetchState, setAadhaarFetchState] = useState(DEFAULT_AADHAAR_FETCH_STATE);
     const [digilockerState, setDigilockerState] = useState({
         creating: false,
@@ -3053,6 +3054,10 @@ function LoanApplication() {
             showPopup("Loan ID not found. Please retry verification step.", "error");
             return;
         }
+        if (!sanctionConsent) {
+            showPopup("Please provide the consent to continue.", "error");
+            return;
+        }
         if (isDemoDisbursalUser) {
             setShowSanctionPreview(false);
             showPopup("Demo sanction letter confirmed successfully.", "success");
@@ -4290,6 +4295,55 @@ function LoanApplication() {
                                     className="sanction-preview-embed-body"
                                     dangerouslySetInnerHTML={{ __html: sanctionPreviewHtml }}
                                 />
+                            </div>
+
+                            <div className="form-group" style={{ marginTop: '16px' }}>
+                                <label style={{ display: 'block', fontWeight: 700, marginBottom: '8px' }}>
+                                    Consent <span style={{ color: '#ef4444' }}>*</span>
+                                </label>
+                                <label
+                                    htmlFor="sanctionConsent"
+                                    style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: '12px',
+                                        cursor: 'pointer',
+                                        padding: '14px 16px',
+                                        borderRadius: '14px',
+                                        border: '1px solid #fdba74',
+                                        background: '#fff'
+                                    }}
+                                >
+                                    <input
+                                        type="checkbox"
+                                        id="sanctionConsent"
+                                        name="sanctionConsent"
+                                        checked={sanctionConsent}
+                                        onChange={(e) => setSanctionConsent(e.target.checked)}
+                                        style={{ display: 'none' }}
+                                    />
+                                    <span
+                                        style={{
+                                            width: '28px',
+                                            height: '28px',
+                                            border: '2px solid #64748b',
+                                            borderRadius: '6px',
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            background: sanctionConsent ? '#16a34a' : '#fff',
+                                            color: '#fff',
+                                            fontWeight: 800,
+                                            fontSize: '18px',
+                                            lineHeight: 1
+                                        }}
+                                    >
+                                        {sanctionConsent ? '✓' : ''}
+                                    </span>
+                                    <span style={{ fontWeight: 600 }}>
+                                      I have read and agree to the terms and conditions and acknowledge the Sanction Letter by selecting the checkbox.
+                                    </span>
+                                </label>
                             </div>
 
                             <p style={{ marginTop: '25px', fontSize: '0.85rem', color: '#64748b', textAlign: 'center', fontStyle: 'italic' }}>

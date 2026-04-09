@@ -401,4 +401,7 @@ button {
   background-clip: text;
   -webkit-text-fill-color: transparent;
   font-weight: 800;
+  line-height: 1.18;
+  padding-bottom: 0.08em;
+  display: inline-block;
 }

@@ -219,7 +219,7 @@ const VirtualKeyboard = () => {
             input.focus();
             const supportsSelectionRange =
                 typeof input.setSelectionRange === 'function' &&
-                !(input instanceof HTMLInputElement && ['email', 'number'].includes((input.type || '').toLowerCase()));
+                !(input instanceof HTMLInputElement && ['number'].includes((input.type || '').toLowerCase()));
             if (supportsSelectionRange) {
                 setTimeout(() => {
                     try {

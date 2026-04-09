@@ -781,7 +781,7 @@ function LoanApplication() {
             gstApplicable: true
         });
         setBankDetails({
-            accountNumber: '123456789012',
+            accountNumber: '',
             ifscCode: ''
         });
         setVerificationData((prev) => ({
@@ -880,7 +880,10 @@ function LoanApplication() {
                 setSelectedAmount(cappedHydratedAmount || requestedAmount);
                 setSelectedTenure(clampLoanTenureDays(savedState.selectedTenure || 30));
                 setLoanJourney(savedState.loanJourney || null);
-                setBankDetails(savedState.bankDetails || DEFAULT_BANK_DETAILS);
+                setBankDetails({
+                    ...(savedState.bankDetails || DEFAULT_BANK_DETAILS),
+                    accountNumber: ''
+                });
                 setSavedBankSuggestion(savedState.savedBankSuggestion || null);
                 const hydratedMoneyOneState = {
                     ...DEFAULT_MONEYONE_STATE,
@@ -985,15 +988,23 @@ function LoanApplication() {
     });
     const [showSanctionPreview, setShowSanctionPreview] = useState(false);
     const [isSavingProgress, setIsSavingProgress] = useState(false);
+    const [officialEmailDraft, setOfficialEmailDraft] = useState('');
+    const [isEmailEditing, setIsEmailEditing] = useState(false);
 
     const isValidEmail = (value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value || '').trim());
+
+    useEffect(() => {
+        if (isEmailEditing) return;
+        setOfficialEmailDraft(String(verificationData.officialEmail || ''));
+    }, [verificationData.officialEmail, isEmailEditing]);
 
     // UI states for sensitive fields
     const [showSensitiveFields, setShowSensitiveFields] = useState({
         accountNumber: false,
         ifscCode: false,
         mobileNumber: false,
-        panNumber: false
+        panNumber: false,
+        cibilScore: false
     });
 
     const handleBackToDashboard = async () => {
@@ -2308,6 +2319,14 @@ function LoanApplication() {
         handleMoneyoneFetchAccountsEvent
     ]);
 
+    useEffect(() => {
+        if (step !== 2) return;
+        setBankDetails((prev) => ({
+            ...prev,
+            accountNumber: ''
+        }));
+    }, [step]);
+
     const handleMoneyoneAccountSelect = (account) => {
         setMoneyOneState((prev) => ({
             ...prev,
@@ -2486,11 +2505,30 @@ function LoanApplication() {
 
     const handleBankDetailsSubmit = async (e) => {
         e.preventDefault();
+        const accountNumber = String(bankDetails.accountNumber || '').trim();
+        const ifscCode = String(bankDetails.ifscCode || '').trim().toUpperCase();
+
         if (!hasVerifiedAaData) {
             showPopup("Complete Bank AA validation first. We will check your salary from AA data and then show your offer.", "info");
             return;
         }
-        if (bankDetails.accountNumber.length < 10 || bankDetails.accountNumber.length > 20 || bankDetails.ifscCode.length !== 11) {
+
+        if (!accountNumber && !ifscCode) {
+            showPopup("Please enter salaried account number and IFSC code.", "error");
+            return;
+        }
+
+        if (!accountNumber) {
+            showPopup("Please enter your salaried account number.", "error");
+            return;
+        }
+
+        if (!ifscCode) {
+            showPopup("Please enter your IFSC code.", "error");
+            return;
+        }
+
+        if (accountNumber.length < 10 || accountNumber.length > 20 || ifscCode.length !== 11) {
             showPopup("Please enter a valid salaried account number of up to 20 digits and an 11-digit IFSC code.", "error");
             return;
         }
@@ -2853,7 +2891,12 @@ function LoanApplication() {
     const handleFinalVerificationSubmit = (e) => {
         e.preventDefault();
         const { aadhaarRequestId } = verificationData;
-        const officialEmail = String(verificationData.officialEmail || '').trim().toLowerCase();
+        const officialEmail = String(officialEmailDraft || verificationData.officialEmail || '').trim().toLowerCase();
+
+        setVerificationData((prev) => ({
+            ...prev,
+            officialEmail
+        }));
 
         if (!aadhaarConsent) {
             showPopup("Please provide the consent to continue.", "error");
@@ -3366,14 +3409,6 @@ function LoanApplication() {
                                 >
                                     Close Preview
                                 </button>
-                                <button
-                                    type="button"
-                                    className="action-btn"
-                                    onClick={handleConfirmAndVerifyAccount}
-                                    disabled={loading}
-                                >
-                                    {loading ? 'Sending Sanction Letter...' : 'Send Letter & Verify Account →'}
-                                </button>
                             </div>
                         </div>
                     </div>
@@ -3448,7 +3483,25 @@ function LoanApplication() {
                                 </div>
                                 <div className="detail-card" style={{ gridColumn: '1 / -1', background: '#ecfdf5', borderColor: '#10b981' }}>
                                     <label style={{ color: '#047857' }}>{isHindi ? 'सिबिल स्कोर' : 'CIBIL Score'}</label>
-                                    <strong style={{ color: '#065f46', fontSize: '1.5rem' }}>{fetchedData?.cibil}</strong>
+                                    <div className="detail-card-value-row">
+                                        <strong style={{ color: '#065f46', fontSize: '1.5rem' }}>
+                                            {showSensitiveFields.cibilScore
+                                                ? (fetchedData?.cibil ?? '--')
+                                                : (fetchedData?.cibil != null && fetchedData?.cibil !== '--' ? '•••' : '--')}
+                                        </strong>
+                                        {fetchedData?.cibil != null && fetchedData?.cibil !== '--' && (
+                                            <button
+                                                type="button"
+                                                className="detail-visibility-btn"
+                                                onClick={() => toggleFieldVisibility('cibilScore')}
+                                                aria-label={showSensitiveFields.cibilScore
+                                                    ? (isHindi ? 'सिबिल स्कोर छुपाएं' : 'Hide CIBIL score')
+                                                    : (isHindi ? 'सिबिल स्कोर दिखाएं' : 'Show CIBIL score')}
+                                            >
+                                                <VisibilityIcon visible={showSensitiveFields.cibilScore} />
+                                            </button>
+                                        )}
+                                    </div>
                                 </div>
                                 {!hasVerifiedAaData && (
                                     <div className="detail-card" style={{ gridColumn: '1 / -1', background: '#eff6ff', borderColor: '#93c5fd' }}>
@@ -4040,20 +4093,21 @@ function LoanApplication() {
                                         <div className="email-verification-card__body">
                                             <div className="email-verification-card__row">
                                                 <input
-                                                    type="email"
+                                                    type="text"
                                                     id="officialEmail"
                                                     className="email-verification-card__input"
                                                     placeholder="Enter email"
-                                                    value={verificationData.officialEmail}
+                                                    data-layout="email"
+                                                    value={officialEmailDraft}
+                                                    onFocus={() => setIsEmailEditing(true)}
                                                     onChange={(e) => {
-                                                        const nextEmail = e.target.value.toLowerCase();
-                                                        setVerificationData((prev) => ({
-                                                            ...prev,
-                                                            officialEmail: nextEmail
-                                                        }));
+                                                        const nextEmail = e.target.value;
+                                                        setOfficialEmailDraft(nextEmail);
                                                     }}
                                                     onBlur={(e) => {
+                                                        setIsEmailEditing(false);
                                                         const normalizedEmail = e.target.value.trim().toLowerCase();
+                                                        setOfficialEmailDraft(normalizedEmail);
                                                         setVerificationData((prev) => ({
                                                             ...prev,
                                                             officialEmail: normalizedEmail
@@ -4223,7 +4277,7 @@ function LoanApplication() {
                                     className="secondary-btn"
                                     onClick={() => setShowSanctionPreview(true)}
                                 >
-                                    Open Larger Preview
+                                    Sanction Letter Preview
                                 </button>
                             </div>
 

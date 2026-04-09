@@ -950,6 +950,33 @@
     line-height: 1.1;
 }
 
+.summary-pill-value-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.summary-visibility-btn {
+    border: 0;
+    background: #f8fafc;
+    color: #475569;
+    width: 30px;
+    height: 30px;
+    min-width: 30px;
+    max-width: 30px;
+    border-radius: 8px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    padding: 0;
+}
+
+.summary-visibility-btn:hover {
+    background: #eef2f7;
+}
+
 .summary-pill-card small {
     color: #64748b;
     font-size: 0.82rem;
@@ -1902,6 +1929,9 @@
     -webkit-text-fill-color: transparent;
     font-size: 2.2rem;
     font-weight: 800;
+    line-height: 1.18;
+    padding-bottom: 0.08em;
+    display: inline-block;
 }
 
 .congrats-amount {

@@ -47,6 +47,14 @@ const getCreditScoreMeta = (score) => {
     return { value: numericScore, label: 'Needs improvement', color: '#ef4444' };
 };
 
+const VisibilityIcon = ({ visible }) => (
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
+        <path d="M2 12C4.4 7.8 8 5.7 12 5.7S19.6 7.8 22 12c-2.4 4.2-6 6.3-10 6.3S4.4 16.2 2 12Z" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        <circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" strokeWidth="1.8" />
+        {visible ? null : <path d="M4 4l16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />}
+    </svg>
+);
+
 const UiIcon = ({ name, size = 22, stroke = 'currentColor' }) => {
     const common = {
         width: size,
@@ -122,49 +130,11 @@ const formatDobDisplayValue = (dob, locale = 'en-IN') => {
     });
 };
 
-const getProfileCompletionMeta = (user, { hasReachedDisbursement = false } = {}) => {
-    if (hasReachedDisbursement) {
-        return { percentage: 100, helperText: 'Profile is complete' };
-    }
-
-    const checks = [
-        Boolean(String(user?.name || '').trim() && String(user?.name || '').trim().toLowerCase() !== 'user'),
-        Boolean(String(user?.mobile || '').trim() && String(user?.mobile || '').trim() !== '--'),
-        Boolean(String(user?.panNumber || '').trim() && String(user?.panNumber || '').trim() !== '--'),
-        Boolean(String(user?.dob || '').trim()),
-        Boolean(String(user?.panAddress || '').trim()),
-        Boolean(String(user?.aadhaarLast4 || '').trim() || String(user?.aadhaarMaskedUid || '').trim()),
-        Boolean(Number(user?.cibilScore) > 0),
-        Boolean(String(user?.profilePic || '').trim())
-    ];
-
-    const completedCount = checks.filter(Boolean).length;
-    const percentage = Math.round((completedCount / checks.length) * 100);
-
-    if (percentage >= 90) {
-        return { percentage, helperText: 'Profile is nearly complete' };
-    }
-    if (percentage >= 70) {
-        return { percentage, helperText: 'KYC is in progress' };
-    }
-    if (percentage >= 40) {
-        return { percentage, helperText: 'Basic profile is available' };
-    }
-    return { percentage, helperText: 'Complete more profile details' };
-};
-
 const getJourneyProgressMeta = ({ user, hasCurrentOffer, loanCount, hasJourneyCompletionFlag }) => {
     const hasMobile = Boolean(String(user?.mobile || '').trim() && String(user?.mobile || '').trim() !== '--');
     const hasPan = Boolean(String(user?.panNumber || '').trim() && String(user?.panNumber || '').trim() !== '--');
     const hasKyc = Boolean(String(user?.aadhaarLast4 || '').trim() || String(user?.aadhaarMaskedUid || '').trim());
     const hasDisbursedLoan = Boolean(hasJourneyCompletionFlag) || Number(loanCount || 0) > 0;
-
-    let currentJourneyStep = 1;
-    if (hasMobile) currentJourneyStep = 2;
-    if (hasPan) currentJourneyStep = 3;
-    if (hasKyc) currentJourneyStep = 4;
-    if (hasCurrentOffer) currentJourneyStep = 5;
-    if (hasDisbursedLoan) currentJourneyStep = 6;
 
     const journeySteps = [
         { id: 1, title: 'Mobile and PAN Verification' },
@@ -176,6 +146,13 @@ const getJourneyProgressMeta = ({ user, hasCurrentOffer, loanCount, hasJourneyCo
         {id: 7, title: 'Loan Details'},
         { id: 8, title: 'Disbursement'}
     ];
+
+    let currentJourneyStep = 1;
+    if (hasMobile) currentJourneyStep = 2;
+    if (hasPan) currentJourneyStep = 3;
+    if (hasKyc) currentJourneyStep = 4;
+    if (hasCurrentOffer) currentJourneyStep = 5;
+    if (hasDisbursedLoan) currentJourneyStep = journeySteps.length;
 
     const nextMilestone = hasDisbursedLoan
         ? { title: 'Repayment Active', subtitle: 'Review due amount and repayment status' }
@@ -298,6 +275,7 @@ function Dashboard() {
     });
     const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
     const [showSupportModal, setShowSupportModal] = useState(false);
+    const [showCreditScore, setShowCreditScore] = useState(false);
     const [supportToast, setSupportToast] = useState({ show: false, message: '' });
     const [kioskRuntime, setKioskRuntime] = useState({
         isElectron: false,
@@ -334,26 +312,26 @@ function Dashboard() {
     const activeLoanCount = repaymentState.loans.filter((loan) => Number(loan.dueAmount || 0) > 0).length;
     const localizedUserName = getLocalizedName(user.name, language) || user.name;
     const localizedFirstName = localizedUserName.split(' ')[0] || localizedUserName;
-    const hasReachedDisbursement = repaymentState.loans.length > 0 || hasJourneyCompletionFlag;
-    const profileCompletionMetaBase = getProfileCompletionMeta(user, { hasReachedDisbursement });
-    const profileCompletionMeta = {
-        percentage: profileCompletionMetaBase.percentage,
-        helperText: isHindi
-            ? ({
-                'Profile is complete': 'प्रोफाइल पूरी हो गई है',
-                'Profile is nearly complete': 'प्रोफाइल लगभग पूरी है',
-                'KYC is in progress': 'केवाईसी प्रगति पर है',
-                'Basic profile is available': 'बेसिक प्रोफाइल उपलब्ध है',
-                'Complete more profile details': 'और प्रोफाइल विवरण पूरा करें'
-            }[profileCompletionMetaBase.helperText] || profileCompletionMetaBase.helperText)
-            : profileCompletionMetaBase.helperText
-    };
     const journeyProgressMeta = getJourneyProgressMeta({
         user,
         hasCurrentOffer,
         loanCount: repaymentState.loans.length,
         hasJourneyCompletionFlag
     });
+    const completedJourneySteps = journeyProgressMeta.isJourneyCompleted
+        ? journeyProgressMeta.totalSteps
+        : Math.max(0, journeyProgressMeta.currentJourneyStep - 1);
+    const profileCompletionPercent = Math.round(
+        (completedJourneySteps / Math.max(journeyProgressMeta.totalSteps, 1)) * 100
+    );
+    const profileCompletionMeta = {
+        percentage: profileCompletionPercent,
+        helperText: profileCompletionPercent >= 100
+            ? (isHindi ? 'प्रोफाइल पूरी हो गई है' : 'Profile is complete')
+            : (isHindi
+                ? `${journeyProgressMeta.totalSteps} में से ${completedJourneySteps} स्टेप पूरे`
+                : `${completedJourneySteps} of ${journeyProgressMeta.totalSteps} steps completed`)
+    };
     const sidebarItems = [
         { key: 'dashboard', label: isHindi ? 'डैशबोर्ड' : 'Dashboard', icon: 'home' },
         { key: 'loans', label: isHindi ? 'मेरे लोन' : 'My Loans', icon: 'loans' },
@@ -638,6 +616,9 @@ function Dashboard() {
             case 'dashboard':
                 {
                     const { currentJourneyStep, journeySteps, totalSteps, nextMilestone, isJourneyCompleted } = journeyProgressMeta;
+                    const completedStepCount = isJourneyCompleted
+                        ? totalSteps
+                        : Math.max(0, Math.min(totalSteps, currentJourneyStep - 1));
 
                     return (
                         <>
@@ -653,7 +634,7 @@ function Dashboard() {
                                         </p>
                                         <div className="hero-cta-row">
                                             <button className="apply-btn" onClick={handleApplyLoan}>
-                                                {hasCurrentOffer ? 'Continue Journey' : 'Start / Continue Journey'}
+                                                Continue Journey
                                             </button>
                                             <button className="hero-ghost-btn" onClick={() => setActiveTab('profile')}>
                                                 <span>View Profile</span>
@@ -678,7 +659,7 @@ function Dashboard() {
                                     </div>
                                     <div className="journey-list">
                                         {journeySteps.map((step) => {
-                                            const isCompleted = isJourneyCompleted ? true : step.id < currentJourneyStep;
+                                            const isCompleted = step.id <= completedStepCount;
                                             const isCurrent = isJourneyCompleted ? false : step.id === currentJourneyStep;
                                             return (
                                                 <div
@@ -700,7 +681,21 @@ function Dashboard() {
                             <section className="dashboard-summary-bar">
                                 <div className="summary-pill-card">
                                     <span className="summary-pill-label">Credit Score</span>
-                                    <strong style={{ color: creditScoreMeta.color }}>{creditScoreMeta.value}</strong>
+                                    <div className="summary-pill-value-row">
+                                        <strong style={{ color: creditScoreMeta.color }}>
+                                            {showCreditScore ? creditScoreMeta.value : (creditScoreMeta.value === '--' ? '--' : '•••')}
+                                        </strong>
+                                        {creditScoreMeta.value !== '--' && (
+                                            <button
+                                                type="button"
+                                                className="summary-visibility-btn"
+                                                onClick={() => setShowCreditScore((prev) => !prev)}
+                                                aria-label={showCreditScore ? 'Hide credit score' : 'Show credit score'}
+                                            >
+                                                <VisibilityIcon visible={showCreditScore} />
+                                            </button>
+                                        )}
+                                    </div>
                                     <small>{creditScoreMeta.label}</small>
                                 </div>
                                 <div className={`summary-pill-card ${profileCompletionMeta.percentage >= 100 ? 'summary-pill-card-success' : ''}`}>

@@ -3,6 +3,7 @@ import './LoginPage.css';
 import { Link, useNavigate } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
 import { clearUserSession } from './authSession';
+import { isKioskBridgeAvailable, launchExternalJourneyInKioskWrapper } from './kioskBridge';
 
 const preserveFirstProfilePic = (nextUser) => {
     const existingUser = JSON.parse(localStorage.getItem('user') || '{}');
@@ -116,6 +117,11 @@ const LoginPage = () => {
         mobile: false,
         panNumber: false
     });
+    const [legalModal, setLegalModal] = useState({
+        open: false,
+        url: '',
+        title: ''
+    });
     const navigate = useNavigate();
 
     useEffect(() => {
@@ -202,6 +208,33 @@ const LoginPage = () => {
             ...prev,
             [fieldName]: !prev[fieldName]
         }));
+    };
+
+    const closeLegalModal = () => {
+        setLegalModal({ open: false, url: '', title: '' });
+    };
+
+    const openLegalLink = async (e, url, title) => {
+        e.preventDefault();
+        e.stopPropagation();
+
+        if (isKioskBridgeAvailable()) {
+            const launchedInKiosk = await launchExternalJourneyInKioskWrapper({
+                url,
+                title,
+                width: 960,
+                height: 760
+            });
+            if (launchedInKiosk?.ok) {
+                return;
+            }
+        }
+
+        setLegalModal({
+            open: true,
+            url,
+            title
+        });
     };
 
     const handleChange = (e) => {
@@ -445,6 +478,32 @@ const LoginPage = () => {
                 </div>
             )}
 
+            {legalModal.open && (
+                <div className="legal-modal-overlay">
+                    <div className="legal-modal">
+                        <div className="legal-modal-header">
+                            <strong>{legalModal.title}</strong>
+                            <button
+                                type="button"
+                                className="legal-modal-close"
+                                onClick={closeLegalModal}
+                                aria-label="Close legal page"
+                            >
+                                ×
+                            </button>
+                        </div>
+                        <div className="legal-modal-body">
+                            <iframe
+                                src={legalModal.url}
+                                title={legalModal.title}
+                                className="legal-modal-iframe"
+                                loading="lazy"
+                            />
+                        </div>
+                    </div>
+                </div>
+            )}
+
             {/* <div className="login-carousel-container">
                 <Carousel slides={slides} interval={3500} />
             </div> */}
@@ -583,7 +642,7 @@ const LoginPage = () => {
                                 <span>
                                     {/* <span style={{ display: 'block', fontWeight: 800, color: '#f97316', letterSpacing: '0.3px' }}>CONSENT REQUIRED</span> */}
                                     <span>
-                                        I agree to the <a href="https://www.finncube.com/#/terms-and-conditions" target="_blank" rel="noopener noreferrer" className="consent-link">Terms &amp; Conditions</a> and <a href="https://www.finncube.com/#/privacy-policy" target="_blank" rel="noopener noreferrer" className="consent-link">Privacy Policy</a>.
+                                        I agree to the <a href="https://www.finncube.com/#/terms-and-conditions" target="_blank" rel="noopener noreferrer" className="consent-link" onClick={(e) => openLegalLink(e, 'https://www.finncube.com/#/terms-and-conditions', 'Terms & Conditions')}>Terms &amp; Conditions</a> and <a href="https://www.finncube.com/#/privacy-policy" target="_blank" rel="noopener noreferrer" className="consent-link" onClick={(e) => openLegalLink(e, 'https://www.finncube.com/#/privacy-policy', 'Privacy Policy')}>Privacy Policy</a>.
                                     </span>
                                 </span>
                             </label>

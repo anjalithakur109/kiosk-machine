@@ -3,7 +3,6 @@ import './LoginPage.css';
 import { Link, useNavigate } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
 import { clearUserSession } from './authSession';
-import { isKioskBridgeAvailable, launchExternalJourneyInKioskWrapper } from './kioskBridge';
 
 const preserveFirstProfilePic = (nextUser) => {
     const existingUser = JSON.parse(localStorage.getItem('user') || '{}');
@@ -120,7 +119,8 @@ const LoginPage = () => {
     const [legalModal, setLegalModal] = useState({
         open: false,
         url: '',
-        title: ''
+        title: '',
+        isLocal: false
     });
     const navigate = useNavigate();
 
@@ -211,29 +211,18 @@ const LoginPage = () => {
     };
 
     const closeLegalModal = () => {
-        setLegalModal({ open: false, url: '', title: '' });
+        setLegalModal({ open: false, url: '', title: '', isLocal: false });
     };
 
     const openLegalLink = async (e, url, title) => {
         e.preventDefault();
         e.stopPropagation();
 
-        if (isKioskBridgeAvailable()) {
-            const launchedInKiosk = await launchExternalJourneyInKioskWrapper({
-                url,
-                title,
-                width: 960,
-                height: 760
-            });
-            if (launchedInKiosk?.ok) {
-                return;
-            }
-        }
-
         setLegalModal({
             open: true,
             url,
-            title
+            title,
+            isLocal: url.startsWith('/')
         });
     };
 
@@ -492,11 +481,11 @@ const LoginPage = () => {
                                 ×
                             </button>
                         </div>
-                        <div className="legal-modal-body">
+                        <div className={`legal-modal-body${legalModal.isLocal ? ' legal-modal-body--local' : ''}`}>
                             <iframe
                                 src={legalModal.url}
                                 title={legalModal.title}
-                                className="legal-modal-iframe"
+                                className={`legal-modal-iframe${legalModal.isLocal ? ' legal-modal-iframe--local' : ''}`}
                                 loading="lazy"
                             />
                         </div>
@@ -642,7 +631,7 @@ const LoginPage = () => {
                                 <span>
                                     {/* <span style={{ display: 'block', fontWeight: 800, color: '#f97316', letterSpacing: '0.3px' }}>CONSENT REQUIRED</span> */}
                                     <span>
-                                        I agree to the <a href="https://www.finncube.com/#/terms-and-conditions" target="_blank" rel="noopener noreferrer" className="consent-link" onClick={(e) => openLegalLink(e, 'https://www.finncube.com/#/terms-and-conditions', 'Terms & Conditions')}>Terms &amp; Conditions</a> and <a href="https://www.finncube.com/#/privacy-policy" target="_blank" rel="noopener noreferrer" className="consent-link" onClick={(e) => openLegalLink(e, 'https://www.finncube.com/#/privacy-policy', 'Privacy Policy')}>Privacy Policy</a>.
+                                        I agree to the <a href="/terms-and-conditions" className="consent-link" onClick={(e) => openLegalLink(e, '/terms-and-conditions', 'Terms & Conditions')}>Terms &amp; Conditions</a> and <a href="/privacy-policy" className="consent-link" onClick={(e) => openLegalLink(e, '/privacy-policy', 'Privacy Policy')}>Privacy Policy</a>.
                                     </span>
                                 </span>
                             </label>

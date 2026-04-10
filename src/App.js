@@ -10,6 +10,8 @@ import TroubleLoginPage from './TroubleLoginPage';
 import ESignPage from './ESignPage';
 import PaymentSuccess from './PaymentSuccess';
 import PaymentFailure from './PaymentFailure';
+import TermsAndCondition from './TermsAndCondition';
+import PrivacyPolicy from './PrivacyPolicy';
 import SessionManager from './SessionManager';
 import ErrorBoundary from './ErrorBoundary';
 import ProtectedRoute from './ProtectedRoute';
@@ -89,6 +91,8 @@ function App() {
             <Route path="/payment-success" element={<PaymentSuccess />} />
             <Route path="/payment-failure" element={<PaymentFailure />} />
             <Route path="/trouble-login" element={<TroubleLoginPage />} />
+            <Route path="/terms-and-conditions" element={<TermsAndCondition />} />
+            <Route path="/privacy-policy" element={<PrivacyPolicy />} />
           </Routes>
         </Router>
       </LanguageProvider>

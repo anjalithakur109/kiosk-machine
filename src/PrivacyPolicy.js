@@ -104,10 +104,10 @@ function PrivacyPolicy() {
                         <h1 style={styles.title}>Privacy Policy</h1>
                         <p style={styles.subtitle}>This policy explains how we collect, use, disclose, and protect your personal information when you use our website or services.</p>
                     </div>
-                    <div style={styles.meta}>
+                    {/* <div style={styles.meta}>
                         <span style={styles.metaLabel}>Last updated</span>
                         <strong>March 10, 2026</strong>
-                    </div>
+                    </div> */}
                 </div>
 
                 <div style={styles.card}>

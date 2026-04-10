@@ -98,6 +98,50 @@
     transform: translateY(-2px);
 }
 
+.page-loader-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.42);
+    backdrop-filter: blur(8px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 10500;
+    padding: 24px;
+}
+
+.page-loader-card {
+    width: min(420px, 92vw);
+    background: rgba(255, 251, 235, 0.96);
+    border: 1px solid rgba(245, 158, 11, 0.28);
+    border-radius: 28px;
+    box-shadow: 0 24px 80px rgba(15, 23, 42, 0.2);
+    padding: 34px 28px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    text-align: center;
+}
+
+.page-loader-card p {
+    margin: 0;
+    color: #0f172a;
+    font-size: 1.3rem;
+    font-weight: 700;
+    line-height: 1.5;
+}
+
+.page-loader-spinner {
+    width: 54px;
+    height: 54px;
+    border-radius: 50%;
+    border: 5px solid rgba(15, 23, 42, 0.14);
+    border-top-color: #ea580c;
+    animation: loginBtnSpin 0.8s linear infinite;
+}
+
 .legal-modal-overlay {
     position: fixed;
     inset: 0;
@@ -402,6 +446,10 @@ select:focus {
     transition: all 0.2s ease;
     text-transform: uppercase;
     letter-spacing: 0.05em;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
 }
 
 .login-btn:hover:not(:disabled) {
@@ -413,6 +461,31 @@ select:focus {
 .login-btn:disabled {
     background: #cbd5e1;
     cursor: not-allowed;
+    transform: none;
+    box-shadow: none;
+    pointer-events: none;
+}
+
+.login-btn__content {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+}
+
+.login-btn__spinner {
+    width: 28px;
+    height: 28px;
+    border: 3px solid rgba(15, 23, 42, 0.18);
+    border-top-color: #0f172a;
+    border-radius: 50%;
+    animation: loginBtnSpin 0.8s linear infinite;
+}
+
+@keyframes loginBtnSpin {
+    to {
+        transform: rotate(360deg);
+    }
 }
 
 .form-footer {

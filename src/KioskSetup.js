@@ -121,6 +121,14 @@ const KioskSetup = () => {
 
     return (
         <div className="setup-container">
+            {loading && (
+                <div className="app-page-loader-overlay" aria-live="polite" aria-busy="true">
+                    <div className="app-page-loader-card">
+                        <span className="app-page-loader-spinner" aria-hidden="true"></span>
+                        <p>Please wait while we process your request...</p>
+                    </div>
+                </div>
+            )}
             <div className="setup-card">
                 {step === 1 && (
                     <div className="setup-welcome">

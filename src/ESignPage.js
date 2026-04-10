@@ -161,6 +161,14 @@ function ESignPage() {
 
     return (
         <div className="esign-page">
+            {(signing || creatingCertificate) ? (
+                <div className="app-page-loader-overlay" aria-live="polite" aria-busy="true">
+                    <div className="app-page-loader-card">
+                        <span className="app-page-loader-spinner" aria-hidden="true"></span>
+                        <p>{signing ? 'Signing your PDF...' : 'Generating certificate ID...'}</p>
+                    </div>
+                </div>
+            ) : null}
             <div className="esign-shell">
                 <div className="esign-hero">
                     <button type="button" className="esign-back" onClick={() => navigate(-1)}>Back</button>

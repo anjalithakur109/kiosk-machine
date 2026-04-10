@@ -171,6 +171,9 @@ const getJourneyProgressMeta = ({ user, hasCurrentOffer, loanCount, hasJourneyCo
     };
 };
 
+const LATEST_ELIGIBILITY_SUBTITLE = 'Your latest eligibility has been calculated. Continue from the next milestone or review your repayment status.';
+const LATEST_ELIGIBILITY_OFFER_COPY = (amount) => `Up to ₹${Number(amount || 0).toLocaleString('en-IN')} is available under the latest eligibility check.`;
+
 const preserveFirstProfilePic = (nextUser) => {
     const existingUser = JSON.parse(localStorage.getItem('user') || '{}');
     const existingProfilePic = String(existingUser.profile_pic_url || '').trim();
@@ -625,13 +628,9 @@ function Dashboard() {
                             <section className="dashboard-overview-grid">
                                 <section className="dashboard-hero dashboard-hero-refined">
                                     <div className="hero-content">
-                                        <p className="hero-kicker">{hasCurrentOffer ? 'Current Eligible Offer' : 'Pre-Qualified Loan Limit'}</p>
+                                        <p className="hero-kicker">Current Eligible Offer</p>
                                         <h1>{`Up to ₹${displayedCongratsAmount.toLocaleString('en-IN')}`}</h1>
-                                        <p>
-                                            {hasCurrentOffer
-                                                ? 'Your latest eligibility has been calculated. Continue from the next milestone or review your repayment status.'
-                                                : (user.currentOfferReason || 'Start or continue the journey. Once AA is verified, we will calculate your final eligible amount using the business rule engine.')}
-                                        </p>
+                                        <p>{LATEST_ELIGIBILITY_SUBTITLE}</p>
                                         <div className="hero-cta-row">
                                             <button className="apply-btn" onClick={handleApplyLoan}>
                                                 Continue Journey
@@ -772,11 +771,7 @@ function Dashboard() {
                                             <span className="insight-icon">₹</span>
                                             <div>
                                                 <h4>Current offer</h4>
-                                                <p>
-                                                    {hasCurrentOffer
-                                                        ? `Up to ₹${displayedCongratsAmount.toLocaleString('en-IN')} is available under the latest eligibility check.`
-                                                        : `You can start the journey for up to ₹${displayedCongratsAmount.toLocaleString('en-IN')}. Final offer will be updated after AA verification.`}
-                                                </p>
+                                                <p>{LATEST_ELIGIBILITY_OFFER_COPY(displayedCongratsAmount)}</p>
                                             </div>
                                         </div>
                                         <div className="insight-item">
@@ -1310,17 +1305,17 @@ function Dashboard() {
                         <p style={{ fontSize: '1.2rem', margin: '10px 0' }}>We have something special for you.</p>
                         <div style={{ padding: '20px', background: '#f3f4f6', borderRadius: '20px', border: '1px dashed #9ca3af', margin: '20px 0' }}>
                             <span style={{ color: '#6b7280', fontSize: '0.9rem', textTransform: 'uppercase', letterSpacing: '1px' }}>
-                                {hasCurrentOffer ? 'Current Eligible Offer' : 'Pre-Qualified Loan Limit'}
+                                Current Eligible Offer
                             </span>
                             <span className="congrats-amount">
                                 {`Up to ₹${displayedCongratsAmount.toLocaleString('en-IN')}`}
                             </span>
-                            <p style={{ color: hasCurrentOffer ? '#374151' : '#6b7280', fontWeight: '700', margin: 0 }}>
-                                {hasCurrentOffer ? '✓ Instant Disbursement Available' : 'Final eligible amount will be updated after AA verification'}
+                            <p style={{ color: '#374151', fontWeight: '700', margin: 0 }}>
+                                ✓ Instant Disbursement Available
                             </p>
                         </div>
                         <button className="celebrate-btn" onClick={dismissCongratsPopup}>
-                            {hasCurrentOffer ? 'Awesome! Check My Offer →' : 'Okay, Show Status →'}
+                            Awesome! Check My Offer →
                         </button>
                     </div>
                 </div>

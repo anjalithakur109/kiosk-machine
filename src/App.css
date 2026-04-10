@@ -125,6 +125,56 @@ body.keyboard-open .loan-app-container {
   }
 }
 
+.app-page-loader-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.42);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 12000;
+  padding: 24px;
+}
+
+.app-page-loader-card {
+  width: min(420px, 92vw);
+  background: rgba(255, 251, 235, 0.96);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  border-radius: 28px;
+  box-shadow: 0 24px 80px rgba(15, 23, 42, 0.2);
+  padding: 34px 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  text-align: center;
+}
+
+.app-page-loader-card p {
+  margin: 0;
+  color: #0f172a !important;
+  font-size: 1.3rem;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.app-page-loader-spinner {
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  border: 5px solid rgba(15, 23, 42, 0.14);
+  border-top-color: #ea580c;
+  animation: appPageLoaderSpin 0.8s linear infinite;
+}
+
+@keyframes appPageLoaderSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 /* Top Section: Carousel (35%) */
 .kiosk-top {
   height: 35%;

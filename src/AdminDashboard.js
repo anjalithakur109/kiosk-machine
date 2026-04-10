@@ -174,6 +174,14 @@ function AdminDashboard() {
   if (!adminSession) {
     return (
       <div className="admin-login-screen">
+        {loginLoading ? (
+          <div className="app-page-loader-overlay" aria-live="polite" aria-busy="true">
+            <div className="app-page-loader-card">
+              <span className="app-page-loader-spinner" aria-hidden="true"></span>
+              <p>Signing you in...</p>
+            </div>
+          </div>
+        ) : null}
         <form className="admin-login-card" onSubmit={handleLogin}>
           <div className="admin-login-badge">Admin Console</div>
           <h1>Sign In</h1>

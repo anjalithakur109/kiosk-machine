@@ -147,10 +147,10 @@ function TermsAndCondition() {
                         <h1 style={styles.title}>Terms and Conditions</h1>
                         <p style={styles.subtitle}>Please read these terms carefully before using FinnCube services.</p>
                     </div>
-                    <div style={styles.meta}>
+                    {/* <div style={styles.meta}>
                         <span style={styles.metaLabel}>Last updated</span>
                         <strong>March 7, 2026</strong>
-                    </div>
+                    </div> */}
                 </div>
 
                 <div style={styles.card}>

@@ -346,6 +346,7 @@ const LoginPage = () => {
 
     const handleSubmit = async (e) => {
         e.preventDefault();
+        if (isSubmitting) return;
 
         if (!formData.consent) {
             showPopup("Please provide consent to continue.", "error");
@@ -467,6 +468,15 @@ const LoginPage = () => {
                 </div>
             )}
 
+            {isSubmitting && (
+                <div className="app-page-loader-overlay" aria-live="polite" aria-busy="true">
+                    <div className="app-page-loader-card">
+                        <span className="app-page-loader-spinner" aria-hidden="true"></span>
+                        <p>Verifying your details...</p>
+                    </div>
+                </div>
+            )}
+
             {legalModal.open && (
                 <div className="legal-modal-overlay">
                     <div className="legal-modal">
@@ -499,7 +509,7 @@ const LoginPage = () => {
 
             <div className="login-form-container">
                 <div className="form-wrapper">
-                    <p className="brand-tag">FinnCube Financial Services Pvt. Ltd.</p>
+                    <p className="brand-tag">FinnCube Credit Services Pvt. Ltd.</p>
                     <h2>Get Started</h2>
                     <p className="subtitle">Check your loan limit instantly.</p>
 
@@ -688,8 +698,19 @@ const LoginPage = () => {
                             </div>
                         )}
 
-                        <button type="submit" className="login-btn" style={{ marginTop: '10px' }} disabled={isSubmitting}>
-                            {isSubmitting ? 'Verifying...' : 'Continue'}
+                        <button
+                            type="submit"
+                            className="login-btn"
+                            style={{ marginTop: '10px' }}
+                            disabled={isSubmitting}
+                            aria-busy={isSubmitting}
+                        >
+                            {isSubmitting ? (
+                                <span className="login-btn__content">
+                                    <span className="login-btn__spinner" aria-hidden="true"></span>
+                                    Verifying...
+                                </span>
+                            ) : 'Continue'}
                         </button>
 
                         <div className="form-footer">

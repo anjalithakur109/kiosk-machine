@@ -3259,6 +3259,14 @@ function LoanApplication() {
 
     return (
         <div className="loan-app-page">
+            {loading && (step === 2 || step === 5) && (
+                <div className="app-page-loader-overlay" aria-live="polite" aria-busy="true">
+                    <div className="app-page-loader-card">
+                        <span className="app-page-loader-spinner" aria-hidden="true"></span>
+                        <p>{step === 2 ? 'Verifying your bank details...' : 'Verifying your details...'}</p>
+                    </div>
+                </div>
+            )}
             <div className="loan-app-container">
                 {isSavingProgress && (
                     <div className="popup-overlay">
@@ -4330,7 +4338,7 @@ function LoanApplication() {
                             </div>
 
                             <p style={{ marginTop: '25px', fontSize: '0.85rem', color: '#64748b', textAlign: 'center', fontStyle: 'italic' }}>
-                                *By clicking next, the sanction letter preview will be eSigned, sent to your verified email, and account verification transfer will start.
+                                After the final submission, your sanction letter will be sent to your registered email address.
                             </p>
 
                             <button

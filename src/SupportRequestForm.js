@@ -168,6 +168,14 @@ const SupportRequestForm = ({
 
     return (
         <>
+            {isSubmitting && (
+                <div className="app-page-loader-overlay" aria-live="polite" aria-busy="true">
+                    <div className="app-page-loader-card">
+                        <span className="app-page-loader-spinner" aria-hidden="true"></span>
+                        <p>Submitting your request...</p>
+                    </div>
+                </div>
+            )}
             {popup.show && (
                 <div className="popup-overlay">
                     <div className={`popup-box ${popup.type}`}>

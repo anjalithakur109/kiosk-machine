@@ -656,31 +656,14 @@ function LoanApplication() {
     const [isProgressHydrated, setIsProgressHydrated] = useState(false);
     const autoSaveTimeoutRef = useRef(null);
     const lastAutoSavedSnapshotRef = useRef('');
-    const storedUserForOffer = JSON.parse(localStorage.getItem('user') || '{}');
     const approvedOfferAmount = Number(fetchedData?.currentOffer?.offeredAmount || 0);
     const hasBackendApprovedOffer = Boolean(
         fetchedData?.currentOffer?.isEligible && approvedOfferAmount > 0
     );
     const approvedLimitAmount = hasBackendApprovedOffer ? approvedOfferAmount : 0;
-    const preApprovedJourneyAmount = Number(
-        fetchedData?.currentOffer?.offeredAmount
-        || fetchedData?.currentOffer?.amount
-        || fetchedData?.marketing_limit
-        || fetchedData?.loan_target
-        || storedUserForOffer.current_offer?.offeredAmount
-        || storedUserForOffer.current_offer?.amount
-        || storedUserForOffer.marketing_limit
-        || storedUserForOffer.loan_target
-        || selectedAmount
-        || 50000
-        || requestedAmountFromState
-    );
     const requestedAmount = hasBackendApprovedOffer
         ? Math.min(requestedAmountFromState > 0 ? requestedAmountFromState : approvedLimitAmount, approvedLimitAmount)
         : 0;
-    const displayedJourneyAmount = hasBackendApprovedOffer
-        ? requestedAmount
-        : preApprovedJourneyAmount;
     const currentOfferPricing = fetchedData?.currentOffer?.pricing || null;
     const interestPerDayRate = normalizeRate(currentOfferPricing?.interestPerDay, DAILY_INTEREST_RATE, {
         treatZeroAsMissing: true

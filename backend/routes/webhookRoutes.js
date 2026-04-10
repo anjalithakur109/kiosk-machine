@@ -346,6 +346,7 @@ function registerWebhookRoutes(app, deps) {
         purpose: normalizedCams.purpose || null,
         consentHandle: normalizedCams.consentHandle || null,
         consentId: normalizedCams.consentId || null,
+        sessionId: normalizedCams.sessionId || null,
         customerId: normalizedCams.customerId || null,
         mobileNumber: normalizedCams.mobileNumber || null,
         pan: String(payload?.pan || '').trim().toUpperCase() || null
@@ -411,7 +412,7 @@ function registerWebhookRoutes(app, deps) {
 
       console.log('Webhook received:', req.body)
 
-      if (normalizedCams.purpose || normalizedCams.consentId || normalizedCams.consentHandle || normalizedCams.mobileNumber) {
+      if (normalizedCams.purpose || normalizedCams.consentId || normalizedCams.consentHandle || normalizedCams.sessionId || normalizedCams.mobileNumber) {
         const camsWebhookEventId = await insertCamsWebhookEventLog(req, {
           source: 'general-ingest',
           ...normalizedCams,
@@ -442,6 +443,7 @@ function registerWebhookRoutes(app, deps) {
             customerId: normalizedCams.customerId || null,
             consentId: normalizedCams.consentId || null,
             consentHandle: normalizedCams.consentHandle || null,
+            sessionId: normalizedCams.sessionId || null,
             mobileNumber: normalizedCams.mobileNumber || null
           })
         }
@@ -549,6 +551,7 @@ function registerWebhookRoutes(app, deps) {
       purpose: normalized.purpose || null,
       consentHandle: normalized.consentHandle || null,
       consentId: normalized.consentId || null,
+      sessionId: normalized.sessionId || null,
       customerId: normalized.customerId || null,
       mobileNumber: normalized.mobileNumber || null,
       pan: String(payload?.pan || '').trim().toUpperCase() || null
@@ -572,6 +575,7 @@ function registerWebhookRoutes(app, deps) {
       purpose: normalized.purpose || null,
       consentHandle: normalized.consentHandle || null,
       consentId: normalized.consentId || null,
+      sessionId: normalized.sessionId || null,
       customerId: normalized.customerId || null
     })
 
@@ -613,7 +617,7 @@ function registerWebhookRoutes(app, deps) {
     await upsertMoneyoneSession({
       consentHandle: normalized.consentHandle,
       consentId: normalized.consentId,
-      sessionId: normalized.consentHandle,
+      sessionId: normalized.sessionId || normalized.consentHandle,
       mobileNumber: normalized.mobileNumber,
       status: normalized.status,
       lastEventType: normalized.purpose || 'CAMS_WEBHOOK',
@@ -661,26 +665,34 @@ function registerWebhookRoutes(app, deps) {
     const consentHandle = String(
       body.consentHandle ||
       body.consent_handle ||
+      body.consenthandle ||
       body.requestId ||
       body.request_id ||
+      body.requestid ||
       query.consentHandle ||
       query.consent_handle ||
+      query.consenthandle ||
       query.requestId ||
       query.request_id ||
+      query.requestid ||
       ''
     ).trim() || null
     const consentId = String(
       body.consentId ||
       body.consent_id ||
+      body.consentid ||
       query.consentId ||
       query.consent_id ||
+      query.consentid ||
       ''
     ).trim() || null
     const sessionId = String(
       body.sessionId ||
       body.session_id ||
+      body.sessionid ||
       query.sessionId ||
       query.session_id ||
+      query.sessionid ||
       ''
     ).trim() || null
     logWebhookAttempt(req, {
@@ -709,6 +721,28 @@ function registerWebhookRoutes(app, deps) {
     const debugEvent = String(body.debugEvent || query.debugEvent || '').trim() || null
     const currentUrl = String(body.currentUrl || query.currentUrl || '').trim() || null
 
+    const rawCallbackLogId = await insertGeneralWebhookLog(req, {
+      source: 'frontend-return',
+      eventType: 'CAMS_CALLBACK',
+      referenceId: consentId || consentHandle || sessionId || null,
+      verified: true,
+      status: status || (consentId ? 'CONSENT_APPROVED' : 'CONSENT_CALLBACK_RECEIVED'),
+      payload: {
+        query,
+        body,
+        debugEvent,
+        consentHandle,
+        consentId,
+        sessionId,
+        status,
+        redirectTarget,
+        userId,
+        mobileNumber,
+        currentUrl
+      },
+      headersJson
+    })
+
     console.log('[CAMS Popup Debug]', JSON.stringify({
       at: new Date().toISOString(),
       debugEvent,
@@ -718,6 +752,7 @@ function registerWebhookRoutes(app, deps) {
       status,
       mobileNumber,
       currentUrl,
+      rawCallbackLogId,
       query,
       body
     }))
@@ -730,6 +765,7 @@ function registerWebhookRoutes(app, deps) {
       status,
       mobileNumber,
       currentUrl,
+      rawCallbackLogId,
       query,
       body
     })

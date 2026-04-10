@@ -69,12 +69,14 @@ function registerAuthRoutes(app, deps) {
     issueUserAccessToken,
     PRE_APPROVED_LOAN_AMOUNT
   } = deps
+  const { getPanBlacklistStatus } = require('../services/panBlacklistService')
 
   const TROUBLE_LOGIN_ALLOWED_EMAIL_SUFFIXES = ['.com', '.in', '.ai', '.online', '.co.in']
   const DEMO_DISBURSAL_MOBILE = '9000000001'
   const DEMO_DISBURSAL_PAN = 'ABCDE1234F'
   const DEMO_DISBURSAL_OTP = '1234'
   const DEMO_DISBURSAL_AMOUNT = 50000
+  const PAN_BLACKLIST_REJECTION_MESSAGE = 'Thank you. We are unable to continue with this application at the moment.'
 
   function isDemoDisbursalCredential({ mobile, panNumber, otp }) {
     return String(mobile || '').trim() === DEMO_DISBURSAL_MOBILE
@@ -117,6 +119,18 @@ function registerAuthRoutes(app, deps) {
     if (atIndex < 0) return false
     const domain = normalizedEmail.slice(atIndex + 1)
     return TROUBLE_LOGIN_ALLOWED_EMAIL_SUFFIXES.some((suffix) => domain.endsWith(suffix))
+  }
+
+  async function rejectIfPanBlacklisted(panNumber, res) {
+    const status = await getPanBlacklistStatus(db, panNumber)
+    if (status.exists && status.isBlacklisted) {
+      res.status(403).json({
+        success: false,
+        message: PAN_BLACKLIST_REJECTION_MESSAGE
+      })
+      return true
+    }
+    return false
   }
 
   async function buildLoginOfferDecision({
@@ -223,6 +237,10 @@ function registerAuthRoutes(app, deps) {
       if (!PAN_REGEX.test(panNumber)) {
         logOtpEvent('sms', 'rejected', { mobile, ip, purpose, reason: 'invalid_pan' })
         return res.status(400).json({ success: false, message: 'Please enter a correct PAN number.' })
+      }
+      if (await rejectIfPanBlacklisted(panNumber, res)) {
+        logOtpEvent('sms', 'rejected', { mobile, ip, purpose, reason: 'pan_blacklisted' })
+        return undefined
       }
       try {
         const normalizedLoginMobile = normalizeMobileForComparison(mobile)
@@ -527,6 +545,9 @@ function registerAuthRoutes(app, deps) {
       if (panNumber) {
         if (!PAN_REGEX.test(panNumber)) {
           return res.status(400).json({ success: false, message: 'Invalid PAN format' })
+        }
+        if (await rejectIfPanBlacklisted(panNumber, res)) {
+          return undefined
         }
 
         if (panUser && normalizeMobileForComparison(panUser.mobile_number) !== normalizedLoginMobile) {

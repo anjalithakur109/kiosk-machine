@@ -401,6 +401,48 @@ const getFirstSearchParam = (searchParams, keys = []) => {
     return '';
 };
 
+const appendCallbackParamsFromString = (target, input = '') => {
+    const raw = String(input || '').trim();
+    if (!raw) return;
+
+    let normalized = raw;
+    if (normalized.startsWith('#')) normalized = normalized.slice(1);
+    if (normalized.startsWith('?')) normalized = normalized.slice(1);
+    const hashIndex = normalized.indexOf('#');
+    if (hashIndex >= 0) {
+        normalized = normalized.slice(0, hashIndex);
+    }
+    const queryIndex = normalized.indexOf('?');
+    if (queryIndex >= 0) {
+        normalized = normalized.slice(queryIndex + 1);
+    }
+    normalized = normalized.replace(/^\/+/, '');
+    if (!normalized) return;
+
+    const params = new URLSearchParams(normalized);
+    for (const [key, value] of params.entries()) {
+        target.append(key, value);
+    }
+};
+
+const buildCallbackSearchParams = ({ search = '', hash = '', currentUrl = '' } = {}) => {
+    const merged = new URLSearchParams();
+    appendCallbackParamsFromString(merged, search);
+    appendCallbackParamsFromString(merged, hash);
+
+    if (currentUrl) {
+        try {
+            const url = new URL(currentUrl, window.location.origin);
+            appendCallbackParamsFromString(merged, url.search);
+            appendCallbackParamsFromString(merged, url.hash);
+        } catch (_error) {
+            // Ignore malformed callback URLs and fall back to the direct inputs.
+        }
+    }
+
+    return merged;
+};
+
 const isCompletedMoneyoneConsentStatus = (status) => {
     const normalized = String(status || '').trim().toUpperCase();
     return [
@@ -1276,15 +1318,16 @@ function LoanApplication() {
     });
     const applyMoneyoneJourneyReturn = useEffectEvent(async ({
         search = '',
+        hash = '',
         currentUrl = '',
         replaceHistory = false
     } = {}) => {
-        const searchParams = new URLSearchParams(search || '');
-        const consentId = getFirstSearchParam(searchParams, ['consentId', 'consent_id', 'ConsentID']);
-        const sessionId = getFirstSearchParam(searchParams, ['sessionId', 'session_id', 'SessionID']);
-        const requestId = getFirstSearchParam(searchParams, ['requestId', 'request_id']);
-        const consentStatus = getFirstSearchParam(searchParams, ['status', 'eventStatus', 'consentStatus']);
-        const hasCompletionSignal = Boolean(consentId) || isCompletedMoneyoneConsentStatus(consentStatus);
+        const searchParams = buildCallbackSearchParams({ search, hash, currentUrl });
+        const consentId = getFirstSearchParam(searchParams, ['consentId', 'consent_id', 'ConsentID', 'consentid', 'consent_id']);
+        const sessionId = getFirstSearchParam(searchParams, ['sessionId', 'session_id', 'SessionID', 'sessionid', 'requestId', 'request_id']);
+        const requestId = getFirstSearchParam(searchParams, ['requestId', 'request_id', 'RequestID']);
+        const consentStatus = getFirstSearchParam(searchParams, ['status', 'eventStatus', 'consentStatus', 'event_status', 'consent_status']);
+        const hasCompletionSignal = Boolean(consentId || sessionId || requestId) || isCompletedMoneyoneConsentStatus(consentStatus);
 
         if (!consentId && !sessionId && !requestId && !consentStatus) {
             return false;
@@ -1366,12 +1409,13 @@ function LoanApplication() {
     useEffect(() => {
         applyMoneyoneJourneyReturn({
             search: location.search || '',
+            hash: location.hash || '',
             currentUrl: window.location.href,
             replaceHistory: true
         }).catch((error) => {
             console.error('Moneyone callback handling failed:', error);
         });
-    }, [applyMoneyoneJourneyReturn, location.search]);
+    }, [applyMoneyoneJourneyReturn, location.search, location.hash]);
     useEffect(() => {
         const shouldTrack = step === 2 && (
             moneyOneState.connecting ||

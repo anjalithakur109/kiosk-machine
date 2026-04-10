@@ -49,6 +49,21 @@ function registerEligibilityRoutes(app, deps) {
     evaluateEligibilityDecision,
     insertOfferDecisionAuditLog
   } = deps
+  const { getPanBlacklistStatus } = require('../services/panBlacklistService')
+
+  const PAN_BLACKLIST_REJECTION_MESSAGE = 'Thank you. We are unable to continue with this application at the moment.'
+
+  async function rejectIfPanBlacklisted(panNumber, res) {
+    const status = await getPanBlacklistStatus(db, panNumber)
+    if (status.exists && status.isBlacklisted) {
+      res.status(403).json({
+        success: false,
+        message: PAN_BLACKLIST_REJECTION_MESSAGE
+      })
+      return true
+    }
+    return false
+  }
 
   app.get('/api/credit-bureau-report/:id', async (req, res) => {
     const checkId = Number(req.params.id)
@@ -117,6 +132,9 @@ function registerEligibilityRoutes(app, deps) {
       const panNumber = normalizePan(pan || '')
       if (!panNumber) {
         return res.status(400).json({ success: false, message: 'PAN is required' })
+      }
+      if (await rejectIfPanBlacklisted(panNumber, res)) {
+        return undefined
       }
 
       const panRows = await db.query(

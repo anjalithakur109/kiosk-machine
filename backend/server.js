@@ -38,6 +38,7 @@ const { registerSupportRoutes } = require('./routes/supportRoutes');
 const { registerMediaRoutes } = require('./routes/mediaRoutes');
 const { registerVoucherRoutes } = require('./routes/voucherRoutes');
 const { registerWebhookRoutes } = require('./routes/webhookRoutes');
+const { registerPanBlacklistRoutes } = require('./routes/panBlacklistRoutes');
 
 const ACTIVE_BRE_ENGINE_VERSION = String(process.env.BRE_ENGINE_VERSION || ENGINE_VERSIONS.FINNCUBE_V2).trim().toUpperCase() === ENGINE_VERSIONS.LEGACY_V1
     ? ENGINE_VERSIONS.LEGACY_V1
@@ -57,6 +58,7 @@ const {
     getStoredFinduitFiItems,
     validateAccountAgainstCamsProfile
 } = require('./services/camsProfileService');
+const { ensurePanBlacklistTable } = require('./services/panBlacklistService');
 
 // Load env for local development. Vercel injects env vars at runtime.
 loadEnv();
@@ -1906,14 +1908,26 @@ function normalizeCamsWebhookPayload(payload = {}) {
         : {};
     const consentId = String(
         consentStatusNode?.consentId ||
+        consentStatusNode?.consent_id ||
         payload?.consentid ||
         payload?.consentId ||
+        payload?.consent_id ||
         ''
     ).trim() || null;
     const consentHandle = String(
         consentStatusNode?.consentHandle ||
+        consentStatusNode?.consent_handle ||
         payload?.consentHandle ||
         payload?.consent_handle ||
+        ''
+    ).trim() || null;
+    const sessionId = String(
+        consentStatusNode?.sessionId ||
+        consentStatusNode?.session_id ||
+        payload?.sessionId ||
+        payload?.session_id ||
+        payload?.requestId ||
+        payload?.request_id ||
         ''
     ).trim() || null;
     const consentStatus = String(
@@ -1922,10 +1936,10 @@ function normalizeCamsWebhookPayload(payload = {}) {
         payload?.status ||
         ''
     ).trim() || null;
-    const customerId = String(payload?.customerId || '').trim() || null;
+    const customerId = String(payload?.customerId || payload?.customer_id || '').trim() || null;
     const mobileNumber = customerId && customerId.includes('@')
         ? String(customerId.split('@')[0] || '').trim() || null
-        : null;
+        : String(payload?.mobileNumber || payload?.mobile_number || payload?.mobile || '').trim() || null;
 
     return {
         purpose,
@@ -1939,6 +1953,7 @@ function normalizeCamsWebhookPayload(payload = {}) {
         fipId: String(payload?.fipId || payload?.fipid || '').trim() || null,
         consentId,
         consentHandle,
+        sessionId,
         consentStatus,
         maskedAccountNumber: String(payload?.maskedAccountNumber || '').trim() || null,
         accRefNumber: String(payload?.accRefNumber || '').trim() || null,
@@ -4819,7 +4834,7 @@ async function syncMoneyoneSessionFromCamsWebhook(normalized = {}, payload = {},
     const existing = await findMoneyoneSessionForWebhook({
         consentId: normalized.consentId,
         consentHandle: normalized.consentHandle,
-        sessionId: normalized.consentHandle,
+        sessionId: normalized.sessionId || normalized.consentHandle,
         clienttxnid: normalized.clienttxnid,
         mobileNumber: normalized.mobileNumber
     });
@@ -4832,7 +4847,7 @@ async function syncMoneyoneSessionFromCamsWebhook(normalized = {}, payload = {},
             email: existing.email,
             consentHandle: existing.consent_handle || normalized.consentHandle,
             consentId: normalized.consentId || existing.consent_id,
-            sessionId: existing.session_id || existing.consent_handle || normalized.consentHandle,
+            sessionId: existing.session_id || normalized.sessionId || existing.consent_handle || normalized.consentHandle,
             fiRequestId: existing.fi_request_id,
             vua: existing.vua,
             accountId: existing.account_id,
@@ -4861,7 +4876,7 @@ async function syncMoneyoneSessionFromCamsWebhook(normalized = {}, payload = {},
     return upsertMoneyoneSession({
         consentHandle: normalized.consentHandle,
         consentId: normalized.consentId,
-        sessionId: normalized.consentHandle,
+        sessionId: normalized.sessionId || normalized.consentHandle,
         mobileNumber: normalized.mobileNumber,
         fetchType: String(payload?.Fetchtype || '').trim() || null,
         status: normalized.status,
@@ -7739,6 +7754,9 @@ ensureCreditBureauChecksTable()
     .catch((err) => {
         console.error('Credit Bureau Checks Table Init Error:', err.message);
     });
+ensurePanBlacklistTable(db).catch((err) => {
+    console.error('PAN Blacklist Table Init Error:', err.message);
+});
 
 setInterval(() => {
     processSanctionEmailRetryJobs().catch((error) => {
@@ -8198,6 +8216,10 @@ registerVoucherRoutes(app, {
     fetchHubbleProducts,
     fetchHubbleProductById,
     fetchHubbleWalletBalance
+});
+
+registerPanBlacklistRoutes(app, {
+    db
 });
 
 registerAuthRoutes(app, {

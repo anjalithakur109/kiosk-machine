@@ -39,6 +39,21 @@ function registerLoanRoutes(app, deps) {
     fetchHubbleProductById,
     placeHubbleVoucherOrder
   } = deps
+  const { getPanBlacklistStatus, normalizePan: normalizeBlacklistPan } = require('../services/panBlacklistService')
+
+  const PAN_BLACKLIST_REJECTION_MESSAGE = 'Thank you. We are unable to continue with this application at the moment.'
+
+  async function rejectIfPanBlacklisted(panNumber, res) {
+    const status = await getPanBlacklistStatus(db, panNumber)
+    if (status.exists && status.isBlacklisted) {
+      res.status(403).json({
+        success: false,
+        message: PAN_BLACKLIST_REJECTION_MESSAGE
+      })
+      return true
+    }
+    return false
+  }
 
   const safeDateFromRepaymentDate = (value) => {
     const text = String(value || '').trim()
@@ -616,6 +631,18 @@ function registerLoanRoutes(app, deps) {
         return res.status(400).json({ success: false, message: 'Valid userId is required' })
       }
 
+      const userRows = await db.query(
+        `SELECT pan_number
+         FROM users
+         WHERE id = ?
+         LIMIT 1`,
+        [normalizedUserId]
+      )
+      const userPanNumber = normalizeBlacklistPan(userRows[0]?.pan_number || '')
+      if (userPanNumber && await rejectIfPanBlacklisted(userPanNumber, res)) {
+        return undefined
+      }
+
       const activeLoan = await findActiveLoan({ userId: normalizedUserId })
       if (activeLoan) {
         return res.status(409).json({
@@ -664,6 +691,9 @@ function registerLoanRoutes(app, deps) {
     }
     if (!aadhaarRequestId) {
       return res.status(400).json({ success: false, message: 'Verified Digilocker requestId is required' })
+    }
+    if (panNumber && await rejectIfPanBlacklisted(panNumber, res)) {
+      return undefined
     }
 
     const loanId = createLoanReferenceId()

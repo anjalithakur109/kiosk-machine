@@ -213,6 +213,36 @@ const LoginPage = () => {
         });
     };
 
+    const checkPanBlacklist = async (panNumber) => {
+        const normalizedPan = String(panNumber || '').trim().toUpperCase();
+        if (normalizedPan.length !== 10) {
+            return { allowed: false, reason: 'invalid-pan' };
+        }
+
+        try {
+            const apiBaseUrl = getApiBaseUrl();
+            const requestUrl = `${apiBaseUrl || ''}/api/v1/blacklisted-pans/check/${encodeURIComponent(normalizedPan)}`;
+            const response = await fetch(requestUrl, { method: 'GET' });
+
+            const data = await response.json();
+            if (data?.isBlacklisted) {
+                showPopup('Thank you. We are unable to continue with this application at the moment.', 'error');
+                return { allowed: false, reason: 'blacklisted', data };
+            }
+
+            if (response.ok) {
+                return { allowed: true, reason: 'allowed', data };
+            }
+
+            showPopup('Unable to verify PAN blacklist status right now. Please try again.', 'error');
+            return { allowed: false, reason: 'check-failed', data };
+        } catch (error) {
+            console.error('PAN blacklist check failed:', error);
+            showPopup('Unable to verify PAN blacklist status right now. Please try again.', 'error');
+            return { allowed: false, reason: 'check-failed', error };
+        }
+    };
+
     const closePopup = () => {
         setPopup({ ...popup, show: false, autoCloseMs: 0 });
     };
@@ -305,6 +335,10 @@ const LoginPage = () => {
                 showPopup("Please accept Terms & Conditions and Privacy Policy before requesting OTP.", "error");
                 return;
             }
+            const blacklistCheck = await checkPanBlacklist(formData.panNumber);
+            if (!blacklistCheck.allowed) {
+                return;
+            }
         }
 
         if (otpCooldown > 0) return;
@@ -385,6 +419,10 @@ const LoginPage = () => {
         }
         if (formData.panNumber.length !== 10) {
             showPopup("Please enter a valid 10-character PAN number.", "error");
+            return;
+        }
+        const blacklistCheck = await checkPanBlacklist(formData.panNumber);
+        if (!blacklistCheck.allowed) {
             return;
         }
         if (!otpSent.mobile) {

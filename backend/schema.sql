@@ -103,6 +103,21 @@ CREATE TABLE IF NOT EXISTS users (
     FOREIGN KEY (registered_at_kiosk_id) REFERENCES kiosks(id) ON DELETE SET NULL
 );
 
+-- PAN blacklist records
+-- Stores PANs that must be denied before login/eligibility/loan creation
+CREATE TABLE IF NOT EXISTS pan_blacklist_records (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    pan VARCHAR(10) NOT NULL UNIQUE,
+    reason TEXT NOT NULL,
+    is_blacklisted BOOLEAN NOT NULL DEFAULT TRUE,
+    created_by VARCHAR(100) NOT NULL DEFAULT 'System',
+    updated_by VARCHAR(100) NOT NULL DEFAULT 'System',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_pan_blacklist_is_blacklisted (is_blacklisted),
+    INDEX idx_pan_blacklist_pan (pan)
+);
+
 -- 3. Eligibility Checks Table (Remains same, linked to user)
 CREATE TABLE IF NOT EXISTS eligibility_checks (
     id INT AUTO_INCREMENT PRIMARY KEY,

@@ -273,7 +273,10 @@ function Dashboard() {
     const [showCongrats, setShowCongrats] = useState(() => {
         const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
         const mobile = storedUser.mobile_number || '';
+        const completionKey = getJourneyCompletionStorageKey(mobile);
         const dismissedKey = getDashboardCongratsDismissedKey(mobile);
+        const hasCompletedJourney = Boolean(completionKey && localStorage.getItem(completionKey));
+        if (hasCompletedJourney) return false;
         return dismissedKey ? !sessionStorage.getItem(dismissedKey) : true;
     });
     const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
@@ -344,12 +347,19 @@ function Dashboard() {
     ];
 
     useEffect(() => {
+        if (hasJourneyCompletionFlag || activeLoanCount > 0) {
+            if (dashboardCongratsDismissedKey) {
+                sessionStorage.setItem(dashboardCongratsDismissedKey, '1');
+            }
+            setShowCongrats(false);
+            return;
+        }
         if (!dashboardCongratsDismissedKey) {
             setShowCongrats(true);
             return;
         }
         setShowCongrats(!sessionStorage.getItem(dashboardCongratsDismissedKey));
-    }, [dashboardCongratsDismissedKey]);
+    }, [dashboardCongratsDismissedKey, hasJourneyCompletionFlag, activeLoanCount]);
 
     useEffect(() => {
         const fetchRepayments = async () => {

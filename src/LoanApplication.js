@@ -650,6 +650,7 @@ function LoanApplication() {
     const [selectedTenure, setSelectedTenure] = useState(clampLoanTenureDays(30));
     const [loanJourney, setLoanJourney] = useState(null);
     const [bankDetails, setBankDetails] = useState(DEFAULT_BANK_DETAILS);
+    const [bankDetailsError, setBankDetailsError] = useState('');
     const [savedBankSuggestion, setSavedBankSuggestion] = useState(null);
     const [moneyOneConfig] = useState(DEFAULT_MONEYONE_CONFIG);
     const [moneyOneState, setMoneyOneState] = useState(DEFAULT_MONEYONE_STATE);
@@ -2489,6 +2490,7 @@ function LoanApplication() {
 
     const handleBankDetailsSubmit = async (e) => {
         e.preventDefault();
+        setBankDetailsError('');
         const accountNumber = String(bankDetails.accountNumber || '').trim();
         const ifscCode = String(bankDetails.ifscCode || '').trim().toUpperCase();
 
@@ -2498,22 +2500,22 @@ function LoanApplication() {
         }
 
         if (!accountNumber && !ifscCode) {
-            showPopup("Please enter salaried account number and IFSC code.", "error");
+            setBankDetailsError("Please enter salaried account number and IFSC code.");
             return;
         }
 
         if (!accountNumber) {
-            showPopup("Please enter your salaried account number.", "error");
+            setBankDetailsError("Please enter your salaried account number.");
             return;
         }
 
         if (!ifscCode) {
-            showPopup("Please enter your IFSC code.", "error");
+            setBankDetailsError("Please enter your IFSC code.");
             return;
         }
 
         if (accountNumber.length < 10 || accountNumber.length > 20 || ifscCode.length !== 11) {
-            showPopup("Please enter a valid salaried account number of up to 20 digits and an 11-digit IFSC code.", "error");
+            setBankDetailsError("Please enter a valid salaried account number of up to 20 digits and an 11-digit IFSC code.");
             return;
         }
         if (!validateEnteredAccountAgainstCams()) {
@@ -3796,6 +3798,7 @@ function LoanApplication() {
                                         placeholder="Enter your salaried account number"
                                         value={bankDetails.accountNumber}
                                         onChange={(e) => {
+                                            setBankDetailsError('');
                                             setBankDetails({ ...bankDetails, accountNumber: e.target.value.replace(/\D/g, '').slice(0, 20) });
                                         }}
                                         onFocus={() => {
@@ -3830,7 +3833,10 @@ function LoanApplication() {
                                         id="ifscCode"
                                         placeholder="e.g. HDFC0001234"
                                         value={bankDetails.ifscCode}
-                                        onChange={(e) => setBankDetails({ ...bankDetails, ifscCode: e.target.value.toUpperCase().slice(0, 11) })}
+                                        onChange={(e) => {
+                                            setBankDetailsError('');
+                                            setBankDetails({ ...bankDetails, ifscCode: e.target.value.toUpperCase().slice(0, 11) });
+                                        }}
                                         onFocus={() => {
                                             scrollFieldIntoKeyboardView(ifscFieldRef);
                                         }}
@@ -3850,6 +3856,11 @@ function LoanApplication() {
                                     </button>
                                 </div>
                             </div>
+                            {bankDetailsError && (
+                                <div className="bank-validation-error">
+                                    {bankDetailsError}
+                                </div>
+                            )}
                             <div className="form-group" style={{ marginTop: '-4px' }}>
                                 <label style={{ marginBottom: '8px', color: '#000' }}>Consent <span style={{ color: '#ef4444' }}>*</span></label>
                                 <label htmlFor="bankConsent" style={{ display: 'flex', alignItems: 'center', gap: '12px', color: '#000', fontSize: '1.08rem', cursor: 'pointer' }}>

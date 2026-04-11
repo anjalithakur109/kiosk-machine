@@ -2896,7 +2896,10 @@ const inferProcessingFeeRate = ({ processingFee, sanctionedAmount } = {}) => {
     return Number.isFinite(inferred) && inferred >= 0 ? inferred : PROCESSING_FEE_RATE;
 };
 
-const inferInterestPerDayRate = ({ totalInterestCharge, sanctionedAmount, tenureDays } = {}) => {
+const inferInterestPerDayRate = ({ interestPerDay, totalInterestCharge, sanctionedAmount, tenureDays } = {}) => {
+    if (interestPerDay != null) {
+        return normalizeInterestPerDayRate(interestPerDay);
+    }
     const principal = toFiniteNumber(sanctionedAmount, 0);
     const resolvedTenureDays = Math.max(1, toFiniteNumber(tenureDays, DEFAULT_TENURE_DAYS));
     if (principal <= 0) return DEFAULT_DAILY_INTEREST_RATE;
@@ -2935,6 +2938,12 @@ const getDaysUntilDate = (startDate, endDate) => {
     start.setHours(0, 0, 0, 0);
     end.setHours(0, 0, 0, 0);
     return Math.max(1, Math.round((end.getTime() - start.getTime()) / (24 * 60 * 60 * 1000)));
+};
+const getDateAfterDays = (baseDate = new Date(), days = 0) => {
+    const anchor = new Date(baseDate);
+    anchor.setHours(0, 0, 0, 0);
+    anchor.setDate(anchor.getDate() + Math.max(0, Math.round(Number(days || 0))));
+    return anchor;
 };
 const buildSanctionLetterContent = ({
     loanId,
@@ -2984,9 +2993,12 @@ const buildSanctionLetterContent = ({
     const safeLoanId = escapeHtml(loanId || '--');
     const greetingName = safeName;
     const sanctionDate = new Date();
-    const repaymentDateValue = getNextSalaryCycleDueDate(sanctionDate, salaryCycleDueDay);
+    const requestedTenureDays = Math.max(1, Number(tenureDays || DEFAULT_TENURE_DAYS));
+    const repaymentDateValue = getDateAfterDays(sanctionDate, requestedTenureDays);
     const repaymentDate = toDateDdMmYyyy(repaymentDateValue);
-    const resolvedTenureDays = getDaysUntilDate(sanctionDate, repaymentDateValue);
+    const resolvedTenureDays = getDaysUntilDate(sanctionDate, getNextSalaryCycleDueDate(sanctionDate, salaryCycleDueDay));
+    const baseInterestDays = Math.min(requestedTenureDays, resolvedTenureDays);
+    const overdueDays = Math.max(0, requestedTenureDays - resolvedTenureDays);
     const resolvedDailyInterestRate = interestPerDay == null
         ? inferInterestPerDayRate({ totalInterestCharge: providedTotalInterestCharge, sanctionedAmount, tenureDays: resolvedTenureDays })
         : normalizeInterestPerDayRate(interestPerDay);
@@ -2995,14 +3007,17 @@ const buildSanctionLetterContent = ({
         : normalizeProcessingFeeRate(processingFeeRate);
     const resolvedPenalInterestRate = normalizeInterestPerDayRate(penalInterestRate);
     const totalInterestCharge = providedTotalInterestCharge == null
-        ? Math.round(Number(sanctionedAmount || 0) * resolvedDailyInterestRate * resolvedTenureDays)
+        ? Math.round(
+            Number(sanctionedAmount || 0) * resolvedDailyInterestRate * baseInterestDays
+            + Number(sanctionedAmount || 0) * resolvedPenalInterestRate * overdueDays
+        )
         : Math.round(Number(providedTotalInterestCharge || 0));
     const totalRepaymentAmount = providedTotalRepaymentAmount == null
         ? Math.round(Number(sanctionedAmount || 0) + totalInterestCharge)
         : Math.round(Number(providedTotalRepaymentAmount || 0));
     const totalFees = Math.round(Number(processingFee || 0) + Number(gstAmount || 0));
     const aprPercent = finalDisbursement > 0
-        ? (((totalInterestCharge + totalFees) / Number(finalDisbursement || 1)) * (365 / resolvedTenureDays) * 100)
+        ? (((totalInterestCharge + totalFees) / Number(finalDisbursement || 1)) * (365 / Math.max(1, requestedTenureDays)) * 100)
         : 0;
     const roiPerDayText = formatPercent(resolvedDailyInterestRate);
     const penalInterestRateText = formatPercent(resolvedPenalInterestRate);
@@ -3083,7 +3098,7 @@ const buildSanctionLetterContent = ({
         ['9.', 'Date of Execution of Sanction Letter cum KFS', sanctionDateText],
         ['10.', 'Bank Account Details', 'As per registered bank account'],
         ['11.', 'Sanctioned Loan Amount', `INR ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')}`],
-        ['12.', 'Interest Rate', `Interest on the Loan: ${roiPerDayText} per day from the date of disbursal until the date of repayment. In case of delay, an additional penal interest of ${penalInterestRateText} per day shall apply from the due date until the date of payment.`],
+        ['12.', 'Interest Rate', `Interest on the Loan: ${roiPerDayText} per day from the date of disbursal until the due date. If repayment is delayed beyond the due date, an additional penal interest of ${penalInterestRateText} per day shall apply on the overdue amount until the date of payment.`],
         ['13.', 'Processing Fee', `The lender will charge a processing fee of INR ${Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${processingFeePercentText}). GST of INR ${Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} shall apply separately.`],
         ['14.', 'Late Fee', `In case of delay in payment of Amount Due, the Lender shall charge late payment charges at ${penalInterestRateText} per day on overdue amount.`],
         ['15.', 'Maximum Interest Rate', `The interest rate on the Loan shall not exceed ${maxInterestRateText} per month.`],
@@ -3175,7 +3190,7 @@ const buildSanctionLetterContent = ({
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(m)</td><td style="padding:8px;border:1px solid #e2e8f0;">Net Disbursed Amount</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN')}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(n)</td><td style="padding:8px;border:1px solid #e2e8f0;">Total Repayment Amount</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Math.round(Number(totalRepaymentAmount || 0)).toLocaleString('en-IN')}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(o)</td><td style="padding:8px;border:1px solid #e2e8f0;">Repayment Date</td><td style="padding:8px;border:1px solid #e2e8f0;">${escapeHtml(repaymentDate)}</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(p)</td><td style="padding:8px;border:1px solid #e2e8f0;">Tenure of the Loan (in Days)</td><td style="padding:8px;border:1px solid #e2e8f0;">${resolvedTenureDays} Days</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(p)</td><td style="padding:8px;border:1px solid #e2e8f0;">Tenure of the Loan (in Days)</td><td style="padding:8px;border:1px solid #e2e8f0;">${requestedTenureDays} Days</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(q)</td><td style="padding:8px;border:1px solid #e2e8f0;">Repayment Frequency</td><td style="padding:8px;border:1px solid #e2e8f0;">One Time Only</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(r)</td><td style="padding:8px;border:1px solid #e2e8f0;">Number of installments of repayment</td><td style="padding:8px;border:1px solid #e2e8f0;">1</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(s)</td><td style="padding:8px;border:1px solid #e2e8f0;">Annual Percentage Rate (APR)</td><td style="padding:8px;border:1px solid #e2e8f0;">${aprPercent.toFixed(2)}%</td></tr>
@@ -3393,7 +3408,12 @@ const buildSanctionLetterContent = ({
         today,
         totalFees,
         repaymentDate,
-        tenureDays: resolvedTenureDays,
+        tenureDays: requestedTenureDays,
+        baseTenureDays: resolvedTenureDays,
+        interestPerDay: resolvedDailyInterestRate,
+        penalInterestRate: resolvedPenalInterestRate,
+        baseInterestCharge: Math.round(Number(sanctionedAmount || 0) * resolvedDailyInterestRate * baseInterestDays),
+        overdueInterestCharge: Math.round(Number(sanctionedAmount || 0) * resolvedPenalInterestRate * overdueDays),
         totalInterestCharge,
         totalRepaymentAmount
     };
@@ -3485,6 +3505,7 @@ async function createSanctionLetterPdf(letterData, loanId) {
     const supportPhone = String(process.env.GRIEVANCE_PHONE || '').trim() || '--';
     const processingFeeInclusive = Number(letterData.totalFees || (Number(letterData.processingFee || 0) + Number(letterData.gstAmount || 0)));
     const resolvedInterestPerDay = inferInterestPerDayRate({
+        interestPerDay: letterData.interestPerDay,
         totalInterestCharge: letterData.totalInterestCharge,
         sanctionedAmount: letterData.sanctionedAmount,
         tenureDays: letterData.tenureDays || DEFAULT_TENURE_DAYS
@@ -3493,7 +3514,9 @@ async function createSanctionLetterPdf(letterData, loanId) {
         processingFee: letterData.processingFee,
         sanctionedAmount: letterData.sanctionedAmount
     });
-    const resolvedPenalInterestRate = DEFAULT_PENAL_INTEREST_RATE;
+    const resolvedPenalInterestRate = letterData.penalInterestRate != null
+        ? normalizeInterestPerDayRate(letterData.penalInterestRate)
+        : DEFAULT_PENAL_INTEREST_RATE;
     const aprPercent = letterData.finalDisbursement > 0
         ? (((Number(letterData.totalInterestCharge || 0) + processingFeeInclusive) / Number(letterData.finalDisbursement || 1)) * (365 / Math.max(1, Number(letterData.tenureDays || DEFAULT_TENURE_DAYS))) * 100)
         : 0;

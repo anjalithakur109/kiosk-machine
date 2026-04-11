@@ -106,6 +106,13 @@ const getNextSalaryCycleDueDate = (baseDate = new Date(), salaryCycleDueDay = SA
     return dueDate;
 };
 
+const getDateAfterDays = (baseDate = new Date(), days = 0) => {
+    const anchor = new Date(baseDate);
+    anchor.setHours(0, 0, 0, 0);
+    anchor.setDate(anchor.getDate() + Math.max(0, Math.round(Number(days || 0))));
+    return anchor;
+};
+
 const getSalaryCycleTenureDays = (baseDate = new Date(), salaryCycleDueDay = SALARY_CYCLE_DUE_DAY) => {
     const anchor = new Date(baseDate);
     anchor.setHours(0, 0, 0, 0);
@@ -383,7 +390,7 @@ const buildDemoLoanJourney = ({ fetchedData, storedUser, principal, tenureDays }
     const gstAmount = processingFee * GST_ON_FEE_RATE;
     const totalInterestCharge = principal * DAILY_INTEREST_RATE * tenureDays;
     const finalDisbursement = principal - processingFee - gstAmount;
-    const repaymentDate = getNextSalaryCycleDueDate(new Date());
+    const repaymentDate = getDateAfterDays(new Date(), tenureDays);
 
     return {
         loanId: 'DEMO-LOAN-50000',
@@ -748,9 +755,17 @@ function LoanApplication() {
         selectedOffer?.bank ||
         ''
     ).trim();
-    const salaryCycleDueDate = getNextSalaryCycleDueDate(new Date());
-    const salaryCycleTenureDays = getSalaryCycleTenureDays(new Date());
+    const calculationAnchorDate = new Date();
+    const salaryCycleDueDate = getNextSalaryCycleDueDate(calculationAnchorDate);
+    const salaryCycleTenureDays = getSalaryCycleTenureDays(calculationAnchorDate);
+    const selectedTenureDays = Math.max(salaryCycleTenureDays, clampLoanTenureDays(selectedTenure));
+    const selectedRepaymentDate = getDateAfterDays(calculationAnchorDate, selectedTenureDays);
     const salaryCycleDueDateLabel = salaryCycleDueDate.toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric'
+    });
+    const selectedRepaymentDateLabel = selectedRepaymentDate.toLocaleDateString('en-IN', {
         day: '2-digit',
         month: 'short',
         year: 'numeric'
@@ -876,9 +891,8 @@ function LoanApplication() {
     }, [selectedTenure]);
 
     useEffect(() => {
-        if (step !== 3) return;
-        setSelectedTenure(salaryCycleTenureDays);
-    }, [step, salaryCycleTenureDays]);
+        setSelectedTenure((prev) => Math.max(salaryCycleTenureDays, clampLoanTenureDays(prev)));
+    }, [salaryCycleTenureDays]);
 
     useEffect(() => {
         if (!runtimeFeatureConfigReady) {
@@ -2700,14 +2714,13 @@ function LoanApplication() {
         const nextOffer = {
             bank: resolvedDisbursementBankName || '--',
             amount: formatINR(selectedAmount),
-            tenure: `${salaryCycleTenureDays} Days`,
+            tenure: `${selectedTenureDays} Days`,
             interest: `${interestPerDayLabel} per day`,
             interestPerDay: interestPerDayRate,
             processingFeePercent: processingFeeRate * 100,
             gstApplicable: gstApplicableOnProcessingFee,
             productCode: resolvedDisbursalProductCode || null
         };
-        setSelectedTenure(salaryCycleTenureDays);
         setSelectedOffer(nextOffer);
         setStep(4);
     };
@@ -3278,15 +3291,18 @@ function LoanApplication() {
     const localizedDisplayCustomerName = getLocalizedName(displayCustomerName, language) || displayCustomerName;
     const localizedFetchedName = getLocalizedName(fetchedData?.name || '', language) || fetchedData?.name || '--';
     const tenureDays = clampLoanTenureDays(
-        Number(String(loanJourney?.tenureDays || salaryCycleTenureDays || selectedTenure || '30').replace(/\D/g, '')) || salaryCycleTenureDays
+        Number(String(loanJourney?.tenureDays || selectedTenureDays || '30').replace(/\D/g, '')) || selectedTenureDays
     );
     const sanctionedAmount = loanJourney?.sanctionedAmount ?? breakdown?.principal ?? requestedAmount;
     const processingFee = loanJourney?.processingFee ?? breakdown?.processingFee ?? 0;
     const gstAmount = loanJourney?.gstAmount ?? breakdown?.gst ?? 0;
     const finalDisbursement = loanJourney?.finalDisbursement ?? breakdown?.finalDisbursement ?? 0;
-    const totalInterestCharge = loanJourney?.totalInterestCharge ?? Math.round(sanctionedAmount * interestPerDayRate * tenureDays);
+    const overdueTenureDays = Math.max(0, tenureDays - salaryCycleTenureDays);
+    const baseInterestCharge = Math.round(sanctionedAmount * interestPerDayRate * salaryCycleTenureDays);
+    const overdueInterestCharge = Math.round(sanctionedAmount * DAILY_INTEREST_RATE * overdueTenureDays);
+    const totalInterestCharge = loanJourney?.totalInterestCharge ?? (baseInterestCharge + overdueInterestCharge);
     const totalRepaymentAmount = loanJourney?.totalRepaymentAmount ?? Math.round(sanctionedAmount + totalInterestCharge);
-    const repaymentDate = loanJourney?.repaymentDate || salaryCycleDueDateLabel;
+    const repaymentDate = loanJourney?.repaymentDate || selectedRepaymentDateLabel;
     const sanctionPreviewHtml = loanJourney?.sanctionLetterHtml || `
         <div style="margin:0;padding:20px;background:#f8fafc;font-family:Arial,sans-serif;color:#0f172a;">
             <div style="max-width:720px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
@@ -4061,7 +4077,7 @@ function LoanApplication() {
                             <div style={{ fontSize: '3rem', marginBottom: '15px', textAlign: 'center' }}>🎚️</div>
                             <h3 style={{ fontSize: '1.5rem', color: '#1e293b', textAlign: 'center', marginBottom: '8px' }}>Customize Your Loan</h3>
                             <p style={{ color: '#64748b', textAlign: 'center', marginBottom: '24px' }}>
-                                Choose the amount. Repayment is aligned to the next salary cycle on {salaryCycleDueDateLabel}.
+                                Choose the amount and tenure. The base due date is aligned to the next salary cycle on {salaryCycleDueDateLabel}.
                             </p>
                             <div style={{ background: '#fff7ed', color: '#9a3412', padding: '10px 14px', borderRadius: '999px', display: 'inline-flex', margin: '0 auto 24px', fontWeight: '700' }}>
                                 Approved limit: {formatINR(approvedLimitAmount)}
@@ -4091,23 +4107,26 @@ function LoanApplication() {
                             <div className="form-group">
                                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#1e293b', fontWeight: '700' }}>
                                     <label style={{ marginBottom: 0 }}>Loan Tenure</label>
-                                    <span>{salaryCycleTenureDays} Days</span>
+                                    <span>{selectedTenureDays} Days</span>
                                 </div>
                                 <input
                                     type="range"
                                     min={salaryCycleTenureDays}
-                                    max={salaryCycleTenureDays}
+                                    max={MAX_LOAN_TENURE_DAYS}
                                     step="1"
-                                    value={salaryCycleTenureDays}
-                                    onChange={() => {}}
+                                    value={selectedTenureDays}
+                                    onChange={(e) => {
+                                        const nextTenure = Math.max(salaryCycleTenureDays, clampLoanTenureDays(e.target.value));
+                                        setSelectedTenure(nextTenure);
+                                    }}
                                     className="loan-range tenure-range"
                                     style={{
-                                        background: '#ea580c'
+                                        background: `linear-gradient(to right, #ea580c 0%, #ea580c ${((selectedTenureDays - salaryCycleTenureDays) / Math.max(MAX_LOAN_TENURE_DAYS - salaryCycleTenureDays, 1)) * 100}%, #e2e8f0 ${((selectedTenureDays - salaryCycleTenureDays) / Math.max(MAX_LOAN_TENURE_DAYS - salaryCycleTenureDays, 1)) * 100}%, #e2e8f0 100%)`
                                     }}
                                 />
                                 <div style={{ display: 'flex', justifyContent: 'space-between', color: '#64748b', fontSize: '0.9rem' }}>
-                                    <span>Aligned to salary cycle</span>
-                                    <span>{salaryCycleDueDateLabel}</span>
+                                    <span>Base due date: {salaryCycleDueDateLabel}</span>
+                                    <span>Repayment date: {selectedRepaymentDateLabel}</span>
                                 </div>
                                 <div style={{ marginTop: '8px', color: '#9a3412', fontSize: '0.85rem', lineHeight: 1.5 }}>
                                     If repayment moves past the due date, an additional 1% per day will apply on the overdue amount.
@@ -4115,7 +4134,9 @@ function LoanApplication() {
                             </div>
                             {(() => {
                                 const { processingFee, gst } = computeCharges(selectedAmount);
-                                const interest = selectedAmount * 0.01 * salaryCycleTenureDays;
+                                const baseInterest = selectedAmount * interestPerDayRate * salaryCycleTenureDays;
+                                const overdueInterest = selectedAmount * DAILY_INTEREST_RATE * overdueTenureDays;
+                                const interest = baseInterest + overdueInterest;
                                 const youReceive = selectedAmount - processingFee - gst;
                                 const totalRepayable = selectedAmount + interest;
                                 const fmt = (n) => `₹${Math.round(n).toLocaleString('en-IN')}`;
@@ -4133,10 +4154,22 @@ function LoanApplication() {
                                             <span>{isHindi ? 'प्रोसेसिंग शुल्क पर GST (18%)' : 'GST on Processing Fee (18%)'}</span>
                                             <strong style={{ color: '#ef4444' }}>− {fmt(gst)}</strong>
                                         </div>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '14px', paddingBottom: '14px', borderBottom: '1px dashed #e2e8f0', color: '#475569' }}>
-                                            <span>{isHindi ? `ब्याज (${interestPerDayLabel}/दिन × ${salaryCycleTenureDays} दिन)` : `Interest (${interestPerDayLabel}/day × ${salaryCycleTenureDays} days)`}</span>
-                                            <strong style={{ color: '#f59e0b' }}>+ {fmt(interest)}</strong>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
+                                            <span>{isHindi ? `ब्याज (बेस अवधि)` : 'Interest until base due date'}</span>
+                                            <strong style={{ color: '#f59e0b' }}>+ {fmt(baseInterest)}</strong>
                                         </div>
+                                        {overdueTenureDays > 0 && (
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '14px', paddingBottom: '14px', borderBottom: '1px dashed #e2e8f0', color: '#475569' }}>
+                                                <span>{isHindi ? `अतिरिक्त overdue ब्याज (${DAILY_INTEREST_RATE * 100}%/दिन × ${overdueTenureDays} दिन)` : `Additional overdue interest (${DAILY_INTEREST_RATE * 100}%/day × ${overdueTenureDays} days)`}</span>
+                                                <strong style={{ color: '#f59e0b' }}>+ {fmt(overdueInterest)}</strong>
+                                            </div>
+                                        )}
+                                        {overdueTenureDays <= 0 && (
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '14px', paddingBottom: '14px', borderBottom: '1px dashed #e2e8f0', color: '#475569' }}>
+                                                <span>{isHindi ? `अतिरिक्त overdue ब्याज` : 'Additional overdue interest'}</span>
+                                                <strong style={{ color: '#f59e0b' }}>+ {fmt(0)}</strong>
+                                            </div>
+                                        )}
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
                                             <span style={{ fontWeight: '700', color: '#1e293b' }}>{isHindi ? 'आपको प्राप्त होगा' : 'You Will Receive'}</span>
                                             <strong style={{ color: '#10b981', fontSize: '1.05rem' }}>{fmt(youReceive)}</strong>

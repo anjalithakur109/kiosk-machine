@@ -213,6 +213,7 @@ function registerLoanRoutes(app, deps) {
 
       const totalRepaymentAmount = Number(loan.total_repayment_amount || loan.sanctioned_amount || 0)
       const totalPaid = Number(loan.total_paid || 0)
+      const daysPastDue = calculateDaysPastDue(loan.repayment_date)
       const lateInterestAccrued = daysPastDue > 0
         ? Math.round(Number(loan.sanctioned_amount || 0) * Number(DEFAULT_PENAL_INTEREST_RATE || 0.01) * daysPastDue)
         : 0
@@ -229,7 +230,6 @@ function registerLoanRoutes(app, deps) {
         [paymentStatus, loan.last_payment_at || null, paymentStatus, loan.loan_id]
       )
 
-      const daysPastDue = calculateDaysPastDue(loan.repayment_date)
       if (outstanding > 0 && daysPastDue > 0) {
         const principalOutstanding = Math.max(0, totalRepaymentAmount - Number(loan.total_interest_charge || 0) - totalPaid)
         const interestOutstanding = Math.max(0, Math.min(Number(loan.total_interest_charge || 0), outstanding))

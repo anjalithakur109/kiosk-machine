@@ -607,8 +607,15 @@ function deriveActiveLoanAmountSignal(tradelines = []) {
   return Number(Math.min(...activeTradelines.map((item) => item.eligibleAmount)).toFixed(2))
 }
 
+function isExplicitDpdSource(source) {
+  const key = String(source || '').trim().toUpperCase()
+  if (!key) return false
+  return /(MAX[-\s]?DPD|DPD|PAST DUE|DAYS PAST DUE|HISTORY|DELINQ|OVERDUE|WORST DPD)/i.test(key)
+}
+
 function deriveMaxDpdLast3Months(creditReport = {}, normalizedTradelines = []) {
   const tradelineDpds = (Array.isArray(normalizedTradelines) ? normalizedTradelines : [])
+    .filter((tradeline) => isExplicitDpdSource(tradeline?.dpdSource))
     .map((tradeline) => toNumber(tradeline?.maxDpdLast3Months))
     .filter((value) => value !== null)
 

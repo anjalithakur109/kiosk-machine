@@ -1,0 +1,132 @@
+const db = require('../db')
+const {
+  parseCrifResponseSummary,
+  buildCrifSummaryForStorage
+} = require('../services/crifService')
+
+function parseJsonSafely(value) {
+  if (!value) return null
+  if (typeof value === 'object') return value
+  try {
+    return JSON.parse(value)
+  } catch (_error) {
+    return null
+  }
+}
+
+function parseNumberLike(value) {
+  if (value === null || typeof value === 'undefined' || value === '') return null
+  const numeric = Number(String(value).replace(/[^\d.-]/g, ''))
+  return Number.isFinite(numeric) ? numeric : null
+}
+
+function normalizeMobileForComparison(value) {
+  return String(value || '').replace(/\D/g, '')
+}
+
+function findFirstNumericByKey(node, predicate) {
+  const stack = [node]
+  while (stack.length) {
+    const current = stack.pop()
+    if (current === null || typeof current === 'undefined') continue
+    if (Array.isArray(current)) {
+      for (const item of current) stack.push(item)
+      continue
+    }
+    if (typeof current === 'object') {
+      for (const [key, value] of Object.entries(current)) {
+        if (predicate(key, value)) {
+          const numeric = parseNumberLike(value)
+          if (numeric !== null) return numeric
+        }
+        stack.push(value)
+      }
+      continue
+    }
+  }
+  return null
+}
+
+function detectAndDecodeEmbeddedReport() {
+  return null
+}
+
+async function main() {
+  const dryRun = process.argv.includes('--dry-run')
+  const rows = await db.query(
+    `SELECT id, inquiry_ref_no, parsed_summary, response_payload
+     FROM credit_bureau_checks
+     WHERE provider_name = 'CRIF_HIGH_MARK'
+       AND response_payload IS NOT NULL
+     ORDER BY id ASC`
+  )
+
+  let changed = 0
+  let maxDpdFixed = 0
+  let preservedReportMeta = 0
+
+  for (const row of rows) {
+    const responseJson = parseJsonSafely(row.response_payload)
+    if (!responseJson) continue
+
+    const oldSummary = parseJsonSafely(row.parsed_summary) || {}
+    const parsed = parseCrifResponseSummary(
+      responseJson,
+      typeof row.response_payload === 'string' ? row.response_payload : JSON.stringify(row.response_payload),
+      row.inquiry_ref_no || null,
+      {
+        detectAndDecodeEmbeddedReport,
+        findFirstNumericByKey,
+        normalizeMobileForComparison,
+        parseNumberLike
+      }
+    )
+    const summaryForStorage = buildCrifSummaryForStorage(parsed, parseNumberLike)
+    const updatedSummary = {
+      ...oldSummary,
+      ...summaryForStorage
+    }
+
+    if (oldSummary.hasReportHtml === true && summaryForStorage.hasReportHtml !== true) {
+      updatedSummary.hasReportHtml = true
+      preservedReportMeta += 1
+    }
+    if (oldSummary.decodedReportType && !summaryForStorage.decodedReportType) {
+      updatedSummary.decodedReportType = oldSummary.decodedReportType
+      preservedReportMeta += 1
+    }
+    if (Number.isFinite(Number(oldSummary.decodedReportSize)) && !Number.isFinite(Number(summaryForStorage.decodedReportSize))) {
+      updatedSummary.decodedReportSize = Number(oldSummary.decodedReportSize)
+      preservedReportMeta += 1
+    }
+
+    const before = Number(oldSummary.maxDpdLast3Months)
+    const after = Number(updatedSummary.maxDpdLast3Months)
+    const summaryChanged = JSON.stringify(oldSummary) !== JSON.stringify(updatedSummary)
+    const dpdChanged = Number.isFinite(before) && Number.isFinite(after) && before !== after
+
+    if (summaryChanged) {
+      changed += 1
+      if (dpdChanged) maxDpdFixed += 1
+      if (!dryRun) {
+        await db.execute(
+          'UPDATE credit_bureau_checks SET parsed_summary = ? WHERE id = ?',
+          [JSON.stringify(updatedSummary), row.id]
+        )
+      }
+    }
+  }
+
+  console.log(JSON.stringify({
+    dryRun,
+    scanned: rows.length,
+    changed,
+    maxDpdFixed,
+    preservedReportMeta
+  }, null, 2))
+}
+
+main().catch((error) => {
+  console.error(error)
+  process.exit(1)
+})

@@ -6048,23 +6048,20 @@ function buildDecisionExplanation({ decision = {}, underwritingSnapshot = null, 
 
     const lines = [];
     lines.push(approved
-        ? `Final eligible offer is Rs.${amount.toLocaleString('en-IN')} under rule ${ruleCode}.`
-        : `Offer was not approved under rule ${ruleCode}.`);
-    if (Number.isFinite(score) && score > 0) {
-        lines.push(`Credit score considered was ${score}.`);
-    } else {
-        lines.push('Credit score was unavailable or not usable.');
-    }
+        ? `Approved for Rs.${amount.toLocaleString('en-IN')} under rule ${ruleCode}.`
+        : `Declined under rule ${ruleCode}.`);
+    lines.push(Number.isFinite(score) && score > 0
+        ? `Credit score: ${score}.`
+        : 'Credit score was unavailable.');
     if (Number.isFinite(resolvedSalary) && resolvedSalary > 0) {
         const salaryVia = [resolvedSalarySource, resolvedSalaryDetectionMode].filter(Boolean).join(' / ');
-        lines.push(`Income signal used was Rs.${resolvedSalary.toLocaleString('en-IN')}${salaryVia ? ` via ${salaryVia}` : ''}.`);
+        lines.push(`Salary checked at Rs.${resolvedSalary.toLocaleString('en-IN')}${salaryVia ? ` via ${salaryVia}` : ''}.`);
     } else {
-        lines.push('No verified salary amount was available in the final decision path.');
+        lines.push('No verified salary amount was available.');
     }
     if (signalSummary) {
-        lines.push(`Key signals: ${signalSummary}.`);
+        lines.push(`Signals: ${signalSummary}.`);
     }
-    lines.push(`Decision method: ${method}.`);
 
     return {
         title,
@@ -6294,7 +6291,6 @@ function formatAuditAmount(value) {
 }
 
 function buildOfferDecisionBasisSummary(payload = {}) {
-    const parts = [];
     const sourceContext = String(payload.sourceContext || 'unknown').trim();
     const engineVersion = String(payload.engineVersion || 'unknown').trim();
     const ruleCode = String(payload.ruleCode || 'unknown').trim();
@@ -6302,46 +6298,44 @@ function buildOfferDecisionBasisSummary(payload = {}) {
     const reason = String(payload.reason || '').trim();
     const offeredAmount = formatAuditAmount(payload.offeredAmount);
 
-    parts.push(`Decision captured from ${sourceContext} using ${engineVersion}.`);
-    parts.push(`Final status: ${decisionStatus}. Offered amount: ${offeredAmount}. Rule code: ${ruleCode}.`);
-    if (reason) {
-        parts.push(`Primary reason: ${reason}.`);
-    }
-
     const score = Number(payload.creditScore);
-    if (Number.isFinite(score)) {
-        parts.push(`Credit score considered: ${score}.`);
-    } else {
-        parts.push('Credit score was unavailable or not usable.');
-    }
-
-    if (payload.salaryAmount != null) {
-        const salaryAmount = Number(payload.salaryAmount);
-        const salarySource = String(payload.salarySource || 'unknown').trim() || 'unknown';
-        const salaryDetectionMode = String(payload.salaryDetectionMode || 'unknown').trim() || 'unknown';
-        parts.push(`AA/Income signal used: salary ${formatAuditAmount(salaryAmount)} from ${salarySource} via ${salaryDetectionMode}.`);
-    } else {
-        parts.push('No verified salary amount was attached to this stored decision.');
-    }
-
+    const salaryAmount = payload.salaryAmount == null ? null : Number(payload.salaryAmount);
+    const salarySource = String(payload.salarySource || '').trim();
+    const salaryDetectionMode = String(payload.salaryDetectionMode || '').trim();
     const segmentCode = String(payload.segmentCode || '').trim();
     const productCode = String(payload.productCode || '').trim();
-    if (segmentCode || productCode) {
-        parts.push(`Matched segment/product: ${segmentCode || 'n/a'} / ${productCode || 'n/a'}.`);
+    if (payload.salaryAmount != null) {
+        const salaryVia = [salarySource || 'unknown', salaryDetectionMode || 'unknown'].filter(Boolean).join(' / ');
+        const salaryText = `Salary checked at ${formatAuditAmount(salaryAmount)}${salaryVia ? ` (${salaryVia})` : ''}.`;
+        return [
+            `From ${sourceContext} on ${engineVersion}, the decision ended as ${decisionStatus} with offer ${offeredAmount} under rule ${ruleCode}.`,
+            reason ? `Reason: ${reason}.` : '',
+            Number.isFinite(score) ? `Credit score: ${score}.` : 'Credit score was unavailable or not usable.',
+            salaryText,
+            segmentCode || productCode ? `Segment/product: ${segmentCode || 'n/a'} / ${productCode || 'n/a'}.` : ''
+        ].filter(Boolean).join(' ');
     }
 
     const metadata = payload.metadata && typeof payload.metadata === 'object' ? payload.metadata : null;
+    const extraNotes = [];
     if (metadata?.fallbackFromEngine) {
-        parts.push(`Engine fallback applied from ${metadata.fallbackFromEngine} to ${engineVersion}.`);
+        extraNotes.push(`fallback from ${metadata.fallbackFromEngine}`);
     }
     if (Array.isArray(metadata?.finncubeMissingFields) && metadata.finncubeMissingFields.length) {
-        parts.push(`Missing fields affecting decision: ${metadata.finncubeMissingFields.join(', ')}.`);
+        extraNotes.push(`missing fields: ${metadata.finncubeMissingFields.join(', ')}`);
     }
     if (metadata?.bureauStatus) {
-        parts.push(`Bureau status at decision time: ${metadata.bureauStatus}.`);
+        extraNotes.push(`bureau status ${metadata.bureauStatus}`);
     }
 
-    return parts.join(' ');
+    return [
+        `From ${sourceContext} on ${engineVersion}, the decision ended as ${decisionStatus} with offer ${offeredAmount} under rule ${ruleCode}.`,
+        reason ? `Reason: ${reason}.` : '',
+        Number.isFinite(score) ? `Credit score: ${score}.` : 'Credit score was unavailable or not usable.',
+        'No verified salary amount was attached to this stored decision.',
+        segmentCode || productCode ? `Segment/product: ${segmentCode || 'n/a'} / ${productCode || 'n/a'}.` : '',
+        extraNotes.length ? `Notes: ${extraNotes.join('; ')}.` : ''
+    ].filter(Boolean).join(' ');
 }
 
 async function insertOfferDecisionAuditLog(payload = {}) {

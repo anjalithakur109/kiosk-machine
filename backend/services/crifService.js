@@ -149,7 +149,7 @@ function extractRecentDpdSignals(tradeline, parseNumberLike) {
   }
 
   const paymentHistoryCandidates = Object.entries(tradeline || {})
-    .filter(([key]) => /(PAYMENT|HISTORY|DPD|PAST DUE|DAYS PAST DUE)/i.test(String(key || '')))
+    .filter(([key]) => /(HISTORY|DPD|PAST DUE|DAYS PAST DUE|DELINQ|OVERDUE|WORST DPD)/i.test(String(key || '')))
 
   let maxDpdLast3Months = null
   let dpdSource = null
@@ -674,5 +674,8 @@ async function fetchAndStoreCrifCreditReport(params) {
 
 module.exports = {
   extractApplicantAddressFromCrifPayload,
+  parseCrifResponseSummary,
+  buildCrifSummaryForStorage,
+  buildCrifClientResult,
   fetchAndStoreCrifCreditReport
 }

@@ -292,6 +292,7 @@ function registerEligibilityRoutes(app, deps) {
         isEligible: Boolean(offerDecision.approved),
         offeredAmount,
         offerRule: offerDecision,
+        productCode: offerDecision?.product || offerDecision?.productCode || null,
         shadowOfferRule: shadowDecision || undefined,
         underwritingSignals: {
           ...effectiveUnderwritingSnapshot,

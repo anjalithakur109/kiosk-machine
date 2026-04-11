@@ -792,7 +792,10 @@ function registerAuthRoutes(app, deps) {
           marketing_limit: marketingLimit,
           cibil_score: creditReport?.creditScore ?? null,
           credit_report: creditReport || null,
-          current_offer: currentOffer
+          current_offer: {
+            ...currentOffer,
+            productCode: currentOffer?.product || currentOffer?.productCode || null
+          }
         }
 
         res.json({
@@ -978,7 +981,10 @@ function registerAuthRoutes(app, deps) {
           marketing_limit: marketingLimit,
           cibil_score: creditReport?.creditScore ?? null,
           credit_report: creditReport || null,
-          current_offer: currentOffer
+          current_offer: {
+            ...currentOffer,
+            productCode: currentOffer?.product || currentOffer?.productCode || null
+          }
         }
 
         res.json({

@@ -879,6 +879,7 @@ function registerSupportRoutes(app, deps) {
               amount: currentOfferDecision?.approved ? currentOfferedAmount : 0,
               offeredAmount: currentOfferDecision?.approved ? currentOfferedAmount : 0,
               isEligible: Boolean(currentOfferDecision?.approved),
+              productCode: currentOfferDecision?.product || currentOfferDecision?.productCode || null,
               decisionStatus: currentOfferDecision?.decisionStatus || null,
               ruleCode: currentOfferDecision?.ruleCode || null,
               reason: currentOfferDecision?.reason || null,

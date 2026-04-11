@@ -728,6 +728,15 @@ function LoanApplication() {
         selectedOffer?.bank ||
         ''
     ).trim();
+    const resolvedDisbursalProductCode = String(
+        fetchedData?.currentOffer?.productCode ||
+        fetchedData?.currentOffer?.product ||
+        selectedOffer?.productCode ||
+        selectedOffer?.product ||
+        loanJourney?.productCode ||
+        loanJourney?.productId ||
+        ''
+    ).trim();
 
     useEffect(() => {
         let cancelled = false;
@@ -2527,6 +2536,14 @@ function LoanApplication() {
             }, 800);
             return;
         }
+        if (!hasBackendApprovedOffer || approvedLimitAmount <= 0) {
+            showPopup(
+                "No active offer is available right now. Please return to the dashboard and try again later.",
+                "error"
+            );
+            navigate('/dashboard');
+            return;
+        }
         setSelectedAmount(requestedAmount > 0 ? requestedAmount : approvedOfferAmount);
         setSelectedTenure(clampLoanTenureDays(30));
         setStep(2);
@@ -2655,7 +2672,8 @@ function LoanApplication() {
             interest: `${interestPerDayLabel} per day`,
             interestPerDay: interestPerDayRate,
             processingFeePercent: processingFeeRate * 100,
-            gstApplicable: gstApplicableOnProcessingFee
+            gstApplicable: gstApplicableOnProcessingFee,
+            productCode: resolvedDisbursalProductCode || null
         };
         setSelectedOffer(nextOffer);
         setStep(4);
@@ -3056,10 +3074,56 @@ function LoanApplication() {
         })();
     };
 
-    const handleDisburse = () => {
+    const handleDisburse = async () => {
+        const loanId = String(loanJourney?.loanId || '').trim();
+        const disbursalProductCode = resolvedDisbursalProductCode;
+        const disbursalAmount = Math.max(0, Math.round(Number(finalDisbursement || 0)));
+
+        if (!loanId) {
+            showPopup("Loan ID not found. Please retry the summary step.", "error");
+            return;
+        }
+        if (!disbursalProductCode) {
+            showPopup("Disbursement product is missing. Please refresh the offer and try again.", "error");
+            return;
+        }
+        if (disbursalAmount <= 0) {
+            showPopup("Disbursement amount is invalid. Please refresh the loan summary.", "error");
+            return;
+        }
+
         setLoading(true);
-        setTimeout(() => {
+        try {
             const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+            const baseUrl = getApiBaseUrl();
+            const response = await fetch(`${baseUrl}/api/loan-journey/send-voucher`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    loanId,
+                    productId: disbursalProductCode,
+                    amount: disbursalAmount,
+                    denominationDetails: [
+                        {
+                            amount: disbursalAmount,
+                            quantity: 1
+                        }
+                    ],
+                    markAsDisbursed: true,
+                    customerDetails: {
+                        name: resolvedCustomerName,
+                        phoneNumber: displayMobileNumber,
+                        email: String(storedUser.email || fetchedData?.email || '').trim().toLowerCase()
+                    }
+                })
+            });
+
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || !data?.success) {
+                showPopup(data?.message || 'Disbursement failed. Please try again.', 'error');
+                return;
+            }
+
             const completionMobile = String(
                 fetchedData?.mobile
                 || storedUser.mobile_number
@@ -3073,9 +3137,14 @@ function LoanApplication() {
                 } catch (_error) {
                 }
             }
-            setLoading(false);
+            showPopup('Loan marked as disbursed successfully.', 'success');
             setStep(9);
-        }, 2000);
+        } catch (error) {
+            console.error('Disbursement failed:', error);
+            showPopup('Unable to complete disbursement right now. Please try again.', 'error');
+        } finally {
+            setLoading(false);
+        }
     };
 
     const handleConfirmAndVerifyAccount = async () => {
@@ -3596,7 +3665,13 @@ function LoanApplication() {
 
                                 <div className="details-action-row">
                                     {renderDashboardSaveButton({ fullWidth: true, marginTop: 0, justifyContent: 'center' })}
-                                    <button className="action-btn details-action-btn" onClick={handleProceedFromDetails}>{isHindi ? 'आगे बढ़ें →' : 'Proceed →'}</button>
+                                    <button
+                                        className="action-btn details-action-btn"
+                                        onClick={handleProceedFromDetails}
+                                        disabled={!hasBackendApprovedOffer || approvedLimitAmount <= 0}
+                                    >
+                                        {isHindi ? 'आगे बढ़ें →' : 'Proceed →'}
+                                    </button>
                                 </div>
                             </div>
                         )}
@@ -4458,7 +4533,7 @@ function LoanApplication() {
                             className="action-btn"
                             onClick={handleDisburse}
                             style={{ width: '100%', padding: '20px', fontSize: '1.2rem', background: '#10b981' }}
-                            disabled={loading}
+                            disabled={loading || !resolvedDisbursalProductCode || finalDisbursement <= 0}
                         >
                             {loading ? 'Processing Disbursal...' : 'Disburse All Amount Now →'}
                         </button>

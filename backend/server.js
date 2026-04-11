@@ -2924,11 +2924,12 @@ const buildLoanFinancials = (requestedAmount, options = {}) => {
     };
 };
 const getNextSalaryCycleDueDate = (baseDate = new Date(), salaryCycleDueDay = 7) => {
-    const sanitizedDueDay = Math.min(28, Math.max(1, Math.round(Number(salaryCycleDueDay || 7))));
     const anchor = new Date(baseDate);
     anchor.setHours(0, 0, 0, 0);
-
-    const dueDate = new Date(anchor.getFullYear(), anchor.getMonth() + 1, sanitizedDueDay);
+    const sanitizedDueDay = Math.min(28, Math.max(1, Math.round(Number(salaryCycleDueDay || 7))));
+    const dueDate = anchor.getDate() <= 25
+        ? new Date(anchor.getFullYear(), anchor.getMonth(), sanitizedDueDay)
+        : new Date(anchor.getFullYear(), anchor.getMonth() + 2, sanitizedDueDay);
     dueDate.setHours(0, 0, 0, 0);
     return dueDate;
 };
@@ -2996,11 +2997,10 @@ const buildSanctionLetterContent = ({
     const requestedTenureDays = Math.max(1, Number(tenureDays || DEFAULT_TENURE_DAYS));
     const repaymentDateValue = getDateAfterDays(sanctionDate, requestedTenureDays);
     const repaymentDate = toDateDdMmYyyy(repaymentDateValue);
-    const resolvedTenureDays = getDaysUntilDate(sanctionDate, getNextSalaryCycleDueDate(sanctionDate, salaryCycleDueDay));
-    const baseInterestDays = Math.min(requestedTenureDays, resolvedTenureDays);
-    const overdueDays = Math.max(0, requestedTenureDays - resolvedTenureDays);
+    const baseInterestDays = requestedTenureDays;
+    const overdueDays = 0;
     const resolvedDailyInterestRate = interestPerDay == null
-        ? inferInterestPerDayRate({ totalInterestCharge: providedTotalInterestCharge, sanctionedAmount, tenureDays: resolvedTenureDays })
+        ? inferInterestPerDayRate({ totalInterestCharge: providedTotalInterestCharge, sanctionedAmount, tenureDays: requestedTenureDays })
         : normalizeInterestPerDayRate(interestPerDay);
     const resolvedProcessingFeeRate = processingFeeRate == null
         ? inferProcessingFeeRate({ processingFee, sanctionedAmount })

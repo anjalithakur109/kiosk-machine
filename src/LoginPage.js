@@ -24,6 +24,20 @@ const extractOfferAmountFromMessage = (message) => {
     return Number.isFinite(numeric) ? numeric : 0;
 };
 
+const normalizeLoginErrorMessage = (message) => {
+    const text = String(message || '').trim();
+    const normalizedText = text.toLowerCase();
+
+    if (
+        normalizedText.includes('mobile number is not associated with the given pan number')
+        || (normalizedText.includes('mobile number') && normalizedText.includes('pan number'))
+    ) {
+        return 'This mobile number is not associated with the given PAN number.';
+    }
+
+    return text || 'Login failed.';
+};
+
 // Carousel and slides are intentionally commented out for LoginPage.
 // import Carousel from './Carousel';
 // import slide1 from './assets/slide1.png';
@@ -443,7 +457,7 @@ const LoginPage = () => {
                     navigate('/dashboard');
                 }
             } else {
-                showPopup(data.message || "Login failed.", "error");
+                showPopup(normalizeLoginErrorMessage(data.message), "error");
             }
         } catch (error) {
             console.error("Login Error:", error);

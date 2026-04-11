@@ -6597,7 +6597,7 @@ function normalizeMobileForComparison(value) {
     return digits.length > 10 ? digits.slice(-10) : digits;
 }
 
-const PAN_MOBILE_MISMATCH_MESSAGE = 'This mobile number is not associated with the PAN number given.';
+const PAN_MOBILE_MISMATCH_MESSAGE = 'This mobile number is not associated with the given PAN number.';
 
 function extractPanLinkedMobile(panVerification) {
     const candidates = [

@@ -2982,6 +2982,7 @@ const buildSanctionLetterContent = ({
     const safeIfsc = escapeHtml(ifscCode || '--');
     const safeAccount = escapeHtml(accountLast4 ? `XXXXXX${accountLast4}` : '--');
     const safeLoanId = escapeHtml(loanId || '--');
+    const greetingName = safeName;
     const sanctionDate = new Date();
     const repaymentDateValue = getNextSalaryCycleDueDate(sanctionDate, salaryCycleDueDay);
     const repaymentDate = toDateDdMmYyyy(repaymentDateValue);
@@ -3138,7 +3139,7 @@ const buildSanctionLetterContent = ({
                             <div style="font-size:24px;font-weight:800;color:#9a3412;letter-spacing:0.06em;">SANCTION LETTER</div>
                             <div style="margin-top:4px;font-size:13px;color:#7c2d12;">Reference: ${safeLoanId} | Date: ${sanctionDateText}</div>
                         </div>
-                        <p style="margin:0 0 14px;font-size:14px;">Dear client,</p>
+                        <p style="margin:0 0 14px;font-size:14px;">Dear <strong>${greetingName}</strong>,</p>
                         <p style="margin:0 0 14px;font-size:14px;color:#334155;"><strong>Sub: Short Term Personal Loan from ${lenderName}.</strong></p>
                         <p style="margin:0 0 18px;font-size:14px;color:#334155;line-height:1.7;">With reference to your application dated ${sanctionDateText} for a Short Term Personal Loan, we have the pleasure of sanctioning you an amount of Rs. ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')} (${escapeHtml(amountWords)}) subject to the following terms and conditions:</p>
                         <ol style="margin:0 0 18px 18px;padding:0;font-size:14px;color:#334155;line-height:1.8;">
@@ -3517,7 +3518,7 @@ async function createSanctionLetterPdf(letterData, loanId) {
         { text: lenderRegisteredOffice.join(' '), size: 10 },
         { text: `${lenderPhone} | ${lenderMail}`, size: 10, gapAfter: 10 },
         { text: 'SANCTION LETTER', bold: true, size: 18 },
-        { text: 'Dear client,' },
+        { text: `Dear ${letterData.customerName || 'Customer'},` },
         { text: `Sub: Short Term Personal Loan from ${lenderName}.`, gapAfter: 8 },
         { text: `Loan ID: ${loanId}` },
         { text: `Date: ${letterData.today}` },

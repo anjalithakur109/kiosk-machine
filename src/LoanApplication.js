@@ -102,7 +102,7 @@ const getNextSalaryCycleDueDate = (baseDate = new Date(), salaryCycleDueDay = SA
     anchor.setHours(0, 0, 0, 0);
     const sanitizedDueDay = Math.min(28, Math.max(1, Math.round(Number(salaryCycleDueDay || SALARY_CYCLE_DUE_DAY))));
     const dueDate = anchor.getDate() <= MAX_REPAYMENT_CUTOFF_DAY
-        ? new Date(anchor.getFullYear(), anchor.getMonth(), sanitizedDueDay)
+        ? new Date(anchor.getFullYear(), anchor.getMonth() + 1, sanitizedDueDay)
         : new Date(anchor.getFullYear(), anchor.getMonth() + 2, sanitizedDueDay);
     dueDate.setHours(0, 0, 0, 0);
     return dueDate;
@@ -762,10 +762,9 @@ function LoanApplication() {
     const loanDate = new Date(calculationAnchorDate);
     loanDate.setHours(0, 0, 0, 0);
     const maxRepaymentDate = getNextSalaryCycleDueDate(calculationAnchorDate);
-    const maxRepaymentTenureDays = getDaysUntilDate(calculationAnchorDate, maxRepaymentDate);
-    const effectiveMinTenureDays = Math.min(MIN_LOAN_TENURE_DAYS, maxRepaymentTenureDays);
+    const maxRepaymentTenureDays = Math.max(MIN_LOAN_TENURE_DAYS, getDaysUntilDate(calculationAnchorDate, maxRepaymentDate));
     const selectedTenureDays = Math.max(
-        effectiveMinTenureDays,
+        MIN_LOAN_TENURE_DAYS,
         Math.min(maxRepaymentTenureDays, clampLoanTenureDays(selectedTenure))
     );
     const selectedRepaymentDate = getDateAfterDays(calculationAnchorDate, selectedTenureDays);
@@ -907,12 +906,12 @@ function LoanApplication() {
     useEffect(() => {
         setSelectedTenure((prev) => {
             const nextValue = Math.max(
-                effectiveMinTenureDays,
+                MIN_LOAN_TENURE_DAYS,
                 Math.min(maxRepaymentTenureDays, clampLoanTenureDays(prev))
             );
             return nextValue === prev ? prev : nextValue;
         });
-    }, [effectiveMinTenureDays, maxRepaymentTenureDays]);
+    }, [maxRepaymentTenureDays]);
 
     useEffect(() => {
         if (!runtimeFeatureConfigReady) {
@@ -4129,17 +4128,17 @@ function LoanApplication() {
                                 </div>
                                 <input
                                     type="range"
-                                    min={effectiveMinTenureDays}
+                                    min={MIN_LOAN_TENURE_DAYS}
                                     max={maxRepaymentTenureDays}
                                     step="1"
                                     value={selectedTenureDays}
                                     onChange={(e) => {
-                                        const nextTenure = Math.max(effectiveMinTenureDays, clampLoanTenureDays(e.target.value));
+                                        const nextTenure = Math.max(MIN_LOAN_TENURE_DAYS, clampLoanTenureDays(e.target.value));
                                         setSelectedTenure(nextTenure);
                                     }}
                                     className="loan-range tenure-range"
                                     style={{
-                                        background: `linear-gradient(to right, #ea580c 0%, #ea580c ${((selectedTenureDays - effectiveMinTenureDays) / Math.max(maxRepaymentTenureDays - effectiveMinTenureDays, 1)) * 100}%, #e2e8f0 ${((selectedTenureDays - effectiveMinTenureDays) / Math.max(maxRepaymentTenureDays - effectiveMinTenureDays, 1)) * 100}%, #e2e8f0 100%)`
+                                        background: `linear-gradient(to right, #ea580c 0%, #ea580c ${((selectedTenureDays - MIN_LOAN_TENURE_DAYS) / Math.max(maxRepaymentTenureDays - MIN_LOAN_TENURE_DAYS, 1)) * 100}%, #e2e8f0 ${((selectedTenureDays - MIN_LOAN_TENURE_DAYS) / Math.max(maxRepaymentTenureDays - MIN_LOAN_TENURE_DAYS, 1)) * 100}%, #e2e8f0 100%)`
                                     }}
                                 />
                                 <div style={{ display: 'flex', justifyContent: 'space-between', color: '#64748b', fontSize: '0.9rem' }}>

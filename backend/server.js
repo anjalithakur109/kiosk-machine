@@ -2928,7 +2928,7 @@ const getNextSalaryCycleDueDate = (baseDate = new Date(), salaryCycleDueDay = 7)
     anchor.setHours(0, 0, 0, 0);
     const sanitizedDueDay = Math.min(28, Math.max(1, Math.round(Number(salaryCycleDueDay || 7))));
     const dueDate = anchor.getDate() <= 25
-        ? new Date(anchor.getFullYear(), anchor.getMonth(), sanitizedDueDay)
+        ? new Date(anchor.getFullYear(), anchor.getMonth() + 1, sanitizedDueDay)
         : new Date(anchor.getFullYear(), anchor.getMonth() + 2, sanitizedDueDay);
     dueDate.setHours(0, 0, 0, 0);
     return dueDate;

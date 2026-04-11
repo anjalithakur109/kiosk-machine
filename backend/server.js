@@ -2856,7 +2856,7 @@ const renderHtmlList = (items = []) => `
 `;
 const DEFAULT_TENURE_DAYS = 30;
 const DEFAULT_DAILY_INTEREST_RATE = 0.01;
-const DEFAULT_PENAL_INTEREST_RATE = 0.019;
+const DEFAULT_PENAL_INTEREST_RATE = 0.01;
 
 const toFiniteNumber = (value, fallback = 0) => {
     const numeric = Number(value);
@@ -2920,6 +2920,22 @@ const buildLoanFinancials = (requestedAmount, options = {}) => {
         gstApplicable
     };
 };
+const getNextSalaryCycleDueDate = (baseDate = new Date(), salaryCycleDueDay = 7) => {
+    const sanitizedDueDay = Math.min(28, Math.max(1, Math.round(Number(salaryCycleDueDay || 7))));
+    const anchor = new Date(baseDate);
+    anchor.setHours(0, 0, 0, 0);
+
+    const dueDate = new Date(anchor.getFullYear(), anchor.getMonth() + 1, sanitizedDueDay);
+    dueDate.setHours(0, 0, 0, 0);
+    return dueDate;
+};
+const getDaysUntilDate = (startDate, endDate) => {
+    const start = new Date(startDate);
+    const end = new Date(endDate);
+    start.setHours(0, 0, 0, 0);
+    end.setHours(0, 0, 0, 0);
+    return Math.max(1, Math.round((end.getTime() - start.getTime()) / (24 * 60 * 60 * 1000)));
+};
 const buildSanctionLetterContent = ({
     loanId,
     customerName,
@@ -2941,7 +2957,8 @@ const buildSanctionLetterContent = ({
     processingFeeRate = null,
     penalInterestRate = DEFAULT_PENAL_INTEREST_RATE,
     totalInterestCharge: providedTotalInterestCharge = null,
-    totalRepaymentAmount: providedTotalRepaymentAmount = null
+    totalRepaymentAmount: providedTotalRepaymentAmount = null,
+    salaryCycleDueDay = 7
 }) => {
     const today = toDateDdMmYyyy(new Date());
     const acceptedAt = new Date().toLocaleString('en-IN', {
@@ -2966,10 +2983,9 @@ const buildSanctionLetterContent = ({
     const safeAccount = escapeHtml(accountLast4 ? `XXXXXX${accountLast4}` : '--');
     const safeLoanId = escapeHtml(loanId || '--');
     const sanctionDate = new Date();
-    const repaymentDateValue = new Date(sanctionDate);
-    repaymentDateValue.setDate(repaymentDateValue.getDate() + Number(tenureDays || DEFAULT_TENURE_DAYS));
+    const repaymentDateValue = getNextSalaryCycleDueDate(sanctionDate, salaryCycleDueDay);
     const repaymentDate = toDateDdMmYyyy(repaymentDateValue);
-    const resolvedTenureDays = Math.max(1, Number(tenureDays || DEFAULT_TENURE_DAYS));
+    const resolvedTenureDays = getDaysUntilDate(sanctionDate, repaymentDateValue);
     const resolvedDailyInterestRate = interestPerDay == null
         ? inferInterestPerDayRate({ totalInterestCharge: providedTotalInterestCharge, sanctionedAmount, tenureDays: resolvedTenureDays })
         : normalizeInterestPerDayRate(interestPerDay);
@@ -3066,7 +3082,7 @@ const buildSanctionLetterContent = ({
         ['9.', 'Date of Execution of Sanction Letter cum KFS', sanctionDateText],
         ['10.', 'Bank Account Details', 'As per registered bank account'],
         ['11.', 'Sanctioned Loan Amount', `INR ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')}`],
-        ['12.', 'Interest Rate', `Interest on the Loan: ${roiPerDayText} per day from the date of disbursal until the date of repayment. In case of delay, penal interest of ${penalInterestRateText} per day shall apply from the due date until the date of payment.`],
+        ['12.', 'Interest Rate', `Interest on the Loan: ${roiPerDayText} per day from the date of disbursal until the date of repayment. In case of delay, an additional penal interest of ${penalInterestRateText} per day shall apply from the due date until the date of payment.`],
         ['13.', 'Processing Fee', `The lender will charge a processing fee of INR ${Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${processingFeePercentText}). GST of INR ${Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} shall apply separately.`],
         ['14.', 'Late Fee', `In case of delay in payment of Amount Due, the Lender shall charge late payment charges at ${penalInterestRateText} per day on overdue amount.`],
         ['15.', 'Maximum Interest Rate', `The interest rate on the Loan shall not exceed ${maxInterestRateText} per month.`],
@@ -3162,7 +3178,7 @@ const buildSanctionLetterContent = ({
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(q)</td><td style="padding:8px;border:1px solid #e2e8f0;">Repayment Frequency</td><td style="padding:8px;border:1px solid #e2e8f0;">One Time Only</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(r)</td><td style="padding:8px;border:1px solid #e2e8f0;">Number of installments of repayment</td><td style="padding:8px;border:1px solid #e2e8f0;">1</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(s)</td><td style="padding:8px;border:1px solid #e2e8f0;">Annual Percentage Rate (APR)</td><td style="padding:8px;border:1px solid #e2e8f0;">${aprPercent.toFixed(2)}%</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(t)</td><td style="padding:8px;border:1px solid #e2e8f0;">Rate of annualized penal charges in case of delayed payments</td><td style="padding:8px;border:1px solid #e2e8f0;">Double of ROI</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(t)</td><td style="padding:8px;border:1px solid #e2e8f0;">Rate of annualized penal charges in case of delayed payments</td><td style="padding:8px;border:1px solid #e2e8f0;">Additional penal interest of ${penalInterestRateText} per day on overdue amount</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(u)</td><td style="padding:8px;border:1px solid #e2e8f0;">Taxes & Levies</td><td style="padding:8px;border:1px solid #e2e8f0;">Applicable taxes and levies notified by the government from time to time shall be payable by the borrower.</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(v)</td><td style="padding:8px;border:1px solid #e2e8f0;">Costs and charges</td><td style="padding:8px;border:1px solid #e2e8f0;">1. Cheque/electronic instrument bounce / non-registration of NACH - NA<br />2. Payment gateway charges for repayment - NA<br />3. Stamp Duty - NA</td></tr>
                         </table>
@@ -3285,7 +3301,7 @@ const buildSanctionLetterContent = ({
         `Interest Rate: ${roiPerDayText} per day`,
         `Processing Fee: INR ${Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${processingFeePercentText})`,
         `GST on Processing Fee: INR ${Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
-        'Late Fee: 1.9% per day on overdue amount',
+        `Late Fee: ${penalInterestRateText} per day on overdue amount`,
         `Maximum Interest Rate: ${maxInterestRateText} per month`,
         '',
         'A. Details of the Loan / KFS',
@@ -8059,6 +8075,7 @@ registerLoanRoutes(app, {
     EMAIL_REGEX,
     normalizePan,
     DEFAULT_TENURE_DAYS,
+    DEFAULT_PENAL_INTEREST_RATE,
     createLoanReferenceId,
     fetchEAadhaarFromSignzy,
     parseEAadhaarResult,

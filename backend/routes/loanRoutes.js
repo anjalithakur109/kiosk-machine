@@ -32,6 +32,7 @@ function registerLoanRoutes(app, deps) {
     upsertEAadhaarVerification,
     buildLoanFinancials,
     buildSanctionLetterContent,
+    DEFAULT_PENAL_INTEREST_RATE,
     attemptSanctionEmailForLoan,
     scheduleSanctionEmailRetry,
     getVoucherOrderByLoanId,
@@ -212,7 +213,10 @@ function registerLoanRoutes(app, deps) {
 
       const totalRepaymentAmount = Number(loan.total_repayment_amount || loan.sanctioned_amount || 0)
       const totalPaid = Number(loan.total_paid || 0)
-      const outstanding = Math.max(0, totalRepaymentAmount - totalPaid)
+      const lateInterestAccrued = daysPastDue > 0
+        ? Math.round(Number(loan.sanctioned_amount || 0) * Number(DEFAULT_PENAL_INTEREST_RATE || 0.01) * daysPastDue)
+        : 0
+      const outstanding = Math.max(0, totalRepaymentAmount - totalPaid + lateInterestAccrued)
       const paymentStatus = outstanding <= 0 ? 'PAID' : totalPaid > 0 ? 'PARTIAL' : 'UNPAID'
 
       await db.execute(
@@ -249,7 +253,7 @@ function registerLoanRoutes(app, deps) {
             daysPastDue,
             outstanding,
             Math.max(0, principalOutstanding),
-            Math.max(0, interestOutstanding)
+            Math.max(0, lateInterestAccrued)
           ]
         )
       } else {

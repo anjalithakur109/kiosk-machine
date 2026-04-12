@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { getApiBaseUrl } from './apiBaseUrl';
 import './AdminDashboard.css';
 
@@ -35,7 +35,9 @@ function AdminDashboard() {
   const [adminSession, setAdminSession] = useState(() => {
     try {
       const raw = localStorage.getItem(ADMIN_SESSION_KEY);
-      return raw ? JSON.parse(raw) : null;
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (!parsed || !String(parsed.token || '').trim()) return null;
+      return parsed;
     } catch (_error) {
       return null;
     }
@@ -52,6 +54,24 @@ function AdminDashboard() {
   const [selectedReport, setSelectedReport] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState('');
+  const getAdminAuthHeaders = useCallback((extraHeaders = {}) => {
+    const token = String(adminSession?.token || '').trim();
+    return token
+      ? { ...extraHeaders, Authorization: `Bearer ${token}` }
+      : { ...extraHeaders };
+  }, [adminSession]);
+
+  const clearAdminSession = useCallback(() => {
+    localStorage.removeItem(ADMIN_SESSION_KEY);
+    setAdminSession(null);
+    setSelectedReportId(null);
+    setSelectedReport(null);
+  }, []);
+
+  const handleAdminAuthFailure = useCallback(() => {
+    clearAdminSession();
+    setLoginError('Your admin session expired. Please sign in again.');
+  }, [clearAdminSession]);
 
   useEffect(() => {
     if (!adminSession) return;
@@ -68,8 +88,14 @@ function AdminDashboard() {
           sortDir: 'DESC'
         });
         if (search.trim()) query.set('search', search.trim());
-        const response = await fetch(`${baseUrl}/api/admin/crif-reports?${query.toString()}`);
+        const response = await fetch(`${baseUrl}/api/admin/crif-reports?${query.toString()}`, {
+          headers: getAdminAuthHeaders()
+        });
         const data = await response.json();
+        if (response.status === 401) {
+          handleAdminAuthFailure();
+          return;
+        }
         if (!response.ok || !data.success) {
           throw new Error(data.message || data.error || 'Failed to load CRIF reports');
         }
@@ -97,7 +123,7 @@ function AdminDashboard() {
     return () => {
       cancelled = true;
     };
-  }, [adminSession, baseUrl, search, selectedReportId]);
+  }, [adminSession, baseUrl, search, selectedReportId, getAdminAuthHeaders, handleAdminAuthFailure]);
 
   useEffect(() => {
     if (!adminSession || !selectedReportId) {
@@ -110,8 +136,14 @@ function AdminDashboard() {
       setDetailLoading(true);
       setDetailError('');
       try {
-        const response = await fetch(`${baseUrl}/api/admin/crif-reports/${selectedReportId}`);
+        const response = await fetch(`${baseUrl}/api/admin/crif-reports/${selectedReportId}`, {
+          headers: getAdminAuthHeaders()
+        });
         const data = await response.json();
+        if (response.status === 401) {
+          handleAdminAuthFailure();
+          return;
+        }
         if (!response.ok || !data.success) {
           throw new Error(data.message || data.error || 'Failed to load CRIF report details');
         }
@@ -134,7 +166,7 @@ function AdminDashboard() {
     return () => {
       cancelled = true;
     };
-  }, [adminSession, baseUrl, selectedReportId]);
+  }, [adminSession, baseUrl, selectedReportId, getAdminAuthHeaders, handleAdminAuthFailure]);
 
   const handleLogin = async (event) => {
     event.preventDefault();
@@ -150,10 +182,16 @@ function AdminDashboard() {
       if (!response.ok || !data.success) {
         throw new Error(data.message || data.error || 'Admin login failed');
       }
+      if (!String(data.token || '').trim()) {
+        throw new Error('Admin session token was not issued');
+      }
       const session = {
         username: data.username || loginForm.username,
         role: data.role || 'VIEW_ONLY',
-        permissions: data.permissions || null
+        permissions: data.permissions || null,
+        token: data.token || '',
+        expiresAt: data.expiresAt || null,
+        sessionVersion: data.sessionVersion || 1
       };
       localStorage.setItem(ADMIN_SESSION_KEY, JSON.stringify(session));
       setAdminSession(session);
@@ -165,10 +203,7 @@ function AdminDashboard() {
   };
 
   const handleLogout = () => {
-    localStorage.removeItem(ADMIN_SESSION_KEY);
-    setAdminSession(null);
-    setSelectedReportId(null);
-    setSelectedReport(null);
+    clearAdminSession();
   };
 
   if (!adminSession) {

@@ -19,8 +19,7 @@ const PAN_BLACKLIST_CMS_TOKEN_SECRET = String(
 
 function getPanBlacklistCmsConfig() {
   return {
-    baseUrl: String(process.env.PAN_BLACKLIST_BASE_URL || '').trim(),
-    username: PAN_BLACKLIST_CMS_USERNAME || null
+    baseUrl: String(process.env.PAN_BLACKLIST_BASE_URL || '').trim()
   };
 }
 
@@ -81,7 +80,7 @@ function registerPanBlacklistRoutes(app, deps) {
   const publicBlacklistedMessage = 'Thank you. We are unable to continue with this application at the moment.';
   const publicNotBlacklistedMessage = 'Given pan is not blacklisted';
 
-  app.get('/api/admin/pan-blacklist/config', (_req, res) => {
+  app.get('/api/admin/pan-blacklist/config', requirePanBlacklistCmsAuth, (_req, res) => {
     res.json({
       success: true,
       config: getPanBlacklistCmsConfig()

@@ -1,3 +1,5 @@
+const crypto = require('crypto')
+
 /**
  * Admin and kiosk operations routes.
  *
@@ -49,6 +51,57 @@ function normalizePanNumber(value) {
 function normalizeMobileNumber(value) {
   const normalized = String(value || '').trim()
   return normalized || null
+}
+
+const ADMIN_PASSWORD_HASH_PREFIX = 'pbkdf2_sha256'
+const ADMIN_PASSWORD_HASH_ITERATIONS = 210000
+const ADMIN_PASSWORD_HASH_KEYLEN = 32
+
+function hashAdminPassword(password) {
+  const normalizedPassword = String(password || '')
+  const salt = crypto.randomBytes(16).toString('base64url')
+  const derived = crypto.pbkdf2Sync(
+    normalizedPassword,
+    salt,
+    ADMIN_PASSWORD_HASH_ITERATIONS,
+    ADMIN_PASSWORD_HASH_KEYLEN,
+    'sha256'
+  ).toString('base64url')
+  return `${ADMIN_PASSWORD_HASH_PREFIX}$${ADMIN_PASSWORD_HASH_ITERATIONS}$${salt}$${derived}`
+}
+
+function verifyAdminPassword(storedPassword, candidatePassword) {
+  const stored = String(storedPassword || '')
+  const candidate = String(candidatePassword || '')
+  const parts = stored.split('$')
+
+  if (parts.length === 4 && parts[0] === ADMIN_PASSWORD_HASH_PREFIX) {
+    const iterations = Number(parts[1])
+    const salt = parts[2]
+    const expectedHash = parts[3]
+    if (!Number.isFinite(iterations) || !salt || !expectedHash) {
+      return { valid: false, isLegacy: false }
+    }
+
+    const candidateHash = crypto.pbkdf2Sync(
+      candidate,
+      salt,
+      iterations,
+      ADMIN_PASSWORD_HASH_KEYLEN,
+      'sha256'
+    ).toString('base64url')
+    const candidateBuffer = Buffer.from(candidateHash)
+    const expectedBuffer = Buffer.from(expectedHash)
+    return {
+      valid: candidateBuffer.length === expectedBuffer.length && crypto.timingSafeEqual(candidateBuffer, expectedBuffer),
+      isLegacy: false
+    }
+  }
+
+  return {
+    valid: stored === candidate,
+    isLegacy: true
+  }
 }
 
 function normalizeBrePassPayload(rawPayload = {}) {
@@ -184,36 +237,177 @@ function registerAdminRoutes(app, deps) {
     refreshRateLimitSettingsCache,
     RATE_LIMIT_SETTING_DEFINITIONS,
     normalizeRateLimitSettingValue,
-    ADMIN_DB_NAME
+    ADMIN_DB_NAME,
+    hitRateLimit,
+    getLockState,
+    noteAuthFailure,
+    clearAuthFailures,
+    getConfiguredRateLimitNumber,
+    issueAdminAccessToken,
+    verifyAdminAccessToken,
+    extractBearerToken
   } = deps
+
+  const adminLoginMaxAttempts = Math.max(1, Number(getConfiguredRateLimitNumber?.('loginAttemptMax') || 12))
+  const adminLoginWindowMs = Math.max(1000, Number(getConfiguredRateLimitNumber?.('loginAttemptWindowMs') || 5 * 60 * 1000))
+  const adminLockMaxFailures = Math.max(1, Number(getConfiguredRateLimitNumber?.('authLockMaxFailures') || 5))
+  const adminLockWindowMs = Math.max(1000, Number(getConfiguredRateLimitNumber?.('authLockWindowMs') || 15 * 60 * 1000))
+
+  const getAdminLoginRateKey = (req, username) => `admin-login:${String(username || 'unknown').trim().toLowerCase()}:${String(req.ip || req.socket?.remoteAddress || 'unknown').trim().toLowerCase()}`
+
+  function requireAdminAuth(req, res, next) {
+    const accessToken = extractBearerToken?.(req.headers.authorization)
+    if (!accessToken) {
+      return res.status(401).json({
+        success: false,
+        message: 'Missing bearer token'
+      })
+    }
+
+    const verification = verifyAdminAccessToken?.(accessToken)
+    if (!verification?.valid) {
+      return res.status(401).json({
+        success: false,
+        message: verification?.message || 'Invalid bearer token',
+        code: verification?.code || 'TOKEN_INVALID'
+      })
+    }
+
+    req.adminAuth = verification.payload
+    return next()
+  }
+
+  async function loadAdminByUsername(username) {
+    const rows = await db.query(
+      `SELECT id, username, role, permissions, is_active, expires_at, session_version, password_hash
+       FROM admins
+       WHERE username = ?
+       LIMIT 1`,
+      [username]
+    )
+    return rows[0] || null
+  }
+
+  async function ensureAdminTokenContext(req, res, next) {
+    try {
+      const accessToken = extractBearerToken?.(req.headers.authorization)
+      if (!accessToken) {
+        return res.status(401).json({ success: false, message: 'Missing bearer token' })
+      }
+
+      const verification = verifyAdminAccessToken?.(accessToken)
+      if (!verification?.valid) {
+        return res.status(401).json({
+          success: false,
+          message: verification?.message || 'Invalid bearer token',
+          code: verification?.code || 'TOKEN_INVALID'
+        })
+      }
+
+      const adminRow = await db.query(
+        `SELECT id, username, role, permissions, is_active, expires_at, session_version
+         FROM admins
+         WHERE id = ?
+         LIMIT 1`,
+        [verification.payload.adminId]
+      )
+      const admin = adminRow[0] || null
+      if (!admin) {
+        return res.status(401).json({ success: false, message: 'Admin session not found' })
+      }
+      if (admin.is_active === 0) {
+        return res.status(403).json({ success: false, message: 'Your account is inactive. Please contact Super Admin.' })
+      }
+      if (admin.expires_at && new Date(admin.expires_at) < new Date()) {
+        return res.status(403).json({ success: false, message: 'Your account has expired. Please contact Super Admin.' })
+      }
+      const currentSessionVersion = Number(admin.session_version || 1)
+      if (Number(verification.payload.sessionVersion || 1) !== currentSessionVersion) {
+        return res.status(401).json({ success: false, message: 'Admin session expired. Please sign in again.' })
+      }
+      req.adminAuth = {
+        adminId: Number(admin.id),
+        username: admin.username,
+        role: admin.role || verification.payload.role || 'VIEW_ONLY',
+        permissions: parseJsonSafely(admin.permissions, admin.permissions),
+        sessionVersion: currentSessionVersion
+      }
+      return next()
+    } catch (_error) {
+      return res.status(500).json({ success: false, message: 'Unable to verify admin session' })
+    }
+  }
 
   app.post('/api/admin/login', async (req, res) => {
     const { username, password } = req.body
+    const loginRateKey = getAdminLoginRateKey(req, username)
+    const lockState = getLockState?.(loginRateKey)
+    if (lockState?.locked) {
+      return res.status(429).json({
+        success: false,
+        message: `Too many failed attempts. Retry in ${lockState.retryAfterSec}s.`
+      })
+    }
+
+    const loginLimitState = hitRateLimit?.(loginRateKey, adminLoginMaxAttempts, adminLoginWindowMs)
+    if (loginLimitState?.blocked) {
+      return res.status(429).json({
+        success: false,
+        message: `Too many login attempts. Retry in ${loginLimitState.retryAfterSec}s.`
+      })
+    }
+
     try {
-      const results = await db.query('SELECT * FROM admins WHERE username = ? AND password_hash = ?', [username, password])
-      if (results.length > 0) {
-        if (results[0].is_active === 0) {
+      const admin = await loadAdminByUsername(username)
+      const passwordCheck = admin ? verifyAdminPassword(admin.password_hash, password) : { valid: false, isLegacy: false }
+
+      if (admin && passwordCheck.valid) {
+        if (admin.is_active === 0) {
           console.warn(`Admin Login Blocked: ${username} (Account Inactive)`)
           return res.status(403).json({ success: false, message: 'Your account is inactive. Please contact Super Admin.' })
         }
 
-        if (results[0].expires_at && new Date(results[0].expires_at) < new Date()) {
+        if (admin.expires_at && new Date(admin.expires_at) < new Date()) {
           console.warn(`Admin Login Blocked: ${username} (Account Expired)`)
           return res.status(403).json({ success: false, message: 'Your account has expired. Please contact Super Admin.' })
         }
 
-        console.log(`Admin Login Success: ${username} (Role: ${results[0].role})`)
+        let adminSessionVersion = Number(admin.session_version || 1)
+        if (passwordCheck.isLegacy) {
+          await db.execute(
+            'UPDATE admins SET password_hash = ?, session_version = COALESCE(session_version, 1) + 1 WHERE id = ?',
+            [hashAdminPassword(password), admin.id]
+          )
+          adminSessionVersion += 1
+        }
+
+        clearAuthFailures?.(loginRateKey)
+        const session = issueAdminAccessToken?.({
+          admin: {
+            id: admin.id,
+            username: admin.username,
+            role: admin.role,
+            permissions: parseJsonSafely(admin.permissions, admin.permissions),
+            sessionVersion: adminSessionVersion
+          }
+        }) || null
+
+        console.log(`Admin Login Success: ${username} (Role: ${admin.role})`)
         res.json({
           success: true,
           message: 'Credentials verified',
-          mobile: results[0].mobile_number,
-          role: results[0].role,
-          username: results[0].username,
-          permissions: results[0].permissions,
-          sessionVersion: results[0].session_version || 1
+          mobile: admin.mobile_number,
+          role: admin.role,
+          username: admin.username,
+          permissions: parseJsonSafely(admin.permissions, admin.permissions),
+          sessionVersion: adminSessionVersion,
+          token: session?.token || null,
+          expiresAt: session?.expiresAt || null,
+          expiresInSeconds: session?.expiresInSeconds || null
         })
       } else {
         console.warn(`Admin Login Invalid: ${username}`)
+        noteAuthFailure?.(loginRateKey, adminLockMaxFailures, adminLockWindowMs)
         res.status(401).json({ success: false, message: 'Invalid credentials' })
       }
     } catch (err) {
@@ -221,6 +415,8 @@ function registerAdminRoutes(app, deps) {
       res.status(500).json({ success: false, error: err.message })
     }
   })
+
+  app.use('/api/admin', ensureAdminTokenContext)
 
   app.post('/api/admin/approval/request', async (req, res) => {
     const { action, targetAdminId, requestedBy, secondApprover } = req.body
@@ -243,7 +439,7 @@ function registerAdminRoutes(app, deps) {
     const { username, password, mobile, role, expires_at, performedBy } = req.body
     try {
       const sql = `INSERT INTO admins (username, password_hash, mobile_number, role, expires_at) VALUES (?, ?, ?, ?, ?)`
-      const result = await db.execute(sql, [username, password, mobile, role || 'VIEW_ONLY', expires_at || null])
+      const result = await db.execute(sql, [username, hashAdminPassword(password), mobile, role || 'VIEW_ONLY', expires_at || null])
 
       await logAudit(req, performedBy || 'System', username, 'CREATE_ADMIN', { role, mobile }, null, {
         id: result.insertId,
@@ -282,7 +478,7 @@ function registerAdminRoutes(app, deps) {
       }
 
       await db.execute(
-        'UPDATE admins SET role = ?, permissions = ?, expires_at = ? WHERE id = ?',
+        'UPDATE admins SET role = ?, permissions = ?, expires_at = ?, session_version = COALESCE(session_version, 1) + 1 WHERE id = ?',
         [role, JSON.stringify(permissions), expires_at || null, id]
       )
       await logAudit(req, performedBy || 'System', check[0].username, 'UPDATE_PROFILE', { role, permissions, expires_at }, {
@@ -305,7 +501,7 @@ function registerAdminRoutes(app, deps) {
     try {
       const check = await db.query('SELECT username, is_active FROM admins WHERE id = ?', [id])
       if (!check[0]) return res.status(404).json({ success: false, message: 'Admin not found' })
-      await db.execute('UPDATE admins SET is_active = ? WHERE id = ?', [is_active ? 1 : 0, id])
+      await db.execute('UPDATE admins SET is_active = ?, session_version = COALESCE(session_version, 1) + 1 WHERE id = ?', [is_active ? 1 : 0, id])
       await logAudit(req, performedBy || 'System', check[0]?.username, is_active ? 'ACTIVATE_ACCOUNT' : 'DEACTIVATE_ACCOUNT', {}, {
         is_active: check[0].is_active
       }, {
@@ -322,7 +518,7 @@ function registerAdminRoutes(app, deps) {
     try {
       const check = await db.query('SELECT username FROM admins WHERE id = ?', [id])
       if (!check[0]) return res.status(404).json({ success: false, message: 'Admin not found' })
-      await db.execute('UPDATE admins SET password_hash = ? WHERE id = ?', [password, id])
+      await db.execute('UPDATE admins SET password_hash = ?, session_version = COALESCE(session_version, 1) + 1 WHERE id = ?', [hashAdminPassword(password), id])
       await logAudit(req, performedBy || 'System', check[0]?.username, 'RESET_PASSWORD', {}, null, { password_reset: true })
       res.json({ success: true, message: 'Password reset successfully' })
     } catch (err) {

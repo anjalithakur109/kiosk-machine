@@ -19,6 +19,7 @@ const { ENGINE_VERSIONS, buildFinncubeUnderwritingSnapshot, evaluateEligibilityD
 const { analyzeAaSalaryTransactions } = require('./businessRules/salaryRuleEngine');
 const { getRecentCamsSalarySignal, deriveCrifUnderwritingSignals } = require('./services/underwritingSignals');
 const { fetchAndStoreCrifCreditReport: fetchAndStoreCrifCreditReportService } = require('./services/crifService');
+const { createAdminAccessTokenService } = require('./services/adminAccessTokenService');
 const { createUserAccessTokenService } = require('./services/userAccessTokenService');
 const { createRateLimitService } = require('./services/rateLimitService');
 const { createWebhookSecurityService } = require('./services/webhookSecurityService');
@@ -79,6 +80,12 @@ const USER_ACCESS_TOKEN_TTL_SECONDS = Math.max(60, Number(process.env.USER_ACCES
 const userAccessTokenService = createUserAccessTokenService({
     secret: USER_ACCESS_TOKEN_SECRET,
     expiresInSeconds: USER_ACCESS_TOKEN_TTL_SECONDS
+});
+const ADMIN_ACCESS_TOKEN_SECRET = String(process.env.ADMIN_ACCESS_TOKEN_SECRET || process.env.USER_ACCESS_TOKEN_SECRET || process.env.JWT_SECRET || '').trim();
+const ADMIN_ACCESS_TOKEN_TTL_SECONDS = Math.max(60, Number(process.env.ADMIN_ACCESS_TOKEN_TTL_SECONDS || 8 * 60 * 60));
+const adminAccessTokenService = createAdminAccessTokenService({
+    secret: ADMIN_ACCESS_TOKEN_SECRET,
+    expiresInSeconds: ADMIN_ACCESS_TOKEN_TTL_SECONDS
 });
 
 function toProviderBoolean(value) {
@@ -8387,6 +8394,11 @@ registerAdminRoutes(app, {
     runtimeMetrics,
     buildSmsProviderConfig,
     dispatchSms,
+    hitRateLimit: rateLimitService.hitRateLimit,
+    getLockState: rateLimitService.getLockState,
+    noteAuthFailure: rateLimitService.noteAuthFailure,
+    clearAuthFailures: rateLimitService.clearAuthFailures,
+    getConfiguredRateLimitNumber: rateLimitService.getConfiguredRateLimitNumber,
     getBreRuleConfigFromDb,
     BRE_SETTING_DEFINITIONS,
     normalizeBreSettingValue,
@@ -8396,7 +8408,10 @@ registerAdminRoutes(app, {
     refreshRateLimitSettingsCache,
     RATE_LIMIT_SETTING_DEFINITIONS,
     normalizeRateLimitSettingValue,
-    ADMIN_DB_NAME
+    ADMIN_DB_NAME,
+    issueAdminAccessToken: adminAccessTokenService.issueToken,
+    verifyAdminAccessToken: adminAccessTokenService.verifyToken,
+    extractBearerToken: adminAccessTokenService.extractBearerToken
 });
 
 

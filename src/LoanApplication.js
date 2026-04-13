@@ -731,12 +731,21 @@ function LoanApplication() {
     const [isProgressHydrated, setIsProgressHydrated] = useState(false);
     const autoSaveTimeoutRef = useRef(null);
     const lastAutoSavedSnapshotRef = useRef('');
-    const approvedOfferAmount = Number(fetchedData?.currentOffer?.offeredAmount || 0);
-    const hasBackendApprovedOffer = Boolean(
-        fetchedData?.currentOffer?.isEligible && approvedOfferAmount > 0
+    const fallbackOfferAmount = Number(
+        fetchedData?.marketingLimit
+        || fetchedData?.loanTarget
+        || FIXED_LOAN_LIMIT_UPTO_AMOUNT
+        || 0
     );
-    const approvedLimitAmount = hasBackendApprovedOffer ? approvedOfferAmount : 0;
-    const requestedAmount = hasBackendApprovedOffer
+    const currentOfferAmountSource = fetchedData?.currentOffer?.offeredAmount ?? fetchedData?.currentOffer?.amount ?? 0;
+    const approvedOfferAmount = Number(currentOfferAmountSource || 0);
+    const isCurrentOfferApproved = fetchedData?.currentOffer?.isEligible ?? fetchedData?.currentOffer?.approved;
+    const hasBackendApprovedOffer = Boolean(
+        (typeof isCurrentOfferApproved === 'boolean' ? isCurrentOfferApproved : approvedOfferAmount > 0)
+        && approvedOfferAmount > 0
+    );
+    const approvedLimitAmount = hasBackendApprovedOffer ? approvedOfferAmount : fallbackOfferAmount;
+    const requestedAmount = approvedLimitAmount > 0
         ? Math.min(requestedAmountFromState > 0 ? requestedAmountFromState : approvedLimitAmount, approvedLimitAmount)
         : 0;
     const currentOfferPricing = fetchedData?.currentOffer?.pricing || null;
@@ -1151,7 +1160,9 @@ function LoanApplication() {
         hasFreshAaProfile,
         moneyOneState
     });
-    const offerDetailsPreviewAmount = FIXED_LOAN_LIMIT_UPTO_AMOUNT;
+    const offerDetailsPreviewAmount = approvedLimitAmount > 0
+        ? approvedLimitAmount
+        : FIXED_LOAN_LIMIT_UPTO_AMOUNT;
     const preferredAaIfscCode = String(
         moneyOneState.selectedAccount?.ifscCode
         || fetchedData?.camsProfile?.ifscCode
@@ -1589,6 +1600,8 @@ function LoanApplication() {
                     aadhaarLast4: d.user.aadhaar_last4 || '',
                     camsProfile,
                     aaStatus,
+                    marketingLimit: Number(d.user.marketing_limit || d.user.loan_target || 0),
+                    loanTarget: Number(d.user.loan_target || d.user.marketing_limit || 0),
                     currentOffer: d.user.current_offer || null
                 };
                 setFetchedData(nextFetchedData);
@@ -1643,6 +1656,8 @@ function LoanApplication() {
                     aadhaarLast4: '',
                     camsProfile: null,
                     aaStatus: null,
+                    marketingLimit: FIXED_LOAN_LIMIT_UPTO_AMOUNT,
+                    loanTarget: FIXED_LOAN_LIMIT_UPTO_AMOUNT,
                     currentOffer: null
                 };
                 setVerificationData((prev) => ({
@@ -1666,6 +1681,8 @@ function LoanApplication() {
                 aadhaarLast4: '',
                 camsProfile: null,
                 aaStatus: null,
+                marketingLimit: FIXED_LOAN_LIMIT_UPTO_AMOUNT,
+                loanTarget: FIXED_LOAN_LIMIT_UPTO_AMOUNT,
                 currentOffer: null
             };
             setFetchedData(fallbackData);
@@ -2605,7 +2622,7 @@ function LoanApplication() {
             }, 800);
             return;
         }
-        if (!hasBackendApprovedOffer || approvedLimitAmount <= 0) {
+        if (approvedLimitAmount <= 0) {
             showPopup(
                 "No active offer is available right now. Please return to the dashboard and try again later.",
                 "error"
@@ -3733,9 +3750,9 @@ function LoanApplication() {
                                 <div className="details-action-row">
                                     {renderDashboardSaveButton({ fullWidth: true, marginTop: 0, justifyContent: 'center' })}
                                     <button
+                                        type="button"
                                         className="action-btn details-action-btn"
                                         onClick={handleProceedFromDetails}
-                                        disabled={!hasBackendApprovedOffer || approvedLimitAmount <= 0}
                                     >
                                         {isHindi ? 'आगे बढ़ें →' : 'Proceed →'}
                                     </button>

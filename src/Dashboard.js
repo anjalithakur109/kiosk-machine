@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import './Dashboard.css';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
 import { clearUserSession, fetchUserDataWithAuth } from './authSession';
 import {
@@ -188,9 +188,11 @@ const preserveFirstProfilePic = (nextUser) => {
 
 function Dashboard() {
     const navigate = useNavigate();
+    const location = useLocation();
     const { language } = useLanguage();
     const isHindi = language === 'hi';
     const payuPopupRef = useRef(null);
+    const [isEntryLoading, setIsEntryLoading] = useState(() => Boolean(location.state?.showLoader));
     const [confetti, setConfetti] = useState([]);
     const [user, setUser] = useState(() => {
         const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
@@ -261,6 +263,25 @@ function Dashboard() {
         };
         fetchUserData();
     }, [navigate, user.mobile]);
+
+    useEffect(() => {
+        if (!location.state?.showLoader) {
+            return undefined;
+        }
+
+        let firstFrame = 0;
+        let secondFrame = 0;
+        firstFrame = window.requestAnimationFrame(() => {
+            secondFrame = window.requestAnimationFrame(() => {
+                setIsEntryLoading(false);
+            });
+        });
+
+        return () => {
+            window.cancelAnimationFrame(firstFrame);
+            window.cancelAnimationFrame(secondFrame);
+        };
+    }, [location.state]);
 
     const [activeTab, setActiveTab] = useState('dashboard');
     const [isSidebarExpanded, setIsSidebarExpanded] = useState(() => {
@@ -1282,6 +1303,17 @@ function Dashboard() {
                 return null;
         }
     };
+
+    if (isEntryLoading) {
+        return (
+            <div className="app-page-loader-overlay" aria-live="polite" aria-busy="true">
+                <div className="app-page-loader-card">
+                    <span className="app-page-loader-spinner" aria-hidden="true"></span>
+                    <p>Opening your dashboard...</p>
+                </div>
+            </div>
+        );
+    }
 
     return (
         <div className={`dashboard-wrapper ${isSidebarExpanded ? 'sidebar-expanded' : ''}`}>

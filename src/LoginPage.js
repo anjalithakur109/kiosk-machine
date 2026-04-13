@@ -438,6 +438,7 @@ const LoginPage = () => {
             return;
         }
         setIsSubmitting(true);
+        let keepSubmitting = false;
         try {
             const baseUrl = getApiBaseUrl();
             const response = await fetch(`${baseUrl}/api/login`, {
@@ -478,6 +479,7 @@ const LoginPage = () => {
                         || 0
                     );
                     // showPopup(congratsMsg, "success");
+                    keepSubmitting = true;
                     setTimeout(() => {
                         if (data.demoDisbursalReady) {
                             navigate('/apply-loan', {
@@ -488,11 +490,21 @@ const LoginPage = () => {
                             });
                             return;
                         }
-                        navigate('/dashboard');
+                        navigate('/dashboard', {
+                            state: {
+                                showLoader: true
+                            }
+                        });
                     }, 1400);
+                    return;
                 } else if (data.isNewUser) {
-                    showPopup("Mobile number verified. Please complete your profile.", "info");
-                    navigate('/dashboard');
+                    keepSubmitting = true;
+                    navigate('/dashboard', {
+                        state: {
+                            showLoader: true
+                        }
+                    });
+                    return;
                 }
             } else {
                 showPopup(normalizeLoginErrorMessage(data.message), "error");
@@ -501,7 +513,9 @@ const LoginPage = () => {
             console.error("Login Error:", error);
             showPopup("Server connection failed.", "error");
         } finally {
-            setIsSubmitting(false);
+            if (!keepSubmitting) {
+                setIsSubmitting(false);
+            }
         }
     };
 

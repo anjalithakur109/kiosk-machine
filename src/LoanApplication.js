@@ -38,8 +38,8 @@ const JOURNEY_STAGES = [
     { id: 1, title: 'Offer Details' },
     { id: 2, title: 'Account Aggregator' },
     { id: 3, title: 'Loan Details' },
-    { id: 4, title: 'Selfie KYC' },
-    { id: 5, title: 'Aadhaar Verification' },
+    { id: 4, title: 'Aadhaar Verification' },
+    { id: 5, title: 'Selfie KYC' },
     { id: 6, title: 'Loan Summary' },
     { id: 7, title: 'Penny Drop' },
     { id: 8, title: 'Disbursement' }
@@ -2480,7 +2480,7 @@ function LoanApplication() {
         const startCamera = async () => {
             if (!videoRef.current) {
                 cameraRetryTimeoutRef.current = window.setTimeout(() => {
-                    if (step === 4 && !livePhoto) {
+                    if (step === 5 && !livePhoto) {
                         startCamera();
                     }
                 }, 200);
@@ -2519,7 +2519,7 @@ function LoanApplication() {
             }
         };
 
-        if (step === 4 && !livePhoto) {
+        if (step === 5 && !livePhoto) {
             startCamera();
         } else {
             stopCameraStream();
@@ -2826,8 +2826,108 @@ function LoanApplication() {
         }));
         setSelfieRecaptureBanner(message || fallbackMessage);
         setLivePhoto(null);
-        setStep(4);
+        setStep(5);
         showPopup(message || fallbackMessage, "error");
+    };
+
+    const submitFinalVerification = async (selfieUrlOverride = '') => {
+        const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+        if (isDemoDisbursalUser) {
+            const demoSelectedAmount = Number(
+                String(selectedOffer?.amount || '').replace(/[^\d.-]/g, '')
+            ) || Number(selectedAmount || approvedLimitAmount || requestedAmount || 50000);
+            const demoPrincipal = approvedLimitAmount > 0
+                ? Math.min(demoSelectedAmount, approvedLimitAmount)
+                : demoSelectedAmount;
+            setLoanJourney(buildDemoLoanJourney({
+                fetchedData,
+                storedUser,
+                principal: demoPrincipal,
+                tenureDays
+            }));
+            setShowSanctionPreview(true);
+            showPopup("Demo final verification completed.", "success");
+            setStep(6);
+            return true;
+        }
+
+        const email = String(verificationData.officialEmail || storedUser.email || '').trim();
+        const baseUrl = getApiBaseUrl();
+        const selfieUrl = String(selfieUrlOverride || verificationData.selfieTempUrl || '').trim();
+        if (!selfieUrl) {
+            showPopup("Please capture your selfie before continuing.", "error");
+            return false;
+        }
+        if (!verificationData.faceMatchDone || selfieUrlOverride) {
+            const faceMatchResponse = await fetch(`${baseUrl}/api/face-match/selfie-vs-aadhaar`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    userId: storedUser.id || null,
+                    mobile: storedUser.mobile_number || fetchedData?.mobile || '',
+                    email,
+                    aadhaarRequestId: verificationData?.aadhaarRequestId || loanJourney?.aadhaarRequestId || '',
+                    selfieUrl
+                })
+            });
+            const faceMatchPayload = await faceMatchResponse.json().catch(() => ({}));
+            if (!faceMatchResponse.ok || !faceMatchPayload?.matched) {
+                if (isMissingTempSelfieErrorMessage(faceMatchPayload?.message)) {
+                    redirectToSelfieRecapture(faceMatchPayload?.message);
+                    return false;
+                }
+                showPopup(faceMatchPayload?.message || "Selfie does not match Aadhaar photo.", "error");
+                return false;
+            }
+            setVerificationData((prev) => ({
+                ...prev,
+                faceMatchDone: true,
+                faceMatchSimilarity: faceMatchPayload?.similarity ?? null,
+                selfieTempUrl: faceMatchPayload?.selfieUrl || selfieUrl
+            }));
+        }
+        const selectedOfferAmount = Number(String(selectedOffer?.amount || '').replace(/[^\d.-]/g, '')) || 0;
+        const requestedJourneyAmount = Number(selectedOfferAmount || selectedAmount || approvedLimitAmount || requestedAmount || 0);
+        const requestAmount = approvedLimitAmount > 0
+            ? Math.min(requestedJourneyAmount, approvedLimitAmount)
+            : requestedJourneyAmount;
+        const customerNameForLoan = String(
+            fetchedData?.creditReport?.applicant_name ||
+            fetchedData?.name ||
+            storedUser.full_name ||
+            'Customer'
+        ).trim();
+        const journeyResponse = await fetch(`${baseUrl}/api/loan-journey/initiate`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                userId: storedUser.id || null,
+                mobile: storedUser.mobile_number || fetchedData?.mobile || '',
+                email,
+                panNumber: storedUser.pan_number || fetchedData?.pan || '',
+                aadhaarRequestId: verificationData.aadhaarRequestId,
+                requestedAmount: requestAmount,
+                tenureDays,
+                bankName: resolvedDisbursementBankName || 'Pawansut Holding Limited',
+                interestPerDay: interestPerDayRate,
+                processingFeePercent: processingFeeRate * 100,
+                gstApplicable: gstApplicableOnProcessingFee,
+                accountNumber: bankDetails.accountNumber,
+                ifscCode: bankDetails.ifscCode,
+                customerName: customerNameForLoan,
+                customerAddress: fetchedData?.panAddress || '',
+                dateOfBirth: fetchedData?.dob || ''
+            })
+        });
+        const journeyData = await journeyResponse.json();
+        if (!journeyResponse.ok || !journeyData.success || !journeyData.loan?.loanId) {
+            showPopup(journeyData.message || "Could not create loan ID. Please retry.", "error");
+            return false;
+        }
+        setLoanJourney(journeyData.loan);
+        setShowSanctionPreview(true);
+        setStep(6);
+        return true;
     };
 
     const handleSelfieSubmit = async () => {
@@ -2841,8 +2941,7 @@ function LoanApplication() {
                 faceMatchDone: true,
                 faceMatchSimilarity: prev.faceMatchSimilarity ?? 99
             }));
-            showPopup("Demo selfie verified successfully.", "success");
-            setStep(5);
+            await submitFinalVerification('demo-selfie.png');
             return;
         }
 
@@ -2895,14 +2994,14 @@ function LoanApplication() {
 
             if (result.success) {
                 setSelfieRecaptureBanner('');
+                const selfieUrl = result.url || '';
                 setVerificationData((prev) => ({
                     ...prev,
-                    selfieTempUrl: result.url || '',
+                    selfieTempUrl: selfieUrl,
                     faceMatchDone: false,
                     faceMatchSimilarity: null
                 }));
-                showPopup("Selfie captured successfully. Face match will run after Aadhaar data is available.", "success");
-                setStep(5);
+                await submitFinalVerification(selfieUrl);
             } else {
 
                 throw new Error(result.error || "Upload failed");
@@ -3022,7 +3121,7 @@ function LoanApplication() {
         }
     };
 
-    const handleFinalVerificationSubmit = (e) => {
+    const handleAadhaarVerificationContinue = (e) => {
         e.preventDefault();
         const { aadhaarRequestId } = verificationData;
         const officialEmail = String(officialEmailDraft || verificationData.officialEmail || '').trim().toLowerCase();
@@ -3049,115 +3148,7 @@ function LoanApplication() {
             return;
         }
 
-        setLoading(true);
-        (async () => {
-            try {
-                const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
-                if (isDemoDisbursalUser) {
-                    const demoSelectedAmount = Number(
-                        String(selectedOffer?.amount || '').replace(/[^\d.-]/g, '')
-                    ) || Number(selectedAmount || approvedLimitAmount || requestedAmount || 50000);
-                    const demoPrincipal = approvedLimitAmount > 0
-                        ? Math.min(demoSelectedAmount, approvedLimitAmount)
-                        : demoSelectedAmount;
-                    setLoanJourney(buildDemoLoanJourney({
-                        fetchedData,
-                        storedUser,
-                        principal: demoPrincipal,
-                        tenureDays
-                    }));
-                    setShowSanctionPreview(true);
-                    showPopup("Demo final verification completed.", "success");
-                    setStep(6);
-                    return;
-                }
-                const email = String(verificationData.officialEmail || storedUser.email || '').trim();
-                const baseUrl = getApiBaseUrl();
-                const selfieUrl = String(verificationData.selfieTempUrl || '').trim();
-                if (!selfieUrl) {
-                    showPopup("Please capture your selfie before continuing.", "error");
-                    return;
-                }
-                if (!verificationData.faceMatchDone) {
-                    const faceMatchResponse = await fetch(`${baseUrl}/api/face-match/selfie-vs-aadhaar`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            userId: storedUser.id || null,
-                            mobile: storedUser.mobile_number || fetchedData?.mobile || '',
-                            email,
-                            aadhaarRequestId: verificationData?.aadhaarRequestId || loanJourney?.aadhaarRequestId || '',
-                            selfieUrl
-                        })
-                    });
-                    const faceMatchPayload = await faceMatchResponse.json().catch(() => ({}));
-                    if (!faceMatchResponse.ok || !faceMatchPayload?.matched) {
-                        if (isMissingTempSelfieErrorMessage(faceMatchPayload?.message)) {
-                            redirectToSelfieRecapture(faceMatchPayload?.message);
-                            return;
-                        }
-                        showPopup(faceMatchPayload?.message || "Selfie does not match Aadhaar photo.", "error");
-                        return;
-                    }
-                    setVerificationData((prev) => ({
-                        ...prev,
-                        faceMatchDone: true,
-                        faceMatchSimilarity: faceMatchPayload?.similarity ?? null,
-                        selfieTempUrl: faceMatchPayload?.selfieUrl || selfieUrl
-                    }));
-                }
-                const selectedOfferAmount = Number(String(selectedOffer?.amount || '').replace(/[^\d.-]/g, '')) || 0;
-                const requestedJourneyAmount = Number(selectedOfferAmount || selectedAmount || approvedLimitAmount || requestedAmount || 0);
-                const requestAmount = approvedLimitAmount > 0
-                    ? Math.min(requestedJourneyAmount, approvedLimitAmount)
-                    : requestedJourneyAmount;
-                const customerNameForLoan = String(
-                    fetchedData?.creditReport?.applicant_name ||
-                    fetchedData?.name ||
-                    storedUser.full_name ||
-                    'Customer'
-                ).trim();
-                const journeyResponse = await fetch(`${baseUrl}/api/loan-journey/initiate`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        userId: storedUser.id || null,
-                        mobile: storedUser.mobile_number || fetchedData?.mobile || '',
-                        email,
-                        panNumber: storedUser.pan_number || fetchedData?.pan || '',
-                        aadhaarRequestId,
-                        requestedAmount: requestAmount,
-                        tenureDays,
-                        bankName: resolvedDisbursementBankName || 'Pawansut Holding Limited',
-                        interestPerDay: interestPerDayRate,
-                        processingFeePercent: processingFeeRate * 100,
-                        gstApplicable: gstApplicableOnProcessingFee,
-                        accountNumber: bankDetails.accountNumber,
-                        ifscCode: bankDetails.ifscCode,
-                        customerName: customerNameForLoan,
-                        customerAddress: fetchedData?.panAddress || '',
-                        dateOfBirth: fetchedData?.dob || ''
-                    })
-                });
-                const journeyData = await journeyResponse.json();
-                if (!journeyResponse.ok || !journeyData.success || !journeyData.loan?.loanId) {
-                    showPopup(journeyData.message || "Could not create loan ID. Please retry.", "error");
-                    return;
-                }
-                setLoanJourney(journeyData.loan);
-                setShowSanctionPreview(true);
-                setStep(6); // Advance to Loan Summary
-            } catch (error) {
-                console.error("Final verification failed:", error);
-                if (isMissingTempSelfieErrorMessage(error?.message)) {
-                    redirectToSelfieRecapture(error.message);
-                    return;
-                }
-                showPopup("Final verification failed. Please retry.", "error");
-            } finally {
-                setLoading(false);
-            }
-        })();
+        setStep(5);
     };
 
     const handleDisburse = async () => {
@@ -3613,8 +3604,8 @@ function LoanApplication() {
                         {step === 1 ? (isHindi ? 'ऑफर विवरण' : 'Offer Details') :
                             step === 2 ? (isHindi ? 'अकाउंट एग्रीगेटर' : 'Account Aggregator') :
                                 step === 3 ? (isHindi ? 'लोन विवरण' : 'Loan Details') :
-                                    step === 4 ? (isHindi ? 'सत्यापन पूरा करें' : 'Selfie Verification') :
-                                        step === 5 ? (isHindi ? 'आधार सत्यापन' : 'E-Aadhaar Verification') :
+                                    step === 4 ? (isHindi ? 'आधार सत्यापन' : 'E-Aadhaar Verification') :
+                                        step === 5 ? (isHindi ? 'सत्यापन पूरा करें' : 'Selfie Verification') :
                                             step === 6 ? (isHindi ? 'लोन सारांश' : 'Loan Summary') :
                                                 step === 7 ? (isHindi ? 'पेनी ड्रॉप सत्यापन' : 'Penny Drop Verification') : (isHindi ? 'राशि वितरित करें' : 'Disburse Funds')}
                     </h2>
@@ -4215,7 +4206,7 @@ function LoanApplication() {
                             })()}
                             <div style={{ display: 'flex', gap: '15px', marginTop: '24px' }}>
                                 <button type="button" className="secondary-btn" onClick={() => setStep(2)} style={{ flex: 0.35, fontSize: '1rem', fontWeight: 600, letterSpacing: 0, textTransform: 'none' }}>Back</button>
-                                <button type="button" className="action-btn" onClick={handleLoanSelectionSubmit} style={{ flex: 1, marginTop: 0, fontSize: '1rem', fontWeight: 600, letterSpacing: 0, textTransform: 'none' }}>Proceed to Selfie Verification →</button>
+                                <button type="button" className="action-btn" onClick={handleLoanSelectionSubmit} style={{ flex: 1, marginTop: 0, fontSize: '1rem', fontWeight: 600, letterSpacing: 0, textTransform: 'none' }}>Proceed to E-Aadhaar Verification →</button>
                             </div>
                             <div style={{ marginTop: '12px', display: 'flex', justifyContent: 'flex-start' }}>
                                 <button type="button" className="secondary-btn dashboard-save-btn" onClick={handleBackToDashboard} style={{ color: '#000' }} disabled={isSavingProgress}>
@@ -4226,7 +4217,7 @@ function LoanApplication() {
                     </div>
                 )}
 
-                {step === 4 && (
+                {step === 5 && (
                     <div className="kyc-section">
                         {selfieRecaptureBanner && (
                             <div style={{
@@ -4280,9 +4271,9 @@ function LoanApplication() {
                         </div>
 
                         <div style={{ display: 'flex', gap: '15px' }}>
-                            <button className="secondary-btn" onClick={() => setStep(3)} style={{ flex: 1, minHeight: '88px', fontSize: '1rem', fontWeight: 600, letterSpacing: 0, textTransform: 'none' }}>Back</button>
+                            <button className="secondary-btn" onClick={() => setStep(4)} style={{ flex: 1, minHeight: '88px', fontSize: '1rem', fontWeight: 600, letterSpacing: 0, textTransform: 'none' }}>Back</button>
                             <button className="action-btn" onClick={handleSelfieSubmit} disabled={!livePhoto} style={{ flex: 1, minHeight: '88px', marginTop: 0, fontSize: '1rem', fontWeight: 600, letterSpacing: 0, textTransform: 'none' }}>
-                                {livePhoto ? 'Verify Selfie →' : 'Proceed'}
+                                {livePhoto ? 'Verify Selfie & Continue →' : 'Proceed'}
                             </button>
                         </div>
                         <div style={{ marginTop: '12px', display: 'flex', justifyContent: 'flex-start' }}>
@@ -4294,16 +4285,16 @@ function LoanApplication() {
                 )}
 
 
-                {step === 5 && (
+                {step === 4 && (
                     <div className="aadhaar-section">
                         <div className="aadhaar-hero" style={{ background: '#f8fafc', padding: '30px', borderRadius: '24px', marginBottom: '30px', border: '2px solid #e2e8f0' }}>
                             <div style={{ fontSize: '3rem', marginBottom: '15px', textAlign: 'center' }}>🛡️</div>
                             <h3 style={{ fontSize: '1.5rem', color: '#1e293b', textAlign: 'center' }}>Final Verification</h3>
                             <p style={{ color: '#64748b', marginBottom: '25px', textAlign: 'center' }}>
-                                Complete Digilocker Aadhaar verification to initiate disbursement.
+                                Complete Digilocker Aadhaar verification before selfie KYC.
                             </p>
 
-                            <form onSubmit={handleFinalVerificationSubmit} noValidate>
+                            <form onSubmit={handleAadhaarVerificationContinue} noValidate>
                                 <div className="form-group">
                                     <label className="email-section-label">Email</label>
                                     <div className="email-verification-card">
@@ -4432,7 +4423,7 @@ function LoanApplication() {
                                     style={{ width: '100%', padding: '18px', fontSize: '1.1rem', marginTop: '20px' }}
                                     disabled={loading}
                                 >
-                                    {loading ? 'Verifying Details...' : 'Confirm \u0026 Review Disbursal →'}
+                                    {loading ? 'Verifying Details...' : 'Continue to Selfie KYC →'}
                                 </button>
                                 {renderDashboardSaveButton()}
                             </form>

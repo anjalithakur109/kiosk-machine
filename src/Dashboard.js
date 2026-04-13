@@ -139,13 +139,13 @@ const getJourneyProgressMeta = ({ user, hasCurrentOffer, loanCount, hasJourneyCo
 
     const journeySteps = [
         { id: 1, title: 'Mobile and PAN Verification' },
-        { id: 2, title: 'Offer Details'},
-        { id: 3, title: 'Account Aggregator'},
+        { id: 2, title: 'Offer Details' },
+        { id: 3, title: 'Account Aggregator' },
         { id: 4, title: 'Loan Details' },
-        {id: 5, title: 'Selfie Verification'},
-        { id: 6, title: 'Aadhaar E-KYC'},
-        {id: 7, title: 'Loan Details'},
-        { id: 8, title: 'Disbursement'}
+        { id: 5, title: 'Aadhaar E-KYC' },
+        { id: 6, title: 'Selfie Verification' },
+        { id: 7, title: 'Loan Summary' },
+        { id: 8, title: 'Disbursement' }
     ];
 
     let currentJourneyStep = 1;

@@ -43,6 +43,17 @@
     font-weight: 600;
 }
 
+.final-submission-note {
+    margin-top: 25px;
+    color: #64748b;
+    text-align: center;
+    font-size: 0.9rem;
+    line-height: 1.6;
+    font-family: 'Inter', sans-serif;
+    font-style: normal;
+    font-weight: 400;
+}
+
 .journey-tracker-wrap {
     background: #f8fafc;
     border: 1px solid #e2e8f0;

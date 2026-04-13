@@ -7,6 +7,7 @@ import { clearUserSession, fetchUserDataWithAuth } from './authSession';
 import { useLanguage } from './languageContext';
 import { getLocalizedName } from './nameLocalization';
 import { isKioskBridgeAvailable, launchExternalJourneyInKioskWrapper } from './kioskBridge';
+import { FullPageLoader, useRouteEntryLoader, withRouteLoaderState } from './navigationLoader';
 
 const PROCESSING_FEE_RATE = 0.10;
 const GST_ON_FEE_RATE = 0.18;
@@ -690,6 +691,7 @@ function LoanApplication() {
     const location = useLocation();
     const { language } = useLanguage();
     const isHindi = language === 'hi';
+    const entryLoaderMessage = useRouteEntryLoader('Opening your loan application...');
     const requestedAmountFromState = Number(location.state?.requestedAmount || 0);
     const isDemoDisbursalFlow = Boolean(location.state?.demoDisbursal);
     const storedUserSnapshot = JSON.parse(localStorage.getItem('user') || '{}');
@@ -1125,7 +1127,9 @@ function LoanApplication() {
                 });
             }
         } finally {
-            navigate('/dashboard');
+            navigate('/dashboard', {
+                state: withRouteLoaderState({}, 'Opening your dashboard...')
+            });
         }
     };
     const renderDashboardSaveButton = (options = {}) => (
@@ -3436,6 +3440,7 @@ function LoanApplication() {
 
     return (
         <div className="loan-app-page">
+            {entryLoaderMessage && <FullPageLoader message={entryLoaderMessage} />}
             {loading && (step === 2 || step === 5) && (
                 <div className="app-page-loader-overlay" aria-live="polite" aria-busy="true">
                     <div className="app-page-loader-card">
@@ -4542,7 +4547,7 @@ function LoanApplication() {
                                 </label>
                             </div>
 
-                            <p style={{ marginTop: '25px', fontSize: '0.85rem', color: '#64748b', textAlign: 'center', fontStyle: 'italic' }}>
+                            <p className="final-submission-note">
                                 After the final submission, your sanction letter will be sent to your registered email address.
                             </p>
 

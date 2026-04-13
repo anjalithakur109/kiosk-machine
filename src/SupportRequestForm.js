@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
 import './LoginPage.css';
+import { FullPageLoader, withRouteLoaderState } from './navigationLoader';
 
 const isAllowedTroubleLoginEmail = (email) => {
     const normalizedEmail = String(email || '').trim().toLowerCase();
@@ -137,6 +138,7 @@ const SupportRequestForm = ({
         }
 
         setIsSubmitting(true);
+        let keepSubmitting = false;
         try {
             const baseUrl = getApiBaseUrl();
             const response = await fetch(`${baseUrl}/api/trouble-login`, {
@@ -157,24 +159,24 @@ const SupportRequestForm = ({
                 onSuccess(data.message || 'Your complaint has been registered.');
             } else {
                 showPopup(data.message || 'Your complaint has been registered.', 'success');
-                setTimeout(() => navigate('/login'), 1200);
+                keepSubmitting = true;
+                setTimeout(() => navigate('/login', {
+                    state: withRouteLoaderState({}, 'Opening login page...')
+                }), 1200);
             }
         } catch (error) {
             showPopup(error.message || 'Unable to submit complaint.', 'error');
         } finally {
-            setIsSubmitting(false);
+            if (!keepSubmitting) {
+                setIsSubmitting(false);
+            }
         }
     };
 
     return (
         <>
             {isSubmitting && (
-                <div className="app-page-loader-overlay" aria-live="polite" aria-busy="true">
-                    <div className="app-page-loader-card">
-                        <span className="app-page-loader-spinner" aria-hidden="true"></span>
-                        <p>Submitting your request...</p>
-                    </div>
-                </div>
+                <FullPageLoader message="Submitting your request..." />
             )}
             {popup.show && (
                 <div className="popup-overlay">

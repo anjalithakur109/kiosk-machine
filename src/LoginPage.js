@@ -3,6 +3,7 @@ import './LoginPage.css';
 import { Link, useNavigate } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
 import { clearUserSession } from './authSession';
+import { FullPageLoader, useRouteEntryLoader, withRouteLoaderState } from './navigationLoader';
 
 const preserveFirstProfilePic = (nextUser) => {
     const existingUser = JSON.parse(localStorage.getItem('user') || '{}');
@@ -137,6 +138,7 @@ const LoginPage = () => {
         isLocal: false
     });
     const navigate = useNavigate();
+    const entryLoaderMessage = useRouteEntryLoader('Opening page...');
 
     useEffect(() => {
         if (navigator.geolocation) {
@@ -483,26 +485,22 @@ const LoginPage = () => {
                     setTimeout(() => {
                         if (data.demoDisbursalReady) {
                             navigate('/apply-loan', {
-                                state: {
+                                state: withRouteLoaderState({
                                     requestedAmount: offeredAmount,
                                     demoDisbursal: true
-                                }
+                                }, 'Opening your loan application...')
                             });
                             return;
                         }
                         navigate('/dashboard', {
-                            state: {
-                                showLoader: true
-                            }
+                            state: withRouteLoaderState({}, 'Opening your dashboard...')
                         });
                     }, 1400);
                     return;
                 } else if (data.isNewUser) {
                     keepSubmitting = true;
                     navigate('/dashboard', {
-                        state: {
-                            showLoader: true
-                        }
+                        state: withRouteLoaderState({}, 'Opening your dashboard...')
                     });
                     return;
                 }
@@ -521,6 +519,7 @@ const LoginPage = () => {
 
     return (
         <div className="login-page">
+            {entryLoaderMessage && <FullPageLoader message={entryLoaderMessage} />}
             {/* Custom Popup Modal */}
             {popup.show && (
                 <div className="popup-overlay">
@@ -535,12 +534,7 @@ const LoginPage = () => {
             )}
 
             {isSubmitting && (
-                <div className="app-page-loader-overlay" aria-live="polite" aria-busy="true">
-                    <div className="app-page-loader-card">
-                        <span className="app-page-loader-spinner" aria-hidden="true"></span>
-                        <p>Verifying your details...</p>
-                    </div>
-                </div>
+                <FullPageLoader message="Verifying your details..." />
             )}
 
             {legalModal.open && (

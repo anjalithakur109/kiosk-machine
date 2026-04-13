@@ -7,6 +7,7 @@ import slide3 from './assets/slide3.png';
 import { useNavigate } from 'react-router-dom';
 import { useLanguage } from './languageContext';
 import LanguageToggle from './LanguageToggle';
+import { FullPageLoader, useRouteEntryLoader } from './navigationLoader';
 
 // const IDLE_CAROUSEL_DELAY = 3 * 60 * 1000;
 const IDLE_CAROUSEL_DELAY = 10 * 1000;
@@ -105,6 +106,7 @@ function LandingPage() {
   const navigate = useNavigate();
   const { language } = useLanguage();
   const t = TRANSLATIONS[language] || TRANSLATIONS.en;
+  const entryLoaderMessage = useRouteEntryLoader('Opening start page...');
 
   const slides = useMemo(() => t.slides, [t]);
   const segments = useMemo(
@@ -289,6 +291,7 @@ function LandingPage() {
 
   return (
     <div className="kiosk-container">
+      {entryLoaderMessage && <FullPageLoader message={entryLoaderMessage} />}
       {!showIdleCarousel && <LanguageToggle />}
       <div className="kiosk-bottom">
         <div className="lp-inner">
@@ -395,4 +398,3 @@ function LandingPage() {
 }
 
 export default LandingPage;
-

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import './KioskSetup.css';
 import { useNavigate } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
+import { FullPageLoader, withRouteLoaderState } from './navigationLoader';
 
 const KioskSetup = () => {
     const navigate = useNavigate();
@@ -91,6 +92,7 @@ const KioskSetup = () => {
     const handleKioskRegister = async (e) => {
         e.preventDefault();
         setLoading(true);
+        let keepLoading = false;
         try {
             const baseUrl = getApiBaseUrl();
             const response = await fetch(`${baseUrl}/api/kiosk/setup`, {
@@ -108,26 +110,26 @@ const KioskSetup = () => {
                 localStorage.setItem('kiosk_state', setupData.state || '');
                 localStorage.setItem('kiosk_landmark', setupData.landmark || '');
                 alert('Kiosk Setup Complete!');
-                navigate('/');
+                keepLoading = true;
+                navigate('/', {
+                    state: withRouteLoaderState({}, 'Opening start page...')
+                });
             } else {
                 setError(data.message || 'Setup failed');
             }
         } catch (err) {
             setError('Server connection failed');
         } finally {
-            setLoading(false);
+            if (!keepLoading) {
+                setLoading(false);
+            }
         }
     };
 
     return (
         <div className="setup-container">
             {loading && (
-                <div className="app-page-loader-overlay" aria-live="polite" aria-busy="true">
-                    <div className="app-page-loader-card">
-                        <span className="app-page-loader-spinner" aria-hidden="true"></span>
-                        <p>Please wait while we process your request...</p>
-                    </div>
-                </div>
+                <FullPageLoader message="Please wait while we process your request..." />
             )}
             <div className="setup-card">
                 {step === 1 && (

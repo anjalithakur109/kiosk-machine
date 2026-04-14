@@ -331,8 +331,9 @@ label {
 }
 
 .mobile-otp-label {
-    font-size: 2rem;
+    font-size: 1.45rem !important;
     font-weight: 800;
+    line-height: 1.2;
 }
 
 input,
@@ -418,6 +419,24 @@ select:focus {
     transform: translateY(-1px);
 }
 
+.send-otp-btn {
+    background: linear-gradient(135deg, #f8fafc 0%, #e5e7eb 100%);
+    color: #111827;
+}
+
+.send-otp-btn:hover {
+    background: linear-gradient(135deg, #eef2f7 0%, #d1d5db 100%);
+    color: #111827;
+}
+
+.send-otp-btn:disabled {
+    background: linear-gradient(135deg, #f8fafc 0%, #e5e7eb 100%);
+    color: #111827;
+    opacity: 1;
+    cursor: not-allowed;
+    transform: none;
+}
+
 .otp-action-row {
     display: flex;
     align-items: stretch;
@@ -439,13 +458,21 @@ select:focus {
     padding: 0 24px;
     font-size: 1.2rem;
     white-space: nowrap;
-    background: #9ca3af;
-    color: #6e7177;
+    background: linear-gradient(135deg, #f8fafc 0%, #e5e7eb 100%);
+    color: #111827;
 }
 
 .otp-resend-btn:hover {
-    background: #6b7280;
-    color: #969aa3;
+    background: linear-gradient(135deg, #eef2f7 0%, #d1d5db 100%);
+    color: #111827;
+}
+
+.otp-resend-btn:disabled {
+    background: linear-gradient(135deg, #f8fafc 0%, #e5e7eb 100%);
+    color: #111827;
+    opacity: 1;
+    cursor: not-allowed;
+    transform: none;
 }
 
 .login-btn {

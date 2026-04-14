@@ -711,7 +711,7 @@ const LoginPage = () => {
                             <div className="form-group">
                                 <button
                                     type="button"
-                                    className="secondary-btn"
+                                    className="secondary-btn send-otp-btn"
                                     style={{ width: '100%', borderRadius: '12px' }}
                                     onClick={() => handleSendOtp('mobile')}
                                     disabled={isSendingOtp || otpCooldown > 0}

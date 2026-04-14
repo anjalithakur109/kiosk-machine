@@ -131,6 +131,107 @@ const normalizeRate = (value, fallback, { treatZeroAsMissing = false } = {}) => 
     return numeric >= 1 ? numeric / 100 : numeric;
 };
 
+const escapeSanctionHtml = (value) => String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+const formatSanctionAmount = (amount) => `₹${Math.round(Number(amount || 0)).toLocaleString('en-IN')}`;
+
+const formatSanctionDateText = (value) => {
+    const parsed = value ? new Date(value) : new Date();
+    if (Number.isNaN(parsed.getTime())) return String(value || '--');
+    return parsed.toLocaleDateString('en-GB', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric'
+    });
+};
+
+const buildSanctionLetterPreviewHtml = ({
+    loanId,
+    customerName,
+    customerAddress,
+    dateOfBirth,
+    mobile,
+    email,
+    panNumber,
+    aadhaarLast4,
+    bankName,
+    ifscCode,
+    accountLast4,
+    sanctionedAmount,
+    processingFee,
+    gstAmount,
+    finalDisbursement,
+    totalInterestCharge,
+    totalRepaymentAmount,
+    repaymentDate,
+    sanctionDate,
+    tenureDays,
+    hasProcessorFeeDiscount = false
+}) => `
+    <div style="margin:0;padding:24px;background:#f8fafc;font-family:Arial,sans-serif;color:#0f172a;">
+        <div style="max-width:820px;margin:0 auto;background:#ffffff;border:1px solid #e5e7eb;border-radius:20px;overflow:hidden;box-shadow:0 18px 50px rgba(15,23,42,0.08);">
+            <div style="padding:24px 28px 20px;background:#ffffff;border-bottom:1px solid #e5e7eb;">
+                <div style="display:flex;justify-content:space-between;gap:20px;align-items:flex-start;">
+                    <div>
+                        <div style="font-size:14px;font-weight:800;letter-spacing:0.18em;text-transform:uppercase;color:#111827;">Pawansut Holdings Limited</div>
+                        <div style="margin-top:8px;font-size:28px;font-weight:900;color:#9a3412;line-height:1.1;">Sanction Letter Cum Key Fact Statement</div>
+                        <div style="margin-top:8px;font-size:13px;line-height:1.7;color:#475569;">
+                            CIN: L65929DL1984PLC019506<br />
+                            415, Usha Kiran Building, Commercial Complex, Azadpur, Delhi-110033
+                        </div>
+                    </div>
+                    <div style="min-width:240px;padding:16px 18px;border-radius:18px;background:linear-gradient(180deg,#fff7ed 0%,#ffedd5 100%);border:1px solid #fed7aa;">
+                        <div style="font-size:11px;font-weight:800;letter-spacing:0.18em;color:#c2410c;text-transform:uppercase;">Reference</div>
+                        <div style="margin-top:6px;font-size:20px;font-weight:800;color:#111827;">${escapeSanctionHtml(loanId || '--')}</div>
+                        <div style="margin-top:10px;font-size:13px;color:#7c2d12;">Date: ${escapeSanctionHtml(formatSanctionDateText(sanctionDate))}</div>
+                        <div style="font-size:13px;color:#7c2d12;">Tenure: ${escapeSanctionHtml(tenureDays || '--')} days</div>
+                    </div>
+                </div>
+            </div>
+            <div style="padding:26px 28px;">
+                <p style="margin:0 0 10px;font-size:15px;color:#111827;">Dear <strong>${escapeSanctionHtml(customerName || 'Customer')}</strong>,</p>
+                <p style="margin:0 0 10px;font-size:14px;color:#334155;line-height:1.8;">Sub: Personal Loan Sanction.</p>
+                <p style="margin:0 0 20px;font-size:14px;color:#475569;line-height:1.8;">This sanction letter is issued against your verified application details and approved credit terms. Please review the loan summary and key borrower details below.</p>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:22px;">
+                    <div style="padding:14px 16px;border:1px solid #e5e7eb;border-radius:14px;background:#f8fafc;">
+                        <div style="font-size:11px;font-weight:800;letter-spacing:0.12em;text-transform:uppercase;color:#94a3b8;">Borrower</div>
+                        <div style="margin-top:8px;font-size:16px;font-weight:700;color:#111827;">${escapeSanctionHtml(customerName || '--')}</div>
+                        <div style="margin-top:6px;font-size:13px;line-height:1.7;color:#475569;">PAN: ${escapeSanctionHtml(panNumber || '--')}<br />DOB: ${escapeSanctionHtml(dateOfBirth || '--')}<br />Aadhaar: ${escapeSanctionHtml(aadhaarLast4 ? `XXXX XXXX ${aadhaarLast4}` : '--')}</div>
+                    </div>
+                    <div style="padding:14px 16px;border:1px solid #e5e7eb;border-radius:14px;background:#f8fafc;">
+                        <div style="font-size:11px;font-weight:800;letter-spacing:0.12em;text-transform:uppercase;color:#94a3b8;">Contact & Bank</div>
+                        <div style="margin-top:8px;font-size:13px;line-height:1.8;color:#475569;">Mobile: ${escapeSanctionHtml(mobile || '--')}<br />Email: ${escapeSanctionHtml(email || '--')}<br />Bank: ${escapeSanctionHtml(bankName || '--')}<br />A/C: ${escapeSanctionHtml(accountLast4 ? `XXXXXX${accountLast4}` : '--')} | IFSC: ${escapeSanctionHtml(ifscCode || '--')}</div>
+                    </div>
+                </div>
+                <div style="border:1px solid #e5e7eb;border-radius:16px;overflow:hidden;">
+                    <div style="padding:14px 16px;background:#fff7ed;border-bottom:1px solid #fed7aa;font-size:13px;font-weight:800;letter-spacing:0.12em;text-transform:uppercase;color:#c2410c;">Loan Summary</div>
+                    <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="font-size:14px;border-collapse:collapse;">
+                        <tr><td style="padding:12px 16px;border-bottom:1px solid #e5e7eb;background:#f8fafc;color:#64748b;width:45%;">Loan Amount</td><td style="padding:12px 16px;border-bottom:1px solid #e5e7eb;text-align:right;font-weight:700;color:#111827;">${formatSanctionAmount(sanctionedAmount)}</td></tr>
+                        <tr><td style="padding:12px 16px;border-bottom:1px solid #e5e7eb;background:#f8fafc;color:#64748b;">Processing Fee ${hasProcessorFeeDiscount ? '(20% OFF)' : ''}</td><td style="padding:12px 16px;border-bottom:1px solid #e5e7eb;text-align:right;color:#111827;">${formatSanctionAmount(processingFee)}</td></tr>
+                        <tr><td style="padding:12px 16px;border-bottom:1px solid #e5e7eb;background:#f8fafc;color:#64748b;">GST on Processing Fee</td><td style="padding:12px 16px;border-bottom:1px solid #e5e7eb;text-align:right;color:#111827;">${formatSanctionAmount(gstAmount)}</td></tr>
+                        <tr><td style="padding:12px 16px;border-bottom:1px solid #e5e7eb;background:#f8fafc;color:#64748b;">Net Disbursed Amount</td><td style="padding:12px 16px;border-bottom:1px solid #e5e7eb;text-align:right;color:#065f46;font-weight:700;">${formatSanctionAmount(finalDisbursement)}</td></tr>
+                        <tr><td style="padding:12px 16px;border-bottom:1px solid #e5e7eb;background:#f8fafc;color:#64748b;">Interest Till Due Date</td><td style="padding:12px 16px;border-bottom:1px solid #e5e7eb;text-align:right;color:#111827;">${formatSanctionAmount(totalInterestCharge)}</td></tr>
+                        <tr><td style="padding:12px 16px;border-bottom:1px solid #e5e7eb;background:#f8fafc;color:#64748b;">Total Repayment Amount</td><td style="padding:12px 16px;border-bottom:1px solid #e5e7eb;text-align:right;color:#9a3412;font-weight:800;">${formatSanctionAmount(totalRepaymentAmount)}</td></tr>
+                        <tr><td style="padding:12px 16px;background:#f8fafc;color:#64748b;">Repayment Date</td><td style="padding:12px 16px;text-align:right;color:#111827;font-weight:700;">${escapeSanctionHtml(formatSanctionDateText(repaymentDate))}</td></tr>
+                    </table>
+                </div>
+                <div style="margin-top:18px;padding:16px 18px;border-radius:14px;background:#f8fafc;border:1px solid #e5e7eb;">
+                    <div style="font-size:12px;font-weight:800;letter-spacing:0.12em;text-transform:uppercase;color:#94a3b8;">Registered Address</div>
+                    <div style="margin-top:8px;font-size:13px;line-height:1.8;color:#475569;">${escapeSanctionHtml(customerAddress || '--')}</div>
+                </div>
+                <div style="margin-top:18px;padding:16px 18px;border-radius:14px;background:#fff7ed;border:1px solid #fed7aa;font-size:13px;line-height:1.8;color:#7c2d12;">
+                    Interest applies until the due date as per approved pricing. If repayment is delayed beyond the due date, additional penal charges may apply as per lender terms.
+                </div>
+            </div>
+        </div>
+    </div>
+`;
+
 const getDisplayMessage = (message, fallback = 'Something went wrong.') => {
     if (typeof message === 'string') {
         const trimmed = message.trim();
@@ -395,30 +496,65 @@ const buildDemoLoanJourney = ({ fetchedData, storedUser, principal, tenureDays }
     const totalInterestCharge = principal * DAILY_INTEREST_RATE * tenureDays;
     const finalDisbursement = principal - processingFee - gstAmount;
     const repaymentDate = getDateAfterDays(new Date(), tenureDays);
+    const sanctionDate = new Date().toISOString();
+    const customerName = fetchedData?.name || storedUser.full_name || 'Demo Disbursal User';
+    const customerAddress = fetchedData?.panAddress || 'Demo Address, Bengaluru, Karnataka, 560001';
+    const dateOfBirth = fetchedData?.dob || '1995-01-15';
+    const email = storedUser.email || 'demo.disbursal@finncube.test';
+    const mobile = storedUser.mobile_number || DEMO_DISBURSAL_MOBILE;
+    const panNumber = storedUser.pan_number || fetchedData?.pan || 'ABCDE1234F';
+    const aadhaarLast4 = fetchedData?.aadhaarLast4 || '1234';
+    const bankName = fetchedData?.camsProfile?.bankName || 'HDFC Bank';
+    const ifscCode = fetchedData?.camsProfile?.ifscCode || 'HDFC0001234';
+    const accountLast4 = fetchedData?.camsProfile?.accountLast4 || '9012';
+    const totalRepaymentAmount = principal + totalInterestCharge;
+    const loanId = 'DEMO-LOAN-50000';
 
     return {
-        loanId: 'DEMO-LOAN-50000',
+        loanId,
         stage: 'DISBURSEMENT_READY',
-        customerName: fetchedData?.name || storedUser.full_name || 'Demo Disbursal User',
-        customerAddress: fetchedData?.panAddress || 'Demo Address, Bengaluru, Karnataka, 560001',
-        dateOfBirth: fetchedData?.dob || '1995-01-15',
-        email: storedUser.email || 'demo.disbursal@finncube.test',
-        mobile: storedUser.mobile_number || DEMO_DISBURSAL_MOBILE,
-        panNumber: storedUser.pan_number || fetchedData?.pan || 'ABCDE1234F',
+        customerName,
+        customerAddress,
+        dateOfBirth,
+        email,
+        mobile,
+        panNumber,
         aadhaarRequestId: 'DEMO-AADHAAR-REQ',
-        aadhaarLast4: fetchedData?.aadhaarLast4 || '1234',
-        bankName: fetchedData?.camsProfile?.bankName || 'HDFC Bank',
-        ifscCode: fetchedData?.camsProfile?.ifscCode || 'HDFC0001234',
-        accountLast4: fetchedData?.camsProfile?.accountLast4 || '9012',
+        aadhaarLast4,
+        bankName,
+        ifscCode,
+        accountLast4,
         sanctionedAmount: principal,
         processingFee,
         gstAmount,
         finalDisbursement,
-        sanctionDate: new Date().toISOString(),
+        sanctionDate,
         repaymentDate: repaymentDate.toISOString(),
         tenureDays,
         totalInterestCharge,
-        totalRepaymentAmount: principal + totalInterestCharge
+        totalRepaymentAmount,
+        sanctionLetterHtml: buildSanctionLetterPreviewHtml({
+            loanId,
+            customerName,
+            customerAddress,
+            dateOfBirth,
+            mobile,
+            email,
+            panNumber,
+            aadhaarLast4,
+            bankName,
+            ifscCode,
+            accountLast4,
+            sanctionedAmount: principal,
+            processingFee,
+            gstAmount,
+            finalDisbursement,
+            totalInterestCharge,
+            totalRepaymentAmount,
+            repaymentDate: repaymentDate.toISOString(),
+            sanctionDate,
+            tenureDays
+        })
     };
 };
 
@@ -3160,6 +3296,24 @@ function LoanApplication() {
             showPopup("Loan ID not found. Please retry the summary step.", "error");
             return;
         }
+        if (isDemoDisbursalUser) {
+            const completionMobile = String(
+                fetchedData?.mobile
+                || storedUserSnapshot.mobile_number
+                || ''
+            ).trim();
+            const completionKey = getJourneyCompletionStorageKey(completionMobile);
+
+            if (completionKey) {
+                try {
+                    localStorage.setItem(completionKey, String(Date.now()));
+                } catch (_error) {
+                }
+            }
+            showPopup('Demo loan marked as disbursed successfully.', 'success');
+            setStep(9);
+            return;
+        }
         if (!disbursalProductCode) {
             showPopup("Disbursement product is missing. Please refresh the offer and try again.", "error");
             return;
@@ -3273,12 +3427,6 @@ function LoanApplication() {
         if (Number.isNaN(date.getTime())) return value;
         return date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
     };
-    const escapePreviewHtml = (value) => String(value || '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
     const computeCharges = (amount) => {
         let processingFee = amount * processingFeeRate;
         // Apply 20% off processing fee if earned from spin wheel
@@ -3312,10 +3460,20 @@ function LoanApplication() {
     const breakdown = calculateBreakdown();
     const hasProcessorFeeDiscount = localStorage.getItem('spin_reward_20_percent_fee') === 'true';
     let storedUserName = '';
+    let storedUserMobile = '';
+    let storedUserEmail = '';
+    let storedUserPan = '';
     try {
-        storedUserName = JSON.parse(localStorage.getItem('user') || '{}')?.full_name || '';
+        const storedUserData = JSON.parse(localStorage.getItem('user') || '{}') || {};
+        storedUserName = storedUserData?.full_name || '';
+        storedUserMobile = storedUserData?.mobile_number || '';
+        storedUserEmail = storedUserData?.email || '';
+        storedUserPan = storedUserData?.pan_number || '';
     } catch (_e) {
         storedUserName = '';
+        storedUserMobile = '';
+        storedUserEmail = '';
+        storedUserPan = '';
     }
     const resolvedCustomerName = (fetchedData?.name || storedUserName || 'Customer').trim();
     const displayCustomerName = resolvedCustomerName.split(' ')[0] || 'Customer';
@@ -3332,32 +3490,29 @@ function LoanApplication() {
     const totalInterestCharge = loanJourney?.totalInterestCharge ?? baseInterestCharge;
     const totalRepaymentAmount = loanJourney?.totalRepaymentAmount ?? Math.round(sanctionedAmount + totalInterestCharge);
     const repaymentDate = loanJourney?.repaymentDate || selectedRepaymentDateLabel;
-    const sanctionPreviewHtml = loanJourney?.sanctionLetterHtml || `
-        <div style="margin:0;padding:20px;background:#f8fafc;font-family:Arial,sans-serif;color:#0f172a;">
-            <div style="max-width:720px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
-                <div style="padding:18px 22px;background:#fff7ed;border-bottom:1px solid #fed7aa;">
-                    <div style="font-size:20px;font-weight:800;color:#9a3412;">Sanction Letter Cam Key Fact Statement</div>
-                    <div style="font-size:13px;color:#7c2d12;margin-top:4px;">Reference: ${escapePreviewHtml(loanJourney?.loanId || '--')} | Date: ${escapePreviewHtml(loanJourney?.sanctionDate || formatDate(new Date()))}</div>
-                </div>
-                <div style="padding:22px;">
-                    <p style="margin:0 0 10px;font-size:14px;">Dear <strong>${escapePreviewHtml(resolvedCustomerName)}</strong>,</p>
-                    <p style="margin:0 0 12px;font-size:14px;color:#334155;">Sub: Personal Loan Sanction.</p>
-                    <p style="margin:0 0 18px;font-size:14px;color:#334155;">Your sanction letter has been prepared with your verified customer details and approved loan values.</p>
-                    <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="font-size:14px;border-collapse:collapse;">
-                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Borrower Name</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${escapePreviewHtml(resolvedCustomerName)}</td></tr>
-                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Loan ID</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${escapePreviewHtml(loanJourney?.loanId || '--')}</td></tr>
-                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Loan Amount</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${formatINR(sanctionedAmount)}</td></tr>
-                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Processing Fee ${hasProcessorFeeDiscount ? '(20% OFF)' : ''}</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${formatINR(processingFee)}</td></tr>
-                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">GST</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${formatINR(gstAmount)}</td></tr>
-                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Net Disbursed Amount</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${formatINR(finalDisbursement)}</td></tr>
-                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Total Interest Charge</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${formatINR(totalInterestCharge)}</td></tr>
-                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Total Repayment Amount</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${formatINR(totalRepaymentAmount)}</td></tr>
-                        <tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#64748b;">Repayment Date</td><td style="padding:8px;border:1px solid #e2e8f0;text-align:right;">${repaymentDate}</td></tr>
-                    </table>
-                </div>
-            </div>
-        </div>
-    `;
+    const sanctionPreviewHtml = loanJourney?.sanctionLetterHtml || buildSanctionLetterPreviewHtml({
+        loanId: loanJourney?.loanId,
+        customerName: resolvedCustomerName,
+        customerAddress: loanJourney?.customerAddress,
+        dateOfBirth: loanJourney?.dateOfBirth,
+        mobile: loanJourney?.mobile || storedUserMobile || fetchedData?.mobile,
+        email: loanJourney?.email || storedUserEmail || fetchedData?.email,
+        panNumber: loanJourney?.panNumber || storedUserPan || fetchedData?.pan,
+        aadhaarLast4: loanJourney?.aadhaarLast4,
+        bankName: loanJourney?.bankName,
+        ifscCode: loanJourney?.ifscCode,
+        accountLast4: loanJourney?.accountLast4,
+        sanctionedAmount,
+        processingFee,
+        gstAmount,
+        finalDisbursement,
+        totalInterestCharge,
+        totalRepaymentAmount,
+        repaymentDate,
+        sanctionDate: loanJourney?.sanctionDate || formatDate(new Date()),
+        tenureDays,
+        hasProcessorFeeDiscount
+    });
     const getJourneyPosition = () => {
         if (step === 1) return 1;
         if (step === 2) return 2;
@@ -4621,7 +4776,7 @@ function LoanApplication() {
                             className="action-btn"
                             onClick={handleDisburse}
                             style={{ width: '100%', padding: '20px', fontSize: '1.2rem', background: '#10b981' }}
-                            disabled={loading || !resolvedDisbursalProductCode || finalDisbursement <= 0}
+                            disabled={loading || (!isDemoDisbursalUser && !resolvedDisbursalProductCode) || finalDisbursement <= 0}
                         >
                             {loading ? 'Processing Disbursal...' : 'Disburse All Amount Now →'}
                         </button>

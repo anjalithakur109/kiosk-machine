@@ -484,11 +484,11 @@ const LoginPage = () => {
                     keepSubmitting = true;
                     setTimeout(() => {
                         if (data.demoDisbursalReady) {
-                            navigate('/apply-loan', {
+                            navigate('/dashboard', {
                                 state: withRouteLoaderState({
                                     requestedAmount: offeredAmount,
                                     demoDisbursal: true
-                                }, 'Opening your loan application...')
+                                }, 'Opening your dashboard...')
                             });
                             return;
                         }

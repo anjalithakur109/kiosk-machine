@@ -1239,7 +1239,43 @@ function LoanApplication() {
     const [officialEmailDraft, setOfficialEmailDraft] = useState('');
     const [isEmailEditing, setIsEmailEditing] = useState(false);
 
-    const isValidEmail = (value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value || '').trim());
+    const getEmailValidationMessage = (value) => {
+        const email = String(value || '').trim();
+        if (!email) return 'Email field must not be empty.';
+        if (email.length > 254) return 'Maximum email length should be 254 characters.';
+        if (/\s/.test(email)) return 'Email must not contain spaces.';
+        if (email.startsWith('.') || email.endsWith('.')) return 'Email must not start or end with a dot.';
+        if (email.includes('..')) return 'Email must not contain consecutive dots.';
+
+        const atMatches = email.match(/@/g) || [];
+        if (atMatches.length !== 1) return 'Email must contain exactly one "@" symbol.';
+
+        const [localPart = '', domainPart = ''] = email.split('@');
+        if (!localPart) return 'There must be at least one character before "@".';
+        if (!/^[A-Za-z0-9._%+-]+$/.test(localPart)) {
+            return 'Only valid characters are allowed before "@".';
+        }
+        if (!domainPart) return 'There must be a valid domain after "@".';
+        if (domainPart.startsWith('.') || domainPart.endsWith('.')) {
+            return 'Domain must not start or end with a dot.';
+        }
+        if (!/^[A-Za-z0-9.-]+$/.test(domainPart)) {
+            return 'Domain contains invalid characters.';
+        }
+        if (!domainPart.includes('.')) return 'Domain must contain at least one "." (dot).';
+
+        const domainParts = domainPart.split('.');
+        if (domainParts.some((part) => !part)) return 'There must be a valid domain after "@".';
+
+        const topLevelDomain = domainParts[domainParts.length - 1] || '';
+        if (topLevelDomain.length < 2) {
+            return 'Top-level domain must be at least 2 characters long.';
+        }
+
+        return '';
+    };
+
+    const isValidEmail = (value) => !getEmailValidationMessage(value);
 
     useEffect(() => {
         if (isEmailEditing) return;
@@ -3261,7 +3297,6 @@ function LoanApplication() {
         e.preventDefault();
         const { aadhaarRequestId } = verificationData;
         const officialEmail = String(officialEmailDraft || verificationData.officialEmail || '').trim().toLowerCase();
-
         setVerificationData((prev) => ({
             ...prev,
             officialEmail
@@ -4483,14 +4518,16 @@ function LoanApplication() {
                                                         }));
                                                     }}
                                                     required
-                                                    pattern="[^\s@]+@[^\s@]+\.[^\s@]{2,}"
-                                                    title="Please enter a valid email address."
+                                                    maxLength={254}
+                                                    title={getEmailValidationMessage(officialEmailDraft || verificationData.officialEmail) || "Please enter a valid email address."}
                                                     autoComplete="email"
                                                 />
                                             </div>
                                             <span className="email-verification-card__hint">
-                                                {isValidEmail(verificationData.officialEmail)
-                                                    ? 'This email is ready for loan communication.'
+                                                {verificationData.officialEmail
+                                                    ? (isValidEmail(verificationData.officialEmail)
+                                                        ? 'This email is ready for loan communication.'
+                                                        : getEmailValidationMessage(verificationData.officialEmail))
                                                     : 'Enter the email address for loan communication.'}
                                             </span>
                                         </div>

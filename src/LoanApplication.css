@@ -657,6 +657,18 @@
     cursor: pointer;
 }
 
+.loan-app-container .secondary-btn:hover,
+.sanction-preview-actions .secondary-btn:hover {
+    background: linear-gradient(135deg, #eef2f7 0%, #d1d5db 100%);
+    color: #111827;
+    border: 1px solid #f59e0b;
+}
+
+.loan-app-container .secondary-btn:disabled,
+.sanction-preview-actions .secondary-btn:disabled {
+    opacity: 1;
+}
+
 .details-action-row {
     display: flex;
     width: 100%;

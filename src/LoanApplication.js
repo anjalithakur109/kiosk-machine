@@ -128,7 +128,7 @@ const normalizeRate = (value, fallback, { treatZeroAsMissing = false } = {}) => 
     const numeric = Number(value);
     if (!Number.isFinite(numeric) || numeric < 0) return fallback;
     if (treatZeroAsMissing && numeric === 0) return fallback;
-    return numeric > 1 ? numeric / 100 : numeric;
+    return numeric >= 1 ? numeric / 100 : numeric;
 };
 
 const getDisplayMessage = (message, fallback = 'Something went wrong.') => {

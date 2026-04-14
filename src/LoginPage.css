@@ -330,6 +330,11 @@ label {
     font-size: 1.45rem;
 }
 
+.mobile-otp-label {
+    font-size: 2rem;
+    font-weight: 800;
+}
+
 input,
 textarea,
 select {
@@ -421,6 +426,11 @@ select:focus {
 
 .otp-action-row input {
     flex: 1;
+    font-size: 1.75rem;
+}
+
+.otp-action-row input::placeholder {
+    font-size: 1.75rem;
 }
 
 .otp-resend-btn {
@@ -429,6 +439,13 @@ select:focus {
     padding: 0 24px;
     font-size: 1.2rem;
     white-space: nowrap;
+    background: #9ca3af;
+    color: #6e7177;
+}
+
+.otp-resend-btn:hover {
+    background: #6b7280;
+    color: #969aa3;
 }
 
 .login-btn {

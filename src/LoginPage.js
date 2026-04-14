@@ -727,12 +727,13 @@ const LoginPage = () => {
 
                         {otpSent.mobile && (
                             <div className="form-group slide-down">
-                                <label htmlFor="mobileOtp">Verify Mobile OTP <span className="required">*</span></label>
+                                <label htmlFor="mobileOtp" className="mobile-otp-label">Verify Mobile OTP <span className="required">*</span></label>
                                 <div className="otp-action-row">
                                     <input
                                         type="text"
                                         id="mobileOtp"
                                         name="mobileOtp"
+                                        className="mobile-otp-input"
                                         placeholder="Enter 4-digit OTP"
                                         value={formData.mobileOtp}
                                         onChange={handleChange}

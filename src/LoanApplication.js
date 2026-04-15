@@ -3030,6 +3030,9 @@ function LoanApplication() {
             showPopup("Please capture your selfie before continuing.", "error");
             return false;
         }
+        let resolvedAadhaarRequestId = String(
+            verificationData?.aadhaarRequestId || loanJourney?.aadhaarRequestId || ''
+        ).trim();
         if (!verificationData.faceMatchDone || selfieUrlOverride) {
             const faceMatchResponse = await fetch(`${baseUrl}/api/face-match/selfie-vs-aadhaar`, {
                 method: 'POST',
@@ -3051,8 +3054,12 @@ function LoanApplication() {
                 showPopup(faceMatchPayload?.message || "Selfie does not match Aadhaar photo.", "error");
                 return false;
             }
+            resolvedAadhaarRequestId = String(
+                faceMatchPayload?.aadhaarRequestId || resolvedAadhaarRequestId
+            ).trim();
             setVerificationData((prev) => ({
                 ...prev,
+                aadhaarRequestId: resolvedAadhaarRequestId || prev.aadhaarRequestId,
                 faceMatchDone: true,
                 faceMatchSimilarity: faceMatchPayload?.similarity ?? null,
                 selfieTempUrl: faceMatchPayload?.selfieUrl || selfieUrl
@@ -3077,7 +3084,7 @@ function LoanApplication() {
                 mobile: storedUser.mobile_number || fetchedData?.mobile || '',
                 email,
                 panNumber: storedUser.pan_number || fetchedData?.pan || '',
-                aadhaarRequestId: verificationData.aadhaarRequestId,
+                aadhaarRequestId: resolvedAadhaarRequestId,
                 requestedAmount: requestAmount,
                 tenureDays,
                 bankName: resolvedDisbursementBankName || 'Pawansut Holding Limited',

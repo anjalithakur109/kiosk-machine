@@ -120,15 +120,37 @@ const getAadhaarDisplayValue = (maskedUid, aadhaarLast4) => {
     return safeAadhaarLast4 ? `XXXX XXXX ${safeAadhaarLast4}` : '--';
 };
 
-const formatDobDisplayValue = (dob, locale = 'en-IN') => {
-    if (!dob) return '--';
-    const parsed = new Date(dob);
-    if (Number.isNaN(parsed.getTime())) return String(dob || '--');
-    return parsed.toLocaleDateString(locale, {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric'
-    });
+const formatDobDisplayValue = (dob) => {
+    const raw = String(dob || '').trim();
+    if (!raw) return '--';
+
+    const digitOnly = raw.replace(/\D/g, '');
+    if (digitOnly.length === 6) {
+        const day = digitOnly.slice(0, 2);
+        const month = digitOnly.slice(2, 4);
+        const year = digitOnly.slice(4, 6);
+        return `${day}/${month}/${year}`;
+    }
+
+    const ymdMatch = raw.match(/^(\d{4})[-/](\d{2})[-/](\d{2})$/);
+    if (ymdMatch) {
+        const [, year, month, day] = ymdMatch;
+        return `${day}/${month}/${year}`;
+    }
+
+    const dmyMatch = raw.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
+    if (dmyMatch) {
+        const [, day, month, year] = dmyMatch;
+        return `${day}/${month}/${year}`;
+    }
+
+    const parsed = new Date(raw);
+    if (Number.isNaN(parsed.getTime())) return raw;
+
+    const day = String(parsed.getDate()).padStart(2, '0');
+    const month = String(parsed.getMonth() + 1).padStart(2, '0');
+    const year = String(parsed.getFullYear());
+    return `${day}/${month}/${year}`;
 };
 
 const getJourneyProgressMeta = ({ user, hasCurrentOffer, loanCount, hasJourneyCompletionFlag }) => {
@@ -138,7 +160,7 @@ const getJourneyProgressMeta = ({ user, hasCurrentOffer, loanCount, hasJourneyCo
     const hasDisbursedLoan = Boolean(hasJourneyCompletionFlag) || Number(loanCount || 0) > 0;
 
     const journeySteps = [
-        { id: 1, title: 'Mobile and PAN Verification' },
+        { id: 1, title: 'Mobile Verification' },
         { id: 2, title: 'Offer Details' },
         { id: 3, title: 'Account Aggregator' },
         { id: 4, title: 'Loan Details' },
@@ -211,7 +233,7 @@ function Dashboard() {
             joinedAt: storedUser.created_at || null,
             aadhaarLast4: storedUser.aadhaar_last4 || null,
             aadhaarMaskedUid: storedUser.aadhaar_verification?.maskedUid || storedUser.aadhaarMaskedUid || null,
-            panAddress: storedUser.pan_address || null,
+            panAddress: storedUser.pan_address || storedUser.panAddress || storedUser.address || null,
             cibilScore: storedUser.cibil_score ?? null
         };
     });
@@ -248,7 +270,7 @@ function Dashboard() {
                                 currentOfferReason: formatCurrentOfferReason(mergedUser.current_offer),
                                 aadhaarLast4: mergedUser.aadhaar_last4 || null,
                                 aadhaarMaskedUid: mergedUser.aadhaar_verification?.maskedUid || mergedUser.aadhaarMaskedUid || prev.aadhaarMaskedUid || null,
-                                panAddress: mergedUser.pan_address || null,
+                                panAddress: mergedUser.pan_address || mergedUser.panAddress || mergedUser.address || null,
                                 cibilScore: mergedUser.cibil_score ?? null
                             };
                             localStorage.setItem('user', JSON.stringify(mergedUser));
@@ -776,7 +798,7 @@ function Dashboard() {
                                             <span className="insight-icon insight-icon-success">✓</span>
                                             <div>
                                                 <h4>Login verified</h4>
-                                                <p>Your mobile OTP and PAN details are available in this session.</p>
+                                                <p>Your mobile OTP and profile details are available in this session.</p>
                                             </div>
                                         </div>
                                         <div className="insight-item">
@@ -1098,6 +1120,10 @@ function Dashboard() {
                         {/* Info Grid */}
                         <div className="profile-info-grid">
                             <div className="profile-info-card">
+                                <span className="info-label">{isHindi ? '👤 नाम' : '👤 Name'}</span>
+                                <span className="info-value">{localizedUserName || user.name || '--'}</span>
+                            </div>
+                            <div className="profile-info-card">
                                 <span className="info-label">{isHindi ? '📱 मोबाइल नंबर' : '📱 Mobile Number'}</span>
                                 <span className="info-value">+91 {user.mobile}</span>
                             </div>
@@ -1108,14 +1134,14 @@ function Dashboard() {
                             </div>
                             <div className="profile-info-card">
                                 <span className="info-label">{isHindi ? '🎂 जन्म तिथि' : '🎂 Date of Birth'}</span>
-                                <span className="info-value">{formatDobDisplayValue(user.dob, isHindi ? 'hi-IN' : 'en-IN')}</span>
+                                <span className="info-value">{formatDobDisplayValue(user.dob)}</span>
                             </div>
                             <div className="profile-info-card">
                                 <span className="info-label">{isHindi ? '🆔 आधार (आखिरी 4)' : '🆔 Aadhaar (Last 4)'}</span>
                                 <span className="info-value">{getAadhaarDisplayValue(user.aadhaarMaskedUid, user.aadhaarLast4)}</span>
                             </div>
                             <div className="profile-info-card">
-                                <span className="info-label">{isHindi ? '📍 पैन पता' : '📍 PAN Address'}</span>
+                                <span className="info-label">{isHindi ? '📍 पता' : '📍 Address'}</span>
                                 <span className="info-value">{user.panAddress || '--'}</span>
                             </div>
                         </div>
@@ -1180,7 +1206,7 @@ function Dashboard() {
                                     <div className="settings-row">
                                         <div>
                                             <strong>{isHindi ? 'सेशन बाइंडिंग' : 'Session Binding'}</strong>
-                                            <span>{isHindi ? 'प्रोफाइल एक्सेस से पहले पैन, मोबाइल और ब्यूरो मिलान जाँचा जाता है।' : 'PAN, mobile, and bureau matching are checked before profile access.'}</span>
+                                            <span>{isHindi ? 'प्रोफाइल एक्सेस से पहले मोबाइल, पहचान और ब्यूरो मिलान जाँचा जाता है।' : 'Mobile, identity, and bureau matching are checked before profile access.'}</span>
                                         </div>
                                         <b>{isHindi ? 'सक्रिय' : 'Active'}</b>
                                     </div>

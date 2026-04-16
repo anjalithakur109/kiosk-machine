@@ -33,7 +33,7 @@ const normalizeLoginErrorMessage = (message) => {
         normalizedText.includes('mobile number is not associated with the given pan number')
         || (normalizedText.includes('mobile number') && normalizedText.includes('pan number'))
     ) {
-        return 'This mobile number is not associated with the given PAN number.';
+        return 'This mobile number is not linked to the current profile.';
     }
 
     return text || 'Login failed.';
@@ -105,7 +105,6 @@ const LoginPage = () => {
     );
 
     const [formData, setFormData] = useState({
-        panNumber: '',
         mobile: '',
         mobileOtp: '',
         consent: false,
@@ -128,8 +127,7 @@ const LoginPage = () => {
     const [otpCooldown, setOtpCooldown] = useState(0);
     const [location, setLocation] = useState(null);
     const [showSensitiveFields, setShowSensitiveFields] = useState({
-        mobile: false,
-        panNumber: false
+        mobile: false
     });
     const [legalModal, setLegalModal] = useState({
         open: false,
@@ -154,7 +152,7 @@ const LoginPage = () => {
         }
     }, []);
 
-    const recordLead = async (mobile, pan = '') => {
+    const recordLead = async (mobile) => {
         if (!mobile || mobile.length !== 10) return;
         try {
             const baseUrl = getApiBaseUrl();
@@ -163,7 +161,6 @@ const LoginPage = () => {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     mobile,
-                    pan,
                     kioskId: process.env.REACT_APP_KIOSK_ID
                 })
             });
@@ -177,15 +174,15 @@ const LoginPage = () => {
         let timer;
         if (formData.mobile.length === 10) {
             // Immediate capture
-            recordLead(formData.mobile, formData.panNumber);
+            recordLead(formData.mobile);
 
-            // Re-capture after 1 min if they are still on the page (checks for PAN update)
+            // Re-capture after 1 min if they are still on the page
             timer = setTimeout(() => {
-                recordLead(formData.mobile, formData.panNumber);
+                recordLead(formData.mobile);
             }, 60000);
         }
         return () => clearTimeout(timer);
-    }, [formData.mobile, formData.panNumber]);
+    }, [formData.mobile]);
 
 
     useEffect(() => {
@@ -213,49 +210,6 @@ const LoginPage = () => {
             type,
             autoCloseMs: Number(options.autoCloseMs) || 0
         });
-    };
-
-    const checkPanBlacklist = async (panNumber) => {
-        const normalizedPan = String(panNumber || '').trim().toUpperCase();
-        if (normalizedPan.length !== 10) {
-            return { allowed: false, reason: 'invalid-pan' };
-        }
-
-        try {
-            const apiBaseUrl = getApiBaseUrl();
-            const requestUrl = `${apiBaseUrl || ''}/api/v1/blacklisted-pans/check/${encodeURIComponent(normalizedPan)}`;
-            const response = await fetch(requestUrl, { method: 'GET' });
-
-            const rawText = await response.text();
-            let data = {};
-            try {
-                data = rawText ? JSON.parse(rawText) : {};
-            } catch (_error) {
-                data = { raw: rawText };
-            }
-
-            if (data?.isBlacklisted) {
-                showPopup('Thank you. We are unable to continue with this application at the moment.', 'error');
-                return { allowed: false, reason: 'blacklisted', data };
-            }
-
-            if (response.ok) {
-                return { allowed: true, reason: 'allowed', data };
-            }
-
-            showPopup(
-                String(data?.message || data?.error || 'Unable to verify PAN blacklist status right now. Please try again.'),
-                'error'
-            );
-            return { allowed: false, reason: 'check-failed', data };
-        } catch (error) {
-            console.error('PAN blacklist check failed:', error);
-            showPopup(
-                error?.message || 'Unable to verify PAN blacklist status right now. Please try again.',
-                'error'
-            );
-            return { allowed: false, reason: 'check-failed', error };
-        }
     };
 
     const closePopup = () => {
@@ -293,16 +247,7 @@ const LoginPage = () => {
             return;
         }
 
-        if (name === 'panNumber') {
-            const nextPanNumber = value.toUpperCase().slice(0, 10);
-            setFormData((prev) => ({
-                ...prev,
-                panNumber: nextPanNumber,
-                mobileOtp: '',
-            }));
-            setOtpSent((prev) => ({ ...prev, mobile: false }));
-            setOtpCooldown(0);
-        } else if (name === 'mobile' || name === 'mobileOtp') {
+        if (name === 'mobile' || name === 'mobileOtp') {
             const val = value.replace(/\D/g, '');
             if (name === 'mobile') {
                 const nextMobile = val.slice(0, 10);
@@ -330,14 +275,6 @@ const LoginPage = () => {
                 showPopup("Please enter your mobile number.", "error");
                 return;
             }
-            if (!String(formData.panNumber || '').trim()) {
-                showPopup("Please enter your PAN number before requesting OTP.", "error");
-                return;
-            }
-            if (String(formData.panNumber || '').trim().length !== 10) {
-                showPopup("Please enter a valid 10-character PAN number.", "error");
-                return;
-            }
             if (!isValidMobileNumber(formData.mobile)) {
                 showPopup("Please provide a valid mobile number.", "error");
                 return;
@@ -348,10 +285,6 @@ const LoginPage = () => {
             }
             if (!formData.consentTerms) {
                 showPopup("Please accept Terms & Conditions and Privacy Policy before requesting OTP.", "error");
-                return;
-            }
-            const blacklistCheck = await checkPanBlacklist(formData.panNumber);
-            if (!blacklistCheck.allowed) {
                 return;
             }
         }
@@ -366,8 +299,8 @@ const LoginPage = () => {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(
                     type === 'mobile'
-                        ? { mobile: formData.mobile, pan: formData.panNumber, purpose: 'login' }
-                        : { mobile: formData.mobile, pan: formData.panNumber, purpose: 'login' } // Fallback, though type is 'mobile'
+                        ? { mobile: formData.mobile, purpose: 'login' }
+                        : { mobile: formData.mobile, purpose: 'login' } // Fallback, though type is 'mobile'
                 )
             });
 
@@ -428,18 +361,6 @@ const LoginPage = () => {
             showPopup("Please provide a valid mobile number.", "error");
             return;
         }
-        if (!String(formData.panNumber || '').trim()) {
-            showPopup("Please enter your PAN number.", "error");
-            return;
-        }
-        if (formData.panNumber.length !== 10) {
-            showPopup("Please enter a valid 10-character PAN number.", "error");
-            return;
-        }
-        const blacklistCheck = await checkPanBlacklist(formData.panNumber);
-        if (!blacklistCheck.allowed) {
-            return;
-        }
         if (!otpSent.mobile) {
             showPopup("Please send OTP first.", "error");
             return;
@@ -462,7 +383,6 @@ const LoginPage = () => {
                 body: JSON.stringify({
                     mobile: formData.mobile,
                     otp: formData.mobileOtp,
-                    pan: formData.panNumber,
                     location: location
                 })
             });
@@ -619,38 +539,6 @@ const LoginPage = () => {
                             </div>
                         </div>
                         
-                        {/* Common Fields: PAN Number */}
-                        <div className="form-group">
-                            <label htmlFor="panNumber" style={{ marginBottom: '15px', color: '#000', fontSize: '1.45rem', fontWeight: 700 }}>PAN Number <span className="required">*</span></label>
-                            <div className="input-with-toggle">
-                                <input
-                                    type={showSensitiveFields.panNumber ? 'text' : 'password'}
-                                    id="panNumber"
-                                    name="panNumber"
-                                    placeholder="ABCDE1234F"
-                                    value={formData.panNumber}
-                                    onChange={handleChange}
-                                    required
-                                    maxLength="10"
-                                    autoComplete="new-password"
-                                    autoCorrect="off"
-                                    autoCapitalize="characters"
-                                    spellCheck="false"
-                                    inputMode="none"
-                                    data-layout="alphanumeric"
-                                />
-                                <button
-                                    type="button"
-                                    className="visibility-toggle-btn"
-                                    onClick={() => toggleFieldVisibility('panNumber')}
-                                    aria-label={showSensitiveFields.panNumber ? 'Hide PAN number' : 'Show PAN number'}
-                                    aria-pressed={showSensitiveFields.panNumber}
-                                >
-                                    <VisibilityIcon visible={showSensitiveFields.panNumber} />
-                                </button>
-                            </div>
-                        </div>
-
                         <div className="form-group" style={{ marginTop: '-4px' }}>
                             <label style={{ marginBottom: '15px', color: '#000', fontSize: '1.45rem', fontWeight: 700 }}>Consent <span className="required">*</span></label>
                             <label htmlFor="consent" style={{ display: 'flex', alignItems: 'center', gap: '16px', color: '#000', fontSize: '1.35rem', cursor: 'pointer', lineHeight: 1.6 }}>

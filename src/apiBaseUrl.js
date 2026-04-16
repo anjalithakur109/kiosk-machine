@@ -6,6 +6,21 @@ export function getApiBaseUrl() {
     const protocol = String(window.location.protocol || '').trim();
     const isLocalRuntime = LOCAL_HOSTS.has(host);
 
+    if (isLocalRuntime) {
+        if (envBase) {
+            try {
+                const parsed = new URL(envBase, window.location.origin);
+                if (LOCAL_HOSTS.has(parsed.hostname)) {
+                    return envBase.replace(/\/$/, '');
+                }
+            } catch (_err) {
+                // Ignore malformed env values and fall back to local backend.
+            }
+        }
+
+        return 'http://localhost:5001';
+    }
+
     if (envBase) {
         let normalizedEnvBase = envBase;
         try {
@@ -19,10 +34,6 @@ export function getApiBaseUrl() {
             const envIsLocal = LOCAL_HOSTS.has(parsed.hostname);
             const isVercelWebRuntime = protocol === 'https:' && host.endsWith('.vercel.app');
             if (isVercelWebRuntime && !envIsLocal) {
-                return '';
-            }
-            if (!isLocalRuntime && envIsLocal) {
-                // Prevent production/staging builds from calling localhost.
                 return '';
             }
         } catch (_err) {

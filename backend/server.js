@@ -177,6 +177,10 @@ const SIGNZY_DOC_SIGNER_AUTH_TOKEN = String(process.env.SIGNZY_DOC_SIGNER_AUTH_T
 const SIGNZY_DIGILOCKER_GET_EAADHAAR_URL = String(process.env.SIGNZY_DIGILOCKER_GET_EAADHAAR_URL || '').trim();
 const SIGNZY_DIGILOCKER_CREATE_URL = String(process.env.SIGNZY_DIGILOCKER_CREATE_URL || '').trim();
 const SIGNZY_DIGILOCKER_AUTH_TOKEN = String(process.env.SIGNZY_DIGILOCKER_AUTH_TOKEN || '').trim();
+const SIGNZY_PHONE_TO_CREDIT_AND_BUSINESS_DETAILS_URL = String(
+    process.env.SIGNZY_PHONE_TO_CREDIT_AND_BUSINESS_DETAILS_URL
+    || 'https://api.signzy.app/api/v3/nca/phoneToCreditAndBusinessDetails'
+).trim();
 const SIGNZY_DIGILOCKER_SIGNUP = String(process.env.SIGNZY_DIGILOCKER_SIGNUP || 'true').trim().toLowerCase() !== 'false';
 const SIGNZY_DIGILOCKER_CALLBACK_URL = String(process.env.SIGNZY_DIGILOCKER_CALLBACK_URL || '').trim();
 const SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_URL = String(process.env.SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_URL || '').trim();
@@ -5157,6 +5161,172 @@ async function createDigilockerUrlViaSignzy({ internalId } = {}) {
     return payload;
 }
 
+function normalizePhoneToCreditAndBusinessDetailsResult(responseJson = {}, phoneNumber = '') {
+    const result = responseJson?.result || {};
+    const equifax = result.equifax || {};
+    const contactInfo = equifax?.IDAndContactInfo || {};
+    const personalInfo = contactInfo?.PersonalInfo || {};
+    const identityInfo = contactInfo?.IdentityInfo || {};
+    const equifaxAddressRows = Array.isArray(contactInfo?.AddressInfo) ? contactInfo.AddressInfo : [];
+    const upiDetails = result?.upiDetails || {};
+    const muleShield = result?.muleSheild || {};
+    const gstDetails = result?.gstDetails?.result?.gstnDetailed || {};
+    const gstPrincipalAddress = gstDetails?.principalPlaceAddress || {};
+    const nameInfo = personalInfo?.Name || {};
+    const firstName = String(nameInfo.FirstName || '').trim()
+        || String(nameInfo.FullName || '').trim().split(/\s+/)[0]
+        || String(muleShield?.pan?.firstName || '').trim()
+        || 'CUSTOMER';
+    const middleName = String(nameInfo.MiddleName || '').trim()
+        || String(muleShield?.pan?.middleName || '').trim()
+        || null;
+    const lastName = String(nameInfo.LastName || '').trim()
+        || String(nameInfo.FullName || '').trim().split(/\s+/).slice(1).join(' ')
+        || String(muleShield?.pan?.lastName || '').trim()
+        || 'NA';
+    const fullName = String(nameInfo.FullName || '').trim()
+        || [firstName, middleName, lastName].filter(Boolean).join(' ').trim()
+        || String(upiDetails?.nameAtBank || '').trim()
+        || null;
+    const panNumber = normalizePan(identityInfo?.PANId?.[0]?.IdNumber || muleShield?.pan?.number || '');
+    const dob = String(personalInfo?.DateOfBirth || muleShield?.pan?.dateOfBirth || '').trim() || null;
+    const gender = String(personalInfo?.Gender || muleShield?.pan?.gender || '').trim() || null;
+    const equifaxAddress = equifaxAddressRows[0] || {};
+    const splitAddress = gstPrincipalAddress?.splitAddress || {};
+    const stateCandidates = [
+        equifaxAddress?.State,
+        Array.isArray(splitAddress?.state) ? (Array.isArray(splitAddress.state[0]) ? splitAddress.state[0][1] || splitAddress.state[0][0] : splitAddress.state[0]) : splitAddress?.state,
+        muleShield?.panAddress?.state,
+        muleShield?.panAddress?.region
+    ];
+    const cityCandidates = [
+        Array.isArray(splitAddress?.city) ? splitAddress.city[0] : splitAddress?.city,
+        Array.isArray(splitAddress?.district) ? splitAddress.district[0] : splitAddress?.district,
+        muleShield?.panAddress?.city,
+        muleShield?.panAddress?.fullAddress ? String(muleShield.panAddress.fullAddress).split(',')[0] : null,
+        equifaxAddress?.Address ? String(equifaxAddress.Address).split(',')[0] : null
+    ];
+    const pinCandidates = [
+        equifaxAddress?.Postal,
+        splitAddress?.pincode,
+        muleShield?.panAddress?.pincode
+    ];
+    const addressTextCandidates = [
+        equifaxAddress?.Address,
+        gstPrincipalAddress?.address,
+        muleShield?.panAddress?.fullAddress,
+        muleShield?.panAddress?.addressLineOne
+    ];
+    const countryCandidates = [
+        Array.isArray(splitAddress?.country) ? splitAddress.country[0] : splitAddress?.country,
+        muleShield?.panAddress?.country,
+        'IN'
+    ];
+    const mobileCandidates = [
+        phoneNumber,
+        Array.isArray(contactInfo?.PhoneInfo) ? contactInfo.PhoneInfo.find((item) => String(item?.typeCode || '').toUpperCase() === 'M')?.Number : null,
+        Array.isArray(contactInfo?.PhoneInfo) ? contactInfo.PhoneInfo[0]?.Number : null
+    ];
+    const emailCandidates = [
+        Array.isArray(contactInfo?.EmailAddressInfo) ? contactInfo.EmailAddressInfo[0]?.EmailAddress : null,
+        gstPrincipalAddress?.emailId
+    ];
+
+    const pickFirst = (values) => values.find((value) => String(value || '').trim()) || null;
+    const state = pickFirst(stateCandidates);
+    const city = pickFirst(cityCandidates);
+    const pincode = pickFirst(pinCandidates);
+    const addressText = pickFirst(addressTextCandidates);
+    const country = String(pickFirst(countryCandidates) || 'IN').trim().toUpperCase();
+    const mobile = pickFirst(mobileCandidates);
+    const email = pickFirst(emailCandidates);
+    const addressJson = {
+        address: addressText,
+        line1: gstPrincipalAddress?.address || equifaxAddress?.Address || null,
+        line2: gstPrincipalAddress?.tradeNameOfBusiness || null,
+        city,
+        district: Array.isArray(splitAddress?.district) ? splitAddress.district[0] : splitAddress?.district || null,
+        state,
+        pincode,
+        country,
+        locality: Array.isArray(splitAddress?.addressLine) ? splitAddress.addressLine[0] : splitAddress?.addressLine || null,
+        source: 'SIGNZY_PHONE_TO_CREDIT_AND_BUSINESS_DETAILS',
+        rawEquifaxAddress: equifaxAddress || null,
+        rawGstAddress: gstPrincipalAddress || null
+    };
+
+    return {
+        providerName: 'SIGNZY_PHONE_TO_CREDIT_AND_BUSINESS_DETAILS',
+        pan: panNumber || null,
+        fullname: fullName,
+        first_name: firstName,
+        middle_name: middleName,
+        last_name: lastName,
+        gender,
+        dob,
+        mobile: mobile ? normalizeMobileForComparison(mobile) : null,
+        email,
+        pan_type: 'SIGNZY_PHONE_TO_CREDIT_AND_BUSINESS_DETAILS',
+        aadhaar_number: String(result?.muleSheild?.pan?.maskedAadhaarNumber || '').trim() || null,
+        aadhaar_linked: null,
+        address: addressJson,
+        address_json: addressJson,
+        upiDetails,
+        equifax,
+        muleSheild,
+        gstDetails: result?.gstDetails || null,
+        rawResult: result
+    };
+}
+
+async function fetchPhoneToCreditAndBusinessDetailsFromSignzy({ phoneNumber, name = null, nddSearchType = 'individual' } = {}) {
+    if (!SIGNZY_PHONE_TO_CREDIT_AND_BUSINESS_DETAILS_URL || !SIGNZY_DIGILOCKER_AUTH_TOKEN) {
+        throw new Error('Signzy phone to credit and business details is not configured');
+    }
+    const normalizedPhoneNumber = normalizeMobileForComparison(phoneNumber);
+    if (normalizedPhoneNumber.length !== 10) {
+        throw new Error('A valid mobile number is required for Signzy phone-to-credit lookup');
+    }
+
+    const requestBody = {
+        phoneNumber: normalizedPhoneNumber
+    };
+    const normalizedName = String(name || '').trim();
+    if (normalizedName) requestBody.name = normalizedName;
+    const normalizedSearchType = String(nddSearchType || '').trim();
+    if (normalizedSearchType) requestBody.nddSearchType = normalizedSearchType;
+
+    const response = await fetch(SIGNZY_PHONE_TO_CREDIT_AND_BUSINESS_DETAILS_URL, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            Authorization: SIGNZY_DIGILOCKER_AUTH_TOKEN
+        },
+        body: JSON.stringify(requestBody)
+    });
+
+    const rawText = await response.text();
+    let payload = {};
+    try {
+        payload = rawText ? JSON.parse(rawText) : {};
+    } catch (_error) {
+        payload = { raw: rawText };
+    }
+
+    if (!response.ok) {
+        const message = extractProviderErrorMessage(payload, `Signzy phoneToCreditAndBusinessDetails failed with status ${response.status}`);
+        const err = new Error(message);
+        err.statusCode = response.status;
+        err.payload = payload;
+        throw err;
+    }
+
+    return {
+        responseJson: payload,
+        normalizedResult: normalizePhoneToCreditAndBusinessDetailsResult(payload, normalizedPhoneNumber)
+    };
+}
+
 async function saveDigilockerSession({ requestId, userId, mobile, email, payload }) {
     await db.execute(
         `INSERT INTO e_aadhaar_verifications
@@ -8298,6 +8468,7 @@ registerAuthRoutes(app, {
     getSavedPanVerification,
     extractPanLinkedMobile,
     verifyPanWithDigitap,
+    fetchPhoneToCreditAndBusinessDetailsFromSignzy,
     buildVerifiedFullName,
     updateUserRecordSafely,
     fetchAndStoreCrifCreditReportService,

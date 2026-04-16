@@ -108,7 +108,7 @@ const cases = [
     estimatedSalaryFromBureau: 40000,
     bureauEstimatedLoanAmount: 16000
   }),
-  evaluateSnapshotCase('Phase 3C: CIBIL 680, small-credit method lowers amount to 22000', {
+  evaluateSnapshotCase('Phase 3C: CIBIL 680, multi-method average rounds to 29000', {
     cibilScore: 680,
     monthlySalary: 90000,
     totalSalary: 90000,
@@ -148,6 +148,16 @@ const cases = [
     settlementLast3Years: 0,
     activeLoansCount: 0,
     hasBureauLoanSignal: true
+  }),
+  evaluateSnapshotCase('Phase 4B: CIBIL 780, salary and bureau average -> 42000', {
+    cibilScore: 780,
+    monthlySalary: 100000,
+    totalSalary: 100000,
+    salarySource: 'ACCOUNT_AGGREGATOR',
+    settlementLast3Years: 0,
+    activeLoansCount: 0,
+    hasBureauLoanSignal: true,
+    bureauEstimatedLoanAmount: 20000
   }),
   evaluateSnapshotCase('Phase 4: CIBIL 780 with active loans -> reject', {
     cibilScore: 780,

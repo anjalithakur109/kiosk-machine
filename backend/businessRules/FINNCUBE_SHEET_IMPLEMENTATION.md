@@ -62,7 +62,7 @@ Implementation intent:
 - Personal loan in last 3 months `>= 20000`
 - Total borrowing in last 2 years `>= 50000`
 - CIBIL score should satisfy segment rule
-- Overdue in last 6 months `<= 5000`
+- Overdue in last 6 months `<= 25000`
 - Max DPD in last 3 months `<= 5`
 - No write-off/default/settlement in last 3 months
 - From AA: no bounce in 1 month and fewer than 6 bounces in 3 months
@@ -112,7 +112,7 @@ Amount methods from sheet:
 Implementation intent:
 - keep `MULTI_METHOD_DYNAMIC`
 - compute four candidate amounts
-- choose the lowest positive eligible amount
+- choose the average of all positive eligible amounts
 - round down to nearest `1000`
 
 ### 4. CIBIL Greater Than 700
@@ -242,7 +242,7 @@ Required behavior:
 ### 600-700
 - score `680`, all mandatory checks pass, AA total salary `90000` -> salary method gives `36000`
 - score `680`, bureau salary estimate only `42000` -> bureau method gives `16000`
-- multiple methods available -> choose lowest positive eligible amount
+- multiple methods available -> choose the average of the positive eligible amounts
 
 ### >700
 - score `780`, salary `160000`, no active loans, no settlement in 3 years, AA salary -> approve `80000`

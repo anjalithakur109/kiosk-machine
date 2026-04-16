@@ -186,7 +186,7 @@
       },
       "approvalPolicy": {
         "type": "MULTI_METHOD_DYNAMIC",
-        "selection": "LOWEST_POSITIVE_ELIGIBLE_AMOUNT",
+        "selection": "AVERAGE_POSITIVE_ELIGIBLE_AMOUNT",
         "maxLoanAmount": 50000,
         "maxTenureDays": 45
       },
@@ -230,9 +230,9 @@
           "code": "PR_004",
           "field": "overdueAmountLast6Months",
           "operator": "<=",
-          "value": 5000,
+          "value": 25000,
           "missingDataBehavior": "INSUFFICIENT_DATA",
-          "description": "Overdue in last 6 months must be INR 5,000 or less."
+          "description": "Overdue in last 6 months must be INR 25,000 or less."
         },
         {
           "code": "PR_005",
@@ -342,7 +342,7 @@
       },
       "approvalPolicy": {
         "type": "MULTI_METHOD_DYNAMIC",
-        "selection": "LOWEST_POSITIVE_ELIGIBLE_AMOUNT",
+        "selection": "AVERAGE_POSITIVE_ELIGIBLE_AMOUNT",
         "maxLoanAmount": 80000,
         "maxTenureDays": 45
       },

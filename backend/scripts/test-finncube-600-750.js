@@ -51,7 +51,7 @@ const cases = [
     }
   },
   {
-    name: 'Reject when overdue last 6 months is above 5000',
+    name: 'Reject when overdue last 6 months is above 25000',
     input: {
       cibilScore: 680,
       totalSalary: 90000,
@@ -59,7 +59,7 @@ const cases = [
       salarySource: 'ACCOUNT_AGGREGATOR',
       recentPersonalLoanAmountLast3Months: 30000,
       totalBorrowingLast24Months: 120000,
-      overdueAmountLast6Months: 6000,
+      overdueAmountLast6Months: 26000,
       maxDpdLast3Months: 0,
       writeOffLast3Months: 0,
       defaultLast3Months: 0,

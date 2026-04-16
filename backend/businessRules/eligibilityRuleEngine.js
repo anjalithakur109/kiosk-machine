@@ -311,6 +311,7 @@ function evaluateAmountMethod(method, snapshot, schema) {
 function resolveApprovedAmount(segment, snapshot, schema) {
   const approvalPolicy = segment?.approvalPolicy || {}
   const type = String(approvalPolicy.type || '').trim().toUpperCase()
+  const selection = String(approvalPolicy.selection || 'LOWEST_POSITIVE_ELIGIBLE_AMOUNT').trim().toUpperCase()
   const roundingNearest = schema?.globalPolicies?.roundingPolicy?.nearest || 1000
 
   if (type === 'FIXED_AMOUNT') {
@@ -365,8 +366,11 @@ function resolveApprovedAmount(segment, snapshot, schema) {
       }
     }
 
+    const selectedAmount = selection === 'AVERAGE_POSITIVE_ELIGIBLE_AMOUNT'
+      ? eligibleAmounts.reduce((sum, amount) => sum + amount, 0) / eligibleAmounts.length
+      : Math.min(...eligibleAmounts)
     const rawAmount = Math.min(
-      Math.min(...eligibleAmounts),
+      selectedAmount,
       Number(approvalPolicy.maxLoanAmount || Number.MAX_SAFE_INTEGER)
     )
 

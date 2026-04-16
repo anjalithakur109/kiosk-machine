@@ -148,7 +148,7 @@ New fields:
 - `510-599` CIBIL:
   salary must be `>= 25000`, no settlement/default in last 3 months, overdue in last 3 months must be `<= 5000`, loan amount is `40%` of salary capped at `20000`, interest `1.25%` per day, PF `12%`.
 - `600-700` CIBIL:
-  must pass bureau + AA hygiene checks, loan amount is the lowest eligible amount from AA salary, bureau payday-loan average, AA small-credit average, or active-loan-based estimate, capped at `50000`, interest `1%` per day, PF `10%`.
+  must pass bureau + AA hygiene checks, overdue in last 6 months must be `<= 25000`, loan amount is the lowest eligible amount from AA salary, bureau payday-loan average, AA small-credit average, or active-loan-based estimate, capped at `50000`, interest `1%` per day, PF `10%`.
 - `>700` CIBIL:
   salary must be `>= 150000`, salary must be from AA, no active loans, no settlement in 3 years, loan amount `80000`.
 

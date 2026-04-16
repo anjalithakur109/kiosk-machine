@@ -30,7 +30,7 @@ Not yet aligned:
 - Minimum salary: `>= 25000`
 - Loan amount: fixed `10000`
 - Interest per day: `0.01`
-- Processing fee percent: `10` interst rate 1.25% per day 
+- Processing fee percent: `10`
 
 Plain-English business interpretation:
 - this does **not** mean approve every no-score customer
@@ -51,8 +51,8 @@ Implementation intent:
 - No default in last 3 months
 - No overdue above `5000` in last 3 months
 - Loan amount: `40%` of salary with cap `20000`
-- Interest per day: `1.25`
-- Processing fee percent: `12`
+- Interest per day: `1.0`
+- Processing fee percent: `10`
 
 Implementation intent:
 - keep `SALARY_LINKED_CAPPED`

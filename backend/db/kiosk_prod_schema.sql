@@ -180,6 +180,27 @@ CREATE TABLE IF NOT EXISTS digilocker_requests (
   CONSTRAINT fk_digilocker_client FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS phone_to_credit_lookup_logs (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  user_id BIGINT NULL,
+  mobile_number VARCHAR(20) NOT NULL,
+  phone_number VARCHAR(20) NULL,
+  requester_name VARCHAR(255) NULL,
+  ndd_search_type VARCHAR(32) NULL,
+  pan_number VARCHAR(20) NULL,
+  status VARCHAR(32) NOT NULL DEFAULT 'SUCCESS',
+  request_payload JSON NULL,
+  response_payload JSON NULL,
+  normalized_payload JSON NULL,
+  error_message TEXT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_phone_to_credit_mobile (mobile_number),
+  INDEX idx_phone_to_credit_user (user_id),
+  INDEX idx_phone_to_credit_pan (pan_number),
+  INDEX idx_phone_to_credit_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS face_match_attempts (
   id BIGINT AUTO_INCREMENT PRIMARY KEY,
   journey_id BIGINT NOT NULL,

@@ -326,6 +326,7 @@ const HUBBLE_CLIENT_SECRET = String(process.env.HUBBLE_CLIENT_SECRET || '').trim
 const HUBBLE_WEBHOOK_SECRET = String(process.env.HUBBLE_WEBHOOK_SECRET || '').trim();
 const HUBBLE_WEBHOOK_IP_ALLOWLIST = String(process.env.HUBBLE_WEBHOOK_IP_ALLOWLIST || '').trim();
 const CAMS_GENERAL_INGEST_IP_ALLOWLIST = String(process.env.CAMS_GENERAL_INGEST_IP_ALLOWLIST || '3.109.145.80').trim();
+const HUBBLE_VOUCHER_ENABLED = String(process.env.HUBBLE_VOUCHER_ENABLED || 'false').trim().toLowerCase() === 'true';
 const HUBBLE_ORDER_STATUS_POLL_MS = Math.max(30 * 1000, Number(process.env.HUBBLE_ORDER_STATUS_POLL_MS || 60 * 1000));
 const HUBBLE_ORDER_MAX_POLL_ATTEMPTS = Math.max(1, Math.min(10, Number(process.env.HUBBLE_ORDER_MAX_POLL_ATTEMPTS || 5)));
 const HUBBLE_ORDER_MAX_AGE_MINUTES = Math.max(5, Number(process.env.HUBBLE_ORDER_MAX_AGE_MINUTES || 15));
@@ -1423,6 +1424,25 @@ async function placeHubbleVoucherOrder({
         requestPayload.recipientDetails = recipientDetails;
     }
 
+    if (!HUBBLE_VOUCHER_ENABLED) {
+        return {
+            loan_id: loan.loan_id,
+            user_id: Number.isFinite(Number(loan.user_id)) ? Number(loan.user_id) : null,
+            email: String(loan.email || '').trim().toLowerCase() || null,
+            product_id: productId,
+            product_title: productTitle || null,
+            reference_id: resolvedReferenceId,
+            amount: Number(amount || 0),
+            status: 'DISABLED',
+            disabled: true,
+            vouchers: [],
+            request_payload: requestPayload,
+            response_payload: {
+                message: 'Hubble voucher flow is disabled'
+            }
+        };
+    }
+
     await executeHubbleDb(
         `INSERT INTO voucher_orders
          (loan_id, user_id, email, product_id, product_title, reference_id, amount, status, customer_details_json, recipient_details_json, denomination_details_json, request_payload)
@@ -1471,6 +1491,9 @@ async function placeHubbleVoucherOrder({
 
 let voucherPollingWorkerRunning = false;
 async function processVoucherOrderPollingJobs() {
+    if (!HUBBLE_VOUCHER_ENABLED) {
+        return;
+    }
     if (voucherPollingWorkerRunning) return;
     voucherPollingWorkerRunning = true;
     try {
@@ -4019,6 +4042,32 @@ async function ensureSanctionEmailRetryJobsTable() {
     await db.execute(sql);
 }
 
+async function ensurePhoneToCreditLookupLogsTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS phone_to_credit_lookup_logs (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            user_id INT NULL,
+            mobile_number VARCHAR(20) NOT NULL,
+            phone_number VARCHAR(20) NULL,
+            requester_name VARCHAR(255) NULL,
+            ndd_search_type VARCHAR(32) NULL,
+            pan_number VARCHAR(20) NULL,
+            status VARCHAR(32) NOT NULL DEFAULT 'SUCCESS',
+            request_payload JSON NULL,
+            response_payload JSON NULL,
+            normalized_payload JSON NULL,
+            error_message TEXT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_phone_to_credit_mobile (mobile_number),
+            INDEX idx_phone_to_credit_user (user_id),
+            INDEX idx_phone_to_credit_pan (pan_number),
+            INDEX idx_phone_to_credit_status (status)
+        )
+    `;
+    await db.execute(sql);
+}
+
 async function ensureVoucherOrdersTable() {
     const sql = `
         CREATE TABLE IF NOT EXISTS voucher_orders (
@@ -5277,6 +5326,43 @@ function normalizePhoneToCreditAndBusinessDetailsResult(responseJson = {}, phone
         gstDetails: result?.gstDetails || null,
         rawResult: result
     };
+}
+
+async function savePhoneToCreditLookupLog({
+    userId = null,
+    mobileNumber = null,
+    phoneNumber = null,
+    requesterName = null,
+    nddSearchType = null,
+    panNumber = null,
+    status = 'SUCCESS',
+    requestPayload = null,
+    responsePayload = null,
+    normalizedPayload = null,
+    errorMessage = null
+} = {}) {
+    try {
+        await db.execute(
+            `INSERT INTO phone_to_credit_lookup_logs
+             (user_id, mobile_number, phone_number, requester_name, ndd_search_type, pan_number, status, request_payload, response_payload, normalized_payload, error_message)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+                Number.isFinite(Number(userId)) ? Number(userId) : null,
+                String(mobileNumber || phoneNumber || '').trim() || null,
+                String(phoneNumber || mobileNumber || '').trim() || null,
+                String(requesterName || '').trim() || null,
+                String(nddSearchType || '').trim() || null,
+                String(panNumber || '').trim().toUpperCase() || null,
+                String(status || 'SUCCESS').trim().toUpperCase(),
+                requestPayload == null ? null : JSON.stringify(requestPayload),
+                responsePayload == null ? null : JSON.stringify(responsePayload),
+                normalizedPayload == null ? null : JSON.stringify(normalizedPayload),
+                errorMessage ? String(errorMessage).trim() : null
+            ]
+        );
+    } catch (error) {
+        console.error('[phone-to-credit] lookup log insert failed', error.message);
+    }
 }
 
 async function fetchPhoneToCreditAndBusinessDetailsFromSignzy({ phoneNumber, name = null, nddSearchType = 'individual' } = {}) {
@@ -7885,6 +7971,9 @@ ensureEmailOtpTable().catch((err) => {
 ensureTroubleLoginRequestsTable().catch((err) => {
     console.error('Trouble Login Requests Table Init Error:', err.message);
 });
+ensurePhoneToCreditLookupLogsTable().catch((err) => {
+    console.error('Phone To Credit Lookup Logs Table Init Error:', err.message);
+});
 ensureLoanJourneysTable().catch((err) => {
     console.error('Loan Journeys Table Init Error:', err.message);
 });
@@ -7986,14 +8075,16 @@ setInterval(() => {
 processSanctionEmailRetryJobs().catch((error) => {
     console.error('[SANCTION_EMAIL_RETRY] Initial run error', error.message);
 });
-setInterval(() => {
+if (HUBBLE_VOUCHER_ENABLED) {
+    setInterval(() => {
+        processVoucherOrderPollingJobs().catch((error) => {
+            console.error('[HUBBLE_VOUCHER] Unhandled polling interval error', error.message);
+        });
+    }, HUBBLE_ORDER_STATUS_POLL_MS);
     processVoucherOrderPollingJobs().catch((error) => {
-        console.error('[HUBBLE_VOUCHER] Unhandled polling interval error', error.message);
+        console.error('[HUBBLE_VOUCHER] Initial polling error', error.message);
     });
-}, HUBBLE_ORDER_STATUS_POLL_MS);
-processVoucherOrderPollingJobs().catch((error) => {
-    console.error('[HUBBLE_VOUCHER] Initial polling error', error.message);
-});
+}
 
 const UNUSED_API_BLOCKLIST = new Set([
     'GET /',
@@ -8297,7 +8388,8 @@ registerLoanRoutes(app, {
     getVoucherOrderByLoanId,
     normalizeVoucherOrderStatus,
     fetchHubbleProductById,
-    placeHubbleVoucherOrder
+    placeHubbleVoucherOrder,
+    HUBBLE_VOUCHER_ENABLED
 });
 
 registerWebhookRoutes(app, {
@@ -8504,7 +8596,8 @@ registerAuthRoutes(app, {
     PRE_APPROVED_LOAN_AMOUNT,
     insertOfferDecisionAuditLog,
     getFriendlyDecisionReason,
-    issueUserAccessToken: userAccessTokenService.issueToken
+    issueUserAccessToken: userAccessTokenService.issueToken,
+    savePhoneToCreditLookupLog
 });
 
 registerSupportRoutes(app, {

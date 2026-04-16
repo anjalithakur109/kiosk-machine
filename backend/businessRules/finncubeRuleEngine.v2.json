@@ -114,8 +114,8 @@
       },
       "productCode": "INSTANT_SUBPRIME_SALARY_LINKED",
       "pricing": {
-        "interestPerDay": 0.0125,
-        "processingFeePercent": 12,
+        "interestPerDay": 0.01,
+        "processingFeePercent": 10,
         "gstApplicable": true
       },
       "approvalPolicy": {
@@ -339,8 +339,8 @@
       },
       "productCode": "INSTANT_SUPER_PRIME_80K",
       "pricing": {
-        "interestPerDay": null,
-        "processingFeePercent": null,
+        "interestPerDay": 0.01,
+        "processingFeePercent": 10,
         "gstApplicable": true
       },
       "approvalPolicy": {

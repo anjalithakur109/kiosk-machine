@@ -38,7 +38,8 @@ function registerLoanRoutes(app, deps) {
     getVoucherOrderByLoanId,
     normalizeVoucherOrderStatus,
     fetchHubbleProductById,
-    placeHubbleVoucherOrder
+    placeHubbleVoucherOrder,
+    HUBBLE_VOUCHER_ENABLED
   } = deps
   const { getPanBlacklistStatus, normalizePan: normalizeBlacklistPan } = require('../services/panBlacklistService')
 
@@ -973,15 +974,6 @@ function registerLoanRoutes(app, deps) {
     }
 
     try {
-      const existingVoucherOrder = await getVoucherOrderByLoanId(loanId)
-      if (existingVoucherOrder && ['PENDING', 'PROCESSING', 'SUCCESS'].includes(normalizeVoucherOrderStatus(existingVoucherOrder.status))) {
-        return res.status(409).json({
-          success: false,
-          message: 'Voucher order already exists for this loan',
-          voucherOrder: existingVoucherOrder
-        })
-      }
-
       const loanRows = await db.query(
         `SELECT loan_id, user_id, mobile_number, email, customer_name, stage
          FROM loan_journeys
@@ -996,6 +988,59 @@ function registerLoanRoutes(app, deps) {
       const loan = loanRows[0]
       if (!EMAIL_REGEX.test(String(loan.email || '').trim().toLowerCase())) {
         return res.status(400).json({ success: false, message: 'Loan email is missing or invalid' })
+      }
+
+      if (!HUBBLE_VOUCHER_ENABLED) {
+        if (markAsDisbursed) {
+          await db.execute(
+            `UPDATE loan_journeys
+             SET stage = 'DISBURSED',
+                 disbursed_at = COALESCE(disbursed_at, NOW())
+             WHERE loan_id = ?`,
+            [loanId]
+          )
+          await refreshLoanOperationalState(loanId)
+          await logJourneyStepEvent({
+            userId: Number.isFinite(Number(loan.user_id)) ? Number(loan.user_id) : null,
+            mobileNumber: loan.mobile_number || null,
+            loanId,
+            stepCode: 'DISBURSAL_COMPLETED',
+            stepNumber: 7,
+            eventType: 'COMPLETED',
+            eventStatus: 'SUCCESS',
+            eventMessage: 'Loan marked as disbursed without Hubble voucher order',
+            responsePayload: {
+              productId,
+              amount,
+              referenceId,
+              hubbleVoucherEnabled: false
+            }
+          })
+        }
+
+        return res.json({
+          success: true,
+          message: markAsDisbursed
+            ? 'Loan marked as disbursed; Hubble voucher flow is disabled'
+            : 'Hubble voucher flow is disabled',
+          voucherOrder: {
+            loan_id: loanId,
+            reference_id: referenceId,
+            product_id: productId,
+            amount,
+            status: 'DISABLED',
+            disabled: true
+          }
+        })
+      }
+
+      const existingVoucherOrder = await getVoucherOrderByLoanId(loanId)
+      if (existingVoucherOrder && ['PENDING', 'PROCESSING', 'SUCCESS'].includes(normalizeVoucherOrderStatus(existingVoucherOrder.status))) {
+        return res.status(409).json({
+          success: false,
+          message: 'Voucher order already exists for this loan',
+          voucherOrder: existingVoucherOrder
+        })
       }
 
       const customerDetails = {
@@ -1080,6 +1125,16 @@ function registerLoanRoutes(app, deps) {
     }
 
     try {
+      if (!HUBBLE_VOUCHER_ENABLED) {
+        const voucherOrder = await getVoucherOrderByLoanId(loanId)
+        return res.json({
+          success: true,
+          disabled: true,
+          message: 'Hubble voucher flow is disabled',
+          voucherOrder: voucherOrder || null
+        })
+      }
+
       const voucherOrder = await getVoucherOrderByLoanId(loanId)
       if (!voucherOrder) {
         return res.status(404).json({ success: false, message: 'Voucher order not found' })

@@ -186,6 +186,28 @@ CREATE TABLE IF NOT EXISTS pan_details (
     INDEX idx_pan_details_pan (pan)
 );
 
+-- Phone-to-Credit lookup storage
+CREATE TABLE IF NOT EXISTS phone_to_credit_lookup_logs (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NULL,
+    mobile_number VARCHAR(20) NOT NULL,
+    phone_number VARCHAR(20) NULL,
+    requester_name VARCHAR(255) NULL,
+    ndd_search_type VARCHAR(32) NULL,
+    pan_number VARCHAR(20) NULL,
+    status VARCHAR(32) NOT NULL DEFAULT 'SUCCESS',
+    request_payload JSON NULL,
+    response_payload JSON NULL,
+    normalized_payload JSON NULL,
+    error_message TEXT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_phone_to_credit_mobile (mobile_number),
+    INDEX idx_phone_to_credit_user (user_id),
+    INDEX idx_phone_to_credit_pan (pan_number),
+    INDEX idx_phone_to_credit_status (status)
+);
+
 -- Credit bureau pulls and full raw bureau responses
 CREATE TABLE IF NOT EXISTS credit_bureau_checks (
     id INT AUTO_INCREMENT PRIMARY KEY,

@@ -34,6 +34,7 @@ function registerAuthRoutes(app, deps) {
     extractPanLinkedMobile,
     verifyPanWithDigitap,
     fetchPhoneToCreditAndBusinessDetailsFromSignzy,
+    savePhoneToCreditLookupLog,
     buildVerifiedFullName,
     updateUserRecordSafely,
     fetchAndStoreCrifCreditReportService,
@@ -193,6 +194,55 @@ function registerAuthRoutes(app, deps) {
     }
   }
 
+  function buildPanVerificationFromPhoneToCreditRow(row = {}, fallbackPan = null) {
+    const panNumber = normalizePan(row.pan_number || fallbackPan || row.pan || '')
+    if (!panNumber) return null
+
+    let normalizedPayload = null
+    try {
+      normalizedPayload = typeof row.normalized_payload === 'string'
+        ? JSON.parse(row.normalized_payload)
+        : row.normalized_payload
+    } catch (_error) {
+      normalizedPayload = null
+    }
+
+    let responsePayload = null
+    try {
+      responsePayload = typeof row.response_payload === 'string'
+        ? JSON.parse(row.response_payload)
+        : row.response_payload
+    } catch (_error) {
+      responsePayload = null
+    }
+
+    const cachedResult = normalizedPayload && typeof normalizedPayload === 'object'
+      ? { ...normalizedPayload }
+      : responsePayload?.result && typeof responsePayload.result === 'object'
+        ? { ...responsePayload.result }
+        : {
+            pan: panNumber,
+            fullname: row.requester_name || null
+          }
+
+    cachedResult.pan = panNumber
+    cachedResult.mobile = cachedResult.mobile || row.mobile_number || row.phone_number || null
+    cachedResult.address_json = cachedResult.address_json || cachedResult.address || {}
+    cachedResult.address = cachedResult.address || cachedResult.address_json || {}
+
+    return {
+      isValid: true,
+      fromCache: true,
+      clientRefNum: row.client_ref_num || null,
+      responseJson: {
+        result_code: row.api_result_code || 101,
+        request_id: row.request_id || null,
+        client_ref_num: row.client_ref_num || null,
+        result: cachedResult
+      }
+    }
+  }
+
   async function resolveStoredPanVerificationForLogin({ mobile, userId = null, knownPanNumbers = [] } = {}) {
     const candidatePanNumbers = knownPanNumbers
       .map((value) => normalizePan(value))
@@ -230,6 +280,27 @@ function registerAuthRoutes(app, deps) {
     const mobileRow = mobileUserRows[0] || null
     if (mobileRow) {
       const cached = buildPanVerificationFromStoredRow(mobileRow, mobileRow.pan || null)
+      if (cached) return cached
+    }
+
+    const phoneToCreditRows = await db.query(
+      `SELECT *
+       FROM phone_to_credit_lookup_logs
+       WHERE mobile_number = ?
+          OR (? IS NOT NULL AND user_id = ?)
+          OR pan_number IN (${candidatePanNumbers.length ? candidatePanNumbers.map(() => '?').join(',') : 'NULL'})
+       ORDER BY updated_at DESC, id DESC
+       LIMIT 1`,
+      [
+        normalizedMobile || mobile,
+        Number.isFinite(userId) ? userId : null,
+        Number.isFinite(userId) ? userId : null,
+        ...candidatePanNumbers
+      ]
+    )
+    const phoneToCreditRow = phoneToCreditRows[0] || null
+    if (phoneToCreditRow) {
+      const cached = buildPanVerificationFromPhoneToCreditRow(phoneToCreditRow, phoneToCreditRow.pan_number || candidatePanNumbers[0] || null)
       if (cached) return cached
     }
 
@@ -586,17 +657,18 @@ function registerAuthRoutes(app, deps) {
       let panNumber = null
       let panAddress = null
       let verifiedName = null
+      const phoneToCreditLookupRequest = {
+        phoneNumber: mobile,
+        name: phoneToCreditName,
+        nddSearchType: 'individual'
+      }
 
       try {
         console.info('[auth][phone-to-credit] starting lookup', {
           mobile: normalizeMobileForComparison(mobile),
           hasKnownName: Boolean(phoneToCreditName)
         })
-        phoneToCreditResult = await fetchPhoneToCreditAndBusinessDetailsFromSignzy({
-          phoneNumber: mobile,
-          name: phoneToCreditName,
-          nddSearchType: 'individual'
-        })
+        phoneToCreditResult = await fetchPhoneToCreditAndBusinessDetailsFromSignzy(phoneToCreditLookupRequest)
         panData = phoneToCreditResult.normalizedResult || {}
         panNumber = normalizePan(panData.pan || '')
         if (!panNumber) {
@@ -624,8 +696,33 @@ function registerAuthRoutes(app, deps) {
           mobile: normalizeMobileForComparison(mobile),
           panNumber
         })
+        await savePhoneToCreditLookupLog({
+          userId: mobileUser?.id || null,
+          mobileNumber: mobile,
+          phoneNumber: mobile,
+          requesterName: phoneToCreditName,
+          nddSearchType: 'individual',
+          panNumber,
+          status: 'SUCCESS',
+          requestPayload: phoneToCreditLookupRequest,
+          responsePayload: phoneToCreditResult.responseJson || null,
+          normalizedPayload: phoneToCreditResult.normalizedResult || null
+        })
       } catch (error) {
         console.warn('Signzy phone-to-credit lookup failed during login:', error.message)
+        await savePhoneToCreditLookupLog({
+          userId: mobileUser?.id || null,
+          mobileNumber: mobile,
+          phoneNumber: mobile,
+          requesterName: phoneToCreditName,
+          nddSearchType: 'individual',
+          panNumber: null,
+          status: 'FAILED',
+          requestPayload: phoneToCreditLookupRequest,
+          responsePayload: error.payload || null,
+          normalizedPayload: null,
+          errorMessage: error.message
+        })
         const storedVerification = await resolveStoredPanVerificationForLogin({
           mobile,
           userId: mobileUser?.id || null,
@@ -686,36 +783,6 @@ function registerAuthRoutes(app, deps) {
               verifiedName
             }
           })
-        }
-
-        if (panVerification && !panVerification.fromCache) {
-          const panResult = panVerification.responseJson.result || {}
-          await db.execute(
-            `INSERT INTO pan_details 
-            (user_id, mobile_number, pan, pan_type, fullname, first_name, middle_name, last_name, gender, aadhaar_number, aadhaar_linked, dob, mobile, email, address_json, api_result_code, request_id, client_ref_num, response_payload)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [
-              targetUser.id,
-              mobile,
-              panNumber,
-              panResult.pan_type || null,
-              panResult.fullname || null,
-              panResult.first_name || null,
-              panResult.middle_name || null,
-              panResult.last_name || null,
-              panResult.gender || null,
-              panResult.aadhaar_number || null,
-              typeof panResult.aadhaar_linked === 'boolean' ? panResult.aadhaar_linked : null,
-              panResult.dob || null,
-              panResult.mobile || null,
-              panResult.email || null,
-              JSON.stringify(panResult.address || {}),
-              panVerification.responseJson.result_code || null,
-              panVerification.responseJson.request_id || null,
-              panVerification.responseJson.client_ref_num || panVerification.clientRefNum,
-              JSON.stringify(panVerification.responseJson)
-            ]
-          )
         }
 
         let creditReport = null
@@ -959,35 +1026,6 @@ function registerAuthRoutes(app, deps) {
         const insertSql = `INSERT INTO users (full_name, mobile_number, pan_number, registered_at_kiosk_id, registration_location) VALUES (?, ?, ?, ?, ?)`
         const insertResult = await db.execute(insertSql, [fullName, mobile, panNumber, resolvedKioskId, location])
 
-        if (panVerification && !panVerification.fromCache) {
-          const panResult = panVerification.responseJson.result || {}
-          await db.execute(
-            `INSERT INTO pan_details 
-            (user_id, mobile_number, pan, pan_type, fullname, first_name, middle_name, last_name, gender, aadhaar_number, aadhaar_linked, dob, mobile, email, address_json, api_result_code, request_id, client_ref_num, response_payload)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [
-              insertResult.insertId,
-              mobile,
-              panNumber,
-              panResult.pan_type || null,
-              panResult.fullname || null,
-              panResult.first_name || null,
-              panResult.middle_name || null,
-              panResult.last_name || null,
-              panResult.gender || null,
-              panResult.aadhaar_number || null,
-              typeof panResult.aadhaar_linked === 'boolean' ? panResult.aadhaar_linked : null,
-              panResult.dob || null,
-              panResult.mobile || null,
-              panResult.email || null,
-              JSON.stringify(panResult.address || {}),
-              panVerification.responseJson.result_code || null,
-              panVerification.responseJson.request_id || null,
-              panVerification.responseJson.client_ref_num || panVerification.clientRefNum,
-              JSON.stringify(panVerification.responseJson)
-            ]
-          )
-        }
         const brePassRow = await findActiveBrePass({
           userId: insertResult.insertId || null,
           mobileNumber: mobile,

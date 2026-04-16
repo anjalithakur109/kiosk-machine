@@ -128,8 +128,8 @@ New fields:
   "productCode": "INSTANT_SUBPRIME_SALARY_LINKED",
   "pricing": {
     "interestType": "PER_DAY",
-    "interestPerDay": 0.0125,
-    "processingFeePercent": 12,
+  "interestPerDay": 0.01,
+  "processingFeePercent": 10,
     "gstApplicable": true
   },
   "maxTenureDays": 45,
@@ -139,18 +139,18 @@ New fields:
 
 ## Notes
 - V2 is strict about missing underwriting fields and returns `INSUFFICIENT_DATA` rather than silently approving.
-- The super-prime `>700` segment intentionally keeps pricing unset until business finalizes it.
+- The super-prime `>700` segment now uses the same `1%` per day interest and `10%` processing fee policy as the rest of the active bands.
 - Current login and onboarding flows still use the legacy rule path; only `/api/check-eligibility` is version-switched in this change.
 
 ## Active Rule Summary
 - No Score / New to Credit:
   salary must be `>= 25000`, salary must come from AA, loan amount is fixed `10000`, interest `1%` per day, PF `10%`.
 - `510-599` CIBIL:
-  salary must be `>= 25000`, no settlement/default in last 3 months, overdue in last 3 months must be `<= 5000`, loan amount is `40%` of salary capped at `20000`, interest `1.25%` per day, PF `12%`.
+  salary must be `>= 25000`, no settlement/default in last 3 months, overdue in last 3 months must be `<= 5000`, loan amount is `40%` of salary capped at `20000`, interest `1%` per day, PF `10%`.
 - `600-700` CIBIL:
   must pass bureau + AA hygiene checks, overdue in last 6 months must be `<= 25000`, loan amount is the lowest eligible amount from AA salary, bureau payday-loan average, AA small-credit average, or active-loan-based estimate, capped at `50000`, interest `1%` per day, PF `10%`.
 - `>700` CIBIL:
-  salary must be `>= 150000`, salary must be from AA, no active loans, no settlement in 3 years, loan amount `80000`.
+  salary must be `>= 150000`, salary must be from AA, no active loans, no settlement in 3 years, loan amount `80000`, interest `1%` per day, PF `10%`.
 
 ## Policy Control
 The system is rule-driven, not self-learning:

@@ -8,7 +8,7 @@ This test matrix is based on the current backend implementation:
 Important alignment notes:
 
 - The current backend treats `CIBIL <= 0` or missing as the New-to-Credit band. A score of `509` does **not** match New-to-Credit in the active engine.
-- The `510-599` band currently uses `1.25%` per day and `12%` processing fee, not `1%` and `10%`.
+- The `510-599` band currently uses `1%` per day and `10%` processing fee.
 - The current backend split is `600-700` and `>700`, not `600-749` and `>750`.
 - The `>700` band does **not** hard-reject on `activeLoansCount > 0` in the current schema.
 - The current `600-700` band checks more conditions than the pasted summary, including `recentPersonalLoanAmountLast3Months`, `totalBorrowingLast24Months`, `overdueAmountLast6Months`, `maxDpdLast3Months`, `writeOffLast3Months`, `defaultLast3Months`, `settlementLast3Months`, and AA bounce checks.

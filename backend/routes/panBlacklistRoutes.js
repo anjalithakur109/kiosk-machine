@@ -80,6 +80,12 @@ function registerPanBlacklistRoutes(app, deps) {
   const publicBlacklistedMessage = 'Thank you. We are unable to continue with this application at the moment.';
   const publicNotBlacklistedMessage = 'Given pan is not blacklisted';
 
+  const applyPublicCorsHeaders = (res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  };
+
   app.get('/api/admin/pan-blacklist/config', requirePanBlacklistCmsAuth, (_req, res) => {
     res.json({
       success: true,
@@ -122,6 +128,7 @@ function registerPanBlacklistRoutes(app, deps) {
 
   app.get('/api/v1/blacklisted-pans/check/:pan', async (req, res) => {
     try {
+      applyPublicCorsHeaders(res);
       const status = await getPanBlacklistStatus(db, req.params.pan);
       return res.json({
         success: true,
@@ -136,6 +143,11 @@ function registerPanBlacklistRoutes(app, deps) {
         message
       });
     }
+  });
+
+  app.options('/api/v1/blacklisted-pans/check/:pan', (_req, res) => {
+    applyPublicCorsHeaders(res);
+    return res.sendStatus(204);
   });
 
   app.get('/api/admin/pan-blacklist', requirePanBlacklistCmsAuth, async (req, res) => {

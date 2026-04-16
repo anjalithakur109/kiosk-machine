@@ -3,6 +3,7 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
 export function getApiBaseUrl() {
     const envBase = (process.env.REACT_APP_API_BASE_URL || '').trim();
     const host = window.location.hostname;
+    const protocol = String(window.location.protocol || '').trim();
     const isLocalRuntime = LOCAL_HOSTS.has(host);
 
     if (envBase) {
@@ -16,6 +17,10 @@ export function getApiBaseUrl() {
                 normalizedEnvBase = `${parsed.origin}${parsed.pathname}${parsed.search}${parsed.hash}`;
             }
             const envIsLocal = LOCAL_HOSTS.has(parsed.hostname);
+            const isVercelWebRuntime = protocol === 'https:' && host.endsWith('.vercel.app');
+            if (isVercelWebRuntime && !envIsLocal) {
+                return '';
+            }
             if (!isLocalRuntime && envIsLocal) {
                 // Prevent production/staging builds from calling localhost.
                 return '';

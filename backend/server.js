@@ -658,26 +658,35 @@ const parseAllowedOrigins = () => {
         'http://127.0.0.1:3000'
     ];
 
-    const fromApiBase = String(process.env.REACT_APP_API_BASE_URL || '').trim();
-    try {
-        if (fromApiBase) {
-            const parsed = new URL(fromApiBase);
+    const extraOrigins = [
+        process.env.PUBLIC_APP_BASE_URL,
+        process.env.APP_BASE_URL,
+        process.env.REACT_APP_PUBLIC_URL
+    ];
+
+    extraOrigins.forEach((value) => {
+        const trimmed = String(value || '').trim();
+        if (!trimmed) return;
+        try {
+            const parsed = new URL(trimmed);
             defaults.push(parsed.origin);
+        } catch (_e) {
+            // Ignore invalid URLs in env.
         }
-    } catch (_e) {
-        // Ignore invalid URL in env.
-    }
+    });
 
     return new Set([...defaults, ...configured]);
 };
 
 const allowedOrigins = parseAllowedOrigins();
+const CORS_ALLOW_NULL_ORIGIN = String(process.env.CORS_ALLOW_NULL_ORIGIN || 'false').trim().toLowerCase() === 'true';
 app.use(helmet({
     crossOriginResourcePolicy: false
 }));
 app.use(cors({
     origin(origin, callback) {
         if (!origin) return callback(null, true); // curl/postman/no-origin
+        if (origin === 'null' && CORS_ALLOW_NULL_ORIGIN) return callback(null, true);
         if (allowedOrigins.has(origin)) return callback(null, true);
         return callback(null, false);
     }

@@ -129,10 +129,11 @@ function registerPanBlacklistRoutes(app, deps) {
         message: Boolean(status.isBlacklisted) ? publicBlacklistedMessage : publicNotBlacklistedMessage
       });
     } catch (error) {
+      const message = String(error?.message || '').trim() || 'Internal server error';
       return res.status(500).json({
         success: false,
         isBlacklisted: false,
-        message: 'Internal server error'
+        message
       });
     }
   });

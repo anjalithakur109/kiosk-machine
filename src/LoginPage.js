@@ -226,7 +226,14 @@ const LoginPage = () => {
             const requestUrl = `${apiBaseUrl || ''}/api/v1/blacklisted-pans/check/${encodeURIComponent(normalizedPan)}`;
             const response = await fetch(requestUrl, { method: 'GET' });
 
-            const data = await response.json();
+            const rawText = await response.text();
+            let data = {};
+            try {
+                data = rawText ? JSON.parse(rawText) : {};
+            } catch (_error) {
+                data = { raw: rawText };
+            }
+
             if (data?.isBlacklisted) {
                 showPopup('Thank you. We are unable to continue with this application at the moment.', 'error');
                 return { allowed: false, reason: 'blacklisted', data };
@@ -236,11 +243,17 @@ const LoginPage = () => {
                 return { allowed: true, reason: 'allowed', data };
             }
 
-            showPopup('Unable to verify PAN blacklist status right now. Please try again.', 'error');
+            showPopup(
+                String(data?.message || data?.error || 'Unable to verify PAN blacklist status right now. Please try again.'),
+                'error'
+            );
             return { allowed: false, reason: 'check-failed', data };
         } catch (error) {
             console.error('PAN blacklist check failed:', error);
-            showPopup('Unable to verify PAN blacklist status right now. Please try again.', 'error');
+            showPopup(
+                error?.message || 'Unable to verify PAN blacklist status right now. Please try again.',
+                'error'
+            );
             return { allowed: false, reason: 'check-failed', error };
         }
     };

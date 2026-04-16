@@ -34,7 +34,6 @@ async function ensurePanBlacklistTable(db) {
 }
 
 async function getPanBlacklistRecord(db, pan) {
-  await ensurePanBlacklistTable(db);
   const normalizedPan = normalizePan(pan);
   if (!normalizedPan) return null;
 
@@ -74,7 +73,6 @@ async function assertPanNotBlacklisted(db, pan) {
 }
 
 async function listPanBlacklistRecords(db, { status = 'all' } = {}) {
-  await ensurePanBlacklistTable(db);
   const normalizedStatus = String(status || 'all').trim().toLowerCase();
   const params = [];
   const where = [];

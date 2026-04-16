@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import './LoginPage.css';
 import { Link, useNavigate } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
@@ -135,6 +135,7 @@ const LoginPage = () => {
         mobile: false
     });
     const [showPanFallback, setShowPanFallback] = useState(false);
+    const panFallbackRef = useRef(null);
     const [legalModal, setLegalModal] = useState({
         open: false,
         url: '',
@@ -206,6 +207,12 @@ const LoginPage = () => {
         }, 1000);
         return () => clearTimeout(timer);
     }, [otpCooldown]);
+
+    useEffect(() => {
+        if (showPanFallback && panFallbackRef.current) {
+            panFallbackRef.current.focus();
+        }
+    }, [showPanFallback]);
 
     const isValidMobileNumber = (mobile) => /^[6-9]\d{9}$/.test(mobile);
     const isValidPanNumber = (panNumber) => /^[A-Z]{5}[0-9]{4}[A-Z]$/.test(String(panNumber || '').trim().toUpperCase());
@@ -459,7 +466,7 @@ const LoginPage = () => {
                     });
                     return;
                 }
-            } else if (data?.error === 'PAN_LOOKUP_UNAVAILABLE') {
+            } else if (data?.error === 'PAN_LOOKUP_UNAVAILABLE' || response.status === 503) {
                 setShowPanFallback(true);
                 showPopup(normalizeLoginErrorMessage(data.message), "error");
             } else {
@@ -687,6 +694,9 @@ const LoginPage = () => {
 
                         {showPanFallback && (
                             <div className="form-group slide-down">
+                                <div style={{ marginBottom: '8px', fontSize: '1.05rem', fontWeight: 700, color: '#b45309' }}>
+                                    We could not fetch PAN details for this mobile number. Please enter your PAN number to continue.
+                                </div>
                                 <label htmlFor="panNumber" className="mobile-otp-label">PAN Number <span className="required">*</span></label>
                                 <input
                                     type="text"
@@ -704,6 +714,7 @@ const LoginPage = () => {
                                     autoCorrect="off"
                                     autoCapitalize="characters"
                                     spellCheck="false"
+                                    ref={panFallbackRef}
                                 />
                             </div>
                         )}

@@ -92,6 +92,17 @@ function roundDownToNearest(amount, nearest) {
   return Math.floor(numericAmount / numericNearest) * numericNearest
 }
 
+function applyLoanAmountConstraints(amount, approvalPolicy = {}, schema = {}) {
+  const roundedAmount = roundDownToNearest(amount, schema?.globalPolicies?.roundingPolicy?.nearest || 1000)
+  const minimumAmount = toNumber(approvalPolicy.minLoanAmount)
+
+  if (minimumAmount === null) {
+    return roundedAmount
+  }
+
+  return Math.max(roundedAmount, minimumAmount)
+}
+
 function getFieldValue(payload, field) {
   if (!field) return null
   return String(field)
@@ -316,7 +327,7 @@ function resolveApprovedAmount(segment, snapshot, schema) {
 
   if (type === 'FIXED_AMOUNT') {
     return {
-      amount: roundDownToNearest(approvalPolicy.loanAmount, roundingNearest),
+      amount: applyLoanAmountConstraints(approvalPolicy.loanAmount, approvalPolicy, schema),
       calculation: 'FIXED_AMOUNT'
     }
   }
@@ -340,7 +351,7 @@ function resolveApprovedAmount(segment, snapshot, schema) {
       ? salaryValue * Number(approvalPolicy.multiplier || 0)
       : Math.min(salaryValue * Number(approvalPolicy.multiplier || 0), configuredCap)
     return {
-      amount: roundDownToNearest(rawAmount, roundingNearest),
+      amount: applyLoanAmountConstraints(rawAmount, approvalPolicy, schema),
       calculation: 'SALARY_LINKED_CAPPED'
     }
   }
@@ -375,7 +386,7 @@ function resolveApprovedAmount(segment, snapshot, schema) {
     )
 
     return {
-      amount: roundDownToNearest(rawAmount, roundingNearest),
+      amount: applyLoanAmountConstraints(rawAmount, approvalPolicy, schema),
       calculation: 'MULTI_METHOD_DYNAMIC',
       reasons: methodOutcomes.flatMap((item) => item.reasons || [])
     }

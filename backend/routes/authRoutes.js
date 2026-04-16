@@ -243,6 +243,39 @@ function registerAuthRoutes(app, deps) {
     }
   }
 
+  function buildPanVerificationFromManualPan({ panNumber, mobile, name = null }) {
+    const normalizedPan = normalizePan(panNumber || '')
+    if (!normalizedPan) return null
+
+    const normalizedMobile = normalizeMobileForComparison(mobile)
+    const normalizedName = String(name || '').trim() || null
+    return {
+      isValid: true,
+      fromCache: false,
+      clientRefNum: null,
+      responseJson: {
+        result_code: 101,
+        request_id: null,
+        client_ref_num: null,
+        result: {
+          pan: normalizedPan,
+          fullname: normalizedName,
+          first_name: normalizedName ? normalizedName.split(/\s+/)[0] : null,
+          middle_name: null,
+          last_name: normalizedName ? normalizedName.split(/\s+/).slice(1).join(' ') || null : null,
+          gender: null,
+          aadhaar_number: null,
+          aadhaar_linked: null,
+          dob: null,
+          mobile: normalizedMobile || null,
+          email: null,
+          address_json: {},
+          address: {}
+        }
+      }
+    }
+  }
+
   async function resolveStoredPanVerificationForLogin({ mobile, userId = null, knownPanNumbers = [] } = {}) {
     const candidatePanNumbers = knownPanNumbers
       .map((value) => normalizePan(value))
@@ -592,6 +625,7 @@ function registerAuthRoutes(app, deps) {
 
   app.post('/api/login', async (req, res) => {
     const { mobile, otp } = req.body
+    const providedPanNumber = normalizePan(req.body?.panNumber || req.body?.pan || '')
     if (!mobile || !otp) return res.status(400).json({ message: 'Mobile and OTP are required' })
     if (isDemoDisbursalCredential({ mobile, otp })) {
       const accessToken = issueUserAccessToken({ mobile: DEMO_DISBURSAL_MOBILE })
@@ -726,7 +760,7 @@ function registerAuthRoutes(app, deps) {
         const storedVerification = await resolveStoredPanVerificationForLogin({
           mobile,
           userId: mobileUser?.id || null,
-          knownPanNumbers: [mobileUser?.pan_number, leadRows[0]?.pan_number]
+          knownPanNumbers: [providedPanNumber, mobileUser?.pan_number, leadRows[0]?.pan_number]
         })
 
         if (storedVerification) {
@@ -738,6 +772,39 @@ function registerAuthRoutes(app, deps) {
             panNumber,
             providerError: error.message
           })
+        }
+
+        if (!panVerification || !panNumber) {
+          if (providedPanNumber) {
+            panVerification = buildPanVerificationFromManualPan({
+              panNumber: providedPanNumber,
+              mobile,
+              name: phoneToCreditName || mobileUser?.full_name || leadRows[0]?.full_name || null
+            })
+            panData = panVerification?.responseJson?.result || {}
+            panNumber = normalizePan(panData.pan || providedPanNumber)
+            console.info('[auth][phone-to-credit] using PAN provided by client after provider failure', {
+              mobile: normalizeMobileForComparison(mobile),
+              panNumber,
+              providerError: error.message
+            })
+            await savePhoneToCreditLookupLog({
+              userId: mobileUser?.id || null,
+              mobileNumber: mobile,
+              phoneNumber: mobile,
+              requesterName: phoneToCreditName,
+              nddSearchType: 'individual',
+              panNumber,
+              status: 'FALLBACK_PAN_PROVIDED',
+              requestPayload: {
+                ...phoneToCreditLookupRequest,
+                fallbackPanNumber: panNumber
+              },
+              responsePayload: null,
+              normalizedPayload: panVerification?.responseJson?.result || null,
+              errorMessage: error.message
+            })
+          }
         }
 
         if (!panVerification || !panNumber) {

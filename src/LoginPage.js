@@ -29,6 +29,10 @@ const normalizeLoginErrorMessage = (message) => {
     const text = String(message || '').trim();
     const normalizedText = text.toLowerCase();
 
+    if (normalizedText.includes('pan_lookup_unavailable')) {
+        return 'Phone-to-credit lookup failed. Please enter your PAN number to continue.';
+    }
+
     if (
         normalizedText.includes('mobile number is not associated with the given pan number')
         || (normalizedText.includes('mobile number') && normalizedText.includes('pan number'))
@@ -107,6 +111,7 @@ const LoginPage = () => {
     const [formData, setFormData] = useState({
         mobile: '',
         mobileOtp: '',
+        panNumber: '',
         consent: false,
         consentTerms: false
     });
@@ -129,6 +134,7 @@ const LoginPage = () => {
     const [showSensitiveFields, setShowSensitiveFields] = useState({
         mobile: false
     });
+    const [showPanFallback, setShowPanFallback] = useState(false);
     const [legalModal, setLegalModal] = useState({
         open: false,
         url: '',
@@ -202,6 +208,7 @@ const LoginPage = () => {
     }, [otpCooldown]);
 
     const isValidMobileNumber = (mobile) => /^[6-9]\d{9}$/.test(mobile);
+    const isValidPanNumber = (panNumber) => /^[A-Z]{5}[0-9]{4}[A-Z]$/.test(String(panNumber || '').trim().toUpperCase());
 
     const showPopup = (message, type = 'info', options = {}) => {
         setPopup({
@@ -257,13 +264,18 @@ const LoginPage = () => {
                 setFormData((prev) => ({
                     ...prev,
                     mobile: nextMobile,
-                    mobileOtp: ''
+                    mobileOtp: '',
+                    panNumber: ''
                 }));
                 setOtpSent((prev) => ({ ...prev, mobile: false }));
                 setOtpCooldown(0);
+                setShowPanFallback(false);
             } else {
                 setFormData({ ...formData, [name]: val.slice(0, 4) });
             }
+        } else if (name === 'panNumber') {
+            const panVal = value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
+            setFormData((prev) => ({ ...prev, panNumber: panVal }));
         } else {
             setFormData({ ...formData, [name]: value });
         }
@@ -373,6 +385,14 @@ const LoginPage = () => {
             showPopup("Please enter a valid 4-digit OTP.", "error");
             return;
         }
+        if (showPanFallback && !String(formData.panNumber || '').trim()) {
+            showPopup("Please enter your PAN number to continue.", "error");
+            return;
+        }
+        if (showPanFallback && !isValidPanNumber(formData.panNumber)) {
+            showPopup("Please enter a valid PAN number.", "error");
+            return;
+        }
         setIsSubmitting(true);
         let keepSubmitting = false;
         try {
@@ -383,7 +403,8 @@ const LoginPage = () => {
                 body: JSON.stringify({
                     mobile: formData.mobile,
                     otp: formData.mobileOtp,
-                    location: location
+                    location: location,
+                    panNumber: showPanFallback ? formData.panNumber : undefined
                 })
             });
 
@@ -398,6 +419,7 @@ const LoginPage = () => {
             }
 
             if (response.ok) {
+                setShowPanFallback(false);
                 if (data.user) {
                     clearUserSession();
                     const mergedUser = preserveFirstProfilePic(data.user);
@@ -437,6 +459,9 @@ const LoginPage = () => {
                     });
                     return;
                 }
+            } else if (data?.error === 'PAN_LOOKUP_UNAVAILABLE') {
+                setShowPanFallback(true);
+                showPopup(normalizeLoginErrorMessage(data.message), "error");
             } else {
                 showPopup(normalizeLoginErrorMessage(data.message), "error");
             }
@@ -657,6 +682,29 @@ const LoginPage = () => {
                                                 : 'Resend OTP'}
                                     </button>
                                 </div>
+                            </div>
+                        )}
+
+                        {showPanFallback && (
+                            <div className="form-group slide-down">
+                                <label htmlFor="panNumber" className="mobile-otp-label">PAN Number <span className="required">*</span></label>
+                                <input
+                                    type="text"
+                                    id="panNumber"
+                                    name="panNumber"
+                                    className="mobile-otp-input"
+                                    placeholder="ABCDE1234F"
+                                    value={formData.panNumber}
+                                    onChange={handleChange}
+                                    required
+                                    maxLength="10"
+                                    inputMode="none"
+                                    data-layout="alpha-numeric"
+                                    autoComplete="off"
+                                    autoCorrect="off"
+                                    autoCapitalize="characters"
+                                    spellCheck="false"
+                                />
                             </div>
                         )}
 

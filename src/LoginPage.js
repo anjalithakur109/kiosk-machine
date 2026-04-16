@@ -214,6 +214,11 @@ const LoginPage = () => {
         }
     }, [showPanFallback]);
 
+    useEffect(() => {
+        if (!showPanFallback) return;
+        setOtpCooldown((prev) => Math.max(prev, 60));
+    }, [showPanFallback]);
+
     const isValidMobileNumber = (mobile) => /^[6-9]\d{9}$/.test(mobile);
     const isValidPanNumber = (panNumber) => /^[A-Z]{5}[0-9]{4}[A-Z]$/.test(String(panNumber || '').trim().toUpperCase());
 
@@ -343,7 +348,7 @@ const LoginPage = () => {
                     mobileOtp: ''
                 }));
                 setOtpSent({ ...otpSent, [type]: true });
-                setOtpCooldown(30);
+                setOtpCooldown(showPanFallback ? 60 : 30);
             } else {
                 showPopup(data.message || "Failed to send OTP.", "error");
             }

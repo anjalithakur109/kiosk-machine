@@ -146,6 +146,75 @@ function buildDigilockerSmsMessage(url) {
     return `Finncube Aadhaar verification link: ${url} Open this secure link to continue Digilocker authorization.`;
 }
 
+function buildSanctionLetterSmsMessage(url) {
+    return [
+        'Dear Customer',
+        '',
+        'Please click the link below to download the sanction Letter.',
+        url,
+        '',
+        'Thanks',
+        'Team Finncube'
+    ].join('\n');
+}
+
+function getSanctionLetterLinkSecret() {
+    return SANCTION_LETTER_LINK_SECRET;
+}
+
+function buildSanctionLetterDownloadToken(loanId, expiresAt = Date.now() + (24 * 60 * 60 * 1000)) {
+    const secret = getSanctionLetterLinkSecret();
+    if (!secret) return null;
+    const normalizedLoanId = String(loanId || '').trim();
+    const expiry = Number(expiresAt || 0);
+    if (!normalizedLoanId || !Number.isFinite(expiry)) return null;
+    const payload = JSON.stringify({ loanId: normalizedLoanId, exp: expiry });
+    const encodedPayload = Buffer.from(payload, 'utf8').toString('base64url');
+    const signature = crypto.createHmac('sha256', secret).update(encodedPayload).digest('base64url');
+    return `${encodedPayload}.${signature}`;
+}
+
+function verifySanctionLetterDownloadToken(token, loanId) {
+    const secret = getSanctionLetterLinkSecret();
+    if (!secret) return false;
+    const normalizedLoanId = String(loanId || '').trim();
+    const normalizedToken = String(token || '').trim();
+    if (!normalizedLoanId || !normalizedToken) return false;
+
+    const [encodedPayload, providedSignature] = normalizedToken.split('.');
+    if (!encodedPayload || !providedSignature) return false;
+
+    const expectedSignature = crypto.createHmac('sha256', secret).update(encodedPayload).digest('base64url');
+    const providedBuffer = Buffer.from(providedSignature);
+    const expectedBuffer = Buffer.from(expectedSignature);
+    if (providedBuffer.length !== expectedBuffer.length) {
+        return false;
+    }
+    if (!crypto.timingSafeEqual(providedBuffer, expectedBuffer)) {
+        return false;
+    }
+
+    try {
+        const parsed = JSON.parse(Buffer.from(encodedPayload, 'base64url').toString('utf8'));
+        const payloadLoanId = String(parsed.loanId || '').trim();
+        const exp = Number(parsed.exp || 0);
+        if (payloadLoanId !== normalizedLoanId) return false;
+        if (!Number.isFinite(exp) || Date.now() > exp) return false;
+        return true;
+    } catch (_error) {
+        return false;
+    }
+}
+
+function buildSanctionLetterDownloadUrl(loanId) {
+    const baseUrl = getConfiguredPublicBaseUrl();
+    const token = buildSanctionLetterDownloadToken(loanId);
+    if (!baseUrl || !token) return null;
+    const safeLoanId = encodeURIComponent(String(loanId || '').trim());
+    const safeToken = encodeURIComponent(token);
+    return `${baseUrl}/api/loan-journey/sanction-letter/${safeLoanId}/download?token=${safeToken}`;
+}
+
 function isDigilockerAuthorizationPendingError(error) {
     const message = String(error?.message || '').trim().toLowerCase();
     if (!message) return false;
@@ -189,6 +258,13 @@ const GENERAL_WEBHOOK_DB_NAME = String(process.env.GENERAL_WEBHOOK_DB_NAME || 'g
 const HUBBLE_WEBHOOK_DB_NAME = String(process.env.HUBBLE_WEBHOOK_DB_NAME || 'hubble_webhook').trim();
 const GENERAL_WEBHOOK_SECRET = String(process.env.GENERAL_WEBHOOK_SECRET || '').trim();
 const WEBHOOK_SECRET = String(process.env.WEBHOOK_SECRET || process.env.GENERAL_WEBHOOK_SECRET || '').trim();
+const SANCTION_LETTER_LINK_SECRET = String(
+    process.env.SANCTION_LETTER_LINK_SECRET
+    || process.env.USER_ACCESS_TOKEN_SECRET
+    || process.env.WEBHOOK_SECRET
+    || process.env.GENERAL_WEBHOOK_SECRET
+    || ''
+).trim();
 const SIGNZY_DIGILOCKER_FAILURE_REDIRECT_URL = String(process.env.SIGNZY_DIGILOCKER_FAILURE_REDIRECT_URL || '').trim();
 const SIGNZY_DIGILOCKER_FAILURE_REDIRECT_TIME = Number(process.env.SIGNZY_DIGILOCKER_FAILURE_REDIRECT_TIME || 5);
 const SIGNZY_DIGILOCKER_LOGO_VISIBLE = String(process.env.SIGNZY_DIGILOCKER_LOGO_VISIBLE || 'true').trim().toLowerCase() !== 'false';
@@ -8383,13 +8459,22 @@ registerLoanRoutes(app, {
     upsertEAadhaarVerification,
     buildLoanFinancials,
     buildSanctionLetterContent,
+    createSanctionLetterPdf,
     attemptSanctionEmailForLoan,
     scheduleSanctionEmailRetry,
     getVoucherOrderByLoanId,
     normalizeVoucherOrderStatus,
     fetchHubbleProductById,
     placeHubbleVoucherOrder,
-    HUBBLE_VOUCHER_ENABLED
+    HUBBLE_VOUCHER_ENABLED,
+    buildSanctionLetterDownloadUrl,
+    verifySanctionLetterDownloadToken,
+    buildSanctionLetterSmsMessage,
+    buildSmsProviderConfig,
+    dispatchSms,
+    isSmsSuccess,
+    getConfiguredPublicBaseUrl,
+    cleanupTemporaryFiles
 });
 
 registerWebhookRoutes(app, {

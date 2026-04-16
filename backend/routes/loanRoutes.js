@@ -39,7 +39,16 @@ function registerLoanRoutes(app, deps) {
     normalizeVoucherOrderStatus,
     fetchHubbleProductById,
     placeHubbleVoucherOrder,
-    HUBBLE_VOUCHER_ENABLED
+    HUBBLE_VOUCHER_ENABLED,
+    createSanctionLetterPdf,
+    buildSanctionLetterDownloadUrl,
+    verifySanctionLetterDownloadToken,
+    buildSanctionLetterSmsMessage,
+    buildSmsProviderConfig,
+    dispatchSms,
+    isSmsSuccess,
+    getConfiguredPublicBaseUrl,
+    cleanupTemporaryFiles
   } = deps
   const { getPanBlacklistStatus, normalizePan: normalizeBlacklistPan } = require('../services/panBlacklistService')
 
@@ -914,7 +923,45 @@ function registerLoanRoutes(app, deps) {
       console.log('[SANCTION_EMAIL] Send requested', { loanId })
       const row = await attemptSanctionEmailForLoan(loanId)
       console.log('[SANCTION_EMAIL] Sent successfully', { loanId, email: row.email })
-      return res.json({ success: true, message: 'Sanction letter sent to client email' })
+
+      const sms = { attempted: false, sent: false, message: '' }
+      const downloadUrl = buildSanctionLetterDownloadUrl(loanId)
+      const smsTemplateId = String(
+        process.env.SMS_TEMPLATE_ID_sanstion_letter
+        || process.env.SMS_TEMPLATE_ID_SANCTION_LETTER
+        || ''
+      ).trim()
+      if (row.mobile_number && downloadUrl) {
+        sms.attempted = true
+        try {
+          const smsConfig = buildSmsProviderConfig()
+          const smsResponse = await dispatchSms(
+            smsConfig,
+            row.mobile_number,
+            buildSanctionLetterSmsMessage(downloadUrl),
+            smsTemplateId
+          )
+          sms.sent = isSmsSuccess(smsResponse)
+          sms.message = sms.sent ? 'Sanction letter SMS sent to client' : 'SMS provider did not confirm delivery'
+        } catch (error) {
+          sms.message = error.message || 'Failed to send sanction letter SMS'
+        }
+      } else if (!downloadUrl) {
+        sms.message = 'Public download URL is not configured'
+      }
+
+      console.log('[SANCTION_EMAIL] SMS result', {
+        loanId,
+        attempted: sms.attempted,
+        sent: sms.sent,
+        message: sms.message
+      })
+
+      return res.json({
+        success: true,
+        message: 'Sanction letter sent to client email and SMS link prepared',
+        sms
+      })
     } catch (error) {
       const existing = await db.query(
         `SELECT attempt_count
@@ -945,6 +992,76 @@ function registerLoanRoutes(app, deps) {
         retryStatus: schedule.status,
         nextRetryInMinutes: schedule.delayMins,
         retryAttempt: schedule.nextAttemptCount
+      })
+    }
+  })
+
+  app.get('/api/loan-journey/sanction-letter/:loanId/download', async (req, res) => {
+    const loanId = String(req.params?.loanId || '').trim()
+    const token = String(req.query?.token || '').trim()
+
+    if (!loanId) {
+      return res.status(400).json({ success: false, message: 'loanId is required' })
+    }
+    if (!token) {
+      return res.status(400).json({ success: false, message: 'Download token is required' })
+    }
+    if (!verifySanctionLetterDownloadToken(token, loanId)) {
+      return res.status(403).json({ success: false, message: 'Invalid or expired sanction letter link' })
+    }
+
+    let generatedPdf = null
+    try {
+      const rows = await db.query(
+        `SELECT loan_id, customer_name, customer_address, date_of_birth, email, mobile_number, pan_number, aadhaar_last4,
+                sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days,
+                total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code
+         FROM loan_journeys
+         WHERE loan_id = ?
+         LIMIT 1`,
+        [loanId]
+      )
+      const row = rows[0]
+      if (!row) {
+        return res.status(404).json({ success: false, message: 'Sanction letter not found for this loan' })
+      }
+
+      generatedPdf = await createSanctionLetterPdf({
+        loanId: row.loan_id,
+        customerName: row.customer_name,
+        customerAddress: row.customer_address,
+        dateOfBirth: row.date_of_birth,
+        email: row.email,
+        mobile: row.mobile_number,
+        panNumber: row.pan_number,
+        aadhaarLast4: row.aadhaar_last4,
+        sanctionedAmount: row.sanctioned_amount,
+        processingFee: row.processing_fee,
+        gstAmount: row.gst_amount,
+        finalDisbursement: row.final_disbursement,
+        tenureDays: row.tenure_days,
+        totalInterestCharge: row.total_interest_charge,
+        totalRepaymentAmount: row.total_repayment_amount,
+        repaymentDate: row.repayment_date,
+        bankName: row.bank_name,
+        accountLast4: row.account_last4,
+        ifscCode: row.ifsc_code
+      }, loanId)
+
+      const downloadName = `loan-sanction-letter-${loanId}.pdf`
+      return res.download(generatedPdf.pdfPath, downloadName, async (error) => {
+        await cleanupTemporaryFiles([generatedPdf?.tempDir])
+        if (error && !res.headersSent) {
+          console.error('[SANCTION_DOWNLOAD] Failed', { loanId, error: error.message })
+        }
+      })
+    } catch (error) {
+      await cleanupTemporaryFiles([generatedPdf?.tempDir])
+      console.error('[SANCTION_DOWNLOAD] Error', { loanId, error: error.message })
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to generate sanction letter download',
+        error: error.message
       })
     }
   })

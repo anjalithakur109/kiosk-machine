@@ -8475,7 +8475,8 @@ registerLoanRoutes(app, {
     dispatchSms,
     isSmsSuccess,
     getConfiguredPublicBaseUrl,
-    cleanupTemporaryFiles
+    cleanupTemporaryFiles,
+    insertGeneralWebhookLog
 });
 
 registerWebhookRoutes(app, {

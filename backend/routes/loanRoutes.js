@@ -48,11 +48,155 @@ function registerLoanRoutes(app, deps) {
     dispatchSms,
     isSmsSuccess,
     getConfiguredPublicBaseUrl,
-    cleanupTemporaryFiles
+    cleanupTemporaryFiles,
+    insertGeneralWebhookLog
   } = deps
   const { getPanBlacklistStatus, normalizePan: normalizeBlacklistPan } = require('../services/panBlacklistService')
 
   const PAN_BLACKLIST_REJECTION_MESSAGE = 'Thank you. We are unable to continue with this application at the moment.'
+
+  const logPayuWebhookEvent = async (req, payload = {}, status = 'RECEIVED') => {
+    if (typeof insertGeneralWebhookLog !== 'function') return null
+    try {
+      return await insertGeneralWebhookLog(req, {
+        source: 'payu',
+        eventType: String(payload.status || payload.eventType || 'PAYU_WEBHOOK').trim() || 'PAYU_WEBHOOK',
+        referenceId: String(payload.txnid || payload.mihpayid || payload.referenceId || '').trim() || null,
+        signature: String(payload.hash || req.headers?.['x-webhook-signature'] || req.headers?.['x-signature'] || '').trim() || null,
+        verified: true,
+        payload,
+        headersJson: Object.fromEntries(
+          Object.entries(req.headers || {}).map(([key, value]) => [key, Array.isArray(value) ? value.join(', ') : String(value || '')])
+        ),
+        status
+      })
+    } catch (error) {
+      console.error('PayU general webhook log failed:', error.message)
+      return null
+    }
+  }
+
+  const processPayuSuccess = async (req, res, payload, { respondWithRedirect = true } = {}) => {
+    const loanId = String(payload.udf1 || '').trim()
+    const txnid = String(payload.txnid || '').trim()
+    const status = String(payload.status || '').trim().toUpperCase() || 'SUCCESS'
+
+    try {
+      await logPayuWebhookEvent(req, payload, 'SUCCESS')
+      const isValid = verifyPayuResponseHash(payload)
+      await upsertPaymentTransaction({
+        loanId,
+        userId: payload.udf2 ? Number(payload.udf2) : null,
+        mobileNumber: String(payload.udf3 || '').trim() || null,
+        email: String(payload.email || '').trim() || null,
+        txnid,
+        amount: payload.amount || 0,
+        status: isValid ? status : 'HASH_MISMATCH',
+        providerReferenceId: String(payload.mihpayid || '').trim() || null,
+        responsePayload: payload,
+        errorMessage: isValid ? null : 'Hash mismatch'
+      })
+
+      if (isValid && status === 'SUCCESS') {
+        await upsertPaymentAllocationsForSuccess(txnid)
+        await refreshLoanOperationalState(loanId)
+        await logJourneyStepEvent({
+          userId: payload.udf2 ? Number(payload.udf2) : null,
+          mobileNumber: String(payload.udf3 || '').trim() || null,
+          loanId,
+          stepCode: 'PAYMENT_SUCCESS',
+          stepNumber: 8,
+          eventType: 'COMPLETED',
+          eventStatus: 'SUCCESS',
+          eventMessage: 'Payment completed successfully',
+          responsePayload: {
+            txnid,
+            status,
+            amount: payload.amount || 0
+          }
+        })
+      }
+
+      if (respondWithRedirect) {
+        const target = new URL(PAYU_SUCCESS_REDIRECT_URL)
+        target.searchParams.set('txnid', txnid)
+        target.searchParams.set('loanId', loanId)
+        target.searchParams.set('status', isValid ? status : 'HASH_MISMATCH')
+        return res.redirect(target.toString())
+      }
+
+      return res.json({
+        success: true,
+        verified: isValid,
+        status: isValid ? status : 'HASH_MISMATCH',
+        txnid,
+        loanId
+      })
+    } catch (error) {
+      if (respondWithRedirect) {
+        const target = new URL(PAYU_FAILURE_REDIRECT_URL)
+        target.searchParams.set('txnid', txnid)
+        target.searchParams.set('loanId', loanId)
+        target.searchParams.set('reason', error.message || 'Payment handling failed')
+        return res.redirect(target.toString())
+      }
+
+      return res.status(500).json({
+        success: false,
+        message: 'Payment handling failed',
+        error: error.message || 'Unknown error'
+      })
+    }
+  }
+
+  const processPayuFailure = async (req, res, payload, { respondWithRedirect = true } = {}) => {
+    const loanId = String(payload.udf1 || '').trim()
+    const txnid = String(payload.txnid || '').trim()
+    const reason = String(payload.error_Message || payload.error || payload.unmappedstatus || 'Payment failed').trim()
+
+    await logPayuWebhookEvent(req, payload, 'FAILED')
+    await upsertPaymentTransaction({
+      loanId,
+      userId: payload.udf2 ? Number(payload.udf2) : null,
+      mobileNumber: String(payload.udf3 || '').trim() || null,
+      email: String(payload.email || '').trim() || null,
+      txnid,
+      amount: payload.amount || 0,
+      status: 'FAILED',
+      providerReferenceId: String(payload.mihpayid || '').trim() || null,
+      responsePayload: payload,
+      errorMessage: reason
+    })
+
+    await logJourneyStepEvent({
+      userId: payload.udf2 ? Number(payload.udf2) : null,
+      mobileNumber: String(payload.udf3 || '').trim() || null,
+      loanId,
+      stepCode: 'PAYMENT_FAILURE',
+      stepNumber: 8,
+      eventType: 'FAILED',
+      eventStatus: 'FAILED',
+      eventMessage: reason || 'Payment failed',
+      errorCode: 'PAYMENT_FAILED',
+      responsePayload: payload
+    })
+
+    if (respondWithRedirect) {
+      const target = new URL(PAYU_FAILURE_REDIRECT_URL)
+      target.searchParams.set('txnid', txnid)
+      target.searchParams.set('loanId', loanId)
+      target.searchParams.set('reason', reason || 'Payment failed')
+      return res.redirect(target.toString())
+    }
+
+    return res.json({
+      success: true,
+      status: 'FAILED',
+      txnid,
+      loanId,
+      reason
+    })
+  }
 
   async function rejectIfPanBlacklisted(panNumber, res) {
     const status = await getPanBlacklistStatus(db, panNumber)
@@ -545,96 +689,28 @@ function registerLoanRoutes(app, deps) {
 
   app.post('/api/payment/success', async (req, res) => {
     const payload = req.body && typeof req.body === 'object' ? req.body : {}
-    const loanId = String(payload.udf1 || '').trim()
-    const txnid = String(payload.txnid || '').trim()
-    const status = String(payload.status || '').trim().toUpperCase() || 'SUCCESS'
-
-    try {
-      const isValid = verifyPayuResponseHash(payload)
-      await upsertPaymentTransaction({
-        loanId,
-        userId: payload.udf2 ? Number(payload.udf2) : null,
-        mobileNumber: String(payload.udf3 || '').trim() || null,
-        email: String(payload.email || '').trim() || null,
-        txnid,
-        amount: payload.amount || 0,
-        status: isValid ? status : 'HASH_MISMATCH',
-        providerReferenceId: String(payload.mihpayid || '').trim() || null,
-        responsePayload: payload,
-        errorMessage: isValid ? null : 'Hash mismatch'
-      })
-
-      if (isValid && status === 'SUCCESS') {
-        await upsertPaymentAllocationsForSuccess(txnid)
-        await refreshLoanOperationalState(loanId)
-        await logJourneyStepEvent({
-          userId: payload.udf2 ? Number(payload.udf2) : null,
-          mobileNumber: String(payload.udf3 || '').trim() || null,
-          loanId,
-          stepCode: 'PAYMENT_SUCCESS',
-          stepNumber: 8,
-          eventType: 'COMPLETED',
-          eventStatus: 'SUCCESS',
-          eventMessage: 'Payment completed successfully',
-          responsePayload: {
-            txnid,
-            status,
-            amount: payload.amount || 0
-          }
-        })
-      }
-
-      const target = new URL(PAYU_SUCCESS_REDIRECT_URL)
-      target.searchParams.set('txnid', txnid)
-      target.searchParams.set('loanId', loanId)
-      target.searchParams.set('status', isValid ? status : 'HASH_MISMATCH')
-      return res.redirect(target.toString())
-    } catch (error) {
-      const target = new URL(PAYU_FAILURE_REDIRECT_URL)
-      target.searchParams.set('txnid', txnid)
-      target.searchParams.set('loanId', loanId)
-      target.searchParams.set('reason', error.message || 'Payment handling failed')
-      return res.redirect(target.toString())
-    }
+    return processPayuSuccess(req, res, payload)
   })
 
   app.post('/api/payment/failure', async (req, res) => {
     const payload = req.body && typeof req.body === 'object' ? req.body : {}
-    const loanId = String(payload.udf1 || '').trim()
-    const txnid = String(payload.txnid || '').trim()
-    const reason = String(payload.error_Message || payload.error || payload.unmappedstatus || 'Payment failed').trim()
+    return processPayuFailure(req, res, payload)
+  })
 
-    await upsertPaymentTransaction({
-      loanId,
-      userId: payload.udf2 ? Number(payload.udf2) : null,
-      mobileNumber: String(payload.udf3 || '').trim() || null,
-      email: String(payload.email || '').trim() || null,
-      txnid,
-      amount: payload.amount || 0,
-      status: 'FAILED',
-      providerReferenceId: String(payload.mihpayid || '').trim() || null,
-      responsePayload: payload,
-      errorMessage: reason
-    })
+  app.all('/api/webhooks/payu', async (req, res) => {
+    const payload = req.body && typeof req.body === 'object' ? req.body : {}
+    const status = String(payload.status || payload.eventType || '').trim().toUpperCase()
 
-    await logJourneyStepEvent({
-      userId: payload.udf2 ? Number(payload.udf2) : null,
-      mobileNumber: String(payload.udf3 || '').trim() || null,
-      loanId,
-      stepCode: 'PAYMENT_FAILURE',
-      stepNumber: 8,
-      eventType: 'FAILED',
-      eventStatus: 'FAILED',
-      eventMessage: reason || 'Payment failed',
-      errorCode: 'PAYMENT_FAILED',
-      responsePayload: payload
-    })
+    if (status === 'SUCCESS' || status === 'CAPTURED') {
+      return processPayuSuccess(req, res, payload, { respondWithRedirect: false })
+    }
 
-    const target = new URL(PAYU_FAILURE_REDIRECT_URL)
-    target.searchParams.set('txnid', txnid)
-    target.searchParams.set('loanId', loanId)
-    target.searchParams.set('reason', reason || 'Payment failed')
-    return res.redirect(target.toString())
+    if (status === 'FAILED' || status === 'FAILURE' || status === 'ERROR') {
+      return processPayuFailure(req, res, payload, { respondWithRedirect: false })
+    }
+
+    await logPayuWebhookEvent(req, payload, 'RECEIVED')
+    return res.json({ success: true, message: 'PayU webhook received' })
   })
 
   app.post('/api/apply-loan', async (req, res) => {

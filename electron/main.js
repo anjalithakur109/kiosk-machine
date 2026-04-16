@@ -339,6 +339,7 @@ function openExternalJourneyWindow(params = {}) {
     externalJourneyWindow.once('ready-to-show', () => {
         if (externalJourneyWindow && !externalJourneyWindow.isDestroyed()) {
             externalJourneyWindow.show();
+            externalJourneyWindow.focus();
         }
     });
 

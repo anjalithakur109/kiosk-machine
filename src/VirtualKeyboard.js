@@ -115,9 +115,17 @@ const VirtualKeyboard = () => {
             }, 150);
         };
 
-        // Use capture phase for focus and blur for max reliability across browsers/Edge
-        window.addEventListener('focus', handleFocus, true);
-        window.addEventListener('blur', handleBlur, true);
+        const syncWithActiveElement = () => {
+            const activeElement = document.activeElement;
+            if (activeElement && (activeElement.tagName === 'INPUT' || activeElement.tagName === 'TEXTAREA')) {
+                handleFocus({ target: activeElement });
+            }
+        };
+
+        // Use document-level focus events so field-level focus changes reliably open the keyboard.
+        document.addEventListener('focusin', handleFocus, true);
+        document.addEventListener('focusout', handleBlur, true);
+        window.addEventListener('focus', syncWithActiveElement, true);
 
         // Prevent physical keyboard input
         const preventPhysicalInput = (e) => {
@@ -146,8 +154,9 @@ const VirtualKeyboard = () => {
         window.addEventListener('touchstart', suppressSystemKeyboard, true);
 
         return () => {
-            window.removeEventListener('focus', handleFocus, true);
-            window.removeEventListener('blur', handleBlur, true);
+            document.removeEventListener('focusin', handleFocus, true);
+            document.removeEventListener('focusout', handleBlur, true);
+            window.removeEventListener('focus', syncWithActiveElement, true);
             window.removeEventListener('keydown', preventPhysicalInput, true);
             window.removeEventListener('mousedown', suppressSystemKeyboard, true);
             window.removeEventListener('touchstart', suppressSystemKeyboard, true);

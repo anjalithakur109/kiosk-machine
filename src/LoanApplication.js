@@ -3304,6 +3304,7 @@ function LoanApplication() {
         e.preventDefault();
         const { aadhaarRequestId } = verificationData;
         const officialEmail = String(officialEmailDraft || verificationData.officialEmail || '').trim().toLowerCase();
+        const resolvedTenureDays = selectedTenureDays;
         setVerificationData((prev) => ({
             ...prev,
             officialEmail
@@ -3326,7 +3327,115 @@ function LoanApplication() {
             return;
         }
 
-        setStep(5);
+        setLoading(true);
+        (async () => {
+            try {
+                const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+                if (isDemoDisbursalUser) {
+                    const demoSelectedAmount = Number(
+                        String(selectedOffer?.amount || '').replace(/[^\d.-]/g, '')
+                    ) || Number(selectedAmount || approvedLimitAmount || requestedAmount || 50000);
+                    const demoPrincipal = approvedLimitAmount > 0
+                        ? Math.min(demoSelectedAmount, approvedLimitAmount)
+                        : demoSelectedAmount;
+                    setLoanJourney(buildDemoLoanJourney({
+                        fetchedData,
+                        storedUser,
+                        principal: demoPrincipal,
+                        tenureDays: resolvedTenureDays
+                    }));
+                    setShowSanctionPreview(true);
+                    showPopup("Demo final verification completed.", "success");
+                    setStep(6);
+                    return;
+                }
+                const email = String(verificationData.officialEmail || storedUser.email || '').trim();
+                const baseUrl = getApiBaseUrl();
+                const selfieUrl = String(verificationData.selfieTempUrl || '').trim();
+                if (!selfieUrl) {
+                    showPopup("Please capture your selfie before continuing.", "error");
+                    return;
+                }
+                if (!verificationData.faceMatchDone) {
+                    const faceMatchResponse = await fetch(`${baseUrl}/api/face-match/selfie-vs-aadhaar`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            userId: storedUser.id || null,
+                            mobile: storedUser.mobile_number || fetchedData?.mobile || '',
+                            email,
+                            aadhaarRequestId: verificationData?.aadhaarRequestId || loanJourney?.aadhaarRequestId || '',
+                            selfieUrl
+                        })
+                    });
+                    const faceMatchPayload = await faceMatchResponse.json().catch(() => ({}));
+                    if (!faceMatchResponse.ok || !faceMatchPayload?.matched) {
+                        if (isMissingTempSelfieErrorMessage(faceMatchPayload?.message)) {
+                            redirectToSelfieRecapture(faceMatchPayload?.message);
+                            return;
+                        }
+                        showPopup(faceMatchPayload?.message || "Selfie does not match Aadhaar photo.", "error");
+                        return;
+                    }
+                    setVerificationData((prev) => ({
+                        ...prev,
+                        faceMatchDone: true,
+                        faceMatchSimilarity: faceMatchPayload?.similarity ?? null,
+                        selfieTempUrl: faceMatchPayload?.selfieUrl || selfieUrl
+                    }));
+                }
+                const selectedOfferAmount = Number(String(selectedOffer?.amount || '').replace(/[^\d.-]/g, '')) || 0;
+                const requestedJourneyAmount = Number(selectedOfferAmount || selectedAmount || approvedLimitAmount || requestedAmount || 0);
+                const requestAmount = approvedLimitAmount > 0
+                    ? Math.min(requestedJourneyAmount, approvedLimitAmount)
+                    : requestedJourneyAmount;
+                const customerNameForLoan = String(
+                    fetchedData?.creditReport?.applicant_name ||
+                    fetchedData?.name ||
+                    storedUser.full_name ||
+                    'Customer'
+                ).trim();
+                const journeyResponse = await fetch(`${baseUrl}/api/loan-journey/initiate`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        userId: storedUser.id || null,
+                        mobile: storedUser.mobile_number || fetchedData?.mobile || '',
+                        email,
+                        panNumber: storedUser.pan_number || fetchedData?.pan || '',
+                        aadhaarRequestId,
+                        requestedAmount: requestAmount,
+                        tenureDays: resolvedTenureDays,
+                        bankName: resolvedDisbursementBankName || 'Pawansut Holding Limited',
+                        interestPerDay: interestPerDayRate,
+                        processingFeePercent: processingFeeRate * 100,
+                        gstApplicable: gstApplicableOnProcessingFee,
+                        accountNumber: bankDetails.accountNumber,
+                        ifscCode: bankDetails.ifscCode,
+                        customerName: customerNameForLoan,
+                        customerAddress: fetchedData?.panAddress || '',
+                        dateOfBirth: fetchedData?.dob || ''
+                    })
+                });
+                const journeyData = await journeyResponse.json();
+                if (!journeyResponse.ok || !journeyData.success || !journeyData.loan?.loanId) {
+                    showPopup(journeyData.message || "Could not create loan ID. Please retry.", "error");
+                    return;
+                }
+                setLoanJourney(journeyData.loan);
+                setShowSanctionPreview(true);
+                setStep(6); // Advance to Loan Summary
+            } catch (error) {
+                console.error("Final verification failed:", error);
+                if (isMissingTempSelfieErrorMessage(error?.message)) {
+                    redirectToSelfieRecapture(error.message);
+                    return;
+                }
+                showPopup("Final verification failed. Please retry.", "error");
+            } finally {
+                setLoading(false);
+            }
+        })();
     };
 
     const handleDisburse = async () => {

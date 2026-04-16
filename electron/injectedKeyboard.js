@@ -373,6 +373,13 @@
         }, 120);
     };
 
+    const syncKeyboardWithActiveElement = () => {
+        const nextActive = document.activeElement;
+        if (isEditableInput(nextActive)) {
+            openKeyboard(nextActive);
+        }
+    };
+
     const preventTrustedTyping = (event) => {
         const target = event.target;
         if (!activeInput || target !== activeInput || !event.isTrusted) {
@@ -389,6 +396,9 @@
     document.addEventListener('keydown', preventTrustedTyping, true);
     document.addEventListener('mousedown', hideNativeKeyboard, true);
     document.addEventListener('touchstart', hideNativeKeyboard, { capture: true, passive: true });
+    window.addEventListener('focus', syncKeyboardWithActiveElement, true);
+
+    window.setTimeout(syncKeyboardWithActiveElement, 0);
 
     const observer = new MutationObserver((mutations) => {
         mutations.forEach((mutation) => {

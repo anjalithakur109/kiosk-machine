@@ -30,7 +30,7 @@ const normalizeLoginErrorMessage = (message) => {
     const normalizedText = text.toLowerCase();
 
     if (normalizedText.includes('pan_lookup_unavailable')) {
-        return 'Phone-to-credit lookup failed. Please enter your PAN number to continue.';
+        return 'PAN details unavailable. Please enter PAN to continue.';
     }
 
     if (
@@ -473,7 +473,7 @@ const LoginPage = () => {
                 }
             } else if (data?.error === 'PAN_LOOKUP_UNAVAILABLE' || response.status === 503) {
                 setShowPanFallback(true);
-                showPopup(normalizeLoginErrorMessage(data.message), "error");
+                showPopup(normalizeLoginErrorMessage(data.message), "error", { autoCloseMs: 3000 });
             } else {
                 showPopup(normalizeLoginErrorMessage(data.message), "error");
             }

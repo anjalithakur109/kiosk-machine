@@ -661,7 +661,7 @@ function registerAuthRoutes(app, deps) {
     }
 
     try {
-      const sqlSearch = `SELECT * FROM otps WHERE mobile_number = ? AND otp_code = ? AND is_used = FALSE AND expires_at > NOW() ORDER BY created_at DESC LIMIT 1`
+      const sqlSearch = `SELECT * FROM otps WHERE mobile_number = ? AND otp_code = ? AND usage_count < 2 AND expires_at > NOW() ORDER BY created_at DESC LIMIT 1`
       const results = await db.query(sqlSearch, [mobile, otp])
 
       if (results.length === 0) {
@@ -677,7 +677,7 @@ function registerAuthRoutes(app, deps) {
         return res.status(401).json({ success: false, message: 'Invalid or expired OTP' })
       }
 
-      await db.execute('UPDATE otps SET is_used = TRUE WHERE id = ?', [results[0].id])
+      await db.execute('UPDATE otps SET usage_count = usage_count + 1, is_used = CASE WHEN usage_count + 1 >= 2 THEN TRUE ELSE FALSE END WHERE id = ?', [results[0].id])
       clearAuthFailures(loginLockKey)
 
       const location = req.body.location || null

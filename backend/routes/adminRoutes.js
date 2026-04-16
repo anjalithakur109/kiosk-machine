@@ -698,14 +698,14 @@ function registerAdminRoutes(app, deps) {
   app.post('/api/kiosk/setup', async (req, res) => {
     const { kioskId, city, state, landmark, coordinates, mobile, otp } = req.body
     try {
-      const otpCheck = await db.query('SELECT * FROM otps WHERE mobile_number = ? AND otp_code = ? AND is_used = FALSE AND expires_at > NOW() ORDER BY created_at DESC LIMIT 1', [mobile, otp])
+      const otpCheck = await db.query('SELECT * FROM otps WHERE mobile_number = ? AND otp_code = ? AND usage_count < 2 AND expires_at > NOW() ORDER BY created_at DESC LIMIT 1', [mobile, otp])
 
       if (otpCheck.length === 0) {
         console.warn('Kiosk Setup Invalid OTP/Mobile')
         return res.status(401).json({ success: false, message: 'Invalid or expired OTP' })
       }
 
-      await db.execute('UPDATE otps SET is_used = TRUE WHERE id = ?', [otpCheck[0].id])
+      await db.execute('UPDATE otps SET usage_count = usage_count + 1, is_used = CASE WHEN usage_count + 1 >= 2 THEN TRUE ELSE FALSE END WHERE id = ?', [otpCheck[0].id])
       console.log(`OTP Verified for Kiosk Setup: ${mobile}`)
 
       const sql = `INSERT INTO kiosks (kiosk_uuid, location_name, city, state, landmark, coordinates) 

@@ -243,6 +243,7 @@ CREATE TABLE IF NOT EXISTS otps (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     expires_at TIMESTAMP DEFAULT (CURRENT_TIMESTAMP + INTERVAL 10 MINUTE),
     is_used BOOLEAN DEFAULT FALSE,
+    usage_count INT NOT NULL DEFAULT 0,
     INDEX idx_mobile_otp (mobile_number, otp_code)
 );
 

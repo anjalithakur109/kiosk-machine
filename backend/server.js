@@ -6875,6 +6875,7 @@ async function ensureAdminOpsTables() {
     await safeMigrationExecute('ALTER TABLE users ADD COLUMN is_blocked BOOLEAN DEFAULT FALSE');
     await safeMigrationExecute("ALTER TABLE users ADD COLUMN risk_level ENUM('LOW','MEDIUM','HIGH') DEFAULT 'LOW'");
     await safeMigrationExecute('ALTER TABLE users ADD COLUMN admin_note TEXT NULL');
+    await safeMigrationExecute('ALTER TABLE otps ADD COLUMN usage_count INT NOT NULL DEFAULT 0');
 }
 
 async function ensureKioskHeartbeatColumns() {

@@ -298,6 +298,21 @@ function registerAuthRoutes(app, deps) {
     return otpUsageCountSupported
   }
 
+  async function markLoginOtpAsUsed(otpId) {
+    if (!otpId) return
+
+    const otpHasUsageCount = await hasOtpUsageCountColumn()
+    if (otpHasUsageCount) {
+      await db.execute(
+        'UPDATE otps SET usage_count = usage_count + 1, is_used = CASE WHEN usage_count + 1 >= 2 THEN TRUE ELSE FALSE END WHERE id = ?',
+        [otpId]
+      )
+      return
+    }
+
+    await db.execute('UPDATE otps SET is_used = TRUE WHERE id = ?', [otpId])
+  }
+
   async function resolveStoredPanVerificationForLogin({ mobile, userId = null, knownPanNumbers = [] } = {}) {
     const candidatePanNumbers = knownPanNumbers
       .map((value) => normalizePan(value))
@@ -702,11 +717,6 @@ function registerAuthRoutes(app, deps) {
         return res.status(401).json({ success: false, message: 'Invalid or expired OTP' })
       }
 
-      if (otpHasUsageCount) {
-        await db.execute('UPDATE otps SET usage_count = usage_count + 1, is_used = CASE WHEN usage_count + 1 >= 2 THEN TRUE ELSE FALSE END WHERE id = ?', [results[0].id])
-      } else {
-        await db.execute('UPDATE otps SET is_used = TRUE WHERE id = ?', [results[0].id])
-      }
       clearAuthFailures(loginLockKey)
 
       const location = req.body.location || null
@@ -1121,6 +1131,7 @@ function registerAuthRoutes(app, deps) {
           tokenExpiresAt: accessToken.expiresAt,
           tokenExpiresInSeconds: accessToken.expiresInSeconds
         })
+        await markLoginOtpAsUsed(results[0].id)
       } else {
         let creditReport = null
         if (panVerification && panNumber) {
@@ -1314,6 +1325,7 @@ function registerAuthRoutes(app, deps) {
           tokenExpiresAt: accessToken.expiresAt,
           tokenExpiresInSeconds: accessToken.expiresInSeconds
         })
+        await markLoginOtpAsUsed(results[0].id)
       }
     } catch (error) {
       res.status(500).json({ success: false, error: 'Database error', details: error.message })

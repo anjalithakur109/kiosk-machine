@@ -271,7 +271,13 @@ const GENERAL_WEBHOOK_DB_NAME = String(process.env.GENERAL_WEBHOOK_DB_NAME || 'g
 const HUBBLE_WEBHOOK_DB_NAME = String(process.env.HUBBLE_WEBHOOK_DB_NAME || 'hubble_webhook').trim();
 const GENERAL_WEBHOOK_SECRET = String(process.env.GENERAL_WEBHOOK_SECRET || '').trim();
 const WEBHOOK_SECRET = String(process.env.WEBHOOK_SECRET || process.env.GENERAL_WEBHOOK_SECRET || '').trim();
-const PAYU_WEBHOOK_PII_HASH_SECRET = String(process.env.PAYU_WEBHOOK_PII_HASH_SECRET || '').trim();
+const PAYU_WEBHOOK_PII_HASH_SECRET = String(
+    process.env.PAYU_WEBHOOK_PII_HASH_SECRET
+    || WEBHOOK_SECRET
+    || GENERAL_WEBHOOK_SECRET
+    || USER_ACCESS_TOKEN_SECRET
+    || ''
+).trim();
 const parsePayuWebhookRetentionDays = (value) => {
     const parsed = Number.parseInt(String(value || '').trim(), 10);
     if (!Number.isFinite(parsed) || parsed < 7) {
@@ -732,7 +738,6 @@ warnMissingEnvVars([
     'SIGNZY_ONBOARDING_AUTH_TOKEN',
     'SIGNZY_ONBOARDING_MERCHANT_ID',
     'SIGNZY_ONBOARDING_CALLBACK_SECRET',
-    'PAYU_WEBHOOK_PII_HASH_SECRET',
     'SMTP_HOST',
     'SMTP_PORT',
     'SMTP_USER',
@@ -750,13 +755,8 @@ warnMissingEnvVars([
     SIGNZY_ONBOARDINGS_EXECUTE_URL,
     SIGNZY_ONBOARDING_AUTH_TOKEN,
     SIGNZY_ONBOARDING_MERCHANT_ID,
-    SIGNZY_ONBOARDING_CALLBACK_SECRET,
-    PAYU_WEBHOOK_PII_HASH_SECRET
+    SIGNZY_ONBOARDING_CALLBACK_SECRET
 });
-
-if (!PAYU_WEBHOOK_PII_HASH_SECRET) {
-    throw new Error('PAYU_WEBHOOK_PII_HASH_SECRET is required');
-}
 
 // Ensure uploads directory exists - safer for serverless
 const uploadDir = process.env.VERCEL ? '/tmp/uploads' : path.join(__dirname, 'uploads');

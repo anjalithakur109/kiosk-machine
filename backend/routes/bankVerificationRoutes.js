@@ -9,6 +9,7 @@
 
 function registerBankVerificationRoutes(app, deps) {
   const {
+    db,
     fetchImpl,
     SIGNZY_BANK_VERIFICATION_URL,
     SIGNZY_PENNY_DROP_URL,
@@ -27,6 +28,47 @@ function registerBankVerificationRoutes(app, deps) {
     isPanNameMatchingAccountHolder
   } = deps
 
+  async function resolveKycPanHolderName({ beneficiaryMobile, panNumber }) {
+    const normalizedMobile = String(beneficiaryMobile || '').trim()
+    const normalizedPan = String(panNumber || '').trim().toUpperCase()
+
+    const queries = []
+    if (normalizedPan) {
+      queries.push({
+        sql: `SELECT full_name
+              FROM users
+              WHERE pan_number = ?
+              ORDER BY id DESC
+              LIMIT 1`,
+        params: [normalizedPan]
+      })
+    }
+    if (normalizedMobile) {
+      queries.push({
+        sql: `SELECT full_name
+              FROM users
+              WHERE mobile_number = ?
+              ORDER BY id DESC
+              LIMIT 1`,
+        params: [normalizedMobile]
+      })
+    }
+
+    for (const query of queries) {
+      try {
+        const rows = await db.query(query.sql, query.params)
+        const resolvedName = String(rows[0]?.full_name || '').trim()
+        if (resolvedName) {
+          return resolvedName
+        }
+      } catch (error) {
+        console.error('[BANK_VERIFICATION] KYC name lookup failed:', error.message)
+      }
+    }
+
+    return ''
+  }
+
   app.post('/api/verify-bank-account', async (req, res) => {
     const beneficiaryAccount = String(req.body?.beneficiaryAccount || '').replace(/\D/g, '')
     const beneficiaryIFSC = String(req.body?.beneficiaryIFSC || '').trim().toUpperCase()
@@ -34,11 +76,13 @@ function registerBankVerificationRoutes(app, deps) {
     const beneficiaryName = String(req.body?.beneficiaryName || '').trim()
     const email = String(req.body?.email || '').trim().toLowerCase()
     const panNumber = String(req.body?.panNumber || '').trim().toUpperCase()
+    const kycPanHolderName = await resolveKycPanHolderName({ beneficiaryMobile, panNumber })
+    const resolvedBeneficiaryName = kycPanHolderName || beneficiaryName
     const requestPayload = {
       beneficiaryAccount,
       beneficiaryIFSC,
       beneficiaryMobile,
-      beneficiaryName,
+      beneficiaryName: resolvedBeneficiaryName,
       email,
       nameFuzzy: 'true',
       nameMatchScore: '0.9'
@@ -54,7 +98,8 @@ function registerBankVerificationRoutes(app, deps) {
       beneficiaryAccount,
       beneficiaryIFSC,
       beneficiaryMobile,
-      beneficiaryName,
+      beneficiaryName: resolvedBeneficiaryName,
+      kycPanHolderName: kycPanHolderName || null,
       email,
       requestPayload
     })
@@ -68,7 +113,7 @@ function registerBankVerificationRoutes(app, deps) {
       })
       await insertBankVerificationLog(req, {
         mobileNumber: beneficiaryMobile,
-        beneficiaryName,
+        beneficiaryName: resolvedBeneficiaryName,
         accountLast4: beneficiaryAccount.slice(-4) || null,
         ifscCode: beneficiaryIFSC || null,
         requestPayload,
@@ -87,7 +132,7 @@ function registerBankVerificationRoutes(app, deps) {
       })
       await insertBankVerificationLog(req, {
         mobileNumber: beneficiaryMobile,
-        beneficiaryName,
+        beneficiaryName: resolvedBeneficiaryName,
         accountLast4: beneficiaryAccount.slice(-4) || null,
         ifscCode: beneficiaryIFSC || null,
         requestPayload,
@@ -118,7 +163,7 @@ function registerBankVerificationRoutes(app, deps) {
       })
       await insertBankVerificationLog(req, {
         mobileNumber: beneficiaryMobile,
-        beneficiaryName,
+        beneficiaryName: resolvedBeneficiaryName,
         accountLast4: beneficiaryAccount.slice(-4) || null,
         ifscCode: beneficiaryIFSC || null,
         requestPayload,
@@ -165,7 +210,7 @@ function registerBankVerificationRoutes(app, deps) {
       }
 
       if (beneficiaryMobile) payload.beneficiaryMobile = beneficiaryMobile
-      if (beneficiaryName) payload.beneficiaryName = beneficiaryName
+      if (resolvedBeneficiaryName) payload.beneficiaryName = resolvedBeneficiaryName
 
       const response = await fetchImpl(SIGNZY_BANK_VERIFICATION_URL, {
         method: 'POST',
@@ -261,10 +306,12 @@ function registerBankVerificationRoutes(app, deps) {
         })
       }
 
-      if (!isPanNameMatchingAccountHolder(beneficiaryName, accountHolderName)) {
+      if (!isPanNameMatchingAccountHolder(resolvedBeneficiaryName, accountHolderName)) {
         const mismatchMessage = "PAN holder's name is not matching with the account holder name."
         logBankVerificationDetails('pan_name_match_failure', {
-          panHolderName: beneficiaryName,
+          panHolderName: resolvedBeneficiaryName,
+          requestedName: beneficiaryName || null,
+          kycPanHolderName: kycPanHolderName || null,
           accountHolderName,
           matchRule: 'first_name_or_last_name'
         })
@@ -277,7 +324,7 @@ function registerBankVerificationRoutes(app, deps) {
         })
         await insertBankVerificationLog(req, {
           mobileNumber: beneficiaryMobile,
-          beneficiaryName,
+          beneficiaryName: resolvedBeneficiaryName,
           accountLast4: beneficiaryAccount.slice(-4) || null,
           ifscCode: beneficiaryIFSC || null,
           requestPayload,
@@ -304,7 +351,7 @@ function registerBankVerificationRoutes(app, deps) {
       })
       await insertBankVerificationLog(req, {
         mobileNumber: beneficiaryMobile,
-        beneficiaryName,
+        beneficiaryName: resolvedBeneficiaryName,
         accountLast4: beneficiaryAccount.slice(-4) || null,
         ifscCode: beneficiaryIFSC || null,
         requestPayload,
@@ -328,7 +375,7 @@ function registerBankVerificationRoutes(app, deps) {
       })
       await insertBankVerificationLog(req, {
         mobileNumber: beneficiaryMobile,
-        beneficiaryName,
+        beneficiaryName: resolvedBeneficiaryName,
         accountLast4: beneficiaryAccount.slice(-4) || null,
         ifscCode: beneficiaryIFSC || null,
         requestPayload,

@@ -8533,6 +8533,7 @@ registerWebhookRoutes(app, {
 });
 
 registerBankVerificationRoutes(app, {
+    db,
     fetchImpl: fetch,
     SIGNZY_BANK_VERIFICATION_URL,
     SIGNZY_PENNY_DROP_URL,

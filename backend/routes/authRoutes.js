@@ -805,34 +805,91 @@ function registerAuthRoutes(app, deps) {
 
         if (!panVerification || !panNumber) {
           if (providedPanNumber) {
-            panVerification = buildPanVerificationFromManualPan({
-              panNumber: providedPanNumber,
-              mobile,
-              name: phoneToCreditName || mobileUser?.full_name || leadRows[0]?.full_name || null
-            })
-            panData = panVerification?.responseJson?.result || {}
-            panNumber = normalizePan(panData.pan || providedPanNumber)
-            console.info('[auth][phone-to-credit] using PAN provided by client after provider failure', {
-              mobile: normalizeMobileForComparison(mobile),
-              panNumber,
-              providerError: error.message
-            })
-            await savePhoneToCreditLookupLog({
-              userId: mobileUser?.id || null,
-              mobileNumber: mobile,
-              phoneNumber: mobile,
-              requesterName: phoneToCreditName,
-              nddSearchType: 'individual',
-              panNumber,
-              status: 'FALLBACK_PAN_PROVIDED',
-              requestPayload: {
-                ...phoneToCreditLookupRequest,
-                fallbackPanNumber: panNumber
-              },
-              responsePayload: null,
-              normalizedPayload: panVerification?.responseJson?.result || null,
-              errorMessage: error.message
-            })
+            try {
+              const panLookup = await verifyPanWithDigitap(normalizePan(providedPanNumber), mobile)
+              const panLookupResult = panLookup?.responseJson?.result || {}
+              const resolvedPanNumber = normalizePan(panLookupResult.pan || providedPanNumber)
+              const resolvedName = buildVerifiedFullName(panLookupResult)
+                || phoneToCreditName
+                || mobileUser?.full_name
+                || leadRows[0]?.full_name
+                || null
+
+              panVerification = {
+                isValid: Boolean(panLookup?.isValid),
+                fromCache: false,
+                clientRefNum: panLookup?.clientRefNum || null,
+                responseJson: {
+                  ...(panLookup?.responseJson || {}),
+                  result: {
+                    ...panLookupResult,
+                    pan: resolvedPanNumber,
+                    fullname: resolvedName,
+                    first_name: panLookupResult.first_name || (resolvedName ? resolvedName.split(/\s+/)[0] : null),
+                    middle_name: panLookupResult.middle_name || null,
+                    last_name: panLookupResult.last_name || (resolvedName ? resolvedName.split(/\s+/).slice(1).join(' ') || null : null),
+                    mobile: panLookupResult.mobile || normalizeMobileForComparison(mobile),
+                    address_json: panLookupResult.address_json || panLookupResult.address || {},
+                    address: panLookupResult.address || panLookupResult.address_json || {}
+                  }
+                }
+              }
+              panData = panVerification?.responseJson?.result || {}
+              panNumber = resolvedPanNumber
+              verifiedName = resolvedName
+              console.info('[auth][phone-to-credit] using PAN lookup after provider failure', {
+                mobile: normalizeMobileForComparison(mobile),
+                panNumber,
+                verifiedName,
+                providerError: error.message
+              })
+              await savePhoneToCreditLookupLog({
+                userId: mobileUser?.id || null,
+                mobileNumber: mobile,
+                phoneNumber: mobile,
+                requesterName: phoneToCreditName,
+                nddSearchType: 'individual',
+                panNumber,
+                status: 'FALLBACK_PAN_PROVIDED',
+                requestPayload: {
+                  ...phoneToCreditLookupRequest,
+                  fallbackPanNumber: panNumber
+                },
+                responsePayload: panLookup?.responseJson || null,
+                normalizedPayload: panVerification?.responseJson?.result || null,
+                errorMessage: error.message
+              })
+            } catch (panLookupError) {
+              panVerification = buildPanVerificationFromManualPan({
+                panNumber: providedPanNumber,
+                mobile,
+                name: phoneToCreditName || mobileUser?.full_name || leadRows[0]?.full_name || null
+              })
+              panData = panVerification?.responseJson?.result || {}
+              panNumber = normalizePan(panData.pan || providedPanNumber)
+              console.info('[auth][phone-to-credit] PAN lookup failed, falling back to provided PAN only', {
+                mobile: normalizeMobileForComparison(mobile),
+                panNumber,
+                providerError: error.message,
+                panLookupError: panLookupError.message
+              })
+              await savePhoneToCreditLookupLog({
+                userId: mobileUser?.id || null,
+                mobileNumber: mobile,
+                phoneNumber: mobile,
+                requesterName: phoneToCreditName,
+                nddSearchType: 'individual',
+                panNumber,
+                status: 'FALLBACK_PAN_PROVIDED',
+                requestPayload: {
+                  ...phoneToCreditLookupRequest,
+                  fallbackPanNumber: panNumber
+                },
+                responsePayload: null,
+                normalizedPayload: panVerification?.responseJson?.result || null,
+                errorMessage: `${error.message}; PAN lookup failed: ${panLookupError.message}`
+              })
+            }
           }
         }
 

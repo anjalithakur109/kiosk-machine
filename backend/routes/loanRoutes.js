@@ -42,6 +42,7 @@ function registerLoanRoutes(app, deps) {
     HUBBLE_VOUCHER_ENABLED,
     createSanctionLetterPdf,
     buildSanctionLetterDownloadUrl,
+    buildSanctionLetterViewUrl,
     verifySanctionLetterDownloadToken,
     buildSanctionLetterSmsMessage,
     buildSmsProviderConfig,
@@ -1006,6 +1007,7 @@ function registerLoanRoutes(app, deps) {
       const smsTemplateId = String(
         process.env.SMS_TEMPLATE_ID_sanstion_letter
         || process.env.SMS_TEMPLATE_ID_SANCTION_LETTER
+        || '1707177519690687290'
         || ''
       ).trim()
       if (row.mobile_number && downloadUrl) {
@@ -1140,6 +1142,80 @@ function registerLoanRoutes(app, deps) {
       return res.status(500).json({
         success: false,
         message: 'Failed to generate sanction letter download',
+        error: error.message
+      })
+    }
+  })
+
+  app.get('/api/loan-journey/sanction-letter/:loanId/view', async (req, res) => {
+    const loanId = String(req.params?.loanId || '').trim()
+    const token = String(req.query?.token || '').trim()
+
+    if (!loanId) {
+      return res.status(400).json({ success: false, message: 'loanId is required' })
+    }
+    if (!token) {
+      return res.status(400).json({ success: false, message: 'Download token is required' })
+    }
+    if (!verifySanctionLetterDownloadToken(token, loanId)) {
+      return res.status(403).json({ success: false, message: 'Invalid or expired sanction letter link' })
+    }
+
+    try {
+      const rows = await db.query(
+        `SELECT loan_id, customer_name, customer_address, date_of_birth, email, mobile_number, pan_number, aadhaar_last4,
+                sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days,
+                total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code, sanction_letter_html
+         FROM loan_journeys
+         WHERE loan_id = ?
+         LIMIT 1`,
+        [loanId]
+      )
+      const row = rows[0]
+      if (!row) {
+        return res.status(404).json({ success: false, message: 'Sanction letter not found for this loan' })
+      }
+
+      const html = String(row.sanction_letter_html || '').trim() || buildSanctionLetterContent({
+        loanId: row.loan_id,
+        customerName: row.customer_name,
+        customerAddress: row.customer_address,
+        dateOfBirth: row.date_of_birth,
+        email: row.email,
+        mobile: row.mobile_number,
+        panNumber: row.pan_number,
+        aadhaarLast4: row.aadhaar_last4,
+        sanctionedAmount: row.sanctioned_amount,
+        processingFee: row.processing_fee,
+        gstAmount: row.gst_amount,
+        finalDisbursement: row.final_disbursement,
+        tenureDays: row.tenure_days,
+        totalInterestCharge: row.total_interest_charge,
+        totalRepaymentAmount: row.total_repayment_amount,
+        repaymentDate: row.repayment_date,
+        bankName: row.bank_name,
+        accountLast4: row.account_last4,
+        ifscCode: row.ifsc_code
+      })
+
+      return res.type('html').send(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sanction Letter ${loanId}</title>
+  <style>
+    html, body { margin: 0; padding: 0; background: #f8fafc; }
+    body { min-height: 100vh; }
+  </style>
+</head>
+<body>${html}</body>
+</html>`)
+    } catch (error) {
+      console.error('[SANCTION_VIEW] Error', { loanId, error: error.message })
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to load sanction letter view',
         error: error.message
       })
     }

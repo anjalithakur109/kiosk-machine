@@ -215,6 +215,15 @@ function buildSanctionLetterDownloadUrl(loanId) {
     return `${baseUrl}/api/loan-journey/sanction-letter/${safeLoanId}/download?token=${safeToken}`;
 }
 
+function buildSanctionLetterViewUrl(loanId) {
+    const baseUrl = getConfiguredPublicBaseUrl();
+    const token = buildSanctionLetterDownloadToken(loanId);
+    if (!baseUrl || !token) return null;
+    const safeLoanId = encodeURIComponent(String(loanId || '').trim());
+    const safeToken = encodeURIComponent(token);
+    return `${baseUrl}/api/loan-journey/sanction-letter/${safeLoanId}/view?token=${safeToken}`;
+}
+
 function isDigilockerAuthorizationPendingError(error) {
     const message = String(error?.message || '').trim().toLowerCase();
     if (!message) return false;
@@ -8476,6 +8485,7 @@ registerLoanRoutes(app, {
     placeHubbleVoucherOrder,
     HUBBLE_VOUCHER_ENABLED,
     buildSanctionLetterDownloadUrl,
+    buildSanctionLetterViewUrl,
     verifySanctionLetterDownloadToken,
     buildSanctionLetterSmsMessage,
     buildSmsProviderConfig,

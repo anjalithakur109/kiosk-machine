@@ -71,6 +71,7 @@ function registerAuthRoutes(app, deps) {
     issueUserAccessToken,
     PRE_APPROVED_LOAN_AMOUNT
   } = deps
+  let otpUsageCountSupported = null
   const TROUBLE_LOGIN_ALLOWED_EMAIL_SUFFIXES = ['.com', '.in', '.ai', '.online', '.co.in']
   const DEMO_DISBURSAL_MOBILE = '9000000001'
   const DEMO_DISBURSAL_PAN = 'ABCDE1234F'
@@ -274,6 +275,27 @@ function registerAuthRoutes(app, deps) {
         }
       }
     }
+  }
+
+  async function hasOtpUsageCountColumn() {
+    if (otpUsageCountSupported !== null) return otpUsageCountSupported
+
+    try {
+      const rows = await db.query(
+        `SELECT 1 AS has_column
+         FROM INFORMATION_SCHEMA.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE()
+           AND TABLE_NAME = 'otps'
+           AND COLUMN_NAME = 'usage_count'
+         LIMIT 1`
+      )
+      otpUsageCountSupported = rows.length > 0
+    } catch (error) {
+      console.warn('OTP schema check failed, falling back to legacy is_used flow:', error.message)
+      otpUsageCountSupported = false
+    }
+
+    return otpUsageCountSupported
   }
 
   async function resolveStoredPanVerificationForLogin({ mobile, userId = null, knownPanNumbers = [] } = {}) {
@@ -661,7 +683,10 @@ function registerAuthRoutes(app, deps) {
     }
 
     try {
-      const sqlSearch = `SELECT * FROM otps WHERE mobile_number = ? AND otp_code = ? AND usage_count < 2 AND expires_at > NOW() ORDER BY created_at DESC LIMIT 1`
+      const otpHasUsageCount = await hasOtpUsageCountColumn()
+      const sqlSearch = otpHasUsageCount
+        ? `SELECT * FROM otps WHERE mobile_number = ? AND otp_code = ? AND usage_count < 2 AND expires_at > NOW() ORDER BY created_at DESC LIMIT 1`
+        : `SELECT * FROM otps WHERE mobile_number = ? AND otp_code = ? AND is_used = FALSE AND expires_at > NOW() ORDER BY created_at DESC LIMIT 1`
       const results = await db.query(sqlSearch, [mobile, otp])
 
       if (results.length === 0) {
@@ -677,7 +702,11 @@ function registerAuthRoutes(app, deps) {
         return res.status(401).json({ success: false, message: 'Invalid or expired OTP' })
       }
 
-      await db.execute('UPDATE otps SET usage_count = usage_count + 1, is_used = CASE WHEN usage_count + 1 >= 2 THEN TRUE ELSE FALSE END WHERE id = ?', [results[0].id])
+      if (otpHasUsageCount) {
+        await db.execute('UPDATE otps SET usage_count = usage_count + 1, is_used = CASE WHEN usage_count + 1 >= 2 THEN TRUE ELSE FALSE END WHERE id = ?', [results[0].id])
+      } else {
+        await db.execute('UPDATE otps SET is_used = TRUE WHERE id = ?', [results[0].id])
+      }
       clearAuthFailures(loginLockKey)
 
       const location = req.body.location || null

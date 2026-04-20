@@ -820,7 +820,8 @@ function registerLoanRoutes(app, deps) {
            LIMIT 1`,
           [Number.isFinite(userId) ? userId : mobile]
         )
-        resolvedEmail = String(userRows[0]?.email || '').trim().toLowerCase()
+        const userEmail = String(userRows[0]?.email || '').trim().toLowerCase()
+        resolvedEmail = EMAIL_REGEX.test(userEmail) ? userEmail : ''
       }
 
       if (resolvedEmail && !EMAIL_REGEX.test(resolvedEmail)) {
@@ -998,7 +999,7 @@ function registerLoanRoutes(app, deps) {
     try {
       console.log('[SANCTION_EMAIL] Send requested', { loanId })
       const row = await attemptSanctionEmailForLoan(loanId)
-      console.log('[SANCTION_EMAIL] Sent successfully', { loanId, email: row.email })
+      console.log('[SANCTION_EMAIL] Processed successfully', { loanId, email: row.email || null, emailSent: Boolean(row.email_sent) })
 
       const sms = { attempted: false, sent: false, message: '' }
       const downloadUrl = buildSanctionLetterDownloadUrl(loanId)
@@ -1035,7 +1036,9 @@ function registerLoanRoutes(app, deps) {
 
       return res.json({
         success: true,
-        message: 'Sanction letter sent to client email and SMS link prepared',
+        message: row.email_sent
+          ? 'Sanction letter sent to client email and SMS link prepared'
+          : 'Sanction letter prepared successfully; no email address was provided, so email delivery was skipped',
         sms
       })
     } catch (error) {
@@ -1179,8 +1182,9 @@ function registerLoanRoutes(app, deps) {
       }
 
       const loan = loanRows[0]
-      if (!EMAIL_REGEX.test(String(loan.email || '').trim().toLowerCase())) {
-        return res.status(400).json({ success: false, message: 'Loan email is missing or invalid' })
+      const normalizedLoanEmail = String(loan.email || '').trim().toLowerCase()
+      if (normalizedLoanEmail && !EMAIL_REGEX.test(normalizedLoanEmail)) {
+        return res.status(400).json({ success: false, message: 'Loan email is invalid' })
       }
 
       if (!HUBBLE_VOUCHER_ENABLED) {

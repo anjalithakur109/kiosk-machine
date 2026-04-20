@@ -982,8 +982,8 @@ async function attemptSanctionEmailForLoan(loanId) {
 
     const row = rows[0];
     const normalizedEmail = String(row.email || '').trim().toLowerCase();
-    if (!normalizedEmail || !EMAIL_REGEX.test(normalizedEmail)) {
-        throw new Error('Loan journey email is missing or invalid');
+    if (normalizedEmail && !EMAIL_REGEX.test(normalizedEmail)) {
+        throw new Error('Loan journey email is invalid');
     }
 
     const letterContent = buildSanctionLetterContent({
@@ -1007,7 +1007,11 @@ async function attemptSanctionEmailForLoan(loanId) {
         totalRepaymentAmount: row.total_repayment_amount
     });
 
-    await sendSanctionEmail(normalizedEmail, row.loan_id, letterContent);
+    if (normalizedEmail) {
+        await sendSanctionEmail(normalizedEmail, row.loan_id, letterContent);
+    } else {
+        console.warn('[SANCTION_EMAIL] No email on file; skipping email delivery', { loanId: row.loan_id });
+    }
     await db.execute(
         `UPDATE loan_journeys
          SET stage = 'SUMMARY_CONFIRMED', sanction_letter_sent_at = NOW()
@@ -1015,7 +1019,10 @@ async function attemptSanctionEmailForLoan(loanId) {
         [loanId]
     );
 
-    return row;
+    return {
+        ...row,
+        email_sent: Boolean(normalizedEmail)
+    };
 }
 
 async function scheduleSanctionEmailRetry(loanId, errorMessage, currentAttemptCount = 0) {

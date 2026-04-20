@@ -1241,7 +1241,7 @@ function LoanApplication() {
 
     const getEmailValidationMessage = (value) => {
         const email = String(value || '').trim();
-        if (!email) return 'Email field must not be empty.';
+        if (!email) return '';
         if (email.length > 254) return 'Maximum email length should be 254 characters.';
         if (/\s/.test(email)) return 'Email must not contain spaces.';
         if (email.startsWith('.') || email.endsWith('.')) return 'Email must not start or end with a dot.';
@@ -3317,7 +3317,7 @@ function LoanApplication() {
             showPopup("Please complete Digilocker Aadhaar verification before continuing.", "error");
             return;
         }
-        if (!isValidEmail(officialEmail)) {
+        if (officialEmail && !isValidEmail(officialEmail)) {
             showPopup("Please enter a valid email address.", "error");
             return;
         }
@@ -3449,7 +3449,7 @@ function LoanApplication() {
                 return;
             }
             setShowSanctionPreview(false);
-            showPopup("Sanction letter sent to your email address.", "success");
+            showPopup(data.message || "Sanction letter processed successfully.", "success");
             setPennyDropStatus({ started: false, completed: false, message: '' });
             setStep(7);
         } catch (error) {
@@ -4523,9 +4523,8 @@ function LoanApplication() {
                                                             officialEmail: normalizedEmail
                                                         }));
                                                     }}
-                                                    required
                                                     maxLength={254}
-                                                    title={getEmailValidationMessage(officialEmailDraft || verificationData.officialEmail) || "Please enter a valid email address."}
+                                                    title={getEmailValidationMessage(officialEmailDraft || verificationData.officialEmail) || "Optional. Leave blank to continue without email."}
                                                     autoComplete="email"
                                                 />
                                             </div>
@@ -4534,7 +4533,7 @@ function LoanApplication() {
                                                     ? (isValidEmail(verificationData.officialEmail)
                                                         ? 'This email is ready for loan communication.'
                                                         : getEmailValidationMessage(verificationData.officialEmail))
-                                                    : 'Enter the email address for loan communication.'}
+                                                    : 'Email is optional. You can leave this blank and continue.'}
                                             </span>
                                         </div>
                                     </div>

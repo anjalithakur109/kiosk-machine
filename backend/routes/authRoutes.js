@@ -77,6 +77,8 @@ function registerAuthRoutes(app, deps) {
   const DEMO_DISBURSAL_PAN = 'ABCDE1234F'
   const DEMO_DISBURSAL_OTP = '1234'
   const DEMO_DISBURSAL_AMOUNT = 50000
+  const MOBILE_ALREADY_LINKED_TO_DIFFERENT_PAN_MESSAGE = 'This mobile number is already linked to a different PAN number.'
+  const PAN_ALREADY_LINKED_TO_DIFFERENT_MOBILE_MESSAGE = 'This PAN number is already linked to a different mobile number.'
 
   function isDemoDisbursalCredential({ mobile, otp }) {
     return String(mobile || '').trim() === DEMO_DISBURSAL_MOBILE
@@ -277,6 +279,57 @@ function registerAuthRoutes(app, deps) {
     }
   }
 
+  async function findUserIdentityConflict({ mobile, panNumber }) {
+    const normalizedMobile = normalizeMobileForComparison(mobile)
+    const normalizedPan = normalizePan(panNumber || '')
+
+    if (!normalizedMobile && !normalizedPan) return null
+
+    const mobileRows = normalizedMobile
+      ? await db.query(
+          `SELECT id, full_name, mobile_number, pan_number
+           FROM users
+           WHERE mobile_number = ?
+           ORDER BY id ASC`,
+          [normalizedMobile]
+        )
+      : []
+
+    for (const row of mobileRows) {
+      const existingPan = normalizePan(row.pan_number || '')
+      if (normalizedPan && existingPan && existingPan !== normalizedPan) {
+        return {
+          message: MOBILE_ALREADY_LINKED_TO_DIFFERENT_PAN_MESSAGE,
+          conflictType: 'mobile',
+          row
+        }
+      }
+    }
+
+    const panRows = normalizedPan
+      ? await db.query(
+          `SELECT id, full_name, mobile_number, pan_number
+           FROM users
+           WHERE pan_number = ?
+           ORDER BY id ASC`,
+          [normalizedPan]
+        )
+      : []
+
+    for (const row of panRows) {
+      const existingMobile = normalizeMobileForComparison(row.mobile_number || '')
+      if (normalizedMobile && existingMobile && existingMobile !== normalizedMobile) {
+        return {
+          message: PAN_ALREADY_LINKED_TO_DIFFERENT_MOBILE_MESSAGE,
+          conflictType: 'pan',
+          row
+        }
+      }
+    }
+
+    return null
+  }
+
   async function hasOtpUsageCountColumn() {
     if (otpUsageCountSupported !== null) return otpUsageCountSupported
 
@@ -460,6 +513,13 @@ function registerAuthRoutes(app, deps) {
   app.post('/api/signup', async (req, res) => {
     const { name, mobile, email, panNumber, kioskId, location } = req.body
     try {
+      const identityConflict = await findUserIdentityConflict({ mobile, panNumber })
+      if (identityConflict) {
+        return res.status(400).json({
+          success: false,
+          message: identityConflict.message
+        })
+      }
       const resolvedKioskId = await resolveKioskId(kioskId)
       const sql = `INSERT INTO users (full_name, mobile_number, email, pan_number, registered_at_kiosk_id, registration_location) VALUES (?, ?, ?, ?, ?, ?)`
       const result = await db.execute(sql, [name, mobile, email, panNumber, resolvedKioskId, location])
@@ -516,6 +576,13 @@ function registerAuthRoutes(app, deps) {
       const smsConfig = buildSmsProviderConfig()
       const otpSmsConfig = getOtpSmsConfig(purpose, otp)
       const response = await dispatchSms(smsConfig, mobile, otpSmsConfig.message, otpSmsConfig.templateId)
+      console.info('[OTP_SMS_PROVIDER_RESPONSE]', {
+        mobile: normalizeMobileForComparison(mobile),
+        purpose,
+        templateId: otpSmsConfig.templateId || smsConfig.templateId || null,
+        statusCode: response?.statusCode ?? null,
+        body: String(response?.body || '').slice(0, 1000)
+      })
 
       if (isSmsSuccess(response)) {
         logOtpEvent('sms', 'sent', { mobile, ip, purpose })
@@ -918,6 +985,13 @@ function registerAuthRoutes(app, deps) {
 
       panAddress = buildPanAddressDisplay(panVerification.responseJson.result)
       verifiedName = buildVerifiedFullName(panVerification.responseJson.result)
+      const identityConflict = await findUserIdentityConflict({ mobile, panNumber })
+      if (identityConflict) {
+        return res.status(400).json({
+          success: false,
+          message: identityConflict.message
+        })
+      }
       const panUserRows = await db.query(`SELECT * FROM users WHERE pan_number = ? ORDER BY id ASC LIMIT 1`, [panNumber])
       const panUser = panUserRows[0] || null
       const targetUser = mobileUser || panUser || null

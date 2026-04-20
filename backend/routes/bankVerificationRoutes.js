@@ -28,12 +28,45 @@ function registerBankVerificationRoutes(app, deps) {
     isPanNameMatchingAccountHolder
   } = deps
 
+  const PLACEHOLDER_NAMES = new Set([
+    'NEW USER',
+    'DEMO USER',
+    'CUSTOMER',
+    'UNKNOWN',
+    'NA',
+    'N/A'
+  ])
+
+  function isMeaningfulKycName(value) {
+    const normalized = String(value || '')
+      .trim()
+      .replace(/\s+/g, ' ')
+      .toUpperCase()
+    return Boolean(normalized) && !PLACEHOLDER_NAMES.has(normalized)
+  }
+
   async function resolveKycPanHolderName({ beneficiaryMobile, panNumber }) {
     const normalizedMobile = String(beneficiaryMobile || '').trim()
     const normalizedPan = String(panNumber || '').trim().toUpperCase()
 
     const queries = []
     if (normalizedPan) {
+      queries.push({
+        sql: `SELECT fullname, first_name, middle_name, last_name
+              FROM pan_details
+              WHERE pan = ?
+              ORDER BY id DESC
+              LIMIT 1`,
+        params: [normalizedPan]
+      })
+      queries.push({
+        sql: `SELECT applicant_name
+              FROM credit_bureau_checks
+              WHERE pan_number = ?
+              ORDER BY created_at DESC, id DESC
+              LIMIT 1`,
+        params: [normalizedPan]
+      })
       queries.push({
         sql: `SELECT full_name
               FROM users
@@ -44,6 +77,22 @@ function registerBankVerificationRoutes(app, deps) {
       })
     }
     if (normalizedMobile) {
+      queries.push({
+        sql: `SELECT fullname, first_name, middle_name, last_name
+              FROM pan_details
+              WHERE mobile_number = ?
+              ORDER BY id DESC
+              LIMIT 1`,
+        params: [normalizedMobile]
+      })
+      queries.push({
+        sql: `SELECT applicant_name
+              FROM credit_bureau_checks
+              WHERE mobile_number = ?
+              ORDER BY created_at DESC, id DESC
+              LIMIT 1`,
+        params: [normalizedMobile]
+      })
       queries.push({
         sql: `SELECT full_name
               FROM users
@@ -57,8 +106,15 @@ function registerBankVerificationRoutes(app, deps) {
     for (const query of queries) {
       try {
         const rows = await db.query(query.sql, query.params)
-        const resolvedName = String(rows[0]?.full_name || '').trim()
-        if (resolvedName) {
+        const row = rows[0] || {}
+        const candidateName = String(row.fullname || row.full_name || row.applicant_name || '').trim()
+        const resolvedName = candidateName
+          || [row.full_name, row.first_name, row.middle_name, row.last_name]
+            .map((part) => String(part || '').trim())
+            .filter(Boolean)
+            .join(' ')
+            .trim()
+        if (isMeaningfulKycName(resolvedName)) {
           return resolvedName
         }
       } catch (error) {

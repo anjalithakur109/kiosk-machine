@@ -251,6 +251,65 @@ function createEsignService({
     return payload
   }
 
+  function buildAadhaarEsignUrlPayload(input = {}) {
+    const merchantId = String(input.merchantId || config.SIGNZY_ONBOARDING_MERCHANT_ID || '').trim()
+    const inputFile = String(input.inputFile || '').trim()
+    const redirectUrl = String(input.redirectUrl || '').trim()
+    const eventCallbackUrl = String(input.eventCallbackUrl || '').trim()
+    const signatureType = String(input.signatureType || 'aadhaaresign').trim() || 'aadhaaresign'
+    const redirectTime = Number.isFinite(Number(input.redirectTime))
+      ? Math.max(0, Number(input.redirectTime))
+      : 30
+    const eventCallbackHeaders = input.eventCallbackHeaders && typeof input.eventCallbackHeaders === 'object'
+      ? input.eventCallbackHeaders
+      : {}
+
+    if (!merchantId) {
+      throw createApiError(400, 'merchantId is required')
+    }
+    if (!inputFile) {
+      throw createApiError(400, 'inputFile is required')
+    }
+    if (!redirectUrl) {
+      throw createApiError(400, 'redirectUrl is required')
+    }
+
+    return {
+      merchantid: merchantId,
+      inputdata: {
+        service: 'esign',
+        type: '',
+        task: 'createesignurl',
+        data: {
+          inputfile: inputFile,
+          signaturetype: signatureType,
+          redirecturl: redirectUrl,
+          redirecttime: redirectTime,
+          eventcallbackurl: eventCallbackUrl || undefined,
+          eventcallbackheaders: Object.keys(eventCallbackHeaders).length ? eventCallbackHeaders : undefined
+        }
+      }
+    }
+  }
+
+  function buildAadhaarEsignDataPayload(input = {}) {
+    const merchantId = String(input.merchantId || config.SIGNZY_ONBOARDING_MERCHANT_ID || '').trim()
+    const requestId = String(input.requestId || '').trim()
+    if (!merchantId) {
+      throw createApiError(400, 'merchantId is required')
+    }
+
+    return {
+      merchantid: merchantId,
+      inputdata: {
+        service: 'esign',
+        type: '',
+        task: 'getesigndata',
+        data: requestId ? { requestid: requestId, requestId } : {}
+      }
+    }
+  }
+
   async function callSignzyJsonApi(url, payload, authToken = config.SIGNZY_DOC_SIGNER_AUTH_TOKEN) {
     const token = String(authToken || '').trim()
     if (!token) {
@@ -357,6 +416,55 @@ function createEsignService({
     }
   }
 
+  async function createAadhaarEsignUrlViaSignzy(input = {}) {
+    const executeUrl = String(input.executeUrl || config.SIGNZY_ONBOARDINGS_EXECUTE_URL || '').trim()
+    if (!executeUrl) {
+      throw createApiError(500, 'SIGNZY onboarding execute URL is not configured')
+    }
+
+    const payload = buildAadhaarEsignUrlPayload(input)
+    const parsed = await callSignzyJsonApi(
+      executeUrl,
+      payload,
+      input.authorizationToken || config.SIGNZY_ONBOARDING_AUTH_TOKEN || config.SIGNZY_DIGILOCKER_AUTH_TOKEN
+    )
+
+    const result = parsed?.result || parsed?.object?.result || parsed?.data?.result || parsed?.data || parsed || {}
+    const signingUrl = String(result.url || result.esignUrl || result.esign_url || '').trim()
+    if (!signingUrl) {
+      throw createApiError(502, 'Signzy response did not include an Aadhaar eSign URL', parsed)
+    }
+
+    return {
+      requestId: String(result.id || parsed.id || result.requestid || parsed.requestid || '').trim() || null,
+      signingUrl,
+      raw: parsed
+    }
+  }
+
+  async function fetchAadhaarEsignDataViaSignzy(input = {}) {
+    const executeUrl = String(input.executeUrl || config.SIGNZY_ONBOARDINGS_EXECUTE_URL || '').trim()
+    if (!executeUrl) {
+      throw createApiError(500, 'SIGNZY onboarding execute URL is not configured')
+    }
+
+    const payload = buildAadhaarEsignDataPayload(input)
+    const parsed = await callSignzyJsonApi(
+      executeUrl,
+      payload,
+      input.authorizationToken || config.SIGNZY_ONBOARDING_AUTH_TOKEN || config.SIGNZY_DIGILOCKER_AUTH_TOKEN
+    )
+
+    const result = parsed?.result || parsed?.object?.result || parsed?.data?.result || parsed?.data || parsed || {}
+    const signedPdfUrl = String(result.esignedfile || result.signedPdf || result.signed_pdf || '').trim()
+
+    return {
+      signedPdfUrl: signedPdfUrl || null,
+      requestId: String(result.id || parsed.id || result.requestid || parsed.requestid || '').trim() || null,
+      raw: parsed
+    }
+  }
+
   async function signSanctionLetterPdfViaSignzy(pdfPath, context = {}) {
     if (!isSignzyDocSignerEnabled()) {
       return null
@@ -434,6 +542,8 @@ function createEsignService({
     isSignzyDocSignerEnabled,
     createSignzyDocSignCertificate,
     signPdfViaSignzy,
+    createAadhaarEsignUrlViaSignzy,
+    fetchAadhaarEsignDataViaSignzy,
     signSanctionLetterPdfViaSignzy,
     insertEsignLog
   }

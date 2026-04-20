@@ -1,9 +1,11 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const http = require('http');
 const { app, BrowserWindow, ipcMain, shell, screen, webFrameMain } = require('electron');
 
 const DEFAULT_FRONTEND_URL = process.env.ELECTRON_START_URL || 'http://localhost:3000';
+const PDF_RENDERER_PORT = Number(process.env.ELECTRON_PDF_RENDER_PORT || 43111);
 const KIOSK_ID = process.env.REACT_APP_KIOSK_ID || process.env.KIOSK_ID || null;
 const ADMIN_PASSWORD = String(process.env.KIOSK_ADMIN_PASSWORD || '').trim();
 const ADMIN_PASSWORD_SHA256 = String(process.env.KIOSK_ADMIN_PASSWORD_SHA256 || '').trim().toLowerCase();
@@ -12,6 +14,7 @@ let mainWindow = null;
 let adminExitWindow = null;
 let payuWindow = null;
 let externalJourneyWindow = null;
+let pdfRendererServer = null;
 let allowMainWindowClose = false;
 const INJECTED_KEYBOARD_SCRIPT = fs.readFileSync(path.join(__dirname, 'injectedKeyboard.js'), 'utf8');
 
@@ -361,6 +364,157 @@ function openExternalJourneyWindow(params = {}) {
     return { ok: true };
 }
 
+function buildPrintableHtmlDocument(html) {
+    const content = String(html || '').trim();
+    if (!content) {
+        return '<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>';
+    }
+
+    if (/<html[\s>]/i.test(content)) {
+        return content;
+    }
+
+    return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+      @page {
+        size: A4;
+        margin: 0;
+      }
+
+      html, body {
+        margin: 0;
+        padding: 0;
+        background: #f8fafc;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+
+      body {
+        min-height: 100vh;
+      }
+    </style>
+  </head>
+  <body>${content}</body>
+</html>`;
+}
+
+async function renderHtmlToPdfBuffer(html) {
+    const pdfWindow = new BrowserWindow({
+        show: false,
+        width: 1200,
+        height: 1600,
+        backgroundColor: '#ffffff',
+        webPreferences: {
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true
+        }
+    });
+
+    try {
+        const printableHtml = buildPrintableHtmlDocument(html);
+        await pdfWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(printableHtml)}`);
+
+        try {
+            await pdfWindow.webContents.executeJavaScript(
+                'document.fonts ? document.fonts.ready.catch(() => null) : Promise.resolve(null)',
+                true
+            );
+        } catch (_error) {
+            // Fonts are best-effort only for PDF generation.
+        }
+
+        return await pdfWindow.webContents.printToPDF({
+            printBackground: true,
+            preferCSSPageSize: true,
+            pageSize: 'A4'
+        });
+    } finally {
+        if (!pdfWindow.isDestroyed()) {
+            pdfWindow.close();
+        }
+    }
+}
+
+function startPdfRendererServer() {
+    if (pdfRendererServer) {
+        return pdfRendererServer;
+    }
+
+    pdfRendererServer = http.createServer(async (req, res) => {
+        const url = new URL(req.url || '/', 'http://127.0.0.1');
+        let responded = false;
+        const sendJson = (statusCode, payload) => {
+            if (responded || res.writableEnded) {
+                return;
+            }
+            responded = true;
+            res.writeHead(statusCode, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(payload));
+        };
+
+        if (req.method !== 'POST' || url.pathname !== '/api/render-pdf') {
+            sendJson(404, { success: false, message: 'Not found' });
+            return;
+        }
+
+        let body = '';
+        req.on('data', (chunk) => {
+            if (responded) {
+                return;
+            }
+            body += chunk.toString('utf8');
+            if (body.length > 2 * 1024 * 1024) {
+                body = '';
+                sendJson(413, { success: false, message: 'Payload too large' });
+                req.destroy();
+                return;
+            }
+        });
+
+        req.on('end', async () => {
+            if (responded) {
+                return;
+            }
+            try {
+                const payload = body ? JSON.parse(body) : {};
+                const html = String(payload.html || '').trim();
+                if (!html) {
+                    sendJson(400, { success: false, message: 'html is required' });
+                    return;
+                }
+
+                const pdfBuffer = await renderHtmlToPdfBuffer(html);
+                sendJson(200, {
+                    success: true,
+                    pdfBase64: pdfBuffer.toString('base64')
+                });
+            } catch (error) {
+                console.error('[PDF_RENDERER] Failed', error.message);
+                sendJson(500, {
+                    success: false,
+                    message: 'Failed to render PDF',
+                    error: error.message
+                });
+            }
+        });
+    });
+
+    pdfRendererServer.on('error', (error) => {
+        console.error('[PDF_RENDERER] Server failed to start', error.message);
+    });
+
+    pdfRendererServer.listen(PDF_RENDERER_PORT, '127.0.0.1', () => {
+        console.log(`[PDF_RENDERER] Listening on http://127.0.0.1:${PDF_RENDERER_PORT}`);
+    });
+
+    return pdfRendererServer;
+}
+
 ipcMain.handle('kiosk:get-config', async () => ({
     isElectron: true,
     kioskId: KIOSK_ID,
@@ -397,6 +551,7 @@ ipcMain.handle('kiosk:launch-payu-checkout', async (_event, params) => openPayuW
 ipcMain.handle('kiosk:launch-external-journey', async (_event, params) => openExternalJourneyWindow(params));
 
 app.whenReady().then(() => {
+    startPdfRendererServer();
     createMainWindow();
 
     app.on('activate', () => {

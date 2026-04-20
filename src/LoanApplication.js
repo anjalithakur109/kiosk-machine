@@ -1229,6 +1229,10 @@ function LoanApplication() {
             }
         };
     }, [loanProgressSaveEnabled, isProgressHydrated, step, fetchedData, verificationData, aadhaarFetchState, selectedOffer, selectedAmount, selectedTenure, loanJourney, bankDetails, savedBankSuggestion, moneyOneConfig, moneyOneState]);
+    useEffect(() => () => {
+        stopAadhaarEsignPolling();
+        closeAadhaarEsignPopupWindow();
+    }, []);
     const [pennyDropStatus, setPennyDropStatus] = useState({
         started: false,
         completed: false,
@@ -1365,12 +1369,21 @@ function LoanApplication() {
     const [popup, setPopup] = useState({ show: false, message: '', type: 'info' });
     const [moneyOneModal, setMoneyOneModal] = useState({ open: false, url: '' });
     const [digilockerModal, setDigilockerModal] = useState({ open: false, url: '' });
+    const [aadhaarEsignState, setAadhaarEsignState] = useState({
+        requestId: '',
+        url: '',
+        status: 'IDLE',
+        signedPdfUrl: ''
+    });
     const [cameraReady, setCameraReady] = useState(false);
     const [aaTrackerNow, setAaTrackerNow] = useState(Date.now());
     const videoRef = useRef(null);
     const cameraRetryTimeoutRef = useRef(null);
     const digilockerPollRef = useRef(null);
     const digilockerPopupRef = useRef(null);
+    const aadhaarEsignPopupRef = useRef(null);
+    const aadhaarEsignPollRef = useRef(null);
+    const aadhaarEsignStatusRequestRef = useRef({ inFlight: false, loanId: '' });
     const digilockerPollingRequestRef = useRef('');
     const digilockerStatusRequestRef = useRef({ inFlight: false, requestId: '' });
     const digilockerTerminalRequestRef = useRef('');
@@ -1463,6 +1476,57 @@ function LoanApplication() {
         popupWindow.focus();
         return { ok: true };
     };
+    const closeAadhaarEsignPopupWindow = () => {
+        if (aadhaarEsignPopupRef.current && !aadhaarEsignPopupRef.current.closed) {
+            aadhaarEsignPopupRef.current.close();
+        }
+        aadhaarEsignPopupRef.current = null;
+    };
+    const primeAadhaarEsignPopup = () => {
+        const popupWidth = 640;
+        const popupHeight = 980;
+        const left = Math.max(0, Math.round((window.screen.width - popupWidth) / 2));
+        const top = Math.max(0, Math.round((window.screen.height - popupHeight) / 2));
+        const popupFeatures = `popup=yes,width=${popupWidth},height=${popupHeight},left=${left},top=${top},resizable=yes,scrollbars=yes`;
+
+        let popupWindow = aadhaarEsignPopupRef.current;
+        if (!popupWindow || popupWindow.closed) {
+            popupWindow = window.open('', 'AADHAAR_ESIGN_POPUP', popupFeatures);
+            aadhaarEsignPopupRef.current = popupWindow;
+        } else {
+            popupWindow.focus();
+        }
+
+        if (!popupWindow) {
+            return null;
+        }
+
+        try {
+            popupWindow.document.title = 'Aadhaar OTP eSign';
+            popupWindow.document.body.innerHTML = '<div style="font-family:Inter,sans-serif;padding:24px;text-align:center;color:#0f172a;">Preparing Aadhaar OTP eSign...</div>';
+        } catch (_error) {
+            // Ignore same-origin initialization errors before navigation.
+        }
+
+        return popupWindow;
+    };
+    const openAadhaarEsignPopup = (url) => {
+        const popupWindow = primeAadhaarEsignPopup();
+        if (!popupWindow) {
+            return { ok: false, reason: 'popup-blocked' };
+        }
+
+        try {
+            popupWindow.document.title = 'Aadhaar OTP eSign';
+            popupWindow.document.body.innerHTML = '<div style="font-family:Inter,sans-serif;padding:24px;text-align:center;color:#0f172a;">Redirecting to Aadhaar OTP eSign...</div>';
+        } catch (_error) {
+            // Ignore same-origin initialization errors before navigation.
+        }
+
+        popupWindow.location.replace(url);
+        popupWindow.focus();
+        return { ok: true };
+    };
     const scrollFieldIntoKeyboardView = useEffectEvent((target) => {
         const node = target?.current || target;
         if (!node || typeof node.scrollIntoView !== 'function') return;
@@ -1534,6 +1598,80 @@ function LoanApplication() {
         if (aaStatusPollRef.current) {
             window.clearInterval(aaStatusPollRef.current);
             aaStatusPollRef.current = null;
+        }
+    });
+    const stopAadhaarEsignPolling = useEffectEvent(() => {
+        if (aadhaarEsignPollRef.current) {
+            window.clearInterval(aadhaarEsignPollRef.current);
+            aadhaarEsignPollRef.current = null;
+        }
+        aadhaarEsignStatusRequestRef.current = { inFlight: false, loanId: '' };
+    });
+    const pollAadhaarEsignStatus = useEffectEvent(async (loanId, { silent = false } = {}) => {
+        const normalizedLoanId = String(loanId || '').trim();
+        if (!normalizedLoanId) return false;
+        if (
+            aadhaarEsignStatusRequestRef.current.inFlight &&
+            aadhaarEsignStatusRequestRef.current.loanId === normalizedLoanId
+        ) {
+            return false;
+        }
+
+        aadhaarEsignStatusRequestRef.current = {
+            inFlight: true,
+            loanId: normalizedLoanId
+        };
+
+        try {
+            const baseUrl = getApiBaseUrl();
+            const response = await fetch(`${baseUrl}/api/loan-journey/aadhaar-esign/status`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ loanId: normalizedLoanId })
+            });
+            const data = await response.json().catch(() => ({}));
+
+            if (!response.ok) {
+                if (!silent) {
+                    showPopup(data?.message || 'Unable to check Aadhaar eSign status right now.', 'error');
+                }
+                return false;
+            }
+
+            if (data?.status === 'COMPLETED' && data?.signedPdfUrl) {
+                stopAadhaarEsignPolling();
+                closeAadhaarEsignPopupWindow();
+                setAadhaarEsignState((prev) => ({
+                    ...prev,
+                    status: 'COMPLETED',
+                    signedPdfUrl: data.signedPdfUrl || prev.signedPdfUrl,
+                    requestId: data.requestId || prev.requestId,
+                    url: prev.url
+                }));
+                setShowSanctionPreview(false);
+                showPopup('Aadhaar OTP eSign completed successfully.', 'success');
+                setPennyDropStatus({ started: false, completed: false, message: '' });
+                setStep(7);
+                return true;
+            }
+
+            setAadhaarEsignState((prev) => ({
+                ...prev,
+                status: data?.status || prev.status || 'PENDING',
+                requestId: data?.requestId || prev.requestId,
+                url: data?.esignUrl || prev.url
+            }));
+            return false;
+        } catch (error) {
+            console.error('Aadhaar eSign status polling failed:', error);
+            if (!silent) {
+                showPopup('Unable to check Aadhaar eSign status right now.', 'error');
+            }
+            return false;
+        } finally {
+            if (aadhaarEsignStatusRequestRef.current.loanId === normalizedLoanId) {
+                aadhaarEsignStatusRequestRef.current = { inFlight: false, loanId: '' };
+            }
         }
     });
     const persistMoneyoneJourneyCallback = useEffectEvent(async ({
@@ -3437,24 +3575,60 @@ function LoanApplication() {
         }
         setLoading(true);
         try {
+            const popupProbe = primeAadhaarEsignPopup();
+            if (!popupProbe) {
+                showPopup('Popup blocked. Please allow popups to complete Aadhaar OTP eSign.', 'error');
+                return;
+            }
             const baseUrl = getApiBaseUrl();
-            const response = await fetch(`${baseUrl}/api/loan-journey/send-sanction-email`, {
+            const response = await fetch(`${baseUrl}/api/loan-journey/aadhaar-esign/start`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ loanId: loanJourney.loanId })
             });
-            const data = await response.json();
-            if (!response.ok || !data.success) {
-                showPopup(data.message || "Failed to send sanction letter email.", "error");
+            const data = await response.json().catch(() => ({}));
+            if (data?.completed && data?.signedPdfUrl) {
+                setAadhaarEsignState({
+                    requestId: data.requestId || '',
+                    url: data.esignUrl || '',
+                    status: 'COMPLETED',
+                    signedPdfUrl: data.signedPdfUrl || ''
+                });
+                closeAadhaarEsignPopupWindow();
+                setShowSanctionPreview(false);
+                showPopup('Aadhaar OTP eSign is already completed.', 'success');
+                setPennyDropStatus({ started: false, completed: false, message: '' });
+                setStep(7);
                 return;
             }
+            if (!response.ok || !data.success || !data.esignUrl) {
+                closeAadhaarEsignPopupWindow();
+                showPopup(data.message || "Failed to start Aadhaar OTP eSign.", "error");
+                return;
+            }
+            setAadhaarEsignState({
+                requestId: data.requestId || '',
+                url: data.esignUrl || '',
+                status: data.status || 'PENDING',
+                signedPdfUrl: ''
+            });
+            const opened = openAadhaarEsignPopup(data.esignUrl);
+            if (!opened.ok) {
+                closeAadhaarEsignPopupWindow();
+                showPopup('Popup blocked. Please allow popups to continue Aadhaar OTP eSign.', 'error');
+                return;
+            }
+            stopAadhaarEsignPolling();
+            aadhaarEsignPollRef.current = window.setInterval(() => {
+                pollAadhaarEsignStatus(loanJourney.loanId, { silent: true });
+            }, 4000);
+            pollAadhaarEsignStatus(loanJourney.loanId, { silent: true });
             setShowSanctionPreview(false);
-            showPopup(data.message || "Sanction letter processed successfully.", "success");
-            setPennyDropStatus({ started: false, completed: false, message: '' });
-            setStep(7);
+            showPopup('Complete Aadhaar OTP eSign in the opened window. We will continue automatically once Signzy confirms it.', 'info');
         } catch (error) {
-            console.error("Sanction email send failed:", error);
-            showPopup("Unable to send sanction letter email. Please try again.", "error");
+            console.error("Aadhaar eSign start failed:", error);
+            closeAadhaarEsignPopupWindow();
+            showPopup("Unable to start Aadhaar OTP eSign. Please try again.", "error");
         } finally {
             setLoading(false);
         }
@@ -4753,7 +4927,7 @@ function LoanApplication() {
                             </div>
 
                             <p className="final-submission-note">
-                                After the final submission, your sanction letter will be sent to your registered email address.
+                                After the final submission, please complete Aadhaar OTP eSign for the sanction letter in the popup window.
                             </p>
 
                             <button
@@ -4762,7 +4936,7 @@ function LoanApplication() {
                                 onClick={handleConfirmAndVerifyAccount}
                                 disabled={loading}
                             >
-                                {loading ? 'eSigning & Sending Letter...' : 'eSign Sanction Letter & Verify Account →'}
+                                {loading ? 'Starting Aadhaar OTP eSign...' : 'Sign Sanction Letter with Aadhaar OTP →'}
                             </button>
                             {renderDashboardSaveButton()}
                         </div>

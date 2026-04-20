@@ -255,6 +255,10 @@ const SIGNZY_DOC_SIGNER_AUTH_TOKEN = String(process.env.SIGNZY_DOC_SIGNER_AUTH_T
 const SIGNZY_DIGILOCKER_GET_EAADHAAR_URL = String(process.env.SIGNZY_DIGILOCKER_GET_EAADHAAR_URL || '').trim();
 const SIGNZY_DIGILOCKER_CREATE_URL = String(process.env.SIGNZY_DIGILOCKER_CREATE_URL || '').trim();
 const SIGNZY_DIGILOCKER_AUTH_TOKEN = String(process.env.SIGNZY_DIGILOCKER_AUTH_TOKEN || '').trim();
+const SIGNZY_ONBOARDINGS_EXECUTE_URL = String(process.env.SIGNZY_ONBOARDINGS_EXECUTE_URL || 'https://api.signzy.app/api/onboardings/execute').trim();
+const SIGNZY_ONBOARDING_AUTH_TOKEN = String(process.env.SIGNZY_ONBOARDING_AUTH_TOKEN || process.env.SIGNZY_DIGILOCKER_AUTH_TOKEN || '').trim();
+const SIGNZY_ONBOARDING_MERCHANT_ID = String(process.env.SIGNZY_ONBOARDING_MERCHANT_ID || '').trim();
+const SIGNZY_ONBOARDING_CALLBACK_SECRET = String(process.env.SIGNZY_ONBOARDING_CALLBACK_SECRET || process.env.SIGNZY_CALLBACK_SECRET || '').trim();
 const SIGNZY_PHONE_TO_CREDIT_AND_BUSINESS_DETAILS_URL = String(
     process.env.SIGNZY_PHONE_TO_CREDIT_AND_BUSINESS_DETAILS_URL
     || 'https://api.signzy.app/api/v3/nca/phoneToCreditAndBusinessDetails'
@@ -267,6 +271,15 @@ const GENERAL_WEBHOOK_DB_NAME = String(process.env.GENERAL_WEBHOOK_DB_NAME || 'g
 const HUBBLE_WEBHOOK_DB_NAME = String(process.env.HUBBLE_WEBHOOK_DB_NAME || 'hubble_webhook').trim();
 const GENERAL_WEBHOOK_SECRET = String(process.env.GENERAL_WEBHOOK_SECRET || '').trim();
 const WEBHOOK_SECRET = String(process.env.WEBHOOK_SECRET || process.env.GENERAL_WEBHOOK_SECRET || '').trim();
+const PAYU_WEBHOOK_PII_HASH_SECRET = String(process.env.PAYU_WEBHOOK_PII_HASH_SECRET || '').trim();
+const parsePayuWebhookRetentionDays = (value) => {
+    const parsed = Number.parseInt(String(value || '').trim(), 10);
+    if (!Number.isFinite(parsed) || parsed < 7) {
+        return 90;
+    }
+    return parsed;
+};
+const PAYU_WEBHOOK_RETENTION_DAYS = parsePayuWebhookRetentionDays(process.env.PAYU_WEBHOOK_RETENTION_DAYS);
 const SANCTION_LETTER_LINK_SECRET = String(
     process.env.SANCTION_LETTER_LINK_SECRET
     || process.env.USER_ACCESS_TOKEN_SECRET
@@ -352,6 +365,7 @@ const PAYU_KEY = String(process.env.PAYU_KEY || '').trim();
 const PAYU_SALT = String(process.env.PAYU_SALT || '').trim();
 const PAYU_PAYMENT_URL = String(process.env.PAYU_PAYMENT_URL || 'https://test.payu.in/_payment').trim();
 const PAYU_CALLBACK_BASE_URL = String(process.env.PAYU_CALLBACK_BASE_URL || 'http://localhost:5001').trim().replace(/\/+$/, '');
+const ELECTRON_PDF_RENDERER_URL = String(process.env.ELECTRON_PDF_RENDERER_URL || 'http://127.0.0.1:43111/api/render-pdf').trim();
 const PAYU_SUCCESS_REDIRECT_URL = String(process.env.PAYU_SUCCESS_REDIRECT_URL || 'http://localhost:3000/payment-success').trim();
 const PAYU_FAILURE_REDIRECT_URL = String(process.env.PAYU_FAILURE_REDIRECT_URL || 'http://localhost:3000/payment-failure').trim();
 const providerClientService = createProviderClientService({
@@ -682,8 +696,13 @@ console.info = (...args) => {
     originalConsole.info(...args);
 };
 
-const warnMissingEnvVars = (names) => {
-    const missing = names.filter((name) => !String(process.env[name] || '').trim());
+const warnMissingEnvVars = (names, resolvedValues = {}) => {
+    const missing = names.filter((name) => {
+        const value = Object.prototype.hasOwnProperty.call(resolvedValues, name)
+            ? resolvedValues[name]
+            : process.env[name];
+        return !String(value || '').trim();
+    });
     if (missing.length) {
         console.warn(`[CONFIG] Missing env vars: ${missing.join(', ')}`);
     }
@@ -709,6 +728,11 @@ warnMissingEnvVars([
     'SIGNZY_UPLOAD_DOC_SIGN_CONFIG_URL',
     'SIGNZY_DOC_SIGNER_URL',
     'SIGNZY_DOC_SIGNER_AUTH_TOKEN',
+    'SIGNZY_ONBOARDINGS_EXECUTE_URL',
+    'SIGNZY_ONBOARDING_AUTH_TOKEN',
+    'SIGNZY_ONBOARDING_MERCHANT_ID',
+    'SIGNZY_ONBOARDING_CALLBACK_SECRET',
+    'PAYU_WEBHOOK_PII_HASH_SECRET',
     'SMTP_HOST',
     'SMTP_PORT',
     'SMTP_USER',
@@ -722,7 +746,17 @@ warnMissingEnvVars([
     'SMS_API_PASSWORD',
     'SMS_TEMPLATE_ID_SIGNUP',
     'SMS_TEMPLATE_ID_LOGIN'
-]);
+], {
+    SIGNZY_ONBOARDINGS_EXECUTE_URL,
+    SIGNZY_ONBOARDING_AUTH_TOKEN,
+    SIGNZY_ONBOARDING_MERCHANT_ID,
+    SIGNZY_ONBOARDING_CALLBACK_SECRET,
+    PAYU_WEBHOOK_PII_HASH_SECRET
+});
+
+if (!PAYU_WEBHOOK_PII_HASH_SECRET) {
+    throw new Error('PAYU_WEBHOOK_PII_HASH_SECRET is required');
+}
 
 // Ensure uploads directory exists - safer for serverless
 const uploadDir = process.env.VERCEL ? '/tmp/uploads' : path.join(__dirname, 'uploads');
@@ -1990,6 +2024,168 @@ const insertGeneralWebhookLog = async (req, details = {}) => {
         return result.insertId || null;
     } catch (error) {
         console.error('General Webhook Log Error:', error.message);
+        return null;
+    }
+};
+
+const PAYU_WEBHOOK_SENSITIVE_KEYS = new Set([
+    'card_number',
+    'cardnumber',
+    'card_token',
+    'cardtoken',
+    'card',
+    'cvv',
+    'cvc',
+    'expiry',
+    'exp_month',
+    'exp_year',
+    'card_expiry',
+    'auth',
+    'authorization',
+    'authorization_token',
+    'payer_identifier',
+    'payer_id',
+    'payerid',
+    'customer_email',
+    'customeremail',
+    'email',
+    'payer_email',
+    'firstname',
+    'lastname',
+    'phone',
+    'mobile',
+    'mobile_number',
+    'contact',
+    'address1',
+    'address2',
+    'address3',
+    'zip',
+    'zipcode',
+    'pincode',
+    'pan'
+]);
+
+const PAYU_WEBHOOK_HEADER_ALLOWLIST = new Set([
+    'content-type',
+    'content-length',
+    'user-agent',
+    'x-request-id',
+    'x-correlation-id',
+    'x-forwarded-for',
+    'x-real-ip',
+    'host'
+]);
+
+function hashWebhookLookupValue(value) {
+    const normalized = String(value || '').trim();
+    if (!normalized) return null;
+    return crypto.createHmac('sha256', PAYU_WEBHOOK_PII_HASH_SECRET)
+        .update(normalized)
+        .digest('hex');
+}
+
+function redactPayuWebhookValue(key, value) {
+    const normalizedKey = String(key || '').trim().toLowerCase();
+    if (!normalizedKey) return value;
+
+    if (PAYU_WEBHOOK_SENSITIVE_KEYS.has(normalizedKey)) {
+        if (normalizedKey === 'email') {
+            return hashWebhookLookupValue(value);
+        }
+        if (normalizedKey === 'mobile' || normalizedKey === 'mobile_number' || normalizedKey === 'phone' || normalizedKey === 'contact') {
+            return hashWebhookLookupValue(value);
+        }
+        return '[REDACTED]';
+    }
+
+    return value;
+}
+
+function redactPayuWebhookPayload(payload, depth = 0) {
+    if (payload == null) return payload;
+    if (Array.isArray(payload)) {
+        return payload.map((item) => redactPayuWebhookPayload(item, depth + 1));
+    }
+    if (typeof payload !== 'object') {
+        return payload;
+    }
+
+    const redacted = {};
+    for (const [key, value] of Object.entries(payload)) {
+        const normalizedKey = String(key || '').trim().toLowerCase();
+        if (PAYU_WEBHOOK_SENSITIVE_KEYS.has(normalizedKey)) {
+            redacted[key] = redactPayuWebhookValue(normalizedKey, value);
+            continue;
+        }
+
+        if (typeof value === 'object' && value !== null) {
+            redacted[key] = redactPayuWebhookPayload(value, depth + 1);
+            continue;
+        }
+
+        redacted[key] = value;
+    }
+    return redacted;
+}
+
+function redactPayuWebhookHeaders(headers = {}) {
+    const redacted = {};
+    for (const [key, value] of Object.entries(headers || {})) {
+        const normalizedKey = String(key || '').trim().toLowerCase();
+        if (!PAYU_WEBHOOK_HEADER_ALLOWLIST.has(normalizedKey)) {
+            continue;
+        }
+        if (normalizedKey === 'authorization' || normalizedKey === 'x-request-id' || normalizedKey === 'x-correlation-id') {
+            redacted[key] = '[REDACTED]';
+            continue;
+        }
+        redacted[key] = Array.isArray(value) ? value.map((item) => String(item || '')).join(', ') : String(value || '');
+    }
+    return redacted;
+}
+
+const insertPayuWebhookEvent = async (req, details = {}) => {
+    try {
+        const requestPayload = details.requestPayload !== undefined ? details.requestPayload : (req?.body || req?.rawBody || {});
+        const responsePayload = details.responsePayload !== undefined ? details.responsePayload : (req?.body || req?.rawBody || {});
+        const headersJson = details.headersJson !== undefined ? details.headersJson : (req?.headers || {});
+        const hashedMobile = hashWebhookLookupValue(details.mobileNumber);
+        const hashedEmail = hashWebhookLookupValue(details.email);
+        const normalizedTxnId = String(details.txnid || '').trim();
+        const normalizedMihpayid = String(details.mihpayid || '').trim();
+        const normalizedEventType = String(details.eventType || details.status || 'PAYU_WEBHOOK').trim() || 'PAYU_WEBHOOK';
+        const sanitizedRequestPayload = redactPayuWebhookPayload(requestPayload);
+        const sanitizedResponsePayload = redactPayuWebhookPayload(responsePayload);
+        const sanitizedHeaders = redactPayuWebhookHeaders(headersJson);
+        const result = await executeWebhookDb(
+            `INSERT INTO payu_webhook_events
+             (loan_id, user_id, mobile_number, email, mobile_number_hmac, email_hmac, txnid, mihpayid, provider_name, event_type, payment_status, amount, hash_valid, verified, settlement_status, signature, request_payload, response_payload, headers_json, ip_address, user_agent)
+             VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+                details.loanId || null,
+                details.userId || null,
+                hashedMobile || null,
+                hashedEmail || null,
+                normalizedTxnId,
+                normalizedMihpayid,
+                details.providerName || 'PAYU',
+                normalizedEventType,
+                details.paymentStatus || null,
+                typeof details.amount === 'undefined' ? null : details.amount,
+                details.hashValid ? 1 : 0,
+                details.verified ? 1 : 0,
+                details.settlementStatus || null,
+                details.signature || null,
+                JSON.stringify(sanitizedRequestPayload || {}),
+                JSON.stringify(sanitizedResponsePayload || {}),
+                JSON.stringify(sanitizedHeaders || {}),
+                details.ipAddress || (req ? getClientIp(req) : null),
+                String(details.userAgent || req?.headers?.['user-agent'] || '').slice(0, 500)
+            ]
+        );
+        return result.insertId || null;
+    } catch (error) {
+        console.error('PayU Webhook Log Error:', error.message);
         return null;
     }
 };
@@ -3620,10 +3816,99 @@ function buildSimplePdfBuffer(pageDefinitions) {
     return Buffer.from(pdf, 'utf8');
 }
 
-async function createSanctionLetterPdf(letterData, loanId) {
+function postJsonRequest(targetUrl, payload, timeoutMs = 15000) {
+    return new Promise((resolve, reject) => {
+        let parsedUrl;
+        try {
+            parsedUrl = new URL(targetUrl);
+        } catch (error) {
+            reject(new Error(`Invalid renderer URL: ${error.message}`));
+            return;
+        }
+
+        const body = JSON.stringify(payload || {});
+        const isHttps = parsedUrl.protocol === 'https:';
+        const client = isHttps ? https : http;
+        const req = client.request({
+            protocol: parsedUrl.protocol,
+            hostname: parsedUrl.hostname,
+            port: parsedUrl.port || (isHttps ? 443 : 80),
+            path: `${parsedUrl.pathname}${parsedUrl.search}`,
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Content-Length': Buffer.byteLength(body)
+            }
+        }, (res) => {
+            let responseBody = '';
+            res.setEncoding('utf8');
+            res.on('data', (chunk) => {
+                responseBody += chunk;
+            });
+            res.on('end', () => {
+                resolve({
+                    statusCode: res.statusCode || 0,
+                    body: responseBody
+                });
+            });
+        });
+
+        req.setTimeout(timeoutMs, () => {
+            req.destroy(new Error(`Request timed out after ${timeoutMs}ms`));
+        });
+
+        req.on('error', reject);
+        req.write(body);
+        req.end();
+    });
+}
+
+async function renderPdfBufferFromElectron(htmlDocument) {
+    if (!ELECTRON_PDF_RENDERER_URL) {
+        throw new Error('Electron PDF renderer URL is not configured');
+    }
+
+    const response = await postJsonRequest(ELECTRON_PDF_RENDERER_URL, {
+        html: String(htmlDocument || '')
+    }, 30000);
+
+    if (response.statusCode !== 200) {
+        throw new Error(`Electron PDF renderer returned ${response.statusCode}`);
+    }
+
+    let payload = null;
+    try {
+        payload = JSON.parse(response.body || '{}');
+    } catch (error) {
+        throw new Error(`Invalid renderer response: ${error.message}`);
+    }
+
+    if (!payload?.success || !payload.pdfBase64) {
+        throw new Error(payload?.message || 'Electron PDF renderer failed');
+    }
+
+    return Buffer.from(String(payload.pdfBase64), 'base64');
+}
+
+async function createSanctionLetterPdf(letterData, loanId, sanctionLetterHtml = '') {
     const safeLoanId = String(loanId || 'loan').replace(/[^a-zA-Z0-9_-]/g, '_');
     const tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), `sanction-pdf-${safeLoanId}-`));
     const pdfPath = path.join(tempDir, `loan-sanction-letter-${safeLoanId}.pdf`);
+
+    const htmlDocument = String(sanctionLetterHtml || '').trim();
+    if (htmlDocument) {
+        try {
+            const pdfBuffer = await renderPdfBufferFromElectron(htmlDocument);
+            await fs.promises.writeFile(pdfPath, pdfBuffer);
+            return { tempDir, pdfPath };
+        } catch (error) {
+            console.warn('[SANCTION_PDF_RENDER] Electron renderer unavailable, falling back to generated PDF', {
+                loanId: safeLoanId,
+                error: error.message
+            });
+        }
+    }
+
     const lenderName = 'Pawansut Holding Limited';
     const lenderCin = 'L65929DL1984PLC019506';
     const lenderRegisteredOffice = [
@@ -3960,6 +4245,12 @@ async function ensureLoanJourneysTable() {
             ifsc_code VARCHAR(11) NULL,
             sanction_letter_html LONGTEXT NULL,
             sanction_letter_sent_at DATETIME NULL,
+            aadhaar_esign_request_id VARCHAR(100) NULL,
+            aadhaar_esign_url TEXT NULL,
+            aadhaar_esign_status VARCHAR(32) NULL,
+            aadhaar_esign_signed_pdf_url TEXT NULL,
+            aadhaar_esign_completed_at DATETIME NULL,
+            aadhaar_esign_callback_payload JSON NULL,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
             INDEX idx_loan_journeys_user_id (user_id),
@@ -3980,6 +4271,12 @@ async function ensureLoanJourneysTable() {
     await ensureTableColumn('loan_journeys', 'total_interest_charge', 'DECIMAL(15, 2) NOT NULL DEFAULT 0');
     await ensureTableColumn('loan_journeys', 'total_repayment_amount', 'DECIMAL(15, 2) NOT NULL DEFAULT 0');
     await ensureTableColumn('loan_journeys', 'repayment_date', 'VARCHAR(32) NULL');
+    await ensureTableColumn('loan_journeys', 'aadhaar_esign_request_id', 'VARCHAR(100) NULL');
+    await ensureTableColumn('loan_journeys', 'aadhaar_esign_url', 'TEXT NULL');
+    await ensureTableColumn('loan_journeys', 'aadhaar_esign_status', 'VARCHAR(32) NULL');
+    await ensureTableColumn('loan_journeys', 'aadhaar_esign_signed_pdf_url', 'TEXT NULL');
+    await ensureTableColumn('loan_journeys', 'aadhaar_esign_completed_at', 'DATETIME NULL');
+    await ensureTableColumn('loan_journeys', 'aadhaar_esign_callback_payload', 'JSON NULL');
 
     await db.execute(
         `DELETE lj
@@ -4105,6 +4402,21 @@ async function ensureTableColumn(tableName, columnName, definitionSql) {
     );
     if (rows.length) return;
     await db.execute(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definitionSql}`);
+}
+
+async function ensureUniqueIndexOnDatabase(databaseName, tableName, indexName, columnSql) {
+    const rows = await db.queryOnDatabase(
+        databaseName,
+        `SELECT 1
+         FROM INFORMATION_SCHEMA.STATISTICS
+         WHERE TABLE_SCHEMA = ?
+           AND TABLE_NAME = ?
+           AND INDEX_NAME = ?
+         LIMIT 1`,
+        [databaseName, tableName, indexName]
+    );
+    if (rows.length) return;
+    await db.executeOnDatabase(databaseName, `ALTER TABLE ${tableName} ADD UNIQUE INDEX ${indexName} (${columnSql})`);
 }
 
 async function ensureDatabaseExists(databaseName) {
@@ -4538,6 +4850,86 @@ async function ensureGeneralWebhookLogsTable() {
         )
     `;
     await executeWebhookDb(sql);
+}
+
+async function ensurePayuWebhookEventsTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS payu_webhook_events (
+            id BIGINT AUTO_INCREMENT PRIMARY KEY,
+            loan_id VARCHAR(32) NULL,
+            user_id BIGINT NULL,
+            mobile_number VARCHAR(64) NULL COMMENT 'Hashed lookup token, never raw mobile number',
+            email VARCHAR(64) NULL COMMENT 'Hashed lookup token, never raw email',
+            mobile_number_hmac VARCHAR(64) NULL COMMENT 'HMAC lookup token for mobile number',
+            email_hmac VARCHAR(64) NULL COMMENT 'HMAC lookup token for email',
+            txnid VARCHAR(64) NOT NULL DEFAULT '',
+            mihpayid VARCHAR(128) NOT NULL DEFAULT '',
+            provider_name VARCHAR(32) NOT NULL DEFAULT 'PAYU',
+            event_type VARCHAR(120) NOT NULL DEFAULT '',
+            payment_status VARCHAR(32) NULL,
+            amount DECIMAL(15, 2) NULL,
+            hash_valid BOOLEAN DEFAULT FALSE,
+            verified BOOLEAN DEFAULT FALSE,
+            settlement_status VARCHAR(80) NULL,
+            signature VARCHAR(255) NULL,
+            request_payload JSON NULL,
+            response_payload JSON NULL,
+            headers_json JSON NULL,
+            ip_address VARCHAR(100) NULL,
+            user_agent VARCHAR(500) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_payu_webhook_loan_id (loan_id),
+            INDEX idx_payu_webhook_user_id (user_id),
+            INDEX idx_payu_webhook_mobile_hmac (mobile_number_hmac),
+            INDEX idx_payu_webhook_email_hmac (email_hmac),
+            INDEX idx_payu_webhook_txnid (txnid),
+            INDEX idx_payu_webhook_mihpayid (mihpayid),
+            INDEX idx_payu_webhook_status (payment_status),
+            INDEX idx_payu_webhook_event_type (event_type),
+            INDEX idx_payu_webhook_created_at (created_at),
+            UNIQUE KEY ux_payu_webhook_delivery (txnid, mihpayid, event_type)
+        )
+    `;
+    await executeWebhookDb(sql);
+    await executeWebhookDb('ALTER TABLE payu_webhook_events MODIFY COLUMN user_id BIGINT NULL');
+    await ensureTableColumn('payu_webhook_events', 'mobile_number_hmac', "VARCHAR(64) NULL COMMENT 'HMAC lookup token for mobile number'");
+    await ensureTableColumn('payu_webhook_events', 'email_hmac', "VARCHAR(64) NULL COMMENT 'HMAC lookup token for email'");
+    await executeWebhookDb("UPDATE payu_webhook_events SET txnid = '' WHERE txnid IS NULL");
+    await executeWebhookDb("UPDATE payu_webhook_events SET mihpayid = '' WHERE mihpayid IS NULL");
+    await executeWebhookDb("UPDATE payu_webhook_events SET event_type = '' WHERE event_type IS NULL");
+    await executeWebhookDb("ALTER TABLE payu_webhook_events MODIFY COLUMN txnid VARCHAR(64) NOT NULL DEFAULT ''");
+    await executeWebhookDb("ALTER TABLE payu_webhook_events MODIFY COLUMN mihpayid VARCHAR(128) NOT NULL DEFAULT ''");
+    await executeWebhookDb("ALTER TABLE payu_webhook_events MODIFY COLUMN event_type VARCHAR(120) NOT NULL DEFAULT ''");
+    await ensureUniqueIndexOnDatabase(GENERAL_WEBHOOK_DB_NAME, 'payu_webhook_events', 'ux_payu_webhook_delivery', '`txnid`, `mihpayid`, `event_type`');
+}
+
+async function purgeExpiredPayuWebhookEvents() {
+    try {
+        const result = await executeWebhookDb(
+            `DELETE FROM payu_webhook_events
+             WHERE created_at < (NOW() - INTERVAL ? DAY)`,
+            [PAYU_WEBHOOK_RETENTION_DAYS]
+        );
+        return result.affectedRows || 0;
+    } catch (error) {
+        console.error('[PAYU_WEBHOOK_RETENTION] Cleanup failed:', error.message);
+        return 0;
+    }
+}
+
+function schedulePayuWebhookEventPurge() {
+    const run = async () => {
+        await purgeExpiredPayuWebhookEvents();
+    };
+    run().catch((error) => console.error('[PAYU_WEBHOOK_RETENTION] Initial cleanup failed:', error.message));
+    const interval = setInterval(() => {
+        run().catch((error) => console.error('[PAYU_WEBHOOK_RETENTION] Scheduled cleanup failed:', error.message));
+    }, 24 * 60 * 60 * 1000);
+    if (typeof interval.unref === 'function') {
+        interval.unref();
+    }
+    return interval;
 }
 
 async function ensureCamsWebhookEventsTable() {
@@ -8114,6 +8506,10 @@ ensureMoneyoneSessionsTable().catch((err) => {
 ensureGeneralWebhookLogsTable().catch((err) => {
     console.error('General Webhook Logs Table Init Error:', err.message);
 });
+ensurePayuWebhookEventsTable().catch((err) => {
+    console.error('PayU Webhook Events Table Init Error:', err.message);
+});
+schedulePayuWebhookEventPurge();
 ensureCamsWebhookEventsTable().catch((err) => {
     console.error('CAMS Webhook Events Table Init Error:', err.message);
 });
@@ -8383,13 +8779,19 @@ const esignService = createEsignService({
         SIGNZY_DOC_SIGNER_LOCATION,
         SIGNZY_DOC_SIGNER_CERTIFICATE_TYPE,
         SIGNZY_DOC_SIGNER_URL,
-        SIGNZY_UPLOAD_DOC_SIGN_CONFIG_URL
+        SIGNZY_UPLOAD_DOC_SIGN_CONFIG_URL,
+        SIGNZY_ONBOARDINGS_EXECUTE_URL,
+        SIGNZY_ONBOARDING_AUTH_TOKEN,
+        SIGNZY_ONBOARDING_MERCHANT_ID,
+        SIGNZY_ONBOARDING_CALLBACK_SECRET
     }
 });
 const {
     createSignzyDocSignCertificate,
     signPdfViaSignzy,
     signSanctionLetterPdfViaSignzy,
+    createAadhaarEsignUrlViaSignzy,
+    fetchAadhaarEsignDataViaSignzy,
     insertEsignLog
 } = esignService;
 
@@ -8479,6 +8881,8 @@ registerLoanRoutes(app, {
     createSanctionLetterPdf,
     attemptSanctionEmailForLoan,
     scheduleSanctionEmailRetry,
+    createAadhaarEsignUrlViaSignzy,
+    fetchAadhaarEsignDataViaSignzy,
     getVoucherOrderByLoanId,
     normalizeVoucherOrderStatus,
     fetchHubbleProductById,
@@ -8493,7 +8897,9 @@ registerLoanRoutes(app, {
     isSmsSuccess,
     getConfiguredPublicBaseUrl,
     cleanupTemporaryFiles,
-    insertGeneralWebhookLog
+    insertGeneralWebhookLog,
+    insertPayuWebhookEvent,
+    insertEsignLog
 });
 
 registerWebhookRoutes(app, {
@@ -8555,6 +8961,8 @@ registerBankVerificationRoutes(app, {
 registerEsignRoutes(app, {
     createSignzyDocSignCertificate,
     signPdfViaSignzy,
+    createAadhaarEsignUrlViaSignzy,
+    fetchAadhaarEsignDataViaSignzy,
     insertEsignLog,
     SIGNZY_DOC_SIGNER_SIGNER_NAME,
     SIGNZY_DOC_SIGNER_SIGNER_DESIGNATION

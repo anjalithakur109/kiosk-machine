@@ -9,6 +9,8 @@
  * Route contracts are kept unchanged while logic moves out of `server.js`.
  */
 
+const crypto = require('crypto')
+
 function registerLoanRoutes(app, deps) {
   const {
     db,
@@ -35,6 +37,8 @@ function registerLoanRoutes(app, deps) {
     DEFAULT_PENAL_INTEREST_RATE,
     attemptSanctionEmailForLoan,
     scheduleSanctionEmailRetry,
+    createAadhaarEsignUrlViaSignzy,
+    fetchAadhaarEsignDataViaSignzy,
     getVoucherOrderByLoanId,
     normalizeVoucherOrderStatus,
     fetchHubbleProductById,
@@ -50,27 +54,137 @@ function registerLoanRoutes(app, deps) {
     isSmsSuccess,
     getConfiguredPublicBaseUrl,
     cleanupTemporaryFiles,
-    insertGeneralWebhookLog
+    insertGeneralWebhookLog,
+    insertPayuWebhookEvent,
+    insertEsignLog,
+    SIGNZY_ONBOARDING_CALLBACK_SECRET
   } = deps
   const { getPanBlacklistStatus, normalizePan: normalizeBlacklistPan } = require('../services/panBlacklistService')
 
   const PAN_BLACKLIST_REJECTION_MESSAGE = 'Thank you. We are unable to continue with this application at the moment.'
 
+  const normalizeAadhaarEsignStatus = (value) => {
+    const status = String(value || '').trim().toUpperCase()
+    if (['INITIATED', 'PENDING', 'COMPLETED', 'FAILED', 'EXPIRED', 'CANCELLED'].includes(status)) {
+      return status
+    }
+    return 'PENDING'
+  }
+
+  const buildAadhaarEsignRedirectUrl = (loanId) => {
+    const baseUrl = getConfiguredPublicBaseUrl()
+    if (!baseUrl) return ''
+    const url = new URL('/apply-loan', baseUrl)
+    url.searchParams.set('aadhaarEsignLoanId', loanId)
+    return url.toString()
+  }
+
+  const buildAadhaarEsignCallbackUrl = (loanId) => {
+    const baseUrl = getConfiguredPublicBaseUrl()
+    if (!baseUrl) return ''
+    const url = new URL('/api/loan-journey/aadhaar-esign/callback', baseUrl)
+    url.searchParams.set('loanId', loanId)
+    return url.toString()
+  }
+
+  const buildSanctionLetterHtmlDocument = (html, loanId) => {
+    const body = String(html || '').trim()
+    const safeLoanId = String(loanId || '').trim() || 'sanction-letter'
+    return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sanction Letter ${safeLoanId}</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #f8fafc;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    body {
+      min-height: 100vh;
+    }
+    @page {
+      size: A4;
+      margin: 0;
+    }
+  </style>
+</head>
+<body>${body}</body>
+</html>`
+  }
+
+  async function persistAadhaarEsignState(loanId, updates = {}) {
+    const fields = []
+    const values = []
+    const addField = (column, value) => {
+      if (typeof value === 'undefined') return
+      fields.push(`${column} = ?`)
+      values.push(value)
+    }
+
+    addField('aadhaar_esign_request_id', updates.requestId ?? null)
+    addField('aadhaar_esign_url', updates.esignUrl ?? null)
+    addField('aadhaar_esign_status', updates.status ?? null)
+    addField('aadhaar_esign_signed_pdf_url', updates.signedPdfUrl ?? null)
+    addField('aadhaar_esign_completed_at', updates.completedAt ?? null)
+    if (updates.callbackPayload !== undefined) {
+      fields.push('aadhaar_esign_callback_payload = ?')
+      values.push(JSON.stringify(updates.callbackPayload || {}))
+    }
+
+    if (!fields.length) return
+
+    values.push(loanId)
+    await db.execute(`UPDATE loan_journeys SET ${fields.join(', ')} WHERE loan_id = ?`, values)
+  }
+
   const logPayuWebhookEvent = async (req, payload = {}, status = 'RECEIVED') => {
-    if (typeof insertGeneralWebhookLog !== 'function') return null
     try {
-      return await insertGeneralWebhookLog(req, {
-        source: 'payu',
-        eventType: String(payload.status || payload.eventType || 'PAYU_WEBHOOK').trim() || 'PAYU_WEBHOOK',
-        referenceId: String(payload.txnid || payload.mihpayid || payload.referenceId || '').trim() || null,
-        signature: String(payload.hash || req.headers?.['x-webhook-signature'] || req.headers?.['x-signature'] || '').trim() || null,
-        verified: true,
-        payload,
-        headersJson: Object.fromEntries(
-          Object.entries(req.headers || {}).map(([key, value]) => [key, Array.isArray(value) ? value.join(', ') : String(value || '')])
-        ),
-        status
-      })
+      const hashValid = verifyPayuResponseHash(payload)
+      let genericLogId = null
+      if (typeof insertGeneralWebhookLog === 'function') {
+        genericLogId = await insertGeneralWebhookLog(req, {
+          source: 'payu',
+          eventType: String(payload.status || payload.eventType || 'PAYU_WEBHOOK').trim() || 'PAYU_WEBHOOK',
+          referenceId: String(payload.txnid || payload.mihpayid || payload.referenceId || '').trim() || null,
+          signature: String(payload.hash || req.headers?.['x-webhook-signature'] || req.headers?.['x-signature'] || '').trim() || null,
+          verified: hashValid,
+          payload,
+          headersJson: Object.fromEntries(
+            Object.entries(req.headers || {}).map(([key, value]) => [key, Array.isArray(value) ? value.join(', ') : String(value || '')])
+          ),
+          status
+        })
+      }
+      if (typeof insertPayuWebhookEvent === 'function') {
+        await insertPayuWebhookEvent(req, {
+          loanId: String(payload.udf1 || '').trim() || null,
+          userId: payload.udf2 ? Number(payload.udf2) : null,
+          mobileNumber: String(payload.udf3 || '').trim() || null,
+          email: String(payload.email || '').trim() || null,
+          txnid: String(payload.txnid || '').trim() || null,
+          mihpayid: String(payload.mihpayid || '').trim() || null,
+          eventType: String(payload.status || payload.eventType || 'PAYU_WEBHOOK').trim() || 'PAYU_WEBHOOK',
+          paymentStatus: String(payload.status || payload.eventType || status || '').trim().toUpperCase() || null,
+          amount: payload.amount || null,
+          hashValid,
+          verified: hashValid,
+          settlementStatus: status,
+          signature: String(payload.hash || req.headers?.['x-webhook-signature'] || req.headers?.['x-signature'] || '').trim() || null,
+          requestPayload: payload,
+          responsePayload: payload,
+          headersJson: Object.fromEntries(
+            Object.entries(req.headers || {}).map(([key, value]) => [key, Array.isArray(value) ? value.join(', ') : String(value || '')])
+          ),
+          ipAddress: req?.ip || null,
+          userAgent: req?.headers?.['user-agent'] || null
+        })
+      }
+      return genericLogId
     } catch (error) {
       console.error('PayU general webhook log failed:', error.message)
       return null
@@ -1077,6 +1191,388 @@ function registerLoanRoutes(app, deps) {
     }
   })
 
+  app.post('/api/loan-journey/aadhaar-esign/start', async (req, res) => {
+    const loanId = String(req.body?.loanId || '').trim()
+    if (!loanId) {
+      return res.status(400).json({ success: false, message: 'loanId is required' })
+    }
+
+    try {
+      const rows = await db.query(
+        `SELECT loan_id, user_id, mobile_number, email, customer_name, customer_address, date_of_birth, pan_number,
+                aadhaar_last4, sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days,
+                total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code,
+                sanction_letter_html, aadhaar_esign_request_id, aadhaar_esign_url, aadhaar_esign_status, aadhaar_esign_signed_pdf_url
+         FROM loan_journeys
+         WHERE loan_id = ?
+         LIMIT 1`,
+        [loanId]
+      )
+      const loan = rows[0]
+      if (!loan) {
+        return res.status(404).json({ success: false, message: 'Loan not found' })
+      }
+
+      if (loan.aadhaar_esign_status === 'COMPLETED' && loan.aadhaar_esign_signed_pdf_url) {
+        return res.json({
+          success: true,
+          completed: true,
+          status: 'COMPLETED',
+          loanId,
+          signedPdfUrl: loan.aadhaar_esign_signed_pdf_url,
+          requestId: loan.aadhaar_esign_request_id || null,
+          esignUrl: loan.aadhaar_esign_url || null
+        })
+      }
+
+      const downloadUrl = buildSanctionLetterDownloadUrl(loanId)
+      if (!downloadUrl) {
+        return res.status(500).json({ success: false, message: 'Public sanction letter download URL is not configured' })
+      }
+
+      const redirectUrl = buildAadhaarEsignRedirectUrl(loanId)
+      const callbackUrl = buildAadhaarEsignCallbackUrl(loanId)
+      if (!redirectUrl || !callbackUrl) {
+        return res.status(500).json({ success: false, message: 'Public base URL is not configured for Aadhaar eSign' })
+      }
+
+      const existingEsignUrl = String(loan.aadhaar_esign_url || '').trim()
+      if (existingEsignUrl && normalizeAadhaarEsignStatus(loan.aadhaar_esign_status) === 'PENDING') {
+        return res.json({
+          success: true,
+          loanId,
+          requestId: loan.aadhaar_esign_request_id || null,
+          esignUrl: existingEsignUrl,
+          status: normalizeAadhaarEsignStatus(loan.aadhaar_esign_status),
+          reused: true
+        })
+      }
+
+      const merchantId = String(process.env.SIGNZY_ONBOARDING_MERCHANT_ID || '').trim()
+      if (!merchantId) {
+        return res.status(500).json({
+          success: false,
+          message: 'SIGNZY_ONBOARDING_MERCHANT_ID is not configured'
+        })
+      }
+
+      const eventCallbackHeaders = {}
+      if (String(process.env.SIGNZY_ONBOARDING_CALLBACK_SECRET || '').trim()) {
+        eventCallbackHeaders['x-finncube-signzy-secret'] = String(process.env.SIGNZY_ONBOARDING_CALLBACK_SECRET || '').trim()
+      }
+
+      const esignResult = await createAadhaarEsignUrlViaSignzy({
+        merchantId,
+        inputFile: downloadUrl,
+        redirectUrl,
+        redirectTime: 30,
+        eventCallbackUrl: callbackUrl,
+        eventCallbackHeaders
+      })
+
+      await persistAadhaarEsignState(loanId, {
+        requestId: esignResult.requestId,
+        esignUrl: esignResult.signingUrl,
+        status: 'PENDING',
+        callbackPayload: esignResult.raw
+      })
+
+      await logJourneyStepEvent({
+        userId: Number.isFinite(Number(loan.user_id)) ? Number(loan.user_id) : null,
+        mobileNumber: loan.mobile_number || null,
+        panNumber: loan.pan_number || null,
+        loanId,
+        stepCode: 'AADHAAR_ESIGN_STARTED',
+        stepNumber: 7,
+        eventType: 'COMPLETED',
+        eventStatus: 'SUCCESS',
+        eventMessage: 'Aadhaar eSign URL created successfully',
+        requestPayload: {
+          loanId,
+          merchantId,
+          inputFile: downloadUrl,
+          redirectUrl,
+          callbackUrl
+        },
+        responsePayload: {
+          requestId: esignResult.requestId,
+          esignUrl: esignResult.signingUrl
+        }
+      })
+
+      await insertEsignLog?.(req, {
+        endpoint: '/api/loan-journey/aadhaar-esign/start',
+        flowType: 'LOAN_JOURNEY',
+        loanId,
+        userId: Number.isFinite(Number(loan.user_id)) ? Number(loan.user_id) : null,
+        mobileNumber: loan.mobile_number || null,
+        email: loan.email || null,
+        customerName: loan.customer_name || null,
+        certificateId: esignResult.requestId || loan.aadhaar_esign_request_id || null,
+        providerReferenceId: esignResult.requestId || null,
+        requestPayload: {
+          loanId,
+          merchantId,
+          inputFile: downloadUrl,
+          redirectUrl,
+          callbackUrl
+        },
+        responsePayload: esignResult.raw || {},
+        status: 'SUCCESS',
+        reason: 'Aadhaar eSign URL generated'
+      })
+
+      return res.json({
+        success: true,
+        loanId,
+        requestId: esignResult.requestId,
+        esignUrl: esignResult.signingUrl,
+        status: 'PENDING'
+      })
+    } catch (error) {
+      console.error('[AADHAAR_ESIGN_START] Failed', { loanId, error: error.message })
+      await insertEsignLog?.(req, {
+        endpoint: '/api/loan-journey/aadhaar-esign/start',
+        flowType: 'LOAN_JOURNEY',
+        loanId,
+        requestPayload: req.body || {},
+        responsePayload: {
+          message: error.message,
+          details: error.details || null
+        },
+        status: 'FAILED',
+        reason: error.message
+      })
+      return res.status(error.statusCode || 500).json({
+        success: false,
+        message: error.message,
+        details: error.details || null
+      })
+    }
+  })
+
+  app.all('/api/loan-journey/aadhaar-esign/callback', async (req, res) => {
+    const loanId = String(req.body?.loanId || req.query?.loanId || '').trim()
+    const payload = req.body && typeof req.body === 'object' ? req.body : {}
+    const rawResult = payload?.result || payload?.object?.result || payload?.data?.result || payload?.data || payload || {}
+    const signedPdfUrl = String(rawResult.esignedfile || rawResult.signedPdf || rawResult.signed_pdf || '').trim()
+    const requestId = String(rawResult.id || payload?.id || payload?.request_id || payload?.requestId || '').trim() || null
+    const status = String(rawResult.status || payload?.status || payload?.eventType || '').trim().toUpperCase() || 'RECEIVED'
+    const providedSecret = String(req.headers?.['x-finncube-signzy-secret'] || '').trim()
+    const expectedSecret = String(SIGNZY_ONBOARDING_CALLBACK_SECRET || '').trim()
+
+    const isCallbackSecretValid = (() => {
+      if (!expectedSecret) {
+        console.warn('[AADHAAR_ESIGN_CALLBACK] SIGNZY_ONBOARDING_CALLBACK_SECRET is unset')
+        return false
+      }
+
+      const providedBuffer = Buffer.from(providedSecret, 'utf8')
+      const expectedBuffer = Buffer.from(expectedSecret, 'utf8')
+      if (providedBuffer.length !== expectedBuffer.length) {
+        return false
+      }
+
+      return crypto.timingSafeEqual(providedBuffer, expectedBuffer)
+    })()
+
+    if (!isCallbackSecretValid) {
+      console.warn('[AADHAAR_ESIGN_CALLBACK] Unauthorized attempt', {
+        loanId: loanId || null,
+        requestId,
+        ip: req.ip || null
+      })
+      await insertEsignLog?.(req, {
+        endpoint: '/api/loan-journey/aadhaar-esign/callback',
+        flowType: 'LOAN_JOURNEY',
+        loanId: loanId || null,
+        providerReferenceId: requestId,
+        requestPayload: payload,
+        responsePayload: {
+          signedPdfUrl: signedPdfUrl || null,
+          status
+        },
+        status: 'UNAUTHORIZED',
+        reason: 'Missing or invalid Signzy callback secret'
+      })
+      return res.status(401).json({
+        success: false,
+        message: 'Unauthorized'
+      })
+    }
+
+    try {
+      if (loanId) {
+        await persistAadhaarEsignState(loanId, {
+          requestId,
+          signedPdfUrl: signedPdfUrl || undefined,
+          status: signedPdfUrl ? 'COMPLETED' : normalizeAadhaarEsignStatus(status),
+          completedAt: signedPdfUrl ? new Date() : undefined,
+          callbackPayload: payload
+        })
+
+        await insertEsignLog?.(req, {
+          endpoint: '/api/loan-journey/aadhaar-esign/callback',
+          flowType: 'LOAN_JOURNEY',
+          loanId,
+          providerReferenceId: requestId,
+          requestPayload: payload,
+          responsePayload: {
+            signedPdfUrl: signedPdfUrl || null,
+            status
+          },
+          status: signedPdfUrl ? 'SUCCESS' : 'RECEIVED',
+          reason: signedPdfUrl ? 'Signed PDF callback received' : 'Aadhaar eSign callback received'
+        })
+
+        if (signedPdfUrl) {
+          await db.execute(
+            `UPDATE loan_journeys
+             SET stage = 'SUMMARY_CONFIRMED',
+                 sanction_letter_sent_at = COALESCE(sanction_letter_sent_at, NOW())
+             WHERE loan_id = ?`,
+            [loanId]
+          )
+        }
+      }
+
+      if (!loanId) {
+        console.warn('[AADHAAR_ESIGN_CALLBACK] Missing loanId', {
+          requestId,
+          payload
+        })
+        await insertEsignLog?.(req, {
+          endpoint: '/api/loan-journey/aadhaar-esign/callback',
+          flowType: 'LOAN_JOURNEY',
+          loanId: null,
+          providerReferenceId: requestId,
+          requestPayload: payload,
+          responsePayload: {
+            signedPdfUrl: signedPdfUrl || null,
+            status
+          },
+          status: 'MISSING_LOAN_ID',
+          reason: 'Callback missing loanId'
+        })
+      }
+
+      return res.json({
+        success: true,
+        loanId: loanId || null,
+        requestId,
+        signedPdfUrl: signedPdfUrl || null,
+        status: signedPdfUrl ? 'COMPLETED' : normalizeAadhaarEsignStatus(status)
+      })
+    } catch (error) {
+      console.error('[AADHAAR_ESIGN_CALLBACK] Failed', { loanId, error: error.message })
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to process Aadhaar eSign callback',
+        error: error.message
+      })
+    }
+  })
+
+  app.post('/api/loan-journey/aadhaar-esign/status', async (req, res) => {
+    const loanId = String(req.body?.loanId || '').trim()
+    if (!loanId) {
+      return res.status(400).json({ success: false, message: 'loanId is required' })
+    }
+
+    try {
+      const rows = await db.query(
+        `SELECT loan_id, user_id, mobile_number, email, customer_name, aadhaar_esign_request_id,
+                aadhaar_esign_url, aadhaar_esign_status, aadhaar_esign_signed_pdf_url, aadhaar_esign_completed_at
+         FROM loan_journeys
+         WHERE loan_id = ?
+         LIMIT 1`,
+        [loanId]
+      )
+      const loan = rows[0]
+      if (!loan) {
+        return res.status(404).json({ success: false, message: 'Loan not found' })
+      }
+
+      if (loan.aadhaar_esign_status === 'COMPLETED' && loan.aadhaar_esign_signed_pdf_url) {
+        return res.json({
+          success: true,
+          loanId,
+          status: 'COMPLETED',
+          signedPdfUrl: loan.aadhaar_esign_signed_pdf_url,
+          requestId: loan.aadhaar_esign_request_id || null
+        })
+      }
+
+      if (!loan.aadhaar_esign_request_id) {
+        return res.json({
+          success: true,
+          loanId,
+          status: normalizeAadhaarEsignStatus(loan.aadhaar_esign_status),
+          pending: true
+        })
+      }
+
+      const remoteStatus = await fetchAadhaarEsignDataViaSignzy({
+        merchantId: String(process.env.SIGNZY_ONBOARDING_MERCHANT_ID || '').trim(),
+        requestId: String(loan.aadhaar_esign_request_id || '').trim()
+      })
+      const signedPdfUrl = String(remoteStatus.signedPdfUrl || '').trim()
+
+      if (signedPdfUrl) {
+        await persistAadhaarEsignState(loanId, {
+          requestId: remoteStatus.requestId || loan.aadhaar_esign_request_id,
+          signedPdfUrl,
+          status: 'COMPLETED',
+          completedAt: new Date(),
+          callbackPayload: remoteStatus.raw
+        })
+
+        await db.execute(
+          `UPDATE loan_journeys
+           SET stage = 'SUMMARY_CONFIRMED',
+               sanction_letter_sent_at = COALESCE(sanction_letter_sent_at, NOW())
+           WHERE loan_id = ?`,
+          [loanId]
+        )
+
+        await insertEsignLog?.(req, {
+          endpoint: '/api/loan-journey/aadhaar-esign/status',
+          flowType: 'LOAN_JOURNEY',
+          loanId,
+          providerReferenceId: remoteStatus.requestId || loan.aadhaar_esign_request_id || null,
+          requestPayload: { loanId },
+          responsePayload: remoteStatus.raw || {},
+          status: 'SUCCESS',
+          reason: 'Signed PDF retrieved from Signzy'
+        })
+
+        return res.json({
+          success: true,
+          loanId,
+          status: 'COMPLETED',
+          signedPdfUrl,
+          requestId: remoteStatus.requestId || loan.aadhaar_esign_request_id || null
+        })
+      }
+
+      return res.json({
+        success: true,
+        loanId,
+        status: normalizeAadhaarEsignStatus(loan.aadhaar_esign_status),
+        requestId: loan.aadhaar_esign_request_id,
+        esignUrl: loan.aadhaar_esign_url || null,
+        pending: true
+      })
+    } catch (error) {
+      console.error('[AADHAAR_ESIGN_STATUS] Failed', { loanId, error: error.message })
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to fetch Aadhaar eSign status',
+        error: error.message
+      })
+    }
+  })
+
   app.get('/api/loan-journey/sanction-letter/:loanId/download', async (req, res) => {
     const loanId = String(req.params?.loanId || '').trim()
     const token = String(req.query?.token || '').trim()
@@ -1096,7 +1592,7 @@ function registerLoanRoutes(app, deps) {
       const rows = await db.query(
         `SELECT loan_id, customer_name, customer_address, date_of_birth, email, mobile_number, pan_number, aadhaar_last4,
                 sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days,
-                total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code
+                total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code, sanction_letter_html
          FROM loan_journeys
          WHERE loan_id = ?
          LIMIT 1`,
@@ -1106,6 +1602,31 @@ function registerLoanRoutes(app, deps) {
       if (!row) {
         return res.status(404).json({ success: false, message: 'Sanction letter not found for this loan' })
       }
+
+      const sanctionLetterHtml = buildSanctionLetterHtmlDocument(
+        String(row.sanction_letter_html || '').trim() || buildSanctionLetterContent({
+          loanId: row.loan_id,
+          customerName: row.customer_name,
+          customerAddress: row.customer_address,
+          dateOfBirth: row.date_of_birth,
+          email: row.email,
+          mobile: row.mobile_number,
+          panNumber: row.pan_number,
+          aadhaarLast4: row.aadhaar_last4,
+          sanctionedAmount: row.sanctioned_amount,
+          processingFee: row.processing_fee,
+          gstAmount: row.gst_amount,
+          finalDisbursement: row.final_disbursement,
+          tenureDays: row.tenure_days,
+          totalInterestCharge: row.total_interest_charge,
+          totalRepaymentAmount: row.total_repayment_amount,
+          repaymentDate: row.repayment_date,
+          bankName: row.bank_name,
+          accountLast4: row.account_last4,
+          ifscCode: row.ifsc_code
+        }).html,
+        loanId
+      )
 
       generatedPdf = await createSanctionLetterPdf({
         loanId: row.loan_id,
@@ -1126,8 +1647,9 @@ function registerLoanRoutes(app, deps) {
         repaymentDate: row.repayment_date,
         bankName: row.bank_name,
         accountLast4: row.account_last4,
-        ifscCode: row.ifsc_code
-      }, loanId)
+        ifscCode: row.ifsc_code,
+        sanctionLetterHtml
+      }, loanId, sanctionLetterHtml)
 
       const downloadName = `loan-sanction-letter-${loanId}.pdf`
       return res.download(generatedPdf.pdfPath, downloadName, async (error) => {
@@ -1196,21 +1718,9 @@ function registerLoanRoutes(app, deps) {
         bankName: row.bank_name,
         accountLast4: row.account_last4,
         ifscCode: row.ifsc_code
-      })
+      }).html
 
-      return res.type('html').send(`<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Sanction Letter ${loanId}</title>
-  <style>
-    html, body { margin: 0; padding: 0; background: #f8fafc; }
-    body { min-height: 100vh; }
-  </style>
-</head>
-<body>${html}</body>
-</html>`)
+      return res.type('html').send(buildSanctionLetterHtmlDocument(html, loanId))
     } catch (error) {
       console.error('[SANCTION_VIEW] Error', { loanId, error: error.message })
       return res.status(500).json({

@@ -79,10 +79,26 @@ function registerAuthRoutes(app, deps) {
   const DEMO_DISBURSAL_AMOUNT = 50000
   const MOBILE_ALREADY_LINKED_TO_DIFFERENT_PAN_MESSAGE = 'This mobile number is already linked to a different PAN number.'
   const PAN_ALREADY_LINKED_TO_DIFFERENT_MOBILE_MESSAGE = 'This PAN number is already linked to a different mobile number.'
+  const PLACEHOLDER_USER_NAMES = new Set([
+    'NEW USER',
+    'DEMO USER',
+    'CUSTOMER',
+    'UNKNOWN',
+    'NA',
+    'N/A'
+  ])
 
   function isDemoDisbursalCredential({ mobile, otp }) {
     return String(mobile || '').trim() === DEMO_DISBURSAL_MOBILE
       && String(otp || '').trim() === DEMO_DISBURSAL_OTP
+  }
+
+  function isMeaningfulUserName(value) {
+    const normalized = String(value || '')
+      .trim()
+      .replace(/\s+/g, ' ')
+      .toUpperCase()
+    return Boolean(normalized) && !PLACEHOLDER_USER_NAMES.has(normalized)
   }
 
   function buildDemoDisbursalUser() {
@@ -1071,6 +1087,26 @@ function registerAuthRoutes(app, deps) {
             message: PAN_MOBILE_MISMATCH_MESSAGE
           })
         }
+        const crifApplicantName = isMeaningfulUserName(creditReport?.applicantName)
+          ? String(creditReport.applicantName).trim()
+          : null
+        const resolvedExistingUserName = verifiedName
+          || crifApplicantName
+          || (isMeaningfulUserName(targetUser.full_name) ? targetUser.full_name : null)
+          || (leadRows[0] && isMeaningfulUserName(leadRows[0].full_name) ? leadRows[0].full_name : null)
+          || null
+        if (resolvedExistingUserName && resolvedExistingUserName !== targetUser.full_name) {
+          await updateUserRecordSafely(targetUser.id, { full_name: resolvedExistingUserName }, {
+            req,
+            reason: 'OTP login name backfill',
+            requestPayload: {
+              mobile,
+              panNumber,
+              source: verifiedName ? 'pan-verification' : 'crif-applicant-name'
+            }
+          })
+          targetUser.full_name = resolvedExistingUserName
+        }
         const brePassRow = await findActiveBrePass({
           userId: targetUser.id || null,
           mobileNumber: mobile,
@@ -1178,7 +1214,7 @@ function registerAuthRoutes(app, deps) {
         const marketingLimit = Number(PRE_APPROVED_LOAN_AMOUNT || 100000)
         const updatedUser = {
           ...targetUser,
-          full_name: verifiedName || targetUser.full_name,
+          full_name: resolvedExistingUserName || targetUser.full_name,
           pan_number: panNumber || targetUser.pan_number,
           mobile_number: mobile || targetUser.mobile_number,
           pan_address: panAddress || targetUser.pan_address || null,
@@ -1256,13 +1292,30 @@ function registerAuthRoutes(app, deps) {
             message: PAN_MOBILE_MISMATCH_MESSAGE
           })
         }
+        const crifApplicantName = isMeaningfulUserName(creditReport?.applicantName)
+          ? String(creditReport.applicantName).trim()
+          : null
 
         const leadResults = await db.query(`SELECT * FROM leads WHERE mobile_number = ?`, [mobile])
-        const fullName = verifiedName || ((leadResults.length > 0 && leadResults[0].full_name) ? leadResults[0].full_name : 'New User')
+        const leadFullName = leadResults.length > 0 && isMeaningfulUserName(leadResults[0].full_name)
+          ? String(leadResults[0].full_name).trim()
+          : null
+        const fullName = verifiedName || crifApplicantName || leadFullName || 'New User'
 
         const resolvedKioskId = await resolveKioskId(process.env.REACT_APP_KIOSK_ID || req.body.kioskId || null)
         const insertSql = `INSERT INTO users (full_name, mobile_number, pan_number, registered_at_kiosk_id, registration_location) VALUES (?, ?, ?, ?, ?)`
         const insertResult = await db.execute(insertSql, [fullName, mobile, panNumber, resolvedKioskId, location])
+        if ((!verifiedName || !isMeaningfulUserName(verifiedName)) && crifApplicantName && crifApplicantName !== fullName) {
+          await updateUserRecordSafely(insertResult.insertId, { full_name: crifApplicantName }, {
+            req,
+            reason: 'OTP login new-user name backfill',
+            requestPayload: {
+              mobile,
+              panNumber,
+              source: 'crif-applicant-name'
+            }
+          })
+        }
 
         const brePassRow = await findActiveBrePass({
           userId: insertResult.insertId || null,

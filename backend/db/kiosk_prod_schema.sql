@@ -449,6 +449,45 @@ CREATE TABLE IF NOT EXISTS payment_transactions (
   CONSTRAINT fk_payment_txn_client FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS payu_webhook_events (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  loan_id VARCHAR(32) NULL,
+  user_id BIGINT NULL,
+  mobile_number VARCHAR(64) NULL COMMENT 'Hashed lookup token, never raw mobile number',
+  email VARCHAR(64) NULL COMMENT 'Hashed lookup token, never raw email',
+  mobile_number_hmac VARCHAR(64) NULL COMMENT 'HMAC lookup token for mobile number',
+  email_hmac VARCHAR(64) NULL COMMENT 'HMAC lookup token for email',
+  txnid VARCHAR(64) NOT NULL DEFAULT '',
+  mihpayid VARCHAR(128) NOT NULL DEFAULT '',
+  provider_name VARCHAR(32) NOT NULL DEFAULT 'PAYU',
+  event_type VARCHAR(120) NOT NULL DEFAULT '',
+  payment_status VARCHAR(32) NULL,
+  amount DECIMAL(15,2) NULL,
+  hash_valid BOOLEAN NOT NULL DEFAULT FALSE,
+  verified BOOLEAN NOT NULL DEFAULT FALSE,
+  settlement_status VARCHAR(80) NULL,
+  signature VARCHAR(255) NULL,
+  request_payload JSON NULL,
+  response_payload JSON NULL,
+  headers_json JSON NULL,
+  ip_address VARCHAR(100) NULL,
+  user_agent VARCHAR(500) NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_payu_webhook_loan (loan_id),
+  INDEX idx_payu_webhook_user (user_id),
+  INDEX idx_payu_webhook_mobile_hmac (mobile_number_hmac),
+  INDEX idx_payu_webhook_email_hmac (email_hmac),
+  INDEX idx_payu_webhook_txn_ref (txnid),
+  INDEX idx_payu_webhook_mihpayid (mihpayid),
+  INDEX idx_payu_webhook_status (payment_status),
+  INDEX idx_payu_webhook_event_type (event_type),
+  INDEX idx_payu_webhook_created_at (created_at),
+  UNIQUE KEY ux_payu_webhook_delivery (txnid, mihpayid, event_type),
+  CONSTRAINT fk_payu_webhook_client FOREIGN KEY (user_id) REFERENCES clients(id) ON DELETE SET NULL ON UPDATE CASCADE,
+  CONSTRAINT fk_payu_webhook_loan FOREIGN KEY (loan_id) REFERENCES loan_accounts(loan_id) ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS payment_allocations (
   id BIGINT AUTO_INCREMENT PRIMARY KEY,
   payment_transaction_id BIGINT NOT NULL,

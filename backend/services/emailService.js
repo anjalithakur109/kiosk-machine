@@ -161,7 +161,7 @@ function createEmailService({
       generatedPdf = await createSanctionLetterPdf({
         ...letterContent,
         email: normalizedEmail
-      }, loanId)
+      }, loanId, html)
     } catch (error) {
       console.error('PDF generation failed for sanction letter:', error.message)
     }

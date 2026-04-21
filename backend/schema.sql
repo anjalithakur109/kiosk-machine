@@ -307,6 +307,24 @@ CREATE TABLE IF NOT EXISTS loan_journeys (
     INDEX idx_loan_journeys_stage (stage)
 );
 
+-- 7c. Sanction Letter Documents Table
+CREATE TABLE IF NOT EXISTS sanction_letter_documents (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    loan_id VARCHAR(32) NOT NULL UNIQUE,
+    user_id INT NULL,
+    document_status ENUM('GENERATED','AVAILABLE','SENT') NOT NULL DEFAULT 'GENERATED',
+    sanction_letter_html LONGTEXT NULL,
+    pdf_relative_path VARCHAR(512) NULL,
+    pdf_sha256 VARCHAR(64) NULL,
+    pdf_size_bytes INT NULL,
+    generated_source VARCHAR(32) NOT NULL DEFAULT 'PDF_GENERATION',
+    generated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL,
+    INDEX idx_sanction_letter_documents_user_id (user_id),
+    INDEX idx_sanction_letter_documents_status (document_status)
+);
+
 -- 7b. PayU Webhook Events Table
 -- Stores redacted PayU callback payloads and settlement metadata
 CREATE TABLE IF NOT EXISTS payu_webhook_events (

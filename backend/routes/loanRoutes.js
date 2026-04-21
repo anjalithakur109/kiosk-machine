@@ -1047,6 +1047,23 @@ function registerLoanRoutes(app, deps) {
           sanctionLetter.html
         ]
       )
+      await db.execute(
+        `INSERT INTO sanction_letter_documents
+         (loan_id, user_id, document_status, sanction_letter_html, generated_source, generated_at, updated_at)
+         VALUES (?, ?, 'GENERATED', ?, 'JOURNEY_HTML', NOW(), NOW())
+         ON DUPLICATE KEY UPDATE
+           user_id = VALUES(user_id),
+           document_status = 'GENERATED',
+           sanction_letter_html = VALUES(sanction_letter_html),
+           generated_source = VALUES(generated_source),
+           generated_at = NOW(),
+           updated_at = NOW()`,
+        [
+          loanId,
+          Number.isFinite(userId) ? userId : null,
+          sanctionLetter.html
+        ]
+      )
 
       await logJourneyStepEvent({
         userId,
@@ -1106,17 +1123,37 @@ function registerLoanRoutes(app, deps) {
   })
 
   app.post('/api/loan-journey/send-sanction-email', async (req, res) => {
-    const loanId = String(req.body?.loanId || '').trim()
-    if (!loanId) {
-      return res.status(400).json({ success: false, message: 'loanId is required' })
+    const requestedLoanId = String(req.body?.loanId || '').trim()
+    const mobileNumber = String(req.body?.mobileNumber || req.body?.mobile || '').trim()
+    if (!requestedLoanId && !mobileNumber) {
+      return res.status(400).json({ success: false, message: 'loanId or mobileNumber is required' })
     }
 
     try {
-      console.log('[SANCTION_EMAIL] Send requested', { loanId })
+      let loanId = requestedLoanId
+      if (!loanId && mobileNumber) {
+        const rows = await db.query(
+          `SELECT loan_id
+           FROM loan_journeys
+           WHERE mobile_number = ?
+           ORDER BY created_at DESC, id DESC
+           LIMIT 1`,
+          [mobileNumber]
+        )
+        loanId = String(rows[0]?.loan_id || '').trim()
+      }
+      if (!loanId) {
+        return res.status(404).json({ success: false, message: 'No loan journey found for the provided mobile number' })
+      }
+
+      console.log('[SANCTION_EMAIL] Send requested', { loanId, mobileNumber: mobileNumber || null })
       const row = await attemptSanctionEmailForLoan(loanId)
       console.log('[SANCTION_EMAIL] Processed successfully', { loanId, email: row.email || null, emailSent: Boolean(row.email_sent) })
 
       const sms = { attempted: false, sent: false, message: '' }
+      const viewUrl = typeof buildSanctionLetterViewUrl === 'function'
+        ? buildSanctionLetterViewUrl(loanId)
+        : null
       const downloadUrl = buildSanctionLetterDownloadUrl(loanId)
       const smsTemplateId = String(
         process.env.SMS_TEMPLATE_ID_sanstion_letter
@@ -1124,14 +1161,15 @@ function registerLoanRoutes(app, deps) {
         || '1707177519690687290'
         || ''
       ).trim()
-      if (row.mobile_number && downloadUrl) {
+      const sanctionLink = downloadUrl || viewUrl
+      if (row.mobile_number && sanctionLink) {
         sms.attempted = true
         try {
           const smsConfig = buildSmsProviderConfig()
           const smsResponse = await dispatchSms(
             smsConfig,
             row.mobile_number,
-            buildSanctionLetterSmsMessage(downloadUrl),
+            buildSanctionLetterSmsMessage(sanctionLink),
             smsTemplateId
           )
           sms.sent = isSmsSuccess(smsResponse)
@@ -1139,8 +1177,8 @@ function registerLoanRoutes(app, deps) {
         } catch (error) {
           sms.message = error.message || 'Failed to send sanction letter SMS'
         }
-      } else if (!downloadUrl) {
-        sms.message = 'Public download URL is not configured'
+      } else if (!sanctionLink) {
+        sms.message = 'Public sanction link is not configured'
       }
 
       console.log('[SANCTION_EMAIL] SMS result', {
@@ -1155,7 +1193,8 @@ function registerLoanRoutes(app, deps) {
         message: row.email_sent
           ? 'Sanction letter sent to client email and SMS link prepared'
           : 'Sanction letter prepared successfully; no email address was provided, so email delivery was skipped',
-        sms
+        sms,
+        loanId
       })
     } catch (error) {
       const existing = await db.query(

@@ -3890,177 +3890,93 @@ async function renderPdfBufferFromElectron(htmlDocument) {
     return Buffer.from(String(payload.pdfBase64), 'base64');
 }
 
+async function persistSanctionLetterDocumentRecord({
+    loanId,
+    userId = null,
+    html = '',
+    pdfPath = '',
+    generatedSource = 'PDF_GENERATION'
+} = {}) {
+    const normalizedLoanId = String(loanId || '').trim();
+    const normalizedPdfPath = String(pdfPath || '').trim();
+    if (!normalizedLoanId || !normalizedPdfPath) {
+        return null;
+    }
+
+    const storageDir = path.join(uploadDir, 'sanction-letters');
+    await fs.promises.mkdir(storageDir, { recursive: true });
+
+    const safeLoanId = normalizedLoanId.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const storedFileName = `loan-sanction-letter-${safeLoanId}.pdf`;
+    const storedPdfPath = path.join(storageDir, storedFileName);
+
+    await fs.promises.copyFile(normalizedPdfPath, storedPdfPath);
+    const pdfBuffer = await fs.promises.readFile(storedPdfPath);
+    const pdfSha256 = crypto.createHash('sha256').update(pdfBuffer).digest('hex');
+    const pdfSizeBytes = pdfBuffer.length;
+    const relativePath = path.relative(uploadDir, storedPdfPath).split(path.sep).join('/');
+    const sanitizedHtml = String(html || '').trim() || null;
+    const normalizedSource = String(generatedSource || 'PDF_GENERATION').trim().toUpperCase() || 'PDF_GENERATION';
+
+    await db.execute(
+        `INSERT INTO sanction_letter_documents
+            (loan_id, user_id, document_status, sanction_letter_html, pdf_relative_path, pdf_sha256, pdf_size_bytes, generated_source, generated_at, updated_at)
+         VALUES
+            (?, ?, 'AVAILABLE', ?, ?, ?, ?, ?, NOW(), NOW())
+         ON DUPLICATE KEY UPDATE
+            user_id = VALUES(user_id),
+            document_status = 'AVAILABLE',
+            sanction_letter_html = VALUES(sanction_letter_html),
+            pdf_relative_path = VALUES(pdf_relative_path),
+            pdf_sha256 = VALUES(pdf_sha256),
+            pdf_size_bytes = VALUES(pdf_size_bytes),
+            generated_source = VALUES(generated_source),
+            generated_at = NOW(),
+            updated_at = NOW()`,
+        [normalizedLoanId, userId ?? null, sanitizedHtml, relativePath, pdfSha256, pdfSizeBytes, normalizedSource]
+    );
+
+    return {
+        loanId: normalizedLoanId,
+        storedPdfPath,
+        relativePath,
+        pdfSha256,
+        pdfSizeBytes
+    };
+}
+
 async function createSanctionLetterPdf(letterData, loanId, sanctionLetterHtml = '') {
     const safeLoanId = String(loanId || 'loan').replace(/[^a-zA-Z0-9_-]/g, '_');
     const tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), `sanction-pdf-${safeLoanId}-`));
     const pdfPath = path.join(tempDir, `loan-sanction-letter-${safeLoanId}.pdf`);
 
     const htmlDocument = String(sanctionLetterHtml || '').trim();
-    if (htmlDocument) {
-        try {
-            const pdfBuffer = await renderPdfBufferFromElectron(htmlDocument);
-            await fs.promises.writeFile(pdfPath, pdfBuffer);
-            return { tempDir, pdfPath };
-        } catch (error) {
-            console.warn('[SANCTION_PDF_RENDER] Electron renderer unavailable, falling back to generated PDF', {
-                loanId: safeLoanId,
-                error: error.message
-            });
-        }
+    if (!htmlDocument) {
+        throw new Error('Sanction letter HTML is required for PDF generation')
     }
 
-    const lenderName = 'Pawansut Holding Limited';
-    const lenderCin = 'L65929DL1984PLC019506';
-    const lenderRegisteredOffice = [
-        '415, Usha Kiran Building,',
-        'Commercial Complex, Azadpur,',
-        'Delhi-110033'
-    ];
-    const lenderPhone = '+91 9999878854';
-    const lenderMail = 'care@minutesloan.com';
-    const signatoryRole = 'Authorized Signatory';
-    const brandName = 'Finncube';
-    const supportEmail = String(process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'care@example.com').trim();
-    const grievanceEmail = String(process.env.GRIEVANCE_EMAIL || process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'grievance@example.com').trim();
-    const supportPhone = String(process.env.GRIEVANCE_PHONE || '').trim() || '--';
-    const processingFeeInclusive = Number(letterData.totalFees || (Number(letterData.processingFee || 0) + Number(letterData.gstAmount || 0)));
-    const resolvedInterestPerDay = inferInterestPerDayRate({
-        interestPerDay: letterData.interestPerDay,
-        totalInterestCharge: letterData.totalInterestCharge,
-        sanctionedAmount: letterData.sanctionedAmount,
-        tenureDays: letterData.tenureDays || DEFAULT_TENURE_DAYS
-    });
-    const resolvedProcessingFeeRate = inferProcessingFeeRate({
-        processingFee: letterData.processingFee,
-        sanctionedAmount: letterData.sanctionedAmount
-    });
-    const resolvedPenalInterestRate = letterData.penalInterestRate != null
-        ? normalizeInterestPerDayRate(letterData.penalInterestRate)
-        : DEFAULT_PENAL_INTEREST_RATE;
-    const aprPercent = letterData.finalDisbursement > 0
-        ? (((Number(letterData.totalInterestCharge || 0) + processingFeeInclusive) / Number(letterData.finalDisbursement || 1)) * (365 / Math.max(1, Number(letterData.tenureDays || DEFAULT_TENURE_DAYS))) * 100)
-        : 0;
-    const roiPerDayText = formatPercent(resolvedInterestPerDay);
-    const processingFeePercentText = formatPercent(resolvedProcessingFeeRate);
-    const penalInterestRateText = formatPercent(resolvedPenalInterestRate);
-    const maxInterestRateText = formatPercentFromNumber(resolvedInterestPerDay * 30);
-    const amountWords = `${convertNumberToIndianWords(Math.round(Number(letterData.sanctionedAmount || 0)))} Rupees Only`;
-    const acceptedAt = new Date().toLocaleString('en-IN', {
-        weekday: 'short',
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-        timeZoneName: 'short'
-    });
-    const rows = [
-        { text: 'AADHAAR | KYC linked customer record', bold: true, size: 12 },
-        { text: `${lenderName} | CIN: ${lenderCin}`, bold: true, size: 12 },
-        { text: lenderRegisteredOffice.join(' '), size: 10 },
-        { text: `${lenderPhone} | ${lenderMail}`, size: 10, gapAfter: 10 },
-        { text: 'SANCTION LETTER', bold: true, size: 18 },
-        { text: `Dear ${letterData.customerName || 'Customer'},` },
-        { text: `Sub: Short Term Personal Loan from ${lenderName}.`, gapAfter: 8 },
-        { text: `Loan ID: ${loanId}` },
-        { text: `Date: ${letterData.today}` },
-        { text: `Borrower Name: ${letterData.customerName || 'Customer'}` },
-        { text: `Loan Amount: Rs. ${Math.round(Number(letterData.sanctionedAmount || 0)).toLocaleString('en-IN')} (${amountWords})` },
-        { text: `Interest Rate: ${roiPerDayText} per day` },
-        { text: `Processing Fee: INR ${Number(letterData.processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${processingFeePercentText}) | GST: INR ${Number(letterData.gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` },
-        { text: `Late Fee: ${penalInterestRateText} per day on overdue amount` },
-        { text: `Maximum Interest Rate: ${maxInterestRateText} per month`, gapAfter: 8 },
-        { text: 'Key Fact Statement (KFS)', bold: true, size: 14 },
-        { text: `Name of Lender: ${lenderName}` },
-        { text: `Name of Borrower: ${letterData.customerName || 'Customer'}` },
-        { text: `LSP / DLA: ${brandName}` },
-        { text: `Sanctioned Amount: Rs. ${Math.round(Number(letterData.sanctionedAmount || 0)).toLocaleString('en-IN')}` },
-        { text: `ROI (% per day): ${roiPerDayText}` },
-        { text: `Total Interest Charge: Rs. ${Math.round(Number(letterData.totalInterestCharge || 0)).toLocaleString('en-IN')}` },
-        { text: `Processing Fee: Rs. ${Number(letterData.processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` },
-        { text: `GST: Rs. ${Number(letterData.gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` },
-        { text: `Total Fees: Rs. ${processingFeeInclusive.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` },
-        { text: `Net Disbursed Amount: Rs. ${Math.round(Number(letterData.finalDisbursement || 0)).toLocaleString('en-IN')}` },
-        { text: `Total Repayment Amount: Rs. ${Math.round(Number(letterData.totalRepaymentAmount || 0)).toLocaleString('en-IN')}` },
-        { text: `Repayment Date: ${letterData.repaymentDate}` },
-        { text: `Tenure: ${letterData.tenureDays} Days` },
-        { text: 'Repayment Frequency: One Time Only' },
-        { text: 'Number of Installments: 1' },
-        { text: `APR: ${aprPercent.toFixed(2)}%`, gapAfter: 8 },
-        { text: 'Grievance Redressal Mechanism', bold: true, size: 14 },
-        { text: `For support, write to ${supportEmail} or ${grievanceEmail}. Contact number: ${supportPhone}.`, gapAfter: 8 },
-        { text: 'Repayment Schedule', bold: true, size: 14 },
-        { text: `Principal: Rs. ${Math.round(Number(letterData.sanctionedAmount || 0)).toLocaleString('en-IN')}` },
-        { text: `Interest: Rs. ${Math.round(Number(letterData.totalInterestCharge || 0)).toLocaleString('en-IN')}` },
-        { text: `Fees: Rs. ${Math.round(Number(processingFeeInclusive || 0)).toLocaleString('en-IN')}` },
-        { text: `Due Date: ${letterData.repaymentDate}` },
-        { text: `Repayable: Rs. ${Math.round(Number(letterData.totalRepaymentAmount || 0)).toLocaleString('en-IN')}`, gapAfter: 8 },
-        { text: `Finncube on behalf of ${lenderName}`, gapAfter: 10 },
-        { text: `Digitally Signed by: ${letterData.customerName || 'Customer'}` },
-        { text: `Date: ${acceptedAt}` },
-        { text: `Registered Office: ${lenderRegisteredOffice.join(' ')}`, size: 10 },
-        { text: `Contact: ${lenderPhone} | ${lenderMail}`, size: 10, gapAfter: 8 },
-        { pageBreak: true },
-        { text: 'AADHAAR | KYC linked customer record', bold: true, size: 12 },
-        { text: `${lenderName} | CIN: ${lenderCin}`, bold: true, size: 12 },
-        { text: lenderRegisteredOffice.join(' '), size: 10 },
-        { text: `${lenderPhone} | ${lenderMail}`, size: 10, gapAfter: 10 },
-        { text: 'Loan Cum Commercial Terms', bold: true, size: 16, gapAfter: 8 },
-        { text: 'By clicking the I AGREE button, the borrower acknowledges that the terms, key fact statement, repayment schedule and recovery mechanism have been read, understood and accepted.' },
-        { text: 'The borrower confirms that the information and documents provided are true and complete, and that the sanctioned loan shall be used only for the declared purpose.' },
-        { text: 'Default or delayed repayment may attract penal charges and may be reported to credit bureaus and other authorities as required by law.', gapAfter: 12 },
-        { text: 'DIGITALLY SIGNED BY', bold: true, size: 14 },
-        { text: `${letterData.customerName || 'Customer'}`, bold: true, size: 14 },
-        { text: `Loan ID: ${loanId}` },
-        { text: `PAN: ${letterData.panNumber || '--'}` },
-        { text: `Loan Amount: ${toCurrency(letterData.sanctionedAmount)}` },
-        { text: `Accepted on: ${acceptedAt}` },
-        { text: `Authorized Signatory: ${signatoryRole} / ${brandName}` },
-        { text: `Registered Office: ${lenderRegisteredOffice.join(' ')}`, size: 10 },
-        { text: `Contact: ${lenderPhone} | ${lenderMail}`, size: 10 }
-    ];
-
-    const pageContents = [];
-    let y = 800;
-    let content = 'BT\n';
-
-    const pushLine = (lineText, { bold = false, size = 11, gapAfter = 0 } = {}) => {
-        const escaped = sanitizePdfText(lineText);
-        const fontKey = bold ? '/F2' : '/F1';
-        content += `${fontKey} ${size} Tf\n1 0 0 1 40 ${y} Tm\n(${escaped}) Tj\n`;
-        y -= size + 8 + gapAfter;
-    };
-
-    rows.forEach((row) => {
-        if (row.pageBreak) {
-            content += 'ET\n';
-            pageContents.push(content);
-            content = 'BT\n';
-            y = 800;
-            return;
-        }
-        const wrapped = wrapPdfLine(row.text, row.bold ? 70 : 88);
-        wrapped.forEach((line, index) => {
-            if (y < 60) {
-                content += 'ET\n';
-                pageContents.push(content);
-                content = 'BT\n';
-                y = 800;
-            }
-            pushLine(line, {
-                bold: row.bold,
-                size: row.size || 11,
-                gapAfter: index === wrapped.length - 1 ? row.gapAfter || 0 : 0
+    try {
+        const pdfBuffer = await renderPdfBufferFromElectron(htmlDocument);
+        await fs.promises.writeFile(pdfPath, pdfBuffer);
+        try {
+            await persistSanctionLetterDocumentRecord({
+                loanId,
+                userId: letterData?.userId ?? null,
+                html: sanctionLetterHtml || letterData?.sanctionLetterHtml || '',
+                pdfPath,
+                generatedSource: 'ELECTRON_RENDER'
             });
-        });
-    });
-
-    content += 'ET\n';
-    pageContents.push(content);
-
-    await fs.promises.writeFile(pdfPath, buildSimplePdfBuffer(pageContents));
-    return { tempDir, pdfPath };
+        } catch (storageError) {
+            console.warn('[SANCTION_DOCUMENT_STORAGE] Failed to persist rendered sanction letter document', {
+                loanId: safeLoanId,
+                error: storageError.message
+            });
+        }
+        return { tempDir, pdfPath };
+    } catch (error) {
+        await cleanupTemporaryFiles([tempDir]);
+        throw new Error(`Failed to render sanction letter PDF via HTML renderer: ${error.message}`);
+    }
 }
 const normalizeKioskIdInput = (value) => String(value || '').trim();
 const isNumeric = (value) => /^[0-9]+$/.test(String(value || '').trim());
@@ -4302,6 +4218,35 @@ async function ensureLoanJourneysTable() {
              FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE`
         );
     }
+}
+
+async function ensureSanctionLetterDocumentsTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS sanction_letter_documents (
+            id BIGINT AUTO_INCREMENT PRIMARY KEY,
+            loan_id VARCHAR(32) NOT NULL UNIQUE,
+            user_id INT NULL,
+            document_status ENUM('GENERATED','AVAILABLE','SENT') NOT NULL DEFAULT 'GENERATED',
+            sanction_letter_html LONGTEXT NULL,
+            pdf_relative_path VARCHAR(512) NULL,
+            pdf_sha256 VARCHAR(64) NULL,
+            pdf_size_bytes INT NULL,
+            generated_source VARCHAR(32) NOT NULL DEFAULT 'PDF_GENERATION',
+            generated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_sanction_letter_documents_user_id (user_id),
+            INDEX idx_sanction_letter_documents_status (document_status),
+            CONSTRAINT fk_sanction_letter_documents_user
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+        )
+    `;
+    await db.execute(sql);
+
+    await ensureTableColumn('sanction_letter_documents', 'sanction_letter_html', 'LONGTEXT NULL');
+    await ensureTableColumn('sanction_letter_documents', 'pdf_relative_path', 'VARCHAR(512) NULL');
+    await ensureTableColumn('sanction_letter_documents', 'pdf_sha256', 'VARCHAR(64) NULL');
+    await ensureTableColumn('sanction_letter_documents', 'pdf_size_bytes', 'INT NULL');
+    await ensureTableColumn('sanction_letter_documents', 'generated_source', `VARCHAR(32) NOT NULL DEFAULT 'PDF_GENERATION'`);
 }
 
 async function ensureLoanApplicationProgressTable() {
@@ -8462,6 +8407,9 @@ ensurePhoneToCreditLookupLogsTable().catch((err) => {
 ensureLoanJourneysTable().catch((err) => {
     console.error('Loan Journeys Table Init Error:', err.message);
 });
+ensureSanctionLetterDocumentsTable().catch((err) => {
+    console.error('Sanction Letter Documents Table Init Error:', err.message);
+});
 ensureLoanApplicationProgressTable().catch((err) => {
     console.error('Loan Application Progress Table Init Error:', err.message);
 });
@@ -9142,7 +9090,9 @@ registerSupportRoutes(app, {
     getRuntimeFeatureConfigFromDb,
     insertOfferDecisionAuditLog,
     verifyUserAccessToken: userAccessTokenService.verifyToken,
-    extractBearerToken: userAccessTokenService.extractBearerToken
+    extractBearerToken: userAccessTokenService.extractBearerToken,
+    buildSanctionLetterViewUrl,
+    buildSanctionLetterDownloadUrl
 });
 
 registerMediaRoutes(app, {

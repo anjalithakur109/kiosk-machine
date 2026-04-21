@@ -356,7 +356,9 @@ function registerSupportRoutes(app, deps) {
     getRuntimeFeatureConfigFromDb,
     insertOfferDecisionAuditLog,
     verifyUserAccessToken,
-    extractBearerToken
+    extractBearerToken,
+    buildSanctionLetterViewUrl,
+    buildSanctionLetterDownloadUrl
   } = deps
 
   const inferJourneyStepCode = (currentStep, journeyState = {}) => {
@@ -697,6 +699,14 @@ function registerSupportRoutes(app, deps) {
            LIMIT 1`,
           [user.id, mobile, user.email || '']
         )
+        const sanctionLetterRows = await db.query(
+          `SELECT loan_id, sanction_letter_html, sanction_letter_sent_at, created_at
+           FROM loan_journeys
+           WHERE user_id = ? OR mobile_number = ?
+           ORDER BY created_at DESC, id DESC
+           LIMIT 1`,
+          [user.id, mobile]
+        )
 
         let aadhaarLast4 = null
         let panAddress = null
@@ -772,6 +782,9 @@ function registerSupportRoutes(app, deps) {
         const resolvedAadhaarLast4 = aadhaarLast4 || latestCamsProfile?.aadhaarLast4 || null
         const latestCreditReport = creditBureauRows[0] || null
         const parsedCreditSummary = parseJsonObjectSafely(latestCreditReport?.parsed_summary) || {}
+        const latestSanctionLetter = sanctionLetterRows[0] || null
+        const latestSanctionLetterLoanId = String(latestSanctionLetter?.loan_id || '').trim()
+        const latestSanctionLetterHtml = String(latestSanctionLetter?.sanction_letter_html || '').trim()
         const resolvedCibilScore = eligibilityRows[0]?.cibil_score
           ?? latestCreditReport?.credit_score
           ?? parsedCreditSummary?.creditScore
@@ -899,6 +912,19 @@ function registerSupportRoutes(app, deps) {
             credit_report: latestCreditReport,
             aadhaar_verification: aadhaarVerificationRows[0] ? mapEAadhaarRowToResponse(aadhaarVerificationRows[0]) : null,
             saved_bank_suggestion: savedBankSuggestion,
+            latest_sanction_letter: latestSanctionLetter
+              ? {
+                  loanId: latestSanctionLetterLoanId || null,
+                  html: latestSanctionLetterHtml || null,
+                  sentAt: latestSanctionLetter.sanction_letter_sent_at || null,
+                  viewUrl: latestSanctionLetterLoanId && typeof buildSanctionLetterViewUrl === 'function'
+                    ? buildSanctionLetterViewUrl(latestSanctionLetterLoanId)
+                    : null,
+                  downloadUrl: latestSanctionLetterLoanId && typeof buildSanctionLetterDownloadUrl === 'function'
+                    ? buildSanctionLetterDownloadUrl(latestSanctionLetterLoanId)
+                    : null
+                }
+              : null,
             aa_status: {
               status: aaStatusPayload.status,
               phase: aaStatusPayload.phase,

@@ -359,6 +359,22 @@ CREATE TABLE IF NOT EXISTS loan_accounts (
   CONSTRAINT fk_loan_accounts_offer FOREIGN KEY (offer_decision_id) REFERENCES offer_decisions(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS sanction_letter_documents (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  loan_id VARCHAR(32) NOT NULL UNIQUE,
+  user_id BIGINT NULL,
+  document_status ENUM('GENERATED','AVAILABLE','SENT') NOT NULL DEFAULT 'GENERATED',
+  sanction_letter_html LONGTEXT NULL,
+  pdf_relative_path VARCHAR(512) NULL,
+  pdf_sha256 VARCHAR(64) NULL,
+  pdf_size_bytes INT NULL,
+  generated_source VARCHAR(32) NOT NULL DEFAULT 'PDF_GENERATION',
+  generated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_sanction_letter_documents_user_id (user_id),
+  INDEX idx_sanction_letter_documents_status (document_status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS loan_disbursals (
   id BIGINT AUTO_INCREMENT PRIMARY KEY,
   loan_account_id BIGINT NOT NULL,

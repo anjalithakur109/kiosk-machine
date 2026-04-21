@@ -234,7 +234,8 @@ function Dashboard() {
             aadhaarLast4: storedUser.aadhaar_last4 || null,
             aadhaarMaskedUid: storedUser.aadhaar_verification?.maskedUid || storedUser.aadhaarMaskedUid || null,
             panAddress: storedUser.pan_address || storedUser.panAddress || storedUser.address || null,
-            cibilScore: storedUser.cibil_score ?? null
+            cibilScore: storedUser.cibil_score ?? null,
+            latestSanctionLetter: storedUser.latest_sanction_letter || null
         };
     });
 
@@ -256,7 +257,7 @@ function Dashboard() {
                         setUser(prev => {
                             const backendOfferAmount = Number(mergedUser.current_offer?.offeredAmount) || 0;
                             const backendOfferEligible = Boolean(mergedUser.current_offer?.isEligible) && backendOfferAmount > 0;
-                            const nextUserState = {
+                                const nextUserState = {
                                 ...prev,
                                 name: mergedUser.full_name,
                                 profilePic: mergedUser.profile_pic_url,
@@ -271,7 +272,8 @@ function Dashboard() {
                                 aadhaarLast4: mergedUser.aadhaar_last4 || null,
                                 aadhaarMaskedUid: mergedUser.aadhaar_verification?.maskedUid || mergedUser.aadhaarMaskedUid || prev.aadhaarMaskedUid || null,
                                 panAddress: mergedUser.pan_address || mergedUser.panAddress || mergedUser.address || null,
-                                cibilScore: mergedUser.cibil_score ?? null
+                                cibilScore: mergedUser.cibil_score ?? null,
+                                latestSanctionLetter: mergedUser.latest_sanction_letter || prev.latestSanctionLetter || null
                             };
                             localStorage.setItem('user', JSON.stringify(mergedUser));
 
@@ -330,6 +332,7 @@ function Dashboard() {
             }[creditScoreMetaBase.label] || creditScoreMetaBase.label)
             : creditScoreMetaBase.label
     };
+    const latestSanctionLetter = user.latestSanctionLetter || null;
     const hasCurrentOffer = Number(user.currentOfferAmount || 0) > 0 && user.currentOfferEligible;
     const displayedOfferAmount = hasCurrentOffer ? Number(user.currentOfferAmount || 0) : 0;
     const displayedJourneyEntryAmount = Number(user.marketingLimit || user.loanTarget || 100000) || 100000;
@@ -365,6 +368,7 @@ function Dashboard() {
     const sidebarItems = [
         { key: 'dashboard', label: isHindi ? 'डैशबोर्ड' : 'Dashboard', icon: 'home' },
         { key: 'loans', label: isHindi ? 'मेरे लोन' : 'My Loans', icon: 'loans' },
+        { key: 'sanction-letter', label: isHindi ? 'स्वीकृति पत्र' : 'Sanction Letter', icon: 'statement' },
         { key: 'repayment', label: isHindi ? 'रीपेमेंट सेवा' : 'Repayment Service', icon: 'payments' },
         { key: 'profile', label: isHindi ? 'प्रोफाइल' : 'Profile', icon: 'profile' },
         { key: 'settings', label: isHindi ? 'सेटिंग्स' : 'Settings', icon: 'settings' }
@@ -1072,6 +1076,73 @@ function Dashboard() {
                                 <div style={{ fontSize: '4rem', marginBottom: '16px' }}>📋</div>
                                 <h3>{isHindi ? 'कोई पुनर्भुगतान लोन उपलब्ध नहीं' : 'No repayment loans available'}</h3>
                                 <p>{isHindi ? 'जैसे ही डिस्बर्सल-रेडी जर्नी उपलब्ध होगी, आपके लोन का विवरण यहाँ दिखेगा।' : 'Your loan details will appear here once a disbursal-ready journey is available.'}</p>
+                            </div>
+                        )}
+                    </div>
+                );
+            case 'sanction-letter':
+                return (
+                    <div className="profile-section">
+                        <div className="profile-header-card repayment-header-card" style={{ background: 'linear-gradient(135deg, #7c2d12 0%, #ea580c 100%)' }}>
+                            <div className="profile-avatar repayment-avatar" style={{ background: 'rgba(255,255,255,0.2)', fontSize: '2.5rem' }}>📄</div>
+                            <div className="profile-header-info repayment-header-info">
+                                <div className="repayment-header-top">
+                                    <h2>{isHindi ? 'स्वीकृति पत्र' : 'Sanction Letter'}</h2>
+                                    <span className="kyc-badge repayment-badge" style={{ background: 'rgba(255,255,255,0.15)', color: 'white', border: '1px solid rgba(255,255,255,0.3)' }}>
+                                        {latestSanctionLetter?.loanId ? latestSanctionLetter.loanId : (isHindi ? 'कोई पत्र नहीं' : 'No Letter')}
+                                    </span>
+                                </div>
+                                <p className="repayment-header-copy" style={{ color: 'rgba(255,255,255,0.75)', margin: '6px 0 0', fontSize: '0.9rem' }}>
+                                    {isHindi
+                                        ? 'यही वही स्वीकृति पत्र है जो आपके जर्नी में सेव हुआ था।'
+                                        : 'This is the exact sanction letter HTML saved in your loan journey.'}
+                                </p>
+                            </div>
+                        </div>
+
+                        {latestSanctionLetter?.html ? (
+                            <div className="dashboard-panel" style={{ padding: '18px', background: '#fff' }}>
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+                                    <div>
+                                        <h3 style={{ margin: 0, color: '#0f172a' }}>{isHindi ? 'प्रिव्यू' : 'Preview'}</h3>
+                                        <p style={{ margin: '6px 0 0', color: '#64748b' }}>
+                                            {latestSanctionLetter.loanId ? `Loan ID: ${latestSanctionLetter.loanId}` : ''}
+                                        </p>
+                                    </div>
+                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
+                                        {latestSanctionLetter.viewUrl && (
+                                            <a className="primary-btn" href={latestSanctionLetter.viewUrl} target="_blank" rel="noreferrer">
+                                                {isHindi ? 'नए टैब में खोलें' : 'Open in new tab'}
+                                            </a>
+                                        )}
+                                        {latestSanctionLetter.downloadUrl && (
+                                            <a className="hero-ghost-btn" href={latestSanctionLetter.downloadUrl} target="_blank" rel="noreferrer">
+                                                {isHindi ? 'PDF डाउनलोड' : 'Download PDF'}
+                                            </a>
+                                        )}
+                                    </div>
+                                </div>
+                                <iframe
+                                    title="Sanction Letter Preview"
+                                    srcDoc={latestSanctionLetter.html}
+                                    style={{
+                                        width: '100%',
+                                        minHeight: '1200px',
+                                        border: '1px solid #e2e8f0',
+                                        borderRadius: '18px',
+                                        background: '#fff'
+                                    }}
+                                />
+                            </div>
+                        ) : (
+                            <div className="repayment-empty-card">
+                                <div style={{ fontSize: '4rem', marginBottom: '16px' }}>📄</div>
+                                <h3>{isHindi ? 'स्वीकृति पत्र उपलब्ध नहीं' : 'No Sanction Letter Available'}</h3>
+                                <p>
+                                    {isHindi
+                                        ? 'जब आपकी स्वीकृति पत्र जर्नी तैयार होगी, यह यहाँ दिखाई देगा।'
+                                        : 'Your sanction letter will appear here once it is generated and stored.'}
+                                </p>
                             </div>
                         )}
                     </div>

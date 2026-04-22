@@ -1229,10 +1229,6 @@ function LoanApplication() {
             }
         };
     }, [loanProgressSaveEnabled, isProgressHydrated, step, fetchedData, verificationData, aadhaarFetchState, selectedOffer, selectedAmount, selectedTenure, loanJourney, bankDetails, savedBankSuggestion, moneyOneConfig, moneyOneState]);
-    useEffect(() => () => {
-        stopAadhaarEsignPolling();
-        closeAadhaarEsignPopupWindow();
-    }, []);
     const [pennyDropStatus, setPennyDropStatus] = useState({
         started: false,
         completed: false,
@@ -1339,11 +1335,6 @@ function LoanApplication() {
     const offerDetailsPreviewAmount = approvedLimitAmount > 0
         ? approvedLimitAmount
         : FIXED_LOAN_LIMIT_UPTO_AMOUNT;
-    const preferredAaIfscCode = String(
-        moneyOneState.selectedAccount?.ifscCode
-        || fetchedData?.camsProfile?.ifscCode
-        || ''
-    ).trim().toUpperCase();
 
     useEffect(() => {
         const camsAccount = buildMoneyoneAccountFromCamsProfile(fetchedData?.camsProfile);
@@ -1607,6 +1598,10 @@ function LoanApplication() {
         }
         aadhaarEsignStatusRequestRef.current = { inFlight: false, loanId: '' };
     });
+    useEffect(() => () => {
+        stopAadhaarEsignPolling();
+        closeAadhaarEsignPopupWindow();
+    }, [stopAadhaarEsignPolling]);
     const pollAadhaarEsignStatus = useEffectEvent(async (loanId, { silent = false } = {}) => {
         const normalizedLoanId = String(loanId || '').trim();
         if (!normalizedLoanId) return false;
@@ -2760,6 +2755,41 @@ function LoanApplication() {
             accountNumber: ''
         }));
     }, [step]);
+
+    useEffect(() => {
+        if (step !== 2) return;
+
+        const suggestedIfscCode = String(
+            savedBankSuggestion?.ifscCode
+            || moneyOneState.selectedAccount?.ifscCode
+            || fetchedData?.camsProfile?.ifscCode
+            || loanJourney?.ifscCode
+            || ''
+        ).trim().toUpperCase();
+
+        if (!suggestedIfscCode) {
+            return;
+        }
+
+        setBankDetails((prev) => {
+            const nextIfscCode = prev.ifscCode || suggestedIfscCode;
+
+            if (nextIfscCode === prev.ifscCode) {
+                return prev;
+            }
+
+            return {
+                ...prev,
+                ifscCode: nextIfscCode
+            };
+        });
+    }, [
+        step,
+        savedBankSuggestion?.ifscCode,
+        moneyOneState.selectedAccount?.ifscCode,
+        fetchedData?.camsProfile?.ifscCode,
+        loanJourney?.ifscCode
+    ]);
 
     const handleMoneyoneAccountSelect = (account) => {
         setMoneyOneState((prev) => ({
@@ -4265,43 +4295,6 @@ function LoanApplication() {
                                         </div>
                                     );
                                 })()}
-                                {moneyOneState.accounts.length > 0 && (
-                                    <div className="moneyone-accounts">
-                                        {moneyOneState.accounts.map((account) => {
-                                            const isSelected = moneyOneState.selectedLinkRefNumber === account.linkRefNumber;
-                                            const accountTitle = [account.bank || 'Bank', account.maskedAccountNumber || '--'].filter(Boolean).join(' | ');
-                                            const accountMeta = [account.fiType || 'Account', account.accountType || ''].filter(Boolean).join(' | ');
-                                            const ifscText = account.ifscCode ? `IFSC: ${account.ifscCode}` : 'IFSC not available from Account Aggregator';
-                                            return (
-                                                <button
-                                                    key={account.id}
-                                                    type="button"
-                                                    className={`moneyone-account-card${isSelected ? ' selected' : ''}`}
-                                                    onClick={() => handleMoneyoneAccountSelect(account)}
-                                                >
-                                                    <span className="moneyone-account-card__eyebrow">Salary account found</span>
-                                                    <strong className="moneyone-account-card__title">{accountTitle}</strong>
-                                                    <span className="moneyone-account-card__meta">{accountMeta}</span>
-                                                    <span className="moneyone-account-card__hint">{ifscText}</span>
-                                                </button>
-                                            );
-                                        })}
-                                    </div>
-                                )}
-                                {moneyOneState.selectedAccount && (
-                                    <div className="moneyone-selection-note">
-                                        Selected account: {moneyOneState.selectedAccount.bank || '--'} | {moneyOneState.selectedAccount.maskedAccountNumber || '--'}
-                                        {moneyOneState.selectedAccount.ifscCode ? ` | IFSC reference: ${moneyOneState.selectedAccount.ifscCode}` : ''}
-                                    </div>
-                                )}
-                                {fetchedData?.camsProfile && (
-                                    <div className="moneyone-selection-note" style={{ marginTop: '10px' }}>
-                                        CAMS profile: {fetchedData.camsProfile.bankName || '--'}
-                                        {fetchedData.camsProfile.accountNumberMasked ? ` | Account: ${fetchedData.camsProfile.accountNumberMasked}` : ''}
-                                        {fetchedData.camsProfile.ifscCode ? ` | IFSC: ${fetchedData.camsProfile.ifscCode}` : ''}
-                                        {fetchedData.camsProfile.aadhaarLast4 ? ` | Aadhaar: XXXX ${fetchedData.camsProfile.aadhaarLast4}` : ''}
-                                    </div>
-                                )}
                             </div>
                             {savedBankSuggestion?.accountNumber && savedBankSuggestion?.ifscCode && (
                                 <div
@@ -4335,11 +4328,6 @@ function LoanApplication() {
                             <div className="form-group" ref={accountFieldRef}>
                                 <label htmlFor="accountNumber" className="bank-field-heading">Enter Your Salaried Account Number Only</label>
                                 <div className="field-helper-text">Required for penny drop, bank verification, and disbursement. The account aggregator does not expose the full account number here.</div>
-                                {expectedAccountLast4 && (
-                                    <div className="field-helper-text" style={{ color: '#0f766e' }}>
-                                        Enter the salary account number ending with {expectedAccountLast4}. We will match this before penny drop.
-                                    </div>
-                                )}
                                 <div className="input-with-toggle">
                                     <input
                                         type={showSensitiveFields.accountNumber ? 'tel' : 'password'}
@@ -4371,11 +4359,6 @@ function LoanApplication() {
                             </div>
                             <div className="form-group" ref={ifscFieldRef}>
                                 <label htmlFor="ifscCode" className="bank-field-heading">IFSC Code</label>
-                                <div className="field-helper-text">
-                                    {preferredAaIfscCode
-                                        ? `AA profile IFSC: ${preferredAaIfscCode}. Please enter IFSC manually below.`
-                                        : 'Enter your IFSC manually. If available, AA profile IFSC will be shown here for reference only.'}
-                                </div>
                                 <div className="input-with-toggle">
                                     <input
                                         type={showSensitiveFields.ifscCode ? 'text' : 'password'}

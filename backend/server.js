@@ -150,7 +150,7 @@ function buildSanctionLetterSmsMessage(url) {
     return [
         'Dear Customer',
         '',
-        'Please click the link below to download the sanction Letter.',
+        'Please click the link below to view your sanction letter.',
         url,
         '',
         'Thanks',
@@ -246,6 +246,20 @@ function isDigilockerAuthorizationPendingError(error) {
 }
 const DIGITAP_PAN_URL = String(process.env.DIGITAP_PAN_URL || '').trim();
 const DIGITAP_PAN_AUTHORIZATION = String(process.env.DIGITAP_PAN_AUTHORIZATION || '').trim();
+const SIGNZY_PAN_FETCH_V3_URL = String(
+    process.env.SIGNZY_PAN_FETCH_V3_URL
+    || 'https://api.signzy.app/api/v3/pan/fetchV2'
+).trim();
+const SIGNZY_PAN_FETCH_V3_AUTH_TOKEN = String(
+    process.env.SIGNZY_PAN_FETCH_V3_AUTH_TOKEN
+    || process.env.SIGNZY_DIGILOCKER_AUTH_TOKEN
+    || ''
+).trim();
+const SIGNZY_PAN_FETCH_V3_RETURN_INDIVIDUAL_TAX_COMPLIANCE_INFO = String(
+    process.env.SIGNZY_PAN_FETCH_V3_RETURN_INDIVIDUAL_TAX_COMPLIANCE_INFO
+    || 'false'
+).trim().toLowerCase() === 'true';
+const SIGNZY_PAN_FETCH_V3_CONSENT = String(process.env.SIGNZY_PAN_FETCH_V3_CONSENT || 'Y').trim() || 'Y';
 const SIGNZY_BANK_VERIFICATION_URL = String(process.env.SIGNZY_BANK_VERIFICATION_URL || '').trim();
 const SIGNZY_PENNY_DROP_URL = String(process.env.SIGNZY_PENNY_DROP_URL || '').trim();
 const SIGNZY_UPLOAD_DOC_SIGN_CONFIG_URL = String(process.env.SIGNZY_UPLOAD_DOC_SIGN_CONFIG_URL || '').trim();
@@ -259,10 +273,6 @@ const SIGNZY_ONBOARDINGS_EXECUTE_URL = String(process.env.SIGNZY_ONBOARDINGS_EXE
 const SIGNZY_ONBOARDING_AUTH_TOKEN = String(process.env.SIGNZY_ONBOARDING_AUTH_TOKEN || process.env.SIGNZY_DIGILOCKER_AUTH_TOKEN || '').trim();
 const SIGNZY_ONBOARDING_MERCHANT_ID = String(process.env.SIGNZY_ONBOARDING_MERCHANT_ID || '').trim();
 const SIGNZY_ONBOARDING_CALLBACK_SECRET = String(process.env.SIGNZY_ONBOARDING_CALLBACK_SECRET || process.env.SIGNZY_CALLBACK_SECRET || '').trim();
-const SIGNZY_PHONE_TO_CREDIT_AND_BUSINESS_DETAILS_URL = String(
-    process.env.SIGNZY_PHONE_TO_CREDIT_AND_BUSINESS_DETAILS_URL
-    || 'https://api.signzy.app/api/v3/nca/phoneToCreditAndBusinessDetails'
-).trim();
 const SIGNZY_DIGILOCKER_SIGNUP = String(process.env.SIGNZY_DIGILOCKER_SIGNUP || 'true').trim().toLowerCase() !== 'false';
 const SIGNZY_DIGILOCKER_CALLBACK_URL = String(process.env.SIGNZY_DIGILOCKER_CALLBACK_URL || '').trim();
 const SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_URL = String(process.env.SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_URL || '').trim();
@@ -3114,7 +3124,7 @@ const buildPagedResponse = (rows, total, page, pageSize) => ({
 
 const normalizePan = (value) => String(value || '').trim().toUpperCase();
 const buildVerifiedFullName = (panResult = {}) => {
-    const fullName = String(panResult.fullname || '').trim();
+    const fullName = String(panResult.fullname || panResult.name || '').trim();
     if (fullName) return fullName;
     const parts = [panResult.first_name, panResult.middle_name, panResult.last_name]
         .map((x) => String(x || '').trim())
@@ -3347,13 +3357,13 @@ const buildSanctionLetterContent = ({
         ? Math.round(Number(sanctionedAmount || 0) + totalInterestCharge)
         : Math.round(Number(providedTotalRepaymentAmount || 0));
     const totalFees = Math.round(Number(processingFee || 0) + Number(gstAmount || 0));
-    const aprPercent = finalDisbursement > 0
-        ? (((totalInterestCharge + totalFees) / Number(finalDisbursement || 1)) * (365 / Math.max(1, requestedTenureDays)) * 100)
-        : 0;
+    const aprBaseAmount = Math.max(1, Number(sanctionedAmount || 0));
+    const aprChargeAmount = Math.max(0, Number(totalInterestCharge || 0) + Number(processingFee || 0));
+    const aprPercent = (aprChargeAmount / aprBaseAmount) * (365 / Math.max(1, requestedTenureDays)) * 100;
     const roiPerDayText = formatPercent(resolvedDailyInterestRate);
     const penalInterestRateText = formatPercent(resolvedPenalInterestRate);
     const processingFeePercentText = formatPercent(resolvedProcessingFeeRate);
-    const maxInterestRateText = formatPercentFromNumber(resolvedDailyInterestRate * 30);
+    const maxInterestRateText = formatPercent(resolvedDailyInterestRate);
     const amountWords = `${convertNumberToIndianWords(Math.round(Number(sanctionedAmount || 0)))} Rupees Only`;
     const lenderName = escapeHtml('Pawansut Holding Limited');
     const signatoryName = escapeHtml('Finncube');
@@ -3431,9 +3441,9 @@ const buildSanctionLetterContent = ({
         ['11.', 'Sanctioned Loan Amount', `INR ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')}`],
         ['12.', 'Interest Rate', `Interest on the Loan: ${roiPerDayText} per day from the date of disbursal until the due date. If repayment is delayed beyond the due date, an additional penal interest of ${penalInterestRateText} per day shall apply on the overdue amount until the date of payment.`],
         ['13.', 'Processing Fee', `The lender will charge a processing fee of INR ${Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${processingFeePercentText}). GST of INR ${Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} shall apply separately.`],
-        ['14.', 'Late Fee', `In case of delay in payment of Amount Due, the Lender shall charge late payment charges at ${penalInterestRateText} per day on overdue amount.`],
-        ['15.', 'Maximum Interest Rate', `The interest rate on the Loan shall not exceed ${maxInterestRateText} per month.`],
-        ['16.', 'Cooling Period', '3 days']
+        ['14.', 'Late Fee', `In case of delay in payment of amount due, late fee charges shall be ${penalInterestRateText} per day on the overdue amount.`],
+        ['15.', 'Maximum Interest Rate', `The interest rate on the Loan shall not exceed ${maxInterestRateText} per day.`],
+        ['16.', 'Cooling Period', '7 days']
     ];
     const sanctionLetterHeader = `
         <div style="padding:26px 28px 18px;background:#ffffff;border-bottom:1px solid #e5e7eb;">
@@ -3496,11 +3506,11 @@ const buildSanctionLetterContent = ({
                         <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin-bottom:18px;font-size:14px;border-collapse:collapse;">
                             <tr><td style="padding:10px;border:1px solid #e2e8f0;background:#f8fafc;font-weight:700;">Component</td><td style="padding:10px;border:1px solid #e2e8f0;background:#f8fafc;font-weight:700;">Details</td></tr>
                             <tr><td style="padding:10px;border:1px solid #e2e8f0;">Interest on the Loan</td><td style="padding:10px;border:1px solid #e2e8f0;">${roiPerDayText} per day from the date of disbursal until the date of repayment. In the event of failure to make payment on due date, ${penalInterestRateText} per day shall apply from the due date until the date of payment.</td></tr>
-                            <tr><td style="padding:10px;border:1px solid #e2e8f0;">Processing Fee</td><td style="padding:10px;border:1px solid #e2e8f0;">Processing fee: INR ${Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${processingFeePercentText}); GST: INR ${Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}; Total fees: INR ${Number(totalFees || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.</td></tr>
+                        <tr><td style="padding:10px;border:1px solid #e2e8f0;">Processing Fee</td><td style="padding:10px;border:1px solid #e2e8f0;">The lender will charge a processing fee of INR ${Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${processingFeePercentText}). GST of INR ${Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} shall apply separately.</td></tr>
                             <tr><td style="padding:10px;border:1px solid #e2e8f0;">Late Fee</td><td style="padding:10px;border:1px solid #e2e8f0;">In case of delay in payment of amount due, late fee charges shall be ${penalInterestRateText} per day on the overdue amount.</td></tr>
-                            <tr><td style="padding:10px;border:1px solid #e2e8f0;">Maximum interest rate</td><td style="padding:10px;border:1px solid #e2e8f0;">The interest rate on the loan shall not exceed ${maxInterestRateText} per month.</td></tr>
+                            <tr><td style="padding:10px;border:1px solid #e2e8f0;">Maximum interest rate</td><td style="padding:10px;border:1px solid #e2e8f0;">The interest rate on the loan shall not exceed ${maxInterestRateText} per day.</td></tr>
                         </table>
-                        <p style="margin:0 0 18px;font-size:13px;line-height:1.8;color:#475569;">The Lender may, at its sole discretion, waive or reduce the charges as mentioned above on a case-to-case basis. For any queries, you may write to us at ${supportEmail}, ${grievanceEmail}. Look forward to serving you.</p>
+                        <p style="margin:0 0 18px;font-size:13px;line-height:1.8;color:#475569;">The Lender may, at its sole discretion, waive or reduce the charges as mentioned above on a case-to-case basis. For any queries, you may write to us at ${supportEmail}. Look forward to serving you.</p>
                         <p style="margin:0 0 18px;font-size:13px;line-height:1.8;color:#475569;">Kind Regards<br />Authorized Signatory<br />${brandName} on behalf of ${lenderName}</p>
                         <div style="font-size:16px;font-weight:800;color:#0f172a;margin-bottom:10px;">A. Details of the Loan</div>
                         <div style="font-size:14px;font-weight:700;color:#334155;margin-bottom:8px;">Key Fact Statement (KFS)</div>
@@ -3517,7 +3527,7 @@ const buildSanctionLetterContent = ({
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(i)</td><td style="padding:8px;border:1px solid #e2e8f0;">Total Interest charge during the entire tenure</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Math.round(Number(totalInterestCharge || 0)).toLocaleString('en-IN')}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(j)</td><td style="padding:8px;border:1px solid #e2e8f0;">Processing Fee</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(k)</td><td style="padding:8px;border:1px solid #e2e8f0;">GST</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(l)</td><td style="padding:8px;border:1px solid #e2e8f0;">Total Fees (j + k)</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Number(totalFees || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(l)</td><td style="padding:8px;border:1px solid #e2e8f0;">PF + GST</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Number(totalFees || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(m)</td><td style="padding:8px;border:1px solid #e2e8f0;">Net Disbursed Amount</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN')}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(n)</td><td style="padding:8px;border:1px solid #e2e8f0;">Total Repayment Amount</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Math.round(Number(totalRepaymentAmount || 0)).toLocaleString('en-IN')}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(o)</td><td style="padding:8px;border:1px solid #e2e8f0;">Repayment Date</td><td style="padding:8px;border:1px solid #e2e8f0;">${escapeHtml(repaymentDate)}</td></tr>
@@ -3529,7 +3539,7 @@ const buildSanctionLetterContent = ({
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(u)</td><td style="padding:8px;border:1px solid #e2e8f0;">Taxes & Levies</td><td style="padding:8px;border:1px solid #e2e8f0;">Applicable taxes and levies notified by the government from time to time shall be payable by the borrower.</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(v)</td><td style="padding:8px;border:1px solid #e2e8f0;">Costs and charges</td><td style="padding:8px;border:1px solid #e2e8f0;">1. Cheque/electronic instrument bounce / non-registration of NACH - NA<br />2. Payment gateway charges for repayment - NA<br />3. Stamp Duty - NA</td></tr>
                         </table>
-                        <p style="margin:18px 0 0;font-size:13px;line-height:1.8;color:#475569;">*A cooling off period allows the borrower to cancel or withdraw from the loan within 3 days of acceptance by repaying the principal amount along with the applicable rate of interest. To apply for cancellation, write to ${supportEmail}, ${grievanceEmail}.</p>
+                        <p style="margin:18px 0 0;font-size:13px;line-height:1.8;color:#475569;">*A cooling off period allows the borrower to cancel or withdraw from the loan within 7 days of acceptance by repaying the principal amount along with the applicable rate of interest. To apply for cancellation, write to ${supportEmail}.</p>
                         <div style="margin-top:22px;font-size:16px;font-weight:800;color:#0f172a;">B. Grievance Redressal Mechanism</div>
                         <div style="margin-top:10px;padding:16px 18px;border:1px solid #e2e8f0;border-radius:12px;background:#f8fafc;">
                             <p style="margin:0 0 8px;font-size:13px;line-height:1.7;color:#475569;"><strong>Level 1 - Grievance Redressal Officer (GRO)</strong></p>
@@ -3553,7 +3563,7 @@ const buildSanctionLetterContent = ({
                                     <td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;">S.No.</td>
                                     <td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;">Principal (INR)</td>
                                     <td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;">Interest (INR)</td>
-                                    <td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;">Fees (INR)</td>
+                                    <td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;">PF + GST (INR)</td>
                                     <td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;">Due Date</td>
                                     <td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;">Repayable (INR)</td>
                                 </tr>
@@ -3567,7 +3577,7 @@ const buildSanctionLetterContent = ({
                                 </tr>
                             </table>
                         </div>
-                        <p style="margin:18px 0 8px;font-size:12px;color:#64748b;">For any queries, you may write to us at ${supportEmail}, ${grievanceEmail}. Look forward to serving you.</p>
+                        <p style="margin:18px 0 8px;font-size:12px;color:#64748b;">For any queries, you may write to us at ${supportEmail}. Look forward to serving you.</p>
                         <p style="margin:0 0 18px;font-size:13px;line-height:1.8;color:#475569;">Kind Regards<br />Authorized Signatory<br />${brandName} on behalf of ${lenderName}</p>
                         <div style="padding:14px 16px;border:1px dashed #fdba74;border-radius:12px;background:#fff7ed;color:#7c2d12;font-size:13px;line-height:1.8;">
                             <strong>Digitally Signed by:</strong> Name: ${safeName}<br />
@@ -3649,7 +3659,7 @@ const buildSanctionLetterContent = ({
         `Processing Fee: INR ${Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${processingFeePercentText})`,
         `GST on Processing Fee: INR ${Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
         `Late Fee: ${penalInterestRateText} per day on overdue amount`,
-        `Maximum Interest Rate: ${maxInterestRateText} per month`,
+        `Maximum Interest Rate: ${maxInterestRateText} per day`,
         '',
         'A. Details of the Loan / KFS',
         `Name of Lender: Pawansut Holding Limited`,
@@ -3660,7 +3670,7 @@ const buildSanctionLetterContent = ({
         `Total Interest Charge: Rs. ${Math.round(Number(totalInterestCharge || 0)).toLocaleString('en-IN')}`,
         `Processing Fee: Rs. ${Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
         `GST: Rs. ${Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
-        `Total Fees: Rs. ${Number(totalFees || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+        `PF + GST: Rs. ${Number(totalFees || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
         `Net Disbursed Amount: Rs. ${Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN')}`,
         `Total Repayment Amount: Rs. ${Math.round(Number(totalRepaymentAmount || 0)).toLocaleString('en-IN')}`,
         `Repayment Date: ${repaymentDate}`,
@@ -3676,7 +3686,7 @@ const buildSanctionLetterContent = ({
         'D. Repayment Schedule',
         `Principal: Rs. ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')}`,
         `Interest: Rs. ${Math.round(Number(totalInterestCharge || 0)).toLocaleString('en-IN')}`,
-        `Fees: Rs. ${Math.round(Number(totalFees || 0)).toLocaleString('en-IN')}`,
+        `PF + GST: Rs. ${Math.round(Number(totalFees || 0)).toLocaleString('en-IN')}`,
         `Repayable: Rs. ${Math.round(Number(totalRepaymentAmount || 0)).toLocaleString('en-IN')}`,
         '',
         'Loan Cum Commercial Terms',
@@ -4056,22 +4066,7 @@ async function ensureBackendConsoleLogsTable() {
     await db.execute(sql);
     await ensureTableColumn('backend_console_logs', 'source_file', 'VARCHAR(255) NULL');
     await ensureTableColumn('backend_console_logs', 'source_line_number', 'INT NULL');
-    try {
-        await db.execute(
-            'ALTER TABLE backend_console_logs ADD UNIQUE INDEX ux_backend_console_source_line (source_file, source_line_number)'
-        );
-    } catch (error) {
-        const message = String(error?.message || '').toLowerCase();
-        const code = String(error?.code || '').trim();
-        if (
-            code !== 'ER_DUP_KEYNAME' &&
-            code !== 'ER_DUP_ENTRY' &&
-            !message.includes('duplicate key name') &&
-            !message.includes('duplicate entry')
-        ) {
-            throw error;
-        }
-    }
+    await ensureIndexOnCurrentDatabase('backend_console_logs', 'ux_backend_console_source_line', '`source_file`, `source_line_number`', true);
     backendConsoleLogsTableReady = true;
 }
 
@@ -4349,6 +4344,36 @@ async function ensureTableColumn(tableName, columnName, definitionSql) {
     await db.execute(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definitionSql}`);
 }
 
+async function ensureDatabaseTableColumn(databaseName, tableName, columnName, definitionSql) {
+    const rows = await db.queryOnDatabase(
+        databaseName,
+        `SELECT 1
+         FROM INFORMATION_SCHEMA.COLUMNS
+         WHERE TABLE_SCHEMA = ?
+           AND TABLE_NAME = ?
+           AND COLUMN_NAME = ?
+         LIMIT 1`,
+        [databaseName, tableName, columnName]
+    );
+    if (rows.length) return;
+    await db.executeOnDatabase(databaseName, `ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definitionSql}`);
+}
+
+async function ensureIndexOnCurrentDatabase(tableName, indexName, columnSql, unique = false) {
+    const rows = await db.query(
+        `SELECT 1
+         FROM INFORMATION_SCHEMA.STATISTICS
+         WHERE TABLE_SCHEMA = DATABASE()
+           AND TABLE_NAME = ?
+           AND INDEX_NAME = ?
+         LIMIT 1`,
+        [tableName, indexName]
+    );
+    if (rows.length) return;
+    const keyword = unique ? 'UNIQUE INDEX' : 'INDEX';
+    await db.execute(`ALTER TABLE ${tableName} ADD ${keyword} ${indexName} (${columnSql})`);
+}
+
 async function ensureUniqueIndexOnDatabase(databaseName, tableName, indexName, columnSql) {
     const rows = await db.queryOnDatabase(
         databaseName,
@@ -4386,32 +4411,6 @@ async function ensureSanctionEmailRetryJobsTable() {
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
             INDEX idx_sanction_retry_status_next (status, next_attempt_at),
             INDEX idx_sanction_retry_loan (loan_id)
-        )
-    `;
-    await db.execute(sql);
-}
-
-async function ensurePhoneToCreditLookupLogsTable() {
-    const sql = `
-        CREATE TABLE IF NOT EXISTS phone_to_credit_lookup_logs (
-            id INT AUTO_INCREMENT PRIMARY KEY,
-            user_id INT NULL,
-            mobile_number VARCHAR(20) NOT NULL,
-            phone_number VARCHAR(20) NULL,
-            requester_name VARCHAR(255) NULL,
-            ndd_search_type VARCHAR(32) NULL,
-            pan_number VARCHAR(20) NULL,
-            status VARCHAR(32) NOT NULL DEFAULT 'SUCCESS',
-            request_payload JSON NULL,
-            response_payload JSON NULL,
-            normalized_payload JSON NULL,
-            error_message TEXT NULL,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-            INDEX idx_phone_to_credit_mobile (mobile_number),
-            INDEX idx_phone_to_credit_user (user_id),
-            INDEX idx_phone_to_credit_pan (pan_number),
-            INDEX idx_phone_to_credit_status (status)
         )
     `;
     await db.execute(sql);
@@ -4753,22 +4752,8 @@ async function ensureMoneyoneSessionsTable() {
         )
     `;
     await db.execute(sql);
-
-    try {
-        await db.execute(
-            'ALTER TABLE moneyone_sessions ADD INDEX idx_moneyone_sessions_mobile_status_updated (mobile_number, status, updated_at, id)'
-        );
-    } catch (error) {
-        if (error?.code !== 'ER_DUP_KEYNAME') throw error;
-    }
-
-    try {
-        await db.execute(
-            'ALTER TABLE moneyone_sessions ADD INDEX idx_moneyone_sessions_mobile_updated (mobile_number, updated_at, id)'
-        );
-    } catch (error) {
-        if (error?.code !== 'ER_DUP_KEYNAME') throw error;
-    }
+    await ensureIndexOnCurrentDatabase('moneyone_sessions', 'idx_moneyone_sessions_mobile_status_updated', '`mobile_number`, `status`, `updated_at`, `id`');
+    await ensureIndexOnCurrentDatabase('moneyone_sessions', 'idx_moneyone_sessions_mobile_updated', '`mobile_number`, `updated_at`, `id`');
 }
 
 async function ensureGeneralWebhookLogsTable() {
@@ -4838,8 +4823,8 @@ async function ensurePayuWebhookEventsTable() {
     `;
     await executeWebhookDb(sql);
     await executeWebhookDb('ALTER TABLE payu_webhook_events MODIFY COLUMN user_id BIGINT NULL');
-    await ensureTableColumn('payu_webhook_events', 'mobile_number_hmac', "VARCHAR(64) NULL COMMENT 'HMAC lookup token for mobile number'");
-    await ensureTableColumn('payu_webhook_events', 'email_hmac', "VARCHAR(64) NULL COMMENT 'HMAC lookup token for email'");
+    await ensureDatabaseTableColumn(GENERAL_WEBHOOK_DB_NAME, 'payu_webhook_events', 'mobile_number_hmac', "VARCHAR(64) NULL COMMENT 'HMAC lookup token for mobile number'");
+    await ensureDatabaseTableColumn(GENERAL_WEBHOOK_DB_NAME, 'payu_webhook_events', 'email_hmac', "VARCHAR(64) NULL COMMENT 'HMAC lookup token for email'");
     await executeWebhookDb("UPDATE payu_webhook_events SET txnid = '' WHERE txnid IS NULL");
     await executeWebhookDb("UPDATE payu_webhook_events SET mihpayid = '' WHERE mihpayid IS NULL");
     await executeWebhookDb("UPDATE payu_webhook_events SET event_type = '' WHERE event_type IS NULL");
@@ -5639,7 +5624,7 @@ async function createDigilockerUrlViaSignzy({ internalId } = {}) {
     return payload;
 }
 
-function normalizePhoneToCreditAndBusinessDetailsResult(responseJson = {}, phoneNumber = '') {
+function normalizePanFetchV3Result(responseJson = {}, phoneNumber = '') {
     const result = responseJson?.result || {};
     const equifax = result.equifax || {};
     const contactInfo = equifax?.IDAndContactInfo || {};
@@ -5728,13 +5713,13 @@ function normalizePhoneToCreditAndBusinessDetailsResult(responseJson = {}, phone
         pincode,
         country,
         locality: Array.isArray(splitAddress?.addressLine) ? splitAddress.addressLine[0] : splitAddress?.addressLine || null,
-        source: 'SIGNZY_PHONE_TO_CREDIT_AND_BUSINESS_DETAILS',
+        source: 'SIGNZY_PAN_FETCH_V3',
         rawEquifaxAddress: equifaxAddress || null,
         rawGstAddress: gstPrincipalAddress || null
     };
 
     return {
-        providerName: 'SIGNZY_PHONE_TO_CREDIT_AND_BUSINESS_DETAILS',
+        providerName: 'SIGNZY_PAN_FETCH_V3',
         pan: panNumber || null,
         fullname: fullName,
         first_name: firstName,
@@ -5744,7 +5729,7 @@ function normalizePhoneToCreditAndBusinessDetailsResult(responseJson = {}, phone
         dob,
         mobile: mobile ? normalizeMobileForComparison(mobile) : null,
         email,
-        pan_type: 'SIGNZY_PHONE_TO_CREDIT_AND_BUSINESS_DETAILS',
+        pan_type: 'SIGNZY_PAN_FETCH_V3',
         aadhaar_number: String(result?.muleSheild?.pan?.maskedAadhaarNumber || '').trim() || null,
         aadhaar_linked: null,
         address: addressJson,
@@ -5754,91 +5739,6 @@ function normalizePhoneToCreditAndBusinessDetailsResult(responseJson = {}, phone
         muleSheild,
         gstDetails: result?.gstDetails || null,
         rawResult: result
-    };
-}
-
-async function savePhoneToCreditLookupLog({
-    userId = null,
-    mobileNumber = null,
-    phoneNumber = null,
-    requesterName = null,
-    nddSearchType = null,
-    panNumber = null,
-    status = 'SUCCESS',
-    requestPayload = null,
-    responsePayload = null,
-    normalizedPayload = null,
-    errorMessage = null
-} = {}) {
-    try {
-        await db.execute(
-            `INSERT INTO phone_to_credit_lookup_logs
-             (user_id, mobile_number, phone_number, requester_name, ndd_search_type, pan_number, status, request_payload, response_payload, normalized_payload, error_message)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [
-                Number.isFinite(Number(userId)) ? Number(userId) : null,
-                String(mobileNumber || phoneNumber || '').trim() || null,
-                String(phoneNumber || mobileNumber || '').trim() || null,
-                String(requesterName || '').trim() || null,
-                String(nddSearchType || '').trim() || null,
-                String(panNumber || '').trim().toUpperCase() || null,
-                String(status || 'SUCCESS').trim().toUpperCase(),
-                requestPayload == null ? null : JSON.stringify(requestPayload),
-                responsePayload == null ? null : JSON.stringify(responsePayload),
-                normalizedPayload == null ? null : JSON.stringify(normalizedPayload),
-                errorMessage ? String(errorMessage).trim() : null
-            ]
-        );
-    } catch (error) {
-        console.error('[phone-to-credit] lookup log insert failed', error.message);
-    }
-}
-
-async function fetchPhoneToCreditAndBusinessDetailsFromSignzy({ phoneNumber, name = null, nddSearchType = 'individual' } = {}) {
-    if (!SIGNZY_PHONE_TO_CREDIT_AND_BUSINESS_DETAILS_URL || !SIGNZY_DIGILOCKER_AUTH_TOKEN) {
-        throw new Error('Signzy phone to credit and business details is not configured');
-    }
-    const normalizedPhoneNumber = normalizeMobileForComparison(phoneNumber);
-    if (normalizedPhoneNumber.length !== 10) {
-        throw new Error('A valid mobile number is required for Signzy phone-to-credit lookup');
-    }
-
-    const requestBody = {
-        phoneNumber: normalizedPhoneNumber
-    };
-    const normalizedName = String(name || '').trim();
-    if (normalizedName) requestBody.name = normalizedName;
-    const normalizedSearchType = String(nddSearchType || '').trim();
-    if (normalizedSearchType) requestBody.nddSearchType = normalizedSearchType;
-
-    const response = await fetch(SIGNZY_PHONE_TO_CREDIT_AND_BUSINESS_DETAILS_URL, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            Authorization: SIGNZY_DIGILOCKER_AUTH_TOKEN
-        },
-        body: JSON.stringify(requestBody)
-    });
-
-    const rawText = await response.text();
-    let payload = {};
-    try {
-        payload = rawText ? JSON.parse(rawText) : {};
-    } catch (_error) {
-        payload = { raw: rawText };
-    }
-
-    if (!response.ok) {
-        const message = extractProviderErrorMessage(payload, `Signzy phoneToCreditAndBusinessDetails failed with status ${response.status}`);
-        const err = new Error(message);
-        err.statusCode = response.status;
-        err.payload = payload;
-        throw err;
-    }
-
-    return {
-        responseJson: payload,
-        normalizedResult: normalizePhoneToCreditAndBusinessDetailsResult(payload, normalizedPhoneNumber)
     };
 }
 
@@ -7173,6 +7073,21 @@ async function ensureAdminOpsTables() {
     };
 
     await db.execute(`
+        CREATE TABLE IF NOT EXISTS admins (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            username VARCHAR(50) UNIQUE NOT NULL,
+            password_hash VARCHAR(255) NOT NULL,
+            mobile_number VARCHAR(15) UNIQUE NOT NULL,
+            role ENUM('SUPER_ADMIN', 'SUPPORT_ADMIN', 'VIEW_ONLY') DEFAULT 'VIEW_ONLY',
+            permissions JSON NULL,
+            is_active BOOLEAN DEFAULT TRUE,
+            expires_at DATETIME NULL,
+            session_version INT NOT NULL DEFAULT 1,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    `);
+
+    await db.execute(`
         CREATE TABLE IF NOT EXISTS admin_audit_logs (
             id INT AUTO_INCREMENT PRIMARY KEY,
             performed_by VARCHAR(100) NOT NULL,
@@ -7195,13 +7110,8 @@ async function ensureAdminOpsTables() {
     await safeMigrationExecute('ALTER TABLE admin_audit_logs ADD COLUMN before_state JSON NULL');
     await safeMigrationExecute('ALTER TABLE admin_audit_logs ADD COLUMN after_state JSON NULL');
     await safeMigrationExecute('ALTER TABLE admin_audit_logs ADD COLUMN state_diff JSON NULL');
-    await safeMigrationExecute('ALTER TABLE admin_audit_logs ADD INDEX idx_admin_audit_created_at (created_at)');
-    await safeMigrationExecute('ALTER TABLE admin_audit_logs ADD INDEX idx_admin_audit_action (action)');
-    await safeMigrationExecute('ALTER TABLE offer_decision_audit_logs ADD COLUMN decision_basis_summary TEXT NULL');
-    await safeMigrationExecute('ALTER TABLE offer_decision_audit_logs ADD COLUMN decision_explanation_title VARCHAR(255) NULL');
-    await safeMigrationExecute('ALTER TABLE offer_decision_audit_logs ADD COLUMN decision_explanation_text TEXT NULL');
-    await safeMigrationExecute('ALTER TABLE offer_decision_audit_logs ADD COLUMN decision_method VARCHAR(150) NULL');
-    await safeMigrationExecute('ALTER TABLE offer_decision_audit_logs ADD COLUMN decision_signal_summary TEXT NULL');
+    await ensureIndexOnCurrentDatabase('admin_audit_logs', 'idx_admin_audit_created_at', '`created_at`');
+    await ensureIndexOnCurrentDatabase('admin_audit_logs', 'idx_admin_audit_action', '`action`');
 
 
     await db.execute(`
@@ -7280,6 +7190,82 @@ async function verifyPanWithDigitap(pan, mobile) {
     return {
         isValid,
         responseJson,
+        clientRefNum
+    };
+}
+
+async function verifyPanWithSignzyPanFetchV3(pan, mobile) {
+    if (!SIGNZY_PAN_FETCH_V3_URL || !SIGNZY_PAN_FETCH_V3_AUTH_TOKEN) {
+        throw new Error('Signzy PAN Fetch V3 is not configured');
+    }
+
+    const clientRefNum = `${mobile || 'client'}-${Date.now()}`;
+    const response = await fetch(SIGNZY_PAN_FETCH_V3_URL, {
+        method: 'POST',
+        headers: {
+            Authorization: SIGNZY_PAN_FETCH_V3_AUTH_TOKEN,
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+            number: pan,
+            returnIndividualTaxComplianceInfo: SIGNZY_PAN_FETCH_V3_RETURN_INDIVIDUAL_TAX_COMPLIANCE_INFO ? 'true' : 'false',
+            consent: SIGNZY_PAN_FETCH_V3_CONSENT
+        })
+    });
+
+    const rawText = await response.text();
+    let responseJson = {};
+    try {
+        responseJson = rawText ? JSON.parse(rawText) : {};
+    } catch (_error) {
+        responseJson = { raw: rawText };
+    }
+
+    if (!response.ok) {
+        const message = extractProviderErrorMessage(responseJson, `Signzy PAN Fetch V3 failed with status ${response.status}`);
+        const err = new Error(message);
+        err.statusCode = response.status;
+        err.payload = responseJson;
+        throw err;
+    }
+
+    const result = responseJson?.result || {};
+    const normalizedResult = {
+        pan: normalizePan(result.number || pan),
+        name: String(result.name || '').trim() || null,
+        fullname: String(result.name || '').trim() || null,
+        first_name: String(result.firstName || '').trim() || null,
+        middle_name: String(result.middleName || '').trim() || null,
+        last_name: String(result.lastName || '').trim() || null,
+        title: String(result.title || '').trim() || null,
+        pan_type: String(result.typeOfHolder || '').trim() || null,
+        is_individual: typeof result.isIndividual === 'boolean' ? result.isIndividual : null,
+        is_valid: typeof result.isValid === 'boolean' ? result.isValid : null,
+        pan_status: String(result.panStatus || '').trim() || null,
+        pan_status_code: String(result.panStatusCode || '').trim() || null,
+        aadhaar_linked: result.aadhaarSeedingStatusCode === 'Y'
+            ? true
+            : result.aadhaarSeedingStatusCode === 'R'
+                ? false
+                : null,
+        aadhaar_seeding_status: String(result.aadhaarSeedingStatus || '').trim() || null,
+        aadhaar_seeding_status_code: String(result.aadhaarSeedingStatusCode || '').trim() || null,
+        individual_tax_compliance_status: String(result.individualTaxComplianceStatus || '').trim() || null,
+        last_updated_on: String(result.lastUpdatedOn || '').trim() || null,
+        update_timestamp: result.updatetTimestamp ?? null,
+        gender: null,
+        dob: null,
+        mobile: normalizeMobileForComparison(mobile) || null,
+        email: null,
+        address_json: {},
+        address: {},
+        rawResult: result
+    };
+
+    return {
+        isValid: Boolean(result.isValid),
+        responseJson,
+        normalizedResult,
         clientRefNum
     };
 }
@@ -7569,10 +7555,6 @@ function buildCrifRequestPayload({ panNumber, mobile, panData = {} }) {
     const { normalizedState, normalizedPin, normalizedCity, addressText, country, locality, usedFallback } = resolvedAddress;
     const dobDt = normalizeDateOfBirthForCrif(panData.dob);
     const phoneValue = String(mobile || panData.mobile_number || panData.mobile || '').replace(/\D/g, '');
-
-    if (!dobDt) {
-        throw new Error('CRIF request blocked: DOB is missing');
-    }
     if (!phoneValue || phoneValue.length < 10) {
         throw new Error('CRIF request blocked: mobile number is missing or invalid');
     }
@@ -7609,9 +7591,6 @@ function buildCrifRequestPayload({ panNumber, mobile, panData = {} }) {
                     'APPLICANT-ID': '1',
                     'FIRST-NAME': firstName.toUpperCase(),
                     'LAST-NAME': lastName.toUpperCase(),
-                    DOB: {
-                        'DOB-DT': dobDt
-                    },
                     IDS: [
                         {
                             TYPE: CRIF_ID_TYPE,
@@ -8401,9 +8380,6 @@ ensureEmailOtpTable().catch((err) => {
 ensureTroubleLoginRequestsTable().catch((err) => {
     console.error('Trouble Login Requests Table Init Error:', err.message);
 });
-ensurePhoneToCreditLookupLogsTable().catch((err) => {
-    console.error('Phone To Credit Lookup Logs Table Init Error:', err.message);
-});
 ensureLoanJourneysTable().catch((err) => {
     console.error('Loan Journeys Table Init Error:', err.message);
 });
@@ -9021,7 +8997,7 @@ registerAuthRoutes(app, {
     getSavedPanVerification,
     extractPanLinkedMobile,
     verifyPanWithDigitap,
-    fetchPhoneToCreditAndBusinessDetailsFromSignzy,
+    verifyPanWithSignzyPanFetchV3,
     buildVerifiedFullName,
     updateUserRecordSafely,
     fetchAndStoreCrifCreditReportService,
@@ -9057,8 +9033,7 @@ registerAuthRoutes(app, {
     PRE_APPROVED_LOAN_AMOUNT,
     insertOfferDecisionAuditLog,
     getFriendlyDecisionReason,
-    issueUserAccessToken: userAccessTokenService.issueToken,
-    savePhoneToCreditLookupLog
+    issueUserAccessToken: userAccessTokenService.issueToken
 });
 
 registerSupportRoutes(app, {

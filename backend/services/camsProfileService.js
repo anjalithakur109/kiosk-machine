@@ -33,6 +33,30 @@ function parseJsonObjectSafely(value) {
   }
 }
 
+function findNestedFirstStringValue(payload, predicate) {
+  const visited = new Set()
+
+  const walk = (node) => {
+    if (!node || typeof node !== 'object' || visited.has(node)) return null
+    visited.add(node)
+
+    for (const [key, value] of Object.entries(node)) {
+      if (predicate(key, value) && typeof value === 'string' && value.trim()) {
+        return value
+      }
+
+      if (value && typeof value === 'object') {
+        const nested = walk(value)
+        if (nested) return nested
+      }
+    }
+
+    return null
+  }
+
+  return walk(payload)
+}
+
 function isWithinLast24Hours(value) {
   if (!value) return false
   const parsed = new Date(value)
@@ -45,6 +69,115 @@ function hasCamsPdfData(pushDataRecord = {}) {
   const pdfBinary = normalizePdfBase64Value(pushDataRecord?.pdf_binary || pushDataRecord?.pdfBinary)
   const reportData = pushDataRecord?.report_data_json || pushDataRecord?.reportDataJson || pushDataRecord?.raw_data_detail_json?.reportData || null
   return Boolean(pdfBase64 || pdfBinary || reportData)
+}
+
+function extractIfscCodeFromPayload(payload = {}) {
+  const value = findNestedFirstStringValue(payload, (key, currentValue) => {
+    const normalizedKey = String(key || '').trim().toLowerCase()
+    return ['ifsc', 'ifsccode', 'ifsc_code', 'beneifsc', 'beneficiaryifsc'].includes(normalizedKey)
+      && typeof currentValue === 'string'
+      && currentValue.trim()
+  })
+  const normalized = String(value || '').trim().toUpperCase()
+  return /^[A-Z]{4}0[A-Z0-9]{6}$/.test(normalized) ? normalized : null
+}
+
+function extractBankNameFromPayload(payload = {}) {
+  const value = findNestedFirstStringValue(payload, (key, currentValue) => {
+    const normalizedKey = String(key || '').trim().toLowerCase()
+    return ['bank', 'bankname', 'bank_name', 'institution', 'institution_name', 'fipname', 'fip_name'].includes(normalizedKey)
+      && typeof currentValue === 'string'
+      && currentValue.trim()
+  })
+  return String(value || '').trim() || null
+}
+
+function extractHolderNameFromPayload(payload = {}) {
+  const value = findNestedFirstStringValue(payload, (key, currentValue) => {
+    const normalizedKey = String(key || '').trim().toLowerCase()
+    return ['name', 'fullname', 'full_name', 'applicantname', 'applicant_name', 'customername', 'customer_name', 'holdername', 'holder_name'].includes(normalizedKey)
+      && typeof currentValue === 'string'
+      && currentValue.trim()
+  })
+  return String(value || '').trim() || null
+}
+
+function buildFallbackCamsProfileFromPushData(pushDataRecord = {}) {
+  if (!pushDataRecord) return null
+
+  const rawJson = parseJsonObjectSafely(
+    pushDataRecord.json_data_json
+    || pushDataRecord.jsonDataJson
+    || pushDataRecord.raw_data_detail_json?.jsonData
+  ) || {}
+  const rawDataDetail = parseJsonObjectSafely(pushDataRecord.raw_data_detail_json) || {}
+  const combinedPayload = {
+    ...rawJson,
+    ...(rawDataDetail && typeof rawDataDetail === 'object' ? rawDataDetail : {})
+  }
+
+  const maskedAccountNumber = String(
+    pushDataRecord.masked_account_number
+    || rawJson?.maskedAccountNumber
+    || rawJson?.account_number_masked
+    || rawJson?.accountNumberMasked
+    || ''
+  ).trim() || null
+
+  const ifscCode = extractIfscCodeFromPayload(combinedPayload)
+    || extractIfscCodeFromPayload(rawJson)
+    || extractIfscCodeFromPayload(rawDataDetail)
+    || null
+
+  const bankName = String(
+    pushDataRecord.bank_name
+    || rawJson?.bankName
+    || rawJson?.bank_name
+    || extractBankNameFromPayload(combinedPayload)
+    || ''
+  ).trim() || null
+
+  const fullName = String(
+    rawJson?.fullName
+    || rawJson?.full_name
+    || rawJson?.name
+    || extractHolderNameFromPayload(combinedPayload)
+    || ''
+  ).trim() || null
+
+  const accountLast4 = maskedAccountNumber ? String(maskedAccountNumber).replace(/\D/g, '').slice(-4) || null : null
+
+  if (!maskedAccountNumber && !ifscCode && !bankName && !fullName) {
+    return null
+  }
+
+  return {
+    id: null,
+    batch_id: null,
+    general_webhook_log_id: pushDataRecord.general_webhook_log_id || null,
+    cams_webhook_event_id: pushDataRecord.cams_webhook_event_id || null,
+    source: pushDataRecord.source || null,
+    consent_id: pushDataRecord.consent_id || null,
+    consent_handle: pushDataRecord.consent_handle || null,
+    clienttxnid: pushDataRecord.clienttxnid || null,
+    txnid: pushDataRecord.txnid || null,
+    customer_id: pushDataRecord.customer_id || null,
+    mobile_number: pushDataRecord.mobile_number || null,
+    pan_number: String(pushDataRecord.pan || '').trim().toUpperCase() || null,
+    aadhaar_last4: String(rawJson?.aadhaarLast4 || rawJson?.aadhaar_last4 || '').trim() || null,
+    full_name: fullName,
+    bank_name: bankName,
+    account_type: String(rawJson?.accountType || rawJson?.account_type || '').trim() || null,
+    account_number_masked: maskedAccountNumber,
+    account_last4: accountLast4,
+    ifsc_code: ifscCode,
+    salary_amount: null,
+    latest_salary_amount: null,
+    latest_salary_date: null,
+    latest_salary_narration: null,
+    salary_credit_count: 0,
+    created_at: pushDataRecord.created_at || null
+  }
 }
 
 function getSimpleAaStatus({ camsProfile, pushDataRecord, session, simpleAaStatus }) {
@@ -222,9 +355,27 @@ async function getLatestCamsSalaryProfileFromWebhookLogs({
         created_at: row.created_at || null
       }
     }
+
+    const latestPushDataRecord = await getLatestCamsPushDataRecord({
+      mobileNumber: normalizedMobile,
+      panNumber: normalizedPan,
+      queryWebhookDb
+    })
+    const fallbackProfile = buildFallbackCamsProfileFromPushData(latestPushDataRecord || {})
+    if (fallbackProfile) return fallbackProfile
     return null
   } catch (error) {
     console.error('CAMS Salary Profile Webhook Fallback Error:', error.message)
+    try {
+      const latestPushDataRecord = await getLatestCamsPushDataRecord({
+        mobileNumber: normalizedMobile,
+        panNumber: normalizedPan,
+        queryWebhookDb
+      })
+      const fallbackProfile = buildFallbackCamsProfileFromPushData(latestPushDataRecord || {})
+      if (fallbackProfile) return fallbackProfile
+    } catch (_fallbackError) {
+    }
     return null
   }
 }

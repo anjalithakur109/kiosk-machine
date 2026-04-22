@@ -33,6 +33,10 @@ const normalizeLoginErrorMessage = (message) => {
         return 'PAN details unavailable. Please enter PAN to continue.';
     }
 
+    if (normalizedText.includes('dob_required_for_crif')) {
+        return 'Date of birth is required to verify PAN and continue.';
+    }
+
     if (
         normalizedText.includes('mobile number is not associated with the given pan number')
         || (normalizedText.includes('mobile number') && normalizedText.includes('pan number'))
@@ -208,17 +212,6 @@ const LoginPage = () => {
         return () => clearTimeout(timer);
     }, [otpCooldown]);
 
-    useEffect(() => {
-        if (showPanFallback && panFallbackRef.current) {
-            panFallbackRef.current.focus();
-        }
-    }, [showPanFallback]);
-
-    useEffect(() => {
-        if (!showPanFallback) return;
-        setOtpCooldown((prev) => Math.max(prev, 60));
-    }, [showPanFallback]);
-
     const isValidMobileNumber = (mobile) => /^[6-9]\d{9}$/.test(mobile);
     const isValidPanNumber = (panNumber) => /^[A-Z]{5}[0-9]{4}[A-Z]$/.test(String(panNumber || '').trim().toUpperCase());
 
@@ -281,13 +274,14 @@ const LoginPage = () => {
                 }));
                 setOtpSent((prev) => ({ ...prev, mobile: false }));
                 setOtpCooldown(0);
-                setShowPanFallback(false);
+                setShowPanFallback(true);
             } else {
                 setFormData({ ...formData, [name]: val.slice(0, 4) });
             }
         } else if (name === 'panNumber') {
             const panVal = value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
-            setFormData((prev) => ({ ...prev, panNumber: panVal }));
+            setFormData((prev) => ({ ...prev, panNumber: panVal, mobileOtp: '' }));
+            setOtpSent((prev) => ({ ...prev, mobile: false }));
         } else {
             setFormData({ ...formData, [name]: value });
         }
@@ -301,6 +295,14 @@ const LoginPage = () => {
             }
             if (!isValidMobileNumber(formData.mobile)) {
                 showPopup("Please provide a valid mobile number.", "error");
+                return;
+            }
+            if (!String(formData.panNumber || '').trim()) {
+                showPopup("Please enter your PAN number before requesting OTP.", "error");
+                return;
+            }
+            if (!isValidPanNumber(formData.panNumber)) {
+                showPopup("Please enter a valid PAN number before requesting OTP.", "error");
                 return;
             }
             if (!formData.consent) {
@@ -348,6 +350,7 @@ const LoginPage = () => {
                     mobileOtp: ''
                 }));
                 setOtpSent({ ...otpSent, [type]: true });
+                setShowPanFallback(true);
                 setOtpCooldown(showPanFallback ? 60 : 30);
             } else {
                 showPopup(data.message || "Failed to send OTP.", "error");
@@ -397,11 +400,11 @@ const LoginPage = () => {
             showPopup("Please enter a valid 4-digit OTP.", "error");
             return;
         }
-        if (showPanFallback && !String(formData.panNumber || '').trim()) {
+        if (!String(formData.panNumber || '').trim()) {
             showPopup("Please enter your PAN number to continue.", "error");
             return;
         }
-        if (showPanFallback && !isValidPanNumber(formData.panNumber)) {
+        if (!isValidPanNumber(formData.panNumber)) {
             showPopup("Please enter a valid PAN number.", "error");
             return;
         }
@@ -416,7 +419,7 @@ const LoginPage = () => {
                     mobile: formData.mobile,
                     otp: formData.mobileOtp,
                     location: location,
-                    panNumber: showPanFallback ? formData.panNumber : undefined
+                    panNumber: formData.panNumber
                 })
             });
 
@@ -576,6 +579,31 @@ const LoginPage = () => {
                             </div>
                         </div>
                         
+                        <div className="form-group slide-down">
+                            <div style={{ marginBottom: '8px', fontSize: '1.05rem', fontWeight: 700, color: '#b45309' }}>
+                                Please enter your PAN number before requesting OTP.
+                            </div>
+                            <label htmlFor="panNumber" className="mobile-otp-label">PAN Number <span className="required">*</span></label>
+                            <input
+                                type="text"
+                                id="panNumber"
+                                name="panNumber"
+                                className="mobile-otp-input"
+                                placeholder="ABCDE1234F"
+                                value={formData.panNumber}
+                                onChange={handleChange}
+                                required
+                                maxLength="10"
+                                inputMode="none"
+                                data-layout="alpha-numeric"
+                                autoComplete="off"
+                                autoCorrect="off"
+                                autoCapitalize="characters"
+                                spellCheck="false"
+                                ref={panFallbackRef}
+                            />
+                        </div>
+
                         <div className="form-group" style={{ marginTop: '-4px' }}>
                             <label style={{ marginBottom: '15px', color: '#000', fontSize: '1.45rem', fontWeight: 700 }}>Consent <span className="required">*</span></label>
                             <label htmlFor="consent" style={{ display: 'flex', alignItems: 'center', gap: '16px', color: '#000', fontSize: '1.35rem', cursor: 'pointer', lineHeight: 1.6 }}>
@@ -637,7 +665,6 @@ const LoginPage = () => {
                                     {formData.consentTerms ? '✓' : ''}
                                 </span>
                                 <span>
-                                    {/* <span style={{ display: 'block', fontWeight: 800, color: '#f97316', letterSpacing: '0.3px' }}>CONSENT REQUIRED</span> */}
                                     <span>
                                         I agree to the <a href="/terms-and-conditions" className="consent-link" onClick={(e) => openLegalLink(e, '/terms-and-conditions', 'Terms & Conditions')}>Terms &amp; Conditions</a> and <a href="/privacy-policy" className="consent-link" onClick={(e) => openLegalLink(e, '/privacy-policy', 'Privacy Policy')}>Privacy Policy</a>.
                                     </span>
@@ -652,7 +679,15 @@ const LoginPage = () => {
                                     className="secondary-btn send-otp-btn"
                                     style={{ width: '100%', borderRadius: '12px' }}
                                     onClick={() => handleSendOtp('mobile')}
-                                    disabled={isSendingOtp || otpCooldown > 0}
+                                    disabled={
+                                        isSendingOtp
+                                        || otpCooldown > 0
+                                        || !String(formData.mobile || '').trim()
+                                        || !isValidMobileNumber(formData.mobile)
+                                        || !isValidPanNumber(formData.panNumber)
+                                        || !formData.consent
+                                        || !formData.consentTerms
+                                    }
                                 >
                                     {isSendingOtp
                                         ? 'Sending OTP...'
@@ -694,33 +729,6 @@ const LoginPage = () => {
                                                 : 'Resend OTP'}
                                     </button>
                                 </div>
-                            </div>
-                        )}
-
-                        {showPanFallback && (
-                            <div className="form-group slide-down">
-                                <div style={{ marginBottom: '8px', fontSize: '1.05rem', fontWeight: 700, color: '#b45309' }}>
-                                    We could not fetch PAN details for this mobile number. Please enter your PAN number to continue.
-                                </div>
-                                <label htmlFor="panNumber" className="mobile-otp-label">PAN Number <span className="required">*</span></label>
-                                <input
-                                    type="text"
-                                    id="panNumber"
-                                    name="panNumber"
-                                    className="mobile-otp-input"
-                                    placeholder="ABCDE1234F"
-                                    value={formData.panNumber}
-                                    onChange={handleChange}
-                                    required
-                                    maxLength="10"
-                                    inputMode="none"
-                                    data-layout="alpha-numeric"
-                                    autoComplete="off"
-                                    autoCorrect="off"
-                                    autoCapitalize="characters"
-                                    spellCheck="false"
-                                    ref={panFallbackRef}
-                                />
                             </div>
                         )}
 

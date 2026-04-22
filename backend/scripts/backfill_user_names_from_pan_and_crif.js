@@ -1,5 +1,6 @@
 const db = require('../db')
 const { loadEnv } = require('../loadEnv')
+const { extractCrifApplicantName } = require('../services/crifService')
 
 loadEnv()
 
@@ -114,7 +115,7 @@ async function fetchBestPanDetails(user) {
 
 async function fetchBestCrifName(user) {
   const rows = await db.query(
-    `SELECT applicant_name, created_at
+    `SELECT applicant_name, parsed_summary, request_payload, response_payload, created_at
      FROM credit_bureau_checks
      WHERE (user_id = ? OR pan_number = ? OR mobile_number = ?)
      ORDER BY created_at DESC, id DESC
@@ -122,8 +123,43 @@ async function fetchBestCrifName(user) {
     [user.id || null, user.pan_number || null, user.mobile_number || null]
   )
   for (const row of rows) {
-    const candidate = normalizeName(row.applicant_name)
-    if (isMeaningfulName(candidate)) return candidate
+    const parsedSummary = (() => {
+      try {
+        return row.parsed_summary
+          ? (typeof row.parsed_summary === 'string' ? JSON.parse(row.parsed_summary) : row.parsed_summary)
+          : {}
+      } catch (_error) {
+        return {}
+      }
+    })()
+
+    const responsePayload = (() => {
+      try {
+        return row.response_payload
+          ? (typeof row.response_payload === 'string' ? JSON.parse(row.response_payload) : row.response_payload)
+          : null
+      } catch (_error) {
+        return null
+      }
+    })()
+
+    const requestPayload = (() => {
+      try {
+        return row.request_payload
+          ? (typeof row.request_payload === 'string' ? JSON.parse(row.request_payload) : row.request_payload)
+          : null
+      } catch (_error) {
+        return null
+      }
+    })()
+
+    const candidate = [
+      parsedSummary?.applicantName,
+      row.applicant_name,
+      extractCrifApplicantName(responsePayload || {}),
+      extractCrifApplicantName(requestPayload || {})
+    ].map((value) => normalizeName(value)).find((value) => isMeaningfulName(value))
+    if (candidate) return candidate
   }
   return null
 }

@@ -11,6 +11,111 @@
  * unchanged while `server.js` becomes smaller and easier to follow.
  */
 
+const CRIF_PLACEHOLDER_NAMES = new Set([
+  'NEW USER',
+  'DEMO USER',
+  'CUSTOMER',
+  'UNKNOWN',
+  'NA',
+  'N/A'
+])
+
+function normalizeCrifName(value) {
+  return String(value || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+}
+
+function isMeaningfulCrifName(value) {
+  const normalized = normalizeCrifName(value).toUpperCase()
+  return Boolean(normalized) && !CRIF_PLACEHOLDER_NAMES.has(normalized)
+}
+
+function extractCrifApplicantNameFromSegment(segment = {}) {
+  if (!segment || typeof segment !== 'object') return null
+
+  const directKeys = [
+    'FULL-NAME',
+    'FULLNAME',
+    'FULL_NAME',
+    'NAME',
+    'APPLICANT-NAME',
+    'APPLICANT_NAME',
+    'CUSTOMER-NAME',
+    'CUSTOMER_NAME',
+    'BORROWER-NAME',
+    'BORROWER_NAME',
+    'HOLDER-NAME',
+    'HOLDER_NAME',
+    'CONSUMER-NAME',
+    'CONSUMER_NAME'
+  ]
+
+  for (const key of directKeys) {
+    const value = segment[key]
+    if (value && typeof value === 'object') {
+      const nestedCandidate = extractCrifApplicantNameFromSegment(value)
+      if (nestedCandidate) {
+        return nestedCandidate
+      }
+      continue
+    }
+    const candidate = normalizeCrifName(value)
+    if (isMeaningfulCrifName(candidate)) {
+      return candidate
+    }
+  }
+
+  const nameParts = [
+    segment['FIRST-NAME'],
+    segment['MIDDLE-NAME'],
+    segment['LAST-NAME'],
+    segment.FIRST_NAME,
+    segment.MIDDLE_NAME,
+    segment.LAST_NAME
+  ].map((part) => normalizeCrifName(part)).filter(Boolean)
+
+  const joinedName = nameParts.join(' ')
+  if (isMeaningfulCrifName(joinedName)) {
+    return joinedName
+  }
+
+  for (const [key, value] of Object.entries(segment)) {
+    if (!/NAME/i.test(String(key || ''))) continue
+    const candidate = normalizeCrifName(value)
+    if (isMeaningfulCrifName(candidate)) {
+      return candidate
+    }
+  }
+
+  return null
+}
+
+function extractCrifApplicantName(responseJson = {}) {
+  const cirReport = responseJson?.['CIR-REPORT-FILE'] || responseJson || {}
+  const candidateSegments = [
+    cirReport?.['REQUEST-DATA']?.['APPLICANT-SEGMENT'],
+    cirReport?.['REQUEST-FILE']?.INQUIRY?.['APPLICANT-SEGMENT'],
+    cirReport?.['REPORT-DATA']?.['APPLICANT-SEGMENT'],
+    cirReport?.['REPORT-DATA']?.['PERSONAL-DETAILS'],
+    cirReport?.['REPORT-DATA']?.['CUSTOMER-DETAILS'],
+    cirReport?.['REPORT-DATA']?.['CONSUMER-DETAILS'],
+    cirReport?.['STANDARD-DATA']?.['APPLICANT-SEGMENT'],
+    cirReport?.['STANDARD-DATA']?.['PERSONAL-DETAILS'],
+    responseJson?.['REQUEST-DATA']?.['APPLICANT-SEGMENT'],
+    responseJson?.['REQUEST-FILE']?.INQUIRY?.['APPLICANT-SEGMENT'],
+    responseJson?.['REPORT-DATA']?.['APPLICANT-SEGMENT'],
+    responseJson?.['REPORT-DATA']?.['PERSONAL-DETAILS']
+  ]
+
+  for (const segment of candidateSegments) {
+    const candidate = extractCrifApplicantNameFromSegment(segment)
+    if (candidate) return candidate
+  }
+
+  return null
+}
+
 function extractTradelineTypeText(tradeline) {
   const candidates = [
     tradeline?.['ACCOUNT-TYPE'],
@@ -362,12 +467,7 @@ function parseCrifResponseSummary(responseJson, rawText, fallbackInquiryRefNo, d
   })()
 
   const reportHtml = decodedReport?.type === 'html' ? decodedReport.content.toString('utf8') : null
-  const applicantSegment = cirReport?.['REQUEST-DATA']?.['APPLICANT-SEGMENT'] || {}
-  const applicantName = [
-    applicantSegment['FIRST-NAME'],
-    applicantSegment['MIDDLE-NAME'],
-    applicantSegment['LAST-NAME']
-  ].map((x) => String(x || '').trim()).filter(Boolean).join(' ') || null
+  const applicantName = extractCrifApplicantName(responseJson)
 
   const providerReferenceId = cirReport?.['HEADER-SEGMENT']?.['REPORT-ID'] || null
   const bureauStatus = cirReport?.['HEADER-SEGMENT']?.STATUS || cirReport?.ERRORS?.[0]?.['ERROR-CODE'] || null
@@ -558,6 +658,25 @@ async function fetchAndStoreCrifCreditReport(params) {
       }
     })()
 
+    if (
+      cachedSummary?.applicantName
+      && isMeaningfulCrifName(cachedSummary.applicantName)
+      && !isMeaningfulCrifName(cached.applicant_name)
+      && cached.id
+    ) {
+      try {
+        await db.execute(
+          `UPDATE credit_bureau_checks
+           SET applicant_name = ?
+           WHERE id = ?
+             AND (applicant_name IS NULL OR TRIM(applicant_name) = '')`,
+          [normalizeCrifName(cachedSummary.applicantName), cached.id]
+        )
+      } catch (_error) {
+        // Best-effort cache repair only. The login flow should continue even if this update fails.
+      }
+    }
+
     if (Number.isFinite(Number(cached.credit_score))) {
       await saveEligibilityCheck({
         userId,
@@ -571,13 +690,13 @@ async function fetchAndStoreCrifCreditReport(params) {
       creditScore: Number.isFinite(Number(cached.credit_score)) ? Number(cached.credit_score) : null,
       bureauStatus: cached.bureau_status || null,
       inquiryRefNo: cached.inquiry_ref_no || null,
-      applicantName: cached.applicant_name || null,
+      applicantName: cached.applicant_name || cachedSummary?.applicantName || null,
       providerReferenceId: cached.provider_reference_id || cachedSummary?.providerReferenceId || null,
-        tradelineCount: cachedSummary?.tradelineCount || 0,
-        inquiryHistoryCount: cachedSummary?.inquiryHistoryCount || 0,
-        accountSummary: cachedSummary?.accountSummary || null,
-        normalizedTradelines: Array.isArray(cachedSummary?.normalizedTradelines) ? cachedSummary.normalizedTradelines : [],
-        maxAutoOrPersonalLoanAmount: cachedSummary?.maxAutoOrPersonalLoanAmount || null,
+      tradelineCount: cachedSummary?.tradelineCount || 0,
+      inquiryHistoryCount: cachedSummary?.inquiryHistoryCount || 0,
+      accountSummary: cachedSummary?.accountSummary || null,
+      normalizedTradelines: Array.isArray(cachedSummary?.normalizedTradelines) ? cachedSummary.normalizedTradelines : [],
+      maxAutoOrPersonalLoanAmount: cachedSummary?.maxAutoOrPersonalLoanAmount || null,
       hasLargeAutoOrPersonalLoan: Boolean(cachedSummary?.hasLargeAutoOrPersonalLoan),
       activeLoansCount: cachedSummary?.activeLoansCount || 0,
       hasHomeLoan: Boolean(cachedSummary?.hasHomeLoan),
@@ -673,6 +792,8 @@ async function fetchAndStoreCrifCreditReport(params) {
 }
 
 module.exports = {
+  extractCrifApplicantName,
+  extractCrifApplicantNameFromSegment,
   extractApplicantAddressFromCrifPayload,
   parseCrifResponseSummary,
   buildCrifSummaryForStorage,

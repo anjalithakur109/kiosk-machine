@@ -118,6 +118,26 @@ Minimal response:
 {"success":true,"user":{"id":1,"mobile_number":"9999999999"}}
 ```
 
+### Signzy PAN Fetch V3
+Purpose: PAN-only fetch used by the login path when the user enters PAN directly.
+
+Configured via backend env:
+- `SIGNZY_PAN_FETCH_V3_URL`
+- `SIGNZY_PAN_FETCH_V3_AUTH_TOKEN`
+- `SIGNZY_PAN_FETCH_V3_RETURN_INDIVIDUAL_TAX_COMPLIANCE_INFO`
+- `SIGNZY_PAN_FETCH_V3_CONSENT`
+
+Request shape used by the backend:
+```json
+{
+  "number": "ABCDE1234F",
+  "returnIndividualTaxComplianceInfo": "false",
+  "consent": "Y"
+}
+```
+
+The backend uses the returned holder name and PAN status to continue the login and bureau flow without requiring DOB.
+
 ### POST `/api/check-eligibility`
 Purpose: Trigger CRIF check and return score + offer decision.
 ```bash

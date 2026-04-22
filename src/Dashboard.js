@@ -112,6 +112,30 @@ const getDashboardCongratsDismissedKey = (mobile) => {
     return normalizedMobile ? `${DASHBOARD_CONGRATS_DISMISSED_PREFIX}${normalizedMobile}` : '';
 };
 
+const formatAddressDisplayValue = (value) => {
+    if (!value) return '--';
+    if (typeof value === 'string') {
+        const trimmed = value.trim();
+        return trimmed || '--';
+    }
+    if (typeof value === 'object') {
+        const parts = [
+            value.address,
+            value.line1,
+            value.line2,
+            value.city,
+            value.district,
+            value.state,
+            value.pincode,
+            value.country
+        ]
+            .map((item) => String(item || '').trim())
+            .filter(Boolean);
+        return parts.length ? parts.join(', ') : '--';
+    }
+    return String(value).trim() || '--';
+};
+
 const getAadhaarDisplayValue = (maskedUid, aadhaarLast4) => {
     const safeMaskedUid = String(maskedUid || '').trim();
     if (safeMaskedUid) return safeMaskedUid;
@@ -1112,7 +1136,7 @@ function Dashboard() {
                                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
                                         {latestSanctionLetter.viewUrl && (
                                             <a className="primary-btn" href={latestSanctionLetter.viewUrl} target="_blank" rel="noreferrer">
-                                                {isHindi ? 'नए टैब में खोलें' : 'Open in new tab'}
+                                                {isHindi ? 'HTML प्रिव्यू' : 'View HTML'}
                                             </a>
                                         )}
                                         {latestSanctionLetter.downloadUrl && (
@@ -1213,7 +1237,7 @@ function Dashboard() {
                             </div>
                             <div className="profile-info-card">
                                 <span className="info-label">{isHindi ? '📍 पता' : '📍 Address'}</span>
-                                <span className="info-value">{user.panAddress || '--'}</span>
+                                <span className="info-value">{formatAddressDisplayValue(user.panAddress)}</span>
                             </div>
                         </div>
 

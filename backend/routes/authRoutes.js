@@ -32,9 +32,7 @@ function registerAuthRoutes(app, deps) {
     PAN_MOBILE_MISMATCH_MESSAGE,
     getSavedPanVerification,
     extractPanLinkedMobile,
-    verifyPanWithDigitap,
-    fetchPhoneToCreditAndBusinessDetailsFromSignzy,
-    savePhoneToCreditLookupLog,
+    verifyPanWithSignzyPanFetchV3,
     buildVerifiedFullName,
     updateUserRecordSafely,
     fetchAndStoreCrifCreditReportService,
@@ -213,55 +211,6 @@ function registerAuthRoutes(app, deps) {
     }
   }
 
-  function buildPanVerificationFromPhoneToCreditRow(row = {}, fallbackPan = null) {
-    const panNumber = normalizePan(row.pan_number || fallbackPan || row.pan || '')
-    if (!panNumber) return null
-
-    let normalizedPayload = null
-    try {
-      normalizedPayload = typeof row.normalized_payload === 'string'
-        ? JSON.parse(row.normalized_payload)
-        : row.normalized_payload
-    } catch (_error) {
-      normalizedPayload = null
-    }
-
-    let responsePayload = null
-    try {
-      responsePayload = typeof row.response_payload === 'string'
-        ? JSON.parse(row.response_payload)
-        : row.response_payload
-    } catch (_error) {
-      responsePayload = null
-    }
-
-    const cachedResult = normalizedPayload && typeof normalizedPayload === 'object'
-      ? { ...normalizedPayload }
-      : responsePayload?.result && typeof responsePayload.result === 'object'
-        ? { ...responsePayload.result }
-        : {
-            pan: panNumber,
-            fullname: row.requester_name || null
-          }
-
-    cachedResult.pan = panNumber
-    cachedResult.mobile = cachedResult.mobile || row.mobile_number || row.phone_number || null
-    cachedResult.address_json = cachedResult.address_json || cachedResult.address || {}
-    cachedResult.address = cachedResult.address || cachedResult.address_json || {}
-
-    return {
-      isValid: true,
-      fromCache: true,
-      clientRefNum: row.client_ref_num || null,
-      responseJson: {
-        result_code: row.api_result_code || 101,
-        request_id: row.request_id || null,
-        client_ref_num: row.client_ref_num || null,
-        result: cachedResult
-      }
-    }
-  }
-
   function buildPanVerificationFromManualPan({ panNumber, mobile, name = null }) {
     const normalizedPan = normalizePan(panNumber || '')
     if (!normalizedPan) return null
@@ -295,21 +244,43 @@ function registerAuthRoutes(app, deps) {
     }
   }
 
+  async function findUsersByMobileVariants(mobile) {
+    const normalizedMobile = normalizeMobileForComparison(mobile)
+    const rawMobile = String(mobile || '').trim()
+    const candidates = [...new Set([normalizedMobile, rawMobile].filter(Boolean))]
+
+    for (const candidate of candidates) {
+      const rows = await db.query(
+        `SELECT *
+         FROM users
+         WHERE mobile_number = ?
+         ORDER BY id ASC`,
+        [candidate]
+      )
+      if (rows.length) return rows
+    }
+
+    if (normalizedMobile) {
+      const rows = await db.query(
+        `SELECT *
+         FROM users
+         WHERE mobile_number LIKE ?
+         ORDER BY id ASC`,
+        [`%${normalizedMobile}`]
+      )
+      if (rows.length) return rows
+    }
+
+    return []
+  }
+
   async function findUserIdentityConflict({ mobile, panNumber }) {
     const normalizedMobile = normalizeMobileForComparison(mobile)
     const normalizedPan = normalizePan(panNumber || '')
 
     if (!normalizedMobile && !normalizedPan) return null
 
-    const mobileRows = normalizedMobile
-      ? await db.query(
-          `SELECT id, full_name, mobile_number, pan_number
-           FROM users
-           WHERE mobile_number = ?
-           ORDER BY id ASC`,
-          [normalizedMobile]
-        )
-      : []
+    const mobileRows = normalizedMobile ? await findUsersByMobileVariants(normalizedMobile) : []
 
     for (const row of mobileRows) {
       const existingPan = normalizePan(row.pan_number || '')
@@ -422,27 +393,6 @@ function registerAuthRoutes(app, deps) {
       if (cached) return cached
     }
 
-    const phoneToCreditRows = await db.query(
-      `SELECT *
-       FROM phone_to_credit_lookup_logs
-       WHERE mobile_number = ?
-          OR (? IS NOT NULL AND user_id = ?)
-          OR pan_number IN (${candidatePanNumbers.length ? candidatePanNumbers.map(() => '?').join(',') : 'NULL'})
-       ORDER BY updated_at DESC, id DESC
-       LIMIT 1`,
-      [
-        normalizedMobile || mobile,
-        Number.isFinite(userId) ? userId : null,
-        Number.isFinite(userId) ? userId : null,
-        ...candidatePanNumbers
-      ]
-    )
-    const phoneToCreditRow = phoneToCreditRows[0] || null
-    if (phoneToCreditRow) {
-      const cached = buildPanVerificationFromPhoneToCreditRow(phoneToCreditRow, phoneToCreditRow.pan_number || candidatePanNumbers[0] || null)
-      if (cached) return cached
-    }
-
     return null
   }
 
@@ -536,9 +486,10 @@ function registerAuthRoutes(app, deps) {
           message: identityConflict.message
         })
       }
+      const normalizedSignupMobile = normalizeMobileForComparison(mobile) || String(mobile || '').trim()
       const resolvedKioskId = await resolveKioskId(kioskId)
       const sql = `INSERT INTO users (full_name, mobile_number, email, pan_number, registered_at_kiosk_id, registration_location) VALUES (?, ?, ?, ?, ?, ?)`
-      const result = await db.execute(sql, [name, mobile, email, panNumber, resolvedKioskId, location])
+      const result = await db.execute(sql, [name, normalizedSignupMobile, email, panNumber, resolvedKioskId, location])
       res.status(201).json({ message: 'User registered successfully', userId: result.insertId })
     } catch (err) {
       res.status(500).json({ error: err.message })
@@ -764,6 +715,7 @@ function registerAuthRoutes(app, deps) {
       })
     }
     const normalizedLoginMobile = normalizeMobileForComparison(mobile)
+    const loginMobileForDb = normalizedLoginMobile || String(mobile || '').trim()
     const ip = getClientIp(req) || 'unknown'
     const loginRateKey = `login-rate:${ip}:${mobile}`
     const loginRate = hitRateLimit(
@@ -802,202 +754,112 @@ function registerAuthRoutes(app, deps) {
 
       clearAuthFailures(loginLockKey)
 
-      const location = req.body.location || null
-      const leadRows = await db.query(`SELECT * FROM leads WHERE mobile_number = ? ORDER BY id ASC LIMIT 1`, [mobile])
-      const mobileUserRows = await db.query(`SELECT * FROM users WHERE mobile_number = ? ORDER BY id ASC LIMIT 1`, [mobile])
-      const mobileUser = mobileUserRows[0] || null
-      const phoneToCreditName = String(mobileUser?.full_name || leadRows[0]?.full_name || '').trim() || null
-      let phoneToCreditResult = null
-      let panVerification = null
-      let panData = null
-      let panNumber = null
-      let panAddress = null
-      let verifiedName = null
-      const phoneToCreditLookupRequest = {
-        phoneNumber: mobile,
-        name: phoneToCreditName,
-        nddSearchType: 'individual'
-      }
+    const location = req.body.location || null
+    const leadRows = await db.query(
+      `SELECT * FROM leads WHERE mobile_number = ? ORDER BY id ASC LIMIT 1`,
+      [loginMobileForDb]
+    )
+    const mobileUserRows = await findUsersByMobileVariants(loginMobileForDb)
+    const mobileUser = mobileUserRows[0] || null
+    const providedPanNumber = normalizePan(req.body?.panNumber || req.body?.pan || '')
+    let panVerification = null
+    let panData = null
+    let panNumber = null
+    let panAddress = null
+    let verifiedName = null
 
+    if (!providedPanNumber) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please enter your PAN number to continue.',
+        error: 'PAN_REQUIRED'
+      })
+    }
+
+    const storedVerification = await getSavedPanVerification(
+      providedPanNumber,
+      Number.isFinite(mobileUser?.id) ? mobileUser.id : null,
+      loginMobileForDb
+    )
+    if (storedVerification) {
+      panVerification = storedVerification
+      panData = panVerification.responseJson?.result || {}
+      panNumber = normalizePan(panData.pan || providedPanNumber)
+      console.info('[auth][pan-fetch] using cached PAN details', {
+        mobile: normalizeMobileForComparison(mobile),
+        panNumber
+      })
+    }
+
+    if (!panVerification || !panNumber) {
       try {
-        console.info('[auth][phone-to-credit] starting lookup', {
-          mobile: normalizeMobileForComparison(mobile),
-          hasKnownName: Boolean(phoneToCreditName)
-        })
-        phoneToCreditResult = await fetchPhoneToCreditAndBusinessDetailsFromSignzy(phoneToCreditLookupRequest)
-        panData = phoneToCreditResult.normalizedResult || {}
-        panNumber = normalizePan(panData.pan || '')
-        if (!panNumber) {
-          throw new Error('Unable to derive PAN details from Signzy response')
-        }
+        const panLookup = await verifyPanWithSignzyPanFetchV3(providedPanNumber, mobile)
+        const panLookupResult = panLookup?.normalizedResult || panLookup?.responseJson?.result || {}
+        const resolvedPanNumber = normalizePan(panLookupResult.pan || panLookupResult.number || providedPanNumber)
+        const resolvedName = buildVerifiedFullName(panLookupResult)
+          || mobileUser?.full_name
+          || leadRows[0]?.full_name
+          || null
 
         panVerification = {
-          isValid: true,
+          isValid: Boolean(panLookup?.isValid),
           fromCache: false,
-          clientRefNum: phoneToCreditResult.responseJson?.client_ref_num || null,
+          clientRefNum: panLookup?.clientRefNum || null,
           responseJson: {
-            result_code: phoneToCreditResult.responseJson?.result_code || 101,
-            request_id: phoneToCreditResult.responseJson?.request_id || null,
-            client_ref_num: phoneToCreditResult.responseJson?.client_ref_num || null,
+            ...(panLookup?.responseJson || {}),
             result: {
-              ...panData,
-              mobile: panData.mobile || normalizeMobileForComparison(mobile),
-              address_json: panData.address_json || panData.address || {},
-              address: panData.address || panData.address_json || {},
-              pan: panNumber
+              ...panLookupResult,
+              pan: resolvedPanNumber,
+              name: resolvedName,
+              fullname: resolvedName,
+              first_name: panLookupResult.first_name || (resolvedName ? resolvedName.split(/\s+/)[0] : null),
+              middle_name: panLookupResult.middle_name || null,
+              last_name: panLookupResult.last_name || (resolvedName ? resolvedName.split(/\s+/).slice(1).join(' ') || null : null),
+              pan_type: panLookupResult.pan_type || panLookupResult.typeOfHolder || null,
+              aadhaar_linked: typeof panLookupResult.aadhaar_linked === 'boolean'
+                ? panLookupResult.aadhaar_linked
+                : panLookupResult.aadhaarSeedingStatusCode === 'Y'
+                  ? true
+                  : panLookupResult.aadhaarSeedingStatusCode === 'R'
+                    ? false
+                    : null,
+              mobile: panLookupResult.mobile || normalizeMobileForComparison(mobile),
+              address_json: panLookupResult.address_json || panLookupResult.address || {},
+              address: panLookupResult.address || panLookupResult.address_json || {}
             }
           }
         }
-        console.info('[auth][phone-to-credit] lookup succeeded', {
+        panData = panVerification.responseJson?.result || {}
+        panNumber = resolvedPanNumber
+        verifiedName = resolvedName
+        console.info('[auth][pan-fetch] lookup succeeded', {
           mobile: normalizeMobileForComparison(mobile),
-          panNumber
-        })
-        await savePhoneToCreditLookupLog({
-          userId: mobileUser?.id || null,
-          mobileNumber: mobile,
-          phoneNumber: mobile,
-          requesterName: phoneToCreditName,
-          nddSearchType: 'individual',
           panNumber,
-          status: 'SUCCESS',
-          requestPayload: phoneToCreditLookupRequest,
-          responsePayload: phoneToCreditResult.responseJson || null,
-          normalizedPayload: phoneToCreditResult.normalizedResult || null
+          verifiedName
         })
       } catch (error) {
-        console.warn('Signzy phone-to-credit lookup failed during login:', error.message)
-        await savePhoneToCreditLookupLog({
-          userId: mobileUser?.id || null,
-          mobileNumber: mobile,
-          phoneNumber: mobile,
-          requesterName: phoneToCreditName,
-          nddSearchType: 'individual',
-          panNumber: null,
-          status: 'FAILED',
-          requestPayload: phoneToCreditLookupRequest,
-          responsePayload: error.payload || null,
-          normalizedPayload: null,
-          errorMessage: error.message
-        })
-        const storedVerification = await resolveStoredPanVerificationForLogin({
+        panVerification = buildPanVerificationFromManualPan({
+          panNumber: providedPanNumber,
           mobile,
-          userId: mobileUser?.id || null,
-          knownPanNumbers: [providedPanNumber, mobileUser?.pan_number, leadRows[0]?.pan_number]
+          name: mobileUser?.full_name || leadRows[0]?.full_name || null
         })
-
-        if (storedVerification) {
-          panVerification = storedVerification
-          panData = panVerification.responseJson?.result || {}
-          panNumber = normalizePan(panData.pan || mobileUser?.pan_number || leadRows[0]?.pan_number || '')
-          console.info('[auth][phone-to-credit] using cached PAN details after provider failure', {
-            mobile: normalizeMobileForComparison(mobile),
-            panNumber,
-            providerError: error.message
-          })
-        }
-
-        if (!panVerification || !panNumber) {
-          if (providedPanNumber) {
-            try {
-              const panLookup = await verifyPanWithDigitap(normalizePan(providedPanNumber), mobile)
-              const panLookupResult = panLookup?.responseJson?.result || {}
-              const resolvedPanNumber = normalizePan(panLookupResult.pan || providedPanNumber)
-              const resolvedName = buildVerifiedFullName(panLookupResult)
-                || phoneToCreditName
-                || mobileUser?.full_name
-                || leadRows[0]?.full_name
-                || null
-
-              panVerification = {
-                isValid: Boolean(panLookup?.isValid),
-                fromCache: false,
-                clientRefNum: panLookup?.clientRefNum || null,
-                responseJson: {
-                  ...(panLookup?.responseJson || {}),
-                  result: {
-                    ...panLookupResult,
-                    pan: resolvedPanNumber,
-                    fullname: resolvedName,
-                    first_name: panLookupResult.first_name || (resolvedName ? resolvedName.split(/\s+/)[0] : null),
-                    middle_name: panLookupResult.middle_name || null,
-                    last_name: panLookupResult.last_name || (resolvedName ? resolvedName.split(/\s+/).slice(1).join(' ') || null : null),
-                    mobile: panLookupResult.mobile || normalizeMobileForComparison(mobile),
-                    address_json: panLookupResult.address_json || panLookupResult.address || {},
-                    address: panLookupResult.address || panLookupResult.address_json || {}
-                  }
-                }
-              }
-              panData = panVerification?.responseJson?.result || {}
-              panNumber = resolvedPanNumber
-              verifiedName = resolvedName
-              console.info('[auth][phone-to-credit] using PAN lookup after provider failure', {
-                mobile: normalizeMobileForComparison(mobile),
-                panNumber,
-                verifiedName,
-                providerError: error.message
-              })
-              await savePhoneToCreditLookupLog({
-                userId: mobileUser?.id || null,
-                mobileNumber: mobile,
-                phoneNumber: mobile,
-                requesterName: phoneToCreditName,
-                nddSearchType: 'individual',
-                panNumber,
-                status: 'FALLBACK_PAN_PROVIDED',
-                requestPayload: {
-                  ...phoneToCreditLookupRequest,
-                  fallbackPanNumber: panNumber
-                },
-                responsePayload: panLookup?.responseJson || null,
-                normalizedPayload: panVerification?.responseJson?.result || null,
-                errorMessage: error.message
-              })
-            } catch (panLookupError) {
-              panVerification = buildPanVerificationFromManualPan({
-                panNumber: providedPanNumber,
-                mobile,
-                name: phoneToCreditName || mobileUser?.full_name || leadRows[0]?.full_name || null
-              })
-              panData = panVerification?.responseJson?.result || {}
-              panNumber = normalizePan(panData.pan || providedPanNumber)
-              console.info('[auth][phone-to-credit] PAN lookup failed, falling back to provided PAN only', {
-                mobile: normalizeMobileForComparison(mobile),
-                panNumber,
-                providerError: error.message,
-                panLookupError: panLookupError.message
-              })
-              await savePhoneToCreditLookupLog({
-                userId: mobileUser?.id || null,
-                mobileNumber: mobile,
-                phoneNumber: mobile,
-                requesterName: phoneToCreditName,
-                nddSearchType: 'individual',
-                panNumber,
-                status: 'FALLBACK_PAN_PROVIDED',
-                requestPayload: {
-                  ...phoneToCreditLookupRequest,
-                  fallbackPanNumber: panNumber
-                },
-                responsePayload: null,
-                normalizedPayload: panVerification?.responseJson?.result || null,
-                errorMessage: `${error.message}; PAN lookup failed: ${panLookupError.message}`
-              })
-            }
-          }
-        }
-
-        if (!panVerification || !panNumber) {
-          console.warn('[auth][phone-to-credit] no cached PAN details available after provider failure', {
-            mobile: normalizeMobileForComparison(mobile),
-            providerError: error.message
-          })
-          return res.status(503).json({
-            success: false,
-            message: 'We could not fetch PAN details for this mobile number right now. Please try again.',
-            error: 'PAN_LOOKUP_UNAVAILABLE'
-          })
-        }
+        panData = panVerification?.responseJson?.result || {}
+        panNumber = normalizePan(panData.pan || providedPanNumber)
+        console.warn('[auth][pan-fetch] PAN fetch failed, falling back to PAN-only profile', {
+          mobile: normalizeMobileForComparison(mobile),
+          panNumber,
+          error: error.message
+        })
       }
+    }
+
+    if (!panVerification || !panNumber) {
+      return res.status(503).json({
+        success: false,
+        message: 'We could not fetch PAN details right now. Please try again.',
+        error: 'PAN_LOOKUP_UNAVAILABLE'
+      })
+    }
 
       panAddress = buildPanAddressDisplay(panVerification.responseJson.result)
       verifiedName = buildVerifiedFullName(panVerification.responseJson.result)
@@ -1016,7 +878,7 @@ function registerAuthRoutes(app, deps) {
         const updateFields = []
         const updateValues = []
         updateFields.push('pan_number = ?'); updateValues.push(panNumber)
-        updateFields.push('mobile_number = ?'); updateValues.push(mobile)
+        updateFields.push('mobile_number = ?'); updateValues.push(loginMobileForDb)
         if (location) { updateFields.push('registration_location = ?'); updateValues.push(location) }
         if (verifiedName) { updateFields.push('full_name = ?'); updateValues.push(verifiedName) }
 
@@ -1176,10 +1038,10 @@ function registerAuthRoutes(app, deps) {
           mobile: normalizeMobileForComparison(mobile),
           userId: targetUser.id || null
         })
-        const accessToken = issueUserAccessToken({ mobile })
+        const accessToken = issueUserAccessToken({ mobile: loginMobileForDb })
         await insertOfferDecisionAuditLog({
           userId: targetUser.id || null,
-          mobileNumber: mobile,
+          mobileNumber: loginMobileForDb,
           panNumber,
           sourceContext: 'auth_login_existing_user',
           engineVersion: offerDecision?.engineVersion || null,
@@ -1216,7 +1078,7 @@ function registerAuthRoutes(app, deps) {
           ...targetUser,
           full_name: resolvedExistingUserName || targetUser.full_name,
           pan_number: panNumber || targetUser.pan_number,
-          mobile_number: mobile || targetUser.mobile_number,
+          mobile_number: loginMobileForDb || targetUser.mobile_number,
           pan_address: panAddress || targetUser.pan_address || null,
           dob: panVerification.responseJson.result?.dob || targetUser.dob || null,
           loan_target: marketingLimit,
@@ -1296,7 +1158,7 @@ function registerAuthRoutes(app, deps) {
           ? String(creditReport.applicantName).trim()
           : null
 
-        const leadResults = await db.query(`SELECT * FROM leads WHERE mobile_number = ?`, [mobile])
+        const leadResults = await db.query(`SELECT * FROM leads WHERE mobile_number = ?`, [loginMobileForDb])
         const leadFullName = leadResults.length > 0 && isMeaningfulUserName(leadResults[0].full_name)
           ? String(leadResults[0].full_name).trim()
           : null
@@ -1304,13 +1166,13 @@ function registerAuthRoutes(app, deps) {
 
         const resolvedKioskId = await resolveKioskId(process.env.REACT_APP_KIOSK_ID || req.body.kioskId || null)
         const insertSql = `INSERT INTO users (full_name, mobile_number, pan_number, registered_at_kiosk_id, registration_location) VALUES (?, ?, ?, ?, ?)`
-        const insertResult = await db.execute(insertSql, [fullName, mobile, panNumber, resolvedKioskId, location])
+        const insertResult = await db.execute(insertSql, [fullName, loginMobileForDb, panNumber, resolvedKioskId, location])
         if ((!verifiedName || !isMeaningfulUserName(verifiedName)) && crifApplicantName && crifApplicantName !== fullName) {
           await updateUserRecordSafely(insertResult.insertId, { full_name: crifApplicantName }, {
             req,
             reason: 'OTP login new-user name backfill',
             requestPayload: {
-              mobile,
+              mobile: loginMobileForDb,
               panNumber,
               source: 'crif-applicant-name'
             }
@@ -1319,7 +1181,7 @@ function registerAuthRoutes(app, deps) {
 
         const brePassRow = await findActiveBrePass({
           userId: insertResult.insertId || null,
-          mobileNumber: mobile,
+          mobileNumber: loginMobileForDb,
           panNumber,
           sourceContext: 'auth_login_new_user',
           engineVersion: ACTIVE_BRE_ENGINE_VERSION
@@ -1386,10 +1248,10 @@ function registerAuthRoutes(app, deps) {
           mobile: normalizeMobileForComparison(mobile),
           userId: insertResult.insertId || null
         })
-        const accessToken = issueUserAccessToken({ mobile })
+        const accessToken = issueUserAccessToken({ mobile: loginMobileForDb })
         await insertOfferDecisionAuditLog({
           userId: insertResult.insertId || null,
-          mobileNumber: mobile,
+          mobileNumber: loginMobileForDb,
           panNumber,
           sourceContext: 'auth_login_new_user',
           engineVersion: offerDecision?.engineVersion || null,
@@ -1425,7 +1287,7 @@ function registerAuthRoutes(app, deps) {
         const newUser = {
           id: insertResult.insertId,
           full_name: fullName,
-          mobile_number: mobile,
+          mobile_number: loginMobileForDb,
           profile_pic_url: null,
           pan_number: panNumber,
           pan_address: panAddress,

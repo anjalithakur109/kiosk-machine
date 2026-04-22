@@ -1077,6 +1077,7 @@ function registerAdminRoutes(app, deps) {
       )
 
       const mappedRows = rows.map((row) => ({
+        parsed_summary: parseJsonSafely(row.parsed_summary, {}) || {},
         id: Number(row.id),
         user_id: row.user_id == null ? null : Number(row.user_id),
         user_full_name: row.user_full_name || null,
@@ -1087,13 +1088,12 @@ function registerAdminRoutes(app, deps) {
         provider_reference_id: row.provider_reference_id || null,
         bureau_status: row.bureau_status || null,
         credit_score: row.credit_score == null ? null : Number(row.credit_score),
-        applicant_name: row.applicant_name || null,
+        applicant_name: row.applicant_name || parseJsonSafely(row.parsed_summary, {})?.applicantName || null,
         report_generated_at: row.report_generated_at || null,
         decoded_report_type: row.decoded_report_type || null,
         created_at: row.created_at || null,
         has_html_report: Boolean(row.has_html_report),
-        has_pdf_report: Boolean(row.has_pdf_report),
-        parsed_summary: parseJsonSafely(row.parsed_summary, {}) || {}
+        has_pdf_report: Boolean(row.has_pdf_report)
       }))
 
       const paged = buildPagedResponse(mappedRows, totalRows[0]?.total || 0, page, pageSize)
@@ -1151,7 +1151,7 @@ function registerAdminRoutes(app, deps) {
           provider_reference_id: row.provider_reference_id || null,
           bureau_status: row.bureau_status || null,
           credit_score: row.credit_score == null ? null : Number(row.credit_score),
-          applicant_name: row.applicant_name || null,
+          applicant_name: row.applicant_name || parsedSummary?.applicantName || null,
           report_generated_at: row.report_generated_at || null,
           decoded_report_type: row.decoded_report_type || null,
           created_at: row.created_at || null,

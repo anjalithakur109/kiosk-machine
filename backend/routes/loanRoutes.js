@@ -1161,7 +1161,7 @@ function registerLoanRoutes(app, deps) {
         || '1707177519690687290'
         || ''
       ).trim()
-      const sanctionLink = downloadUrl || viewUrl
+      const sanctionLink = viewUrl || downloadUrl
       if (row.mobile_number && sanctionLink) {
         sms.attempted = true
         try {

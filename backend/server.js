@@ -235,11 +235,7 @@ function isDigilockerAuthorizationPendingError(error) {
         'consent',
         'not completed',
         'not complete',
-        'try again later',
-        'request not found',
-        'no data found',
-        'not found',
-        'expired'
+        'try again later'
     ];
 
     return pendingMarkers.some((marker) => message.includes(marker));

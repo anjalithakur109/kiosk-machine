@@ -1360,6 +1360,12 @@ function LoanApplication() {
     const [popup, setPopup] = useState({ show: false, message: '', type: 'info' });
     const [moneyOneModal, setMoneyOneModal] = useState({ open: false, url: '' });
     const [digilockerModal, setDigilockerModal] = useState({ open: false, url: '' });
+    const [aadhaarEsignState, setAadhaarEsignState] = useState({
+        requestId: '',
+        url: '',
+        status: 'IDLE',
+        signedPdfUrl: ''
+    });
     const [cameraReady, setCameraReady] = useState(false);
     const [aaTrackerNow, setAaTrackerNow] = useState(Date.now());
     const videoRef = useRef(null);

@@ -1360,12 +1360,6 @@ function LoanApplication() {
     const [popup, setPopup] = useState({ show: false, message: '', type: 'info' });
     const [moneyOneModal, setMoneyOneModal] = useState({ open: false, url: '' });
     const [digilockerModal, setDigilockerModal] = useState({ open: false, url: '' });
-    const [aadhaarEsignState, setAadhaarEsignState] = useState({
-        requestId: '',
-        url: '',
-        status: 'IDLE',
-        signedPdfUrl: ''
-    });
     const [cameraReady, setCameraReady] = useState(false);
     const [aaTrackerNow, setAaTrackerNow] = useState(Date.now());
     const videoRef = useRef(null);
@@ -1787,8 +1781,6 @@ function LoanApplication() {
 
         if (consentId) {
             showPopup('Consent captured successfully. We are tracking your AA status automatically now.', 'success');
-        } else if (sessionId || requestId) {
-            showPopup('Consent session resumed. Complete the Account Aggregator flow and we will keep tracking the status automatically.', 'info');
         }
 
         if (replaceHistory) {
@@ -2592,10 +2584,6 @@ function LoanApplication() {
                 nextStatusCheckAt: ''
             }));
 
-            if (data?.reused) {
-                showPopup("Resuming existing validation session.", "info");
-            }
-
             if (redirectUrl) {
                 if (useKioskJourneyWindow) {
                     const launchedInKiosk = await launchExternalJourneyInKioskWrapper({
@@ -2790,15 +2778,6 @@ function LoanApplication() {
         fetchedData?.camsProfile?.ifscCode,
         loanJourney?.ifscCode
     ]);
-
-    const handleMoneyoneAccountSelect = (account) => {
-        setMoneyOneState((prev) => ({
-            ...prev,
-            selectedLinkRefNumber: account.linkRefNumber,
-            selectedAccount: account
-        }));
-        showPopup("Account selected. Enter full account number for penny drop and verification.", "success");
-    };
 
     const stopCameraStream = () => {
         if (cameraRetryTimeoutRef.current) {

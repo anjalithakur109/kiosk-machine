@@ -1372,6 +1372,7 @@ function LoanApplication() {
     const cameraRetryTimeoutRef = useRef(null);
     const digilockerPollRef = useRef(null);
     const digilockerPopupRef = useRef(null);
+    const digilockerPopupCloseTimerRef = useRef(null);
     const aadhaarEsignPopupRef = useRef(null);
     const aadhaarEsignPollRef = useRef(null);
     const aadhaarEsignStatusRequestRef = useRef({ inFlight: false, loanId: '' });
@@ -1416,10 +1417,23 @@ function LoanApplication() {
     };
     const closeDigilockerModal = () => setDigilockerModal({ open: false, url: '' });
     const closeDigilockerPopupWindow = () => {
+        if (digilockerPopupCloseTimerRef.current) {
+            window.clearTimeout(digilockerPopupCloseTimerRef.current);
+            digilockerPopupCloseTimerRef.current = null;
+        }
         if (digilockerPopupRef.current && !digilockerPopupRef.current.closed) {
             digilockerPopupRef.current.close();
         }
         digilockerPopupRef.current = null;
+    };
+    const scheduleDigilockerPopupClose = (delayMs = 2000) => {
+        if (digilockerPopupCloseTimerRef.current) {
+            window.clearTimeout(digilockerPopupCloseTimerRef.current);
+        }
+        digilockerPopupCloseTimerRef.current = window.setTimeout(() => {
+            closeDigilockerPopupWindow();
+            digilockerPopupCloseTimerRef.current = null;
+        }, Math.max(0, Number(delayMs || 0)));
     };
     const primeDigilockerPopup = () => {
         const popupWidth = 600;
@@ -1551,6 +1565,10 @@ function LoanApplication() {
         }
         digilockerPollingRequestRef.current = '';
         digilockerStatusRequestRef.current = { inFlight: false, requestId: '' };
+        if (digilockerPopupCloseTimerRef.current) {
+            window.clearTimeout(digilockerPopupCloseTimerRef.current);
+            digilockerPopupCloseTimerRef.current = null;
+        }
         if (activeRequestId) {
             clearDigilockerPollLock(activeRequestId);
         }
@@ -2258,6 +2276,10 @@ function LoanApplication() {
             window.clearInterval(digilockerPollRef.current);
             digilockerPollRef.current = null;
         }
+        if (digilockerPopupCloseTimerRef.current) {
+            window.clearTimeout(digilockerPopupCloseTimerRef.current);
+            digilockerPopupCloseTimerRef.current = null;
+        }
         digilockerPollingRequestRef.current = '';
         if (digilockerPopupRef.current && !digilockerPopupRef.current.closed) {
             digilockerPopupRef.current.close();
@@ -2369,11 +2391,17 @@ function LoanApplication() {
 
             if (data.success && data.authorized && data.aadhaar?.aadhaarLast4) {
                 digilockerTerminalRequestRef.current = requestId;
-                clearDigilockerPendingState();
+                if (digilockerPollRef.current) {
+                    window.clearInterval(digilockerPollRef.current);
+                    digilockerPollRef.current = null;
+                }
+                digilockerPollingRequestRef.current = '';
+                digilockerStatusRequestRef.current = { inFlight: false, requestId: '' };
                 clearStoredDigilockerSession();
                 clearDigilockerPollLock(requestId);
                 applyFetchedAadhaarDetails(data.aadhaar);
                 setDigilockerState((prev) => ({ ...prev, polling: false, requestId, url: prev.url || '' }));
+                scheduleDigilockerPopupClose(2000);
                 showPopup(`e-Aadhaar fetched for ${getLocalizedName(data.aadhaar.name || 'customer', language) || data.aadhaar.name || 'customer'}`, "success");
                 return true;
             }

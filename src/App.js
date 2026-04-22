@@ -12,6 +12,7 @@ import PaymentSuccess from './PaymentSuccess';
 import PaymentFailure from './PaymentFailure';
 import TermsAndCondition from './TermsAndCondition';
 import PrivacyPolicy from './PrivacyPolicy';
+import DigilockerClosePage from './DigilockerClosePage';
 import SessionManager from './SessionManager';
 import ErrorBoundary from './ErrorBoundary';
 import ProtectedRoute from './ProtectedRoute';
@@ -90,6 +91,7 @@ function App() {
             <Route path="/esign" element={<ProtectedRoute><ESignPage /></ProtectedRoute>} />
             <Route path="/payment-success" element={<PaymentSuccess />} />
             <Route path="/payment-failure" element={<PaymentFailure />} />
+            <Route path="/digilocker-close" element={<DigilockerClosePage />} />
             <Route path="/trouble-login" element={<TroubleLoginPage />} />
             <Route path="/terms-and-conditions" element={<TermsAndCondition />} />
             <Route path="/privacy-policy" element={<PrivacyPolicy />} />

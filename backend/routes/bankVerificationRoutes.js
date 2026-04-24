@@ -37,6 +37,42 @@ function registerBankVerificationRoutes(app, deps) {
     'N/A'
   ])
 
+  const PENNY_DROP_COOLDOWN_DAYS = 15
+
+  async function findRecentSuccessfulPennyDrop({ userId = null, mobileNumber = '', panNumber = '' } = {}) {
+    const conditions = [`penny_drop_status IN ('VALID', 'SUCCESS')`, `created_at >= DATE_SUB(NOW(), INTERVAL ${PENNY_DROP_COOLDOWN_DAYS} DAY)`]
+    const params = []
+
+    const clientClauses = []
+    if (Number.isFinite(userId)) {
+      clientClauses.push('user_id = ?')
+      params.push(userId)
+    }
+    if (mobileNumber) {
+      clientClauses.push('mobile_number = ?')
+      params.push(mobileNumber)
+    }
+    if (panNumber) {
+      clientClauses.push('pan_number = ?')
+      params.push(panNumber)
+    }
+
+    if (!clientClauses.length) return null
+
+    conditions.push(`(${clientClauses.join(' OR ')})`)
+
+    const rows = await db.query(
+      `SELECT id, user_id, mobile_number, pan_number, account_number, ifsc_code, beneficiary_name, created_at
+       FROM penny_drop_logs
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY created_at DESC, id DESC
+       LIMIT 1`,
+      params
+    )
+
+    return rows[0] || null
+  }
+
   function isMeaningfulKycName(value) {
     const normalized = String(value || '')
       .trim()
@@ -450,7 +486,7 @@ function registerBankVerificationRoutes(app, deps) {
     const beneficiaryName = String(req.body?.beneficiaryName || '').trim()
     const email = String(req.body?.email || '').trim().toLowerCase()
     const linkedUser = await getUserByMobile(beneficiaryMobile)
-    const panNumber = String(linkedUser?.pan_number || '').trim().toUpperCase() || null
+    const panNumber = String(req.body?.panNumber || linkedUser?.pan_number || '').trim().toUpperCase() || null
     const userId = linkedUser?.id || null
     const userValidationStatus = linkedUser ? 'VALID_USER' : 'INVALID_USER'
     const requestPayload = {
@@ -460,6 +496,72 @@ function registerBankVerificationRoutes(app, deps) {
       beneficiaryName,
       email,
       nameFuzzy: true
+    }
+
+    try {
+      const recentSuccessfulPennyDrop = await findRecentSuccessfulPennyDrop({
+        userId,
+        mobileNumber: beneficiaryMobile,
+        panNumber
+      })
+
+      if (recentSuccessfulPennyDrop) {
+        const recentCreatedAt = new Date(recentSuccessfulPennyDrop.created_at)
+        const recentCreatedAtMs = Number.isNaN(recentCreatedAt.getTime()) ? null : recentCreatedAt.getTime()
+        const elapsedDays = recentCreatedAtMs
+          ? Math.max(0, Math.floor((Date.now() - recentCreatedAtMs) / (24 * 60 * 60 * 1000)))
+          : 0
+        const safeDaysLeft = Math.max(0, PENNY_DROP_COOLDOWN_DAYS - elapsedDays)
+        const cooldownMessage = safeDaysLeft > 0
+          ? `Penny drop is already done for this client. Proceeding without a new penny drop call.`
+          : 'Penny drop is already done for this client. Proceeding without a new penny drop call.'
+
+        logBankVerificationEvent('penny_drop_skipped_recent_success', {
+          mobile: beneficiaryMobile,
+          accountNumber: beneficiaryAccount,
+          ifscCode: beneficiaryIFSC,
+          reason: cooldownMessage
+        })
+        logBankVerificationDetails('penny_drop_recent_success_skip', {
+          userId,
+          mobileNumber: beneficiaryMobile,
+          panNumber,
+          recentSuccessfulPennyDrop
+        })
+
+        await insertPennyDropLog(req, {
+          userId,
+          mobileNumber: beneficiaryMobile,
+          panNumber,
+          accountNumber: beneficiaryAccount || null,
+          ifscCode: beneficiaryIFSC || null,
+          beneficiaryName,
+          email,
+          userValidationStatus,
+          pennyDropStatus: 'VALID',
+          failureStage: null,
+          reason: cooldownMessage,
+          providerReferenceId: null,
+          requestPayload,
+          responsePayload: {
+            recentSuccessfulPennyDrop,
+            skippedProviderCall: true
+          }
+        })
+
+        return res.json({
+          success: true,
+          pennyDropStatus: 'VALID',
+          alreadyCompleted: true,
+          skippedProviderCall: true,
+          message: cooldownMessage,
+          cooldownDays: PENNY_DROP_COOLDOWN_DAYS,
+          cooldownRemainingDays: safeDaysLeft,
+          lastSuccessfulPennyDropAt: recentSuccessfulPennyDrop.created_at || null
+        })
+      }
+    } catch (error) {
+      console.error('[BANK_VERIFICATION] penny-drop cooldown lookup failed:', error.message)
     }
 
     logBankVerificationEvent('penny_drop_triggered', {

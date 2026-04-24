@@ -215,6 +215,9 @@ function registerAdminRoutes(app, deps) {
   const {
     db,
     processEnv,
+    upsertPaymentTransaction,
+    formatPayuAmount,
+    verifyPayuResponseHash,
     createApprovalRequest,
     logAudit,
     validateApproval,
@@ -252,6 +255,189 @@ function registerAdminRoutes(app, deps) {
   const adminLoginWindowMs = Math.max(1000, Number(getConfiguredRateLimitNumber?.('loginAttemptWindowMs') || 5 * 60 * 1000))
   const adminLockMaxFailures = Math.max(1, Number(getConfiguredRateLimitNumber?.('authLockMaxFailures') || 5))
   const adminLockWindowMs = Math.max(1000, Number(getConfiguredRateLimitNumber?.('authLockWindowMs') || 15 * 60 * 1000))
+
+  const normalizePaymentPayload = (body = {}) => {
+    const rawPayload = body && typeof body.payload === 'object' && body.payload !== null
+      ? body.payload
+      : body
+
+    return {
+      loanId: String(rawPayload.loanId || rawPayload.udf1 || '').trim(),
+      userId: rawPayload.userId ? Number(rawPayload.userId) : (rawPayload.udf2 ? Number(rawPayload.udf2) : null),
+      mobileNumber: String(rawPayload.mobile || rawPayload.udf3 || rawPayload.mobileNumber || '').trim() || null,
+      email: String(rawPayload.email || '').trim() || null,
+      txnid: String(rawPayload.txnid || '').trim(),
+      amount: rawPayload.amount ?? rawPayload.txnAmount ?? rawPayload.paymentAmount ?? 0,
+      status: String(rawPayload.status || 'SUCCESS').trim().toUpperCase() || 'SUCCESS',
+      providerReferenceId: String(rawPayload.mihpayid || rawPayload.providerReferenceId || '').trim() || null,
+      firstname: String(rawPayload.firstname || rawPayload.customerName || '').trim() || null,
+      productinfo: String(rawPayload.productinfo || rawPayload.productInfo || '').trim() || null,
+      hash: String(rawPayload.hash || '').trim() || null,
+      requestPayload: rawPayload,
+      responsePayload: rawPayload
+    }
+  }
+
+  const upsertPaymentAllocationsForSuccess = async (txnid) => {
+    try {
+      const rows = await db.query(
+        `SELECT pt.id, pt.loan_id, pt.amount,
+                lj.total_interest_charge, lj.total_repayment_amount, lj.processing_fee, lj.gst_amount
+         FROM payment_transactions pt
+         INNER JOIN loan_journeys lj ON lj.loan_id = pt.loan_id
+         WHERE pt.txnid = ?
+           AND pt.status = 'SUCCESS'
+         LIMIT 1`,
+        [txnid]
+      )
+
+      const paymentRow = rows[0]
+      if (!paymentRow?.id || !paymentRow?.loan_id) return
+
+      const existing = await db.query(
+        `SELECT COUNT(*) AS total
+         FROM payment_allocations
+         WHERE payment_transaction_id = ?`,
+        [paymentRow.id]
+      )
+      if (Number(existing[0]?.total || 0) > 0) return
+
+      const priorRows = await db.query(
+        `SELECT COALESCE(SUM(pa.allocated_amount), 0) AS allocated_total,
+                COALESCE(SUM(CASE WHEN pa.allocation_type = 'INTEREST' THEN pa.allocated_amount ELSE 0 END), 0) AS interest_paid,
+                COALESCE(SUM(CASE WHEN pa.allocation_type = 'PRINCIPAL' THEN pa.allocated_amount ELSE 0 END), 0) AS principal_paid
+         FROM payment_allocations pa
+         INNER JOIN payment_transactions pt ON pt.id = pa.payment_transaction_id
+         WHERE pa.loan_id = ?
+           AND pt.status = 'SUCCESS'
+           AND pt.id <> ?`,
+        [paymentRow.loan_id, paymentRow.id]
+      )
+
+      let remaining = Number(paymentRow.amount || 0)
+      const totalInterest = Math.max(0, Number(paymentRow.total_interest_charge || 0))
+      const totalRepayment = Math.max(0, Number(paymentRow.total_repayment_amount || 0))
+      const totalPrincipal = Math.max(0, totalRepayment - totalInterest)
+      const priorInterestPaid = Math.max(0, Number(priorRows[0]?.interest_paid || 0))
+      const priorPrincipalPaid = Math.max(0, Number(priorRows[0]?.principal_paid || 0))
+
+      const allocations = []
+      const remainingInterest = Math.max(0, totalInterest - priorInterestPaid)
+      const interestAllocation = Math.min(remaining, remainingInterest)
+      if (interestAllocation > 0) {
+        allocations.push(['INTEREST', interestAllocation])
+        remaining -= interestAllocation
+      }
+
+      const remainingPrincipal = Math.max(0, totalPrincipal - priorPrincipalPaid)
+      const principalAllocation = Math.min(remaining, remainingPrincipal)
+      if (principalAllocation > 0) {
+        allocations.push(['PRINCIPAL', principalAllocation])
+        remaining -= principalAllocation
+      }
+
+      if (remaining > 0) {
+        allocations.push(['OTHER', remaining])
+      }
+
+      for (const [allocationType, allocatedAmount] of allocations) {
+        await db.execute(
+          `INSERT INTO payment_allocations
+           (payment_transaction_id, loan_id, allocation_type, allocated_amount)
+           VALUES (?, ?, ?, ?)`,
+          [paymentRow.id, paymentRow.loan_id, allocationType, allocatedAmount]
+        )
+      }
+    } catch (error) {
+      console.error('Admin payment allocation update error:', error.message)
+    }
+  }
+
+  const refreshLoanOperationalState = async (loanId) => {
+    try {
+      const rows = await db.query(
+        `SELECT lj.id, lj.loan_id, lj.user_id, lj.repayment_date, lj.total_interest_charge,
+                lj.total_repayment_amount, lj.sanctioned_amount,
+                COALESCE(SUM(CASE WHEN pt.status = 'SUCCESS' THEN pt.amount ELSE 0 END), 0) AS total_paid,
+                MAX(CASE WHEN pt.status = 'SUCCESS' THEN pt.updated_at ELSE NULL END) AS last_payment_at
+         FROM loan_journeys lj
+         LEFT JOIN payment_transactions pt ON pt.loan_id = lj.loan_id
+         WHERE lj.loan_id = ?
+         GROUP BY lj.id, lj.loan_id, lj.user_id, lj.repayment_date, lj.total_interest_charge, lj.total_repayment_amount, lj.sanctioned_amount
+         LIMIT 1`,
+        [loanId]
+      )
+
+      const loan = rows[0]
+      if (!loan?.loan_id) return
+
+      const safeRepaymentDate = loan.repayment_date ? new Date(loan.repayment_date) : null
+      const repaymentDayMs = safeRepaymentDate && !Number.isNaN(safeRepaymentDate.getTime())
+        ? safeRepaymentDate.getTime()
+        : null
+      const totalRepaymentAmount = Number(loan.total_repayment_amount || loan.sanctioned_amount || 0)
+      const totalPaid = Number(loan.total_paid || 0)
+      const daysPastDue = repaymentDayMs ? Math.max(0, Math.floor((Date.now() - repaymentDayMs) / (24 * 60 * 60 * 1000))) : 0
+      const lateInterestAccrued = daysPastDue > 0
+        ? Math.round(Number(loan.sanctioned_amount || 0) * 0.01 * daysPastDue)
+        : 0
+      const outstanding = Math.max(0, totalRepaymentAmount - totalPaid + lateInterestAccrued)
+      const paymentStatus = outstanding <= 0 ? 'PAID' : totalPaid > 0 ? 'PARTIAL' : 'UNPAID'
+
+      await db.execute(
+        `UPDATE loan_journeys
+         SET payment_status = ?,
+             last_payment_at = ?,
+             closed_at = CASE WHEN ? = 'PAID' THEN COALESCE(closed_at, NOW()) ELSE NULL END,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE loan_id = ?`,
+        [paymentStatus, loan.last_payment_at || null, paymentStatus, loan.loan_id]
+      )
+
+      if (outstanding > 0 && daysPastDue > 0) {
+        const principalOutstanding = Math.max(0, totalRepaymentAmount - Number(loan.total_interest_charge || 0) - totalPaid)
+        const interestOutstanding = Math.max(0, Math.min(Number(loan.total_interest_charge || 0), outstanding))
+        await db.execute(
+          `INSERT INTO collection_cases
+           (user_id, loan_id, status, bucket_code, days_past_due, total_outstanding, principal_outstanding, interest_outstanding, charges_outstanding, updated_at)
+           VALUES (?, ?, 'OPEN', ?, ?, ?, ?, ?, 0, CURRENT_TIMESTAMP)
+           ON DUPLICATE KEY UPDATE
+             status = CASE WHEN VALUES(total_outstanding) > 0 THEN 'OPEN' ELSE 'RESOLVED' END,
+             bucket_code = VALUES(bucket_code),
+             days_past_due = VALUES(days_past_due),
+             total_outstanding = VALUES(total_outstanding),
+             principal_outstanding = VALUES(principal_outstanding),
+             interest_outstanding = VALUES(interest_outstanding),
+             charges_outstanding = VALUES(charges_outstanding),
+             updated_at = CURRENT_TIMESTAMP`,
+          [
+            loan.user_id || null,
+            loan.loan_id,
+            daysPastDue >= 90 ? '90+' : daysPastDue >= 60 ? '60+' : daysPastDue >= 30 ? '30+' : '1-29',
+            daysPastDue,
+            outstanding,
+            Math.max(0, principalOutstanding),
+            Math.max(0, lateInterestAccrued)
+          ]
+        )
+      } else {
+        await db.execute(
+          `UPDATE collection_cases
+           SET status = CASE WHEN ? <= 0 THEN 'RESOLVED' ELSE 'CLOSED' END,
+               total_outstanding = ?,
+               principal_outstanding = 0,
+               interest_outstanding = 0,
+               charges_outstanding = 0,
+               days_past_due = ?,
+               updated_at = CURRENT_TIMESTAMP
+           WHERE loan_id = ?`,
+          [outstanding, outstanding, daysPastDue, loan.loan_id]
+        )
+      }
+    } catch (error) {
+      console.error('Admin loan operational state refresh error:', error.message)
+    }
+  }
 
   const getAdminLoginRateKey = (req, username) => `admin-login:${String(username || 'unknown').trim().toLowerCase()}:${String(req.ip || req.socket?.remoteAddress || 'unknown').trim().toLowerCase()}`
 
@@ -556,6 +742,83 @@ function registerAdminRoutes(app, deps) {
       res.json({ success: true, message: 'Account deleted successfully' })
     } catch (err) {
       res.status(500).json({ success: false, error: err.message })
+    }
+  })
+
+  app.post('/api/admin/payments/replay-payu', async (req, res) => {
+    const performedBy = String(req.body?.performedBy || req.adminAuth?.username || 'System').trim() || 'System'
+    const normalized = normalizePaymentPayload(req.body || {})
+    const isVerified = Boolean(normalized.hash) ? verifyPayuResponseHash(normalized.requestPayload) : false
+
+    if (!normalized.loanId) {
+      return res.status(400).json({ success: false, message: 'loanId or udf1 is required' })
+    }
+    if (!normalized.txnid) {
+      return res.status(400).json({ success: false, message: 'txnid is required' })
+    }
+
+    try {
+      const amount = formatPayuAmount(normalized.amount)
+      const paymentStatus = ['SUCCESS', 'CAPTURED'].includes(normalized.status) ? 'SUCCESS' : (normalized.status || 'SUCCESS')
+      const shouldSettleAsPaid = paymentStatus === 'SUCCESS'
+
+      if (typeof upsertPaymentTransaction === 'function') {
+        await upsertPaymentTransaction({
+          loanId: normalized.loanId,
+          userId: normalized.userId,
+          mobileNumber: normalized.mobileNumber,
+          email: normalized.email,
+          txnid: normalized.txnid,
+          amount,
+          status: paymentStatus,
+          providerName: 'PAYU',
+          providerReferenceId: normalized.providerReferenceId,
+          requestPayload: normalized.requestPayload,
+          responsePayload: normalized.responsePayload,
+          errorMessage: isVerified ? null : (normalized.hash ? 'Hash mismatch' : null)
+        })
+      } else {
+        return res.status(500).json({ success: false, message: 'Payment persistence helper is unavailable' })
+      }
+
+      if (shouldSettleAsPaid) {
+        await upsertPaymentAllocationsForSuccess(normalized.txnid)
+        await refreshLoanOperationalState(normalized.loanId)
+      }
+
+      const auditTarget = `payment:${normalized.txnid}`
+      await logAudit(
+        req,
+        performedBy,
+        auditTarget,
+        'REPLAY_PAYU_PAYMENT',
+        {
+          loanId: normalized.loanId,
+          txnid: normalized.txnid,
+          amount,
+          status: paymentStatus,
+          verified: isVerified
+        },
+        null,
+        {
+          loanId: normalized.loanId,
+          txnid: normalized.txnid,
+          amount,
+          status: paymentStatus,
+          verified: isVerified
+        }
+      )
+
+      return res.json({
+        success: true,
+        message: paymentStatus === 'SUCCESS' ? 'Payment marked as paid' : 'Payment recorded',
+        loanId: normalized.loanId,
+        txnid: normalized.txnid,
+        status: paymentStatus,
+        verified: isVerified
+      })
+    } catch (err) {
+      return res.status(500).json({ success: false, message: 'Failed to replay payment', error: err.message })
     }
   })
 

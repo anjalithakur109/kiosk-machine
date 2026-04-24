@@ -9088,6 +9088,9 @@ registerMediaRoutes(app, {
 registerAdminRoutes(app, {
     db,
     processEnv: process.env,
+    upsertPaymentTransaction,
+    formatPayuAmount,
+    verifyPayuResponseHash,
     createApprovalRequest,
     logAudit,
     validateApproval,

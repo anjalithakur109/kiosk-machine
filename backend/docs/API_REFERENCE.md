@@ -195,6 +195,10 @@ Minimal response:
 ```json
 {"success":true,"pennyDropStatus":"SUCCESS"}
 ```
+If the same client already had a successful penny drop in the last 15 days, the API returns success and skips the external call:
+```json
+{"success":true,"pennyDropStatus":"VALID","alreadyCompleted":true,"skippedProviderCall":true}
+```
 
 ### POST `/api/loan-journey/send-sanction-email`
 Purpose: Send sanction letter email (with retry scheduling on failure).
@@ -255,6 +259,40 @@ Minimal response:
 ```json
 {"success":true,"applicationId":456}
 ```
+
+### POST `/api/admin/payments/replay-payu`
+Purpose: Replay a PayU-style webhook payload and mark the related loan payment as paid.
+Headers:
+- `Authorization: Bearer <admin-token>`
+
+```bash
+curl -X POST "http://localhost:5001/api/admin/payments/replay-payu" \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <admin-token>" \
+  -d '{
+    "performedBy": "admin@example.com",
+    "payload": {
+      "status": "SUCCESS",
+      "txnid": "PAY123456789",
+      "mihpayid": "9876543210",
+      "amount": "500.00",
+      "udf1": "LOAN123",
+      "udf2": "1",
+      "udf3": "9999999999",
+      "email": "user@example.com",
+      "firstname": "Ravi",
+      "productinfo": "Loan Repayment LOAN123"
+    }
+  }'
+```
+Minimal response:
+```json
+{"success":true,"message":"Payment marked as paid","loanId":"LOAN123","txnid":"PAY123456789","status":"SUCCESS","verified":false}
+```
+Notes:
+- `payload` can be the full PayU webhook body.
+- `loanId` and `txnid` are required either at the top level or inside `payload` as `udf1` / `txnid`.
+- If `hash` is provided, the backend verifies it before recording the payment.
 
 ### POST `/api/upload-document`
 Purpose: Upload document to S3/local.
@@ -407,6 +445,7 @@ curl --location "https://hub.crifhighmark.com/Inquiry/doGet.serviceJson/CIRProSe
 
 ### Digitap PAN
 - Purpose: PAN identity verification and address pull.
+- Reference guide: `backend/docs/DIGITAP_PAN_INTEGRATION.md`
 - URL: `https://svc.digitap.ai/validation/kyc/v1/pan_details`
 - Used by: `verifyPanWithDigitap()`
 - Key headers:

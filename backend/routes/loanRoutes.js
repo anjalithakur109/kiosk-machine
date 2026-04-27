@@ -663,11 +663,53 @@ function registerLoanRoutes(app, deps) {
       }
 
       const loans = await db.query(
-        `SELECT loan_id, user_id, mobile_number, email, customer_name, sanctioned_amount, total_repayment_amount,
-                repayment_date, stage, created_at
-         FROM loan_journeys
+        `SELECT
+          lj.loan_id,
+          lj.user_id,
+          lj.mobile_number,
+          lj.email,
+          lj.customer_name,
+          lj.pan_number,
+          lj.aadhaar_last4,
+          lj.sanctioned_amount,
+          lj.total_repayment_amount,
+          lj.repayment_date,
+          lj.stage,
+          lj.created_at,
+          lj.final_disbursement,
+          lj.total_interest_charge,
+          lj.disbursed_at,
+          lj.last_payment_at,
+          lj.payment_status,
+          lj.tenure_days,
+          lj.processing_fee,
+          lj.gst_amount,
+          cc.id AS collection_case_id,
+          cc.case_status,
+          cc.bucket_code,
+          cc.days_past_due,
+          cc.total_outstanding AS collection_total_outstanding,
+          cc.principal_outstanding AS collection_principal_outstanding,
+          cc.interest_outstanding AS collection_interest_outstanding,
+          cc.charges_outstanding AS collection_charges_outstanding,
+          cc.customer_name AS collection_customer_name,
+          cc.mobile_number AS collection_mobile_number,
+          cc.pan_number AS collection_pan_number,
+          cc.aadhaar_last4 AS collection_aadhaar_last4,
+          cc.disbursed_at AS collection_disbursed_at,
+          cc.due_date AS collection_due_date,
+          cc.sanctioned_amount AS collection_sanctioned_amount,
+          cc.disbursed_amount AS collection_disbursed_amount,
+          cc.interest_rate_value,
+          cc.interest_rate_unit,
+          cc.interest_amount,
+          cc.penalty_rate_value,
+          cc.penalty_rate_unit,
+          cc.penalty_amount
+         FROM loan_journeys lj
+         LEFT JOIN collection_cases cc ON cc.loan_id = lj.loan_id
          WHERE ${conditions.join(' OR ')}
-         ORDER BY created_at DESC, id DESC`,
+         ORDER BY lj.created_at DESC, lj.id DESC`,
         params
       )
 
@@ -698,23 +740,52 @@ function registerLoanRoutes(app, deps) {
 
       const rows = loans.map((loan) => {
         const paymentSummary = paymentMap.get(String(loan.loan_id || '')) || { totalPaid: 0, status: null }
-        const totalRepaymentAmount = Number(loan.total_repayment_amount || loan.sanctioned_amount || 0)
-        const dueAmount = Math.max(0, totalRepaymentAmount - Number(paymentSummary.totalPaid || 0))
+        const totalRepaymentAmount = Number(
+          loan.collection_total_outstanding != null
+            ? Number(loan.collection_total_outstanding || 0) + Number(paymentSummary.totalPaid || 0)
+            : (loan.total_repayment_amount || loan.sanctioned_amount || 0)
+        )
+        const dueAmount = Number(
+          loan.collection_total_outstanding != null
+            ? Number(loan.collection_total_outstanding || 0)
+            : Math.max(0, totalRepaymentAmount - Number(paymentSummary.totalPaid || 0))
+        )
+        const sanitizedDueAmount = Math.max(0, dueAmount)
+        const collectionCustomerName = String(loan.collection_customer_name || '').trim()
+        const collectionMobile = String(loan.collection_mobile_number || '').trim()
+
         return {
           loanId: loan.loan_id,
           userId: loan.user_id,
-          mobile: loan.mobile_number,
+          mobile: collectionMobile || loan.mobile_number,
           email: loan.email,
-          customerName: loan.customer_name,
-          sanctionedAmount: Number(loan.sanctioned_amount || 0),
+          customerName: collectionCustomerName || loan.customer_name,
+          panNumber: loan.collection_pan_number || loan.pan_number || null,
+          aadhaarLast4: loan.collection_aadhaar_last4 || loan.aadhaar_last4 || null,
+          sanctionedAmount: Number(loan.collection_sanctioned_amount || loan.sanctioned_amount || 0),
+          disbursedAmount: Number(loan.collection_disbursed_amount || loan.final_disbursement || loan.sanctioned_amount || 0),
           totalRepaymentAmount,
           totalPaid: Number(paymentSummary.totalPaid || 0),
-          dueAmount,
-          repaymentDate: loan.repayment_date || null,
+          dueAmount: sanitizedDueAmount,
+          repaymentDate: loan.collection_due_date || loan.repayment_date || null,
+          dueDate: loan.collection_due_date || loan.repayment_date || null,
           stage: loan.stage || null,
+          collectionStatus: loan.case_status || null,
+          collectionCaseId: loan.collection_case_id || null,
+          bucketCode: loan.bucket_code || null,
+          daysPastDue: Number(loan.days_past_due || 0),
+          principalOutstanding: Number(loan.collection_principal_outstanding || 0),
+          interestOutstanding: Number(loan.collection_interest_outstanding || 0),
+          chargesOutstanding: Number(loan.collection_charges_outstanding || 0),
+          interestRateValue: loan.interest_rate_value != null ? Number(loan.interest_rate_value) : null,
+          interestRateUnit: loan.interest_rate_unit || null,
+          interestAmount: Number(loan.interest_amount || loan.total_interest_charge || 0),
+          penaltyRateValue: loan.penalty_rate_value != null ? Number(loan.penalty_rate_value) : null,
+          penaltyRateUnit: loan.penalty_rate_unit || null,
+          penaltyAmount: Number(loan.penalty_amount || 0),
           createdAt: loan.created_at || null,
-          latestPaymentAt: paymentSummary.latestUpdate || null,
-          paymentStatus: dueAmount <= 0 ? 'PAID' : 'PENDING'
+          latestPaymentAt: paymentSummary.latestUpdate || loan.last_payment_at || null,
+          paymentStatus: sanitizedDueAmount <= 0 ? 'PAID' : 'PENDING'
         }
       })
 

@@ -154,6 +154,20 @@ async function main() {
         principal_outstanding DECIMAL(15,2) NOT NULL DEFAULT 0,
         interest_outstanding DECIMAL(15,2) NOT NULL DEFAULT 0,
         charges_outstanding DECIMAL(15,2) NOT NULL DEFAULT 0,
+        customer_name VARCHAR(255) NULL,
+        mobile_number VARCHAR(20) NULL,
+        pan_number VARCHAR(10) NULL,
+        aadhaar_last4 VARCHAR(4) NULL,
+        disbursed_at DATETIME NULL,
+        due_date DATE NULL,
+        sanctioned_amount DECIMAL(15,2) NULL,
+        disbursed_amount DECIMAL(15,2) NULL,
+        interest_rate_value DECIMAL(8,5) NULL,
+        interest_rate_unit VARCHAR(16) NULL,
+        interest_amount DECIMAL(15,2) NULL,
+        penalty_rate_value DECIMAL(8,5) NULL,
+        penalty_rate_unit VARCHAR(16) NULL,
+        penalty_amount DECIMAL(15,2) NULL,
         assigned_to VARCHAR(120) NULL,
         last_contact_at DATETIME NULL,
         next_follow_up_at DATETIME NULL,
@@ -196,7 +210,21 @@ async function main() {
       ['loan_journeys', 'rejection_reason', 'VARCHAR(255) NULL'],
       ['loan_journeys', 'last_error_code', 'VARCHAR(64) NULL'],
       ['loan_journeys', 'last_error_message', 'VARCHAR(255) NULL'],
-      ['loan_journeys', 'payment_status', `ENUM('UNPAID','PARTIAL','PAID') NOT NULL DEFAULT 'UNPAID'`]
+      ['loan_journeys', 'payment_status', `ENUM('UNPAID','PARTIAL','PAID') NOT NULL DEFAULT 'UNPAID'`],
+      ['collection_cases', 'customer_name', 'VARCHAR(255) NULL'],
+      ['collection_cases', 'mobile_number', 'VARCHAR(20) NULL'],
+      ['collection_cases', 'pan_number', 'VARCHAR(10) NULL'],
+      ['collection_cases', 'aadhaar_last4', 'VARCHAR(4) NULL'],
+      ['collection_cases', 'disbursed_at', 'DATETIME NULL'],
+      ['collection_cases', 'due_date', 'DATE NULL'],
+      ['collection_cases', 'sanctioned_amount', 'DECIMAL(15,2) NULL'],
+      ['collection_cases', 'disbursed_amount', 'DECIMAL(15,2) NULL'],
+      ['collection_cases', 'interest_rate_value', 'DECIMAL(8,5) NULL'],
+      ['collection_cases', 'interest_rate_unit', 'VARCHAR(16) NULL'],
+      ['collection_cases', 'interest_amount', 'DECIMAL(15,2) NULL'],
+      ['collection_cases', 'penalty_rate_value', 'DECIMAL(8,5) NULL'],
+      ['collection_cases', 'penalty_rate_unit', 'VARCHAR(16) NULL'],
+      ['collection_cases', 'penalty_amount', 'DECIMAL(15,2) NULL']
     ]) {
       const added = await ensureColumn(connection, tableName, columnName, definitionSql);
       if (added) summary.columnsAdded.push(`${tableName}.${columnName}`);
@@ -338,12 +366,13 @@ async function main() {
         lj.closed_at
       FROM loan_journeys lj
       LEFT JOIN users u ON u.id = lj.user_id
+      LEFT JOIN loan_applications la ON la.loan_id = lj.loan_id
       LEFT JOIN payment_transactions pt ON pt.loan_id = lj.loan_id
       LEFT JOIN payment_allocations pa ON pa.payment_transaction_id = pt.id
       GROUP BY
         lj.id, lj.loan_id, lj.user_id, u.full_name, u.mobile_number, lj.stage, lj.payment_status,
         lj.sanctioned_amount, lj.final_disbursement, lj.total_interest_charge, lj.total_repayment_amount,
-        lj.repayment_date, lj.last_payment_at, lj.closed_at
+        lj.repayment_date, lj.last_payment_at, lj.closed_at, la.loan_amount, la.interest_rate, la.tenure_months
     `);
     summary.viewsRefreshed.push('vw_collections_balance');
 

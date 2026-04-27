@@ -204,6 +204,7 @@ async function backfillLoanInterest(loanId) {
         la.applied_at,
         u.full_name,
         u.mobile_number,
+        u.pan_number,
         u.email
       FROM loan_applications la
       INNER JOIN users u ON u.id = la.user_id
@@ -228,6 +229,7 @@ async function backfillLoanInterest(loanId) {
   const appliedAt = loan.applied_at ? new Date(loan.applied_at) : new Date()
   const dueDate = new Date(appliedAt)
   dueDate.setDate(dueDate.getDate() + Math.max(1, tenureMonths * 30))
+  const dueDateIso = dueDate.toISOString().slice(0, 10)
 
   await db.execute(
     `
@@ -240,15 +242,42 @@ async function backfillLoanInterest(loanId) {
         principal_outstanding = ?,
         interest_outstanding = ?,
         charges_outstanding = 0,
+        customer_name = ?,
+        mobile_number = ?,
+        pan_number = ?,
+        aadhaar_last4 = COALESCE(aadhaar_last4, NULL),
+        disbursed_at = ?,
+        due_date = ?,
+        sanctioned_amount = ?,
+        disbursed_amount = ?,
+        interest_rate_value = ?,
+        interest_rate_unit = ?,
+        interest_amount = ?,
+        penalty_rate_value = ?,
+        penalty_rate_unit = ?,
+        penalty_amount = ?,
         updated_at = NOW()
       WHERE loan_id = ?
     `,
     [
       bucketForDays(0),
-      dueDate.toISOString().slice(0, 10),
+      dueDateIso,
       totalRepaymentAmount,
       sanctionedAmount,
       interestCharge,
+      loan.full_name || null,
+      loan.mobile_number || null,
+      loan.pan_number || null,
+      appliedAt.toISOString().slice(0, 19).replace('T', ' '),
+      dueDateIso,
+      sanctionedAmount,
+      sanctionedAmount,
+      toNumber(loan.interest_rate, 0),
+      'PER_MONTH',
+      interestCharge,
+      0.01,
+      'PER_DAY',
+      0,
       normalizedLoanId
     ]
   )

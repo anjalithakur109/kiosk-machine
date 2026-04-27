@@ -1258,7 +1258,7 @@ function registerAdminRoutes(app, deps) {
         return 'CURRENT'
       }
 
-      const journeyRows = await db.query(
+      const collectionCaseRows = await db.query(
         `SELECT cc.id AS collection_case_id,
                 cc.loan_id,
                 cc.user_id,
@@ -1267,8 +1267,6 @@ function registerAdminRoutes(app, deps) {
                 lj.stage,
                 lj.payment_status,
                 lj.repayment_date,
-                COALESCE(lj.tenure_days, la.tenure_months * 30, 30) AS tenure_days,
-                COALESCE(lj.tenure_days, la.tenure_months * 30, 30) AS collection_tenure_days,
                 lj.sanctioned_amount,
                 lj.processing_fee,
                 lj.gst_amount,
@@ -1276,16 +1274,21 @@ function registerAdminRoutes(app, deps) {
                 lj.total_interest_charge,
                 lj.total_repayment_amount,
                 lj.disbursed_at,
-                COALESCE(
-                  lj.repayment_date,
-                  DATE_FORMAT(
-                    DATE_ADD(
-                      COALESCE(lj.disbursed_at, la.applied_at),
-                      INTERVAL COALESCE(lj.tenure_days, la.tenure_months * 30, 30) DAY
-                    ),
-                    '%Y-%m-%d'
-                  )
-                ) AS due_date,
+                cc.customer_name,
+                cc.mobile_number AS collection_mobile_number,
+                cc.pan_number,
+                cc.aadhaar_last4,
+                cc.disbursed_at AS collection_disbursed_at,
+                cc.due_date,
+                cc.sanctioned_amount AS collection_sanctioned_amount,
+                cc.disbursed_amount,
+                cc.interest_rate_value,
+                cc.interest_rate_unit,
+                cc.interest_amount,
+                cc.penalty_rate_value,
+                cc.penalty_rate_unit,
+                cc.penalty_amount,
+                COALESCE(cc.due_date, lj.repayment_date, DATE_FORMAT(DATE_ADD(COALESCE(lj.disbursed_at, la.applied_at), INTERVAL COALESCE(lj.tenure_days, la.tenure_months * 30, 30) DAY), '%Y-%m-%d')) AS due_date,
                 lj.created_at AS journey_created_at,
                 lj.updated_at AS journey_updated_at,
                 cc.status AS collection_status,
@@ -1302,9 +1305,9 @@ function registerAdminRoutes(app, deps) {
                 cc.created_at AS collection_created_at,
                 cc.updated_at AS collection_updated_at
          FROM collection_cases cc
-         INNER JOIN loan_journeys lj ON lj.loan_id = cc.loan_id
+         LEFT JOIN loan_journeys lj ON lj.loan_id = cc.loan_id
          LEFT JOIN loan_applications la ON la.loan_id = cc.loan_id
-         INNER JOIN users u ON u.id = lj.user_id
+         INNER JOIN users u ON u.id = cc.user_id
          ORDER BY cc.updated_at DESC, cc.id DESC`
       )
 
@@ -1328,7 +1331,7 @@ function registerAdminRoutes(app, deps) {
       )
 
       const collectionRows = [
-        ...journeyRows.map((row) => {
+        ...collectionCaseRows.map((row) => {
           const totalOutstanding = Number(row.total_outstanding || 0)
           const totalPaid = Math.max(0, Number(row.total_repayment_amount || 0) - totalOutstanding)
           const repaymentDate = row.repayment_date ? new Date(row.repayment_date) : null
@@ -1350,11 +1353,21 @@ function registerAdminRoutes(app, deps) {
             collectionCaseId: row.collection_case_id,
             loanId: row.loan_id,
             userId: row.user_id,
-            customerName: row.full_name || '-',
-            mobileNumber: row.mobile_number || null,
+            customerName: row.customer_name || row.full_name || '-',
+            mobileNumber: row.collection_mobile_number || row.mobile_number || null,
+            panNumber: row.pan_number || null,
+            aadhaarLast4: row.aadhaar_last4 || null,
             status: collectionStatus || (totalOutstanding <= 0 ? 'RESOLVED' : 'OPEN'),
             paymentState,
             collectionAmount: totalOutstanding,
+            sanctionedAmount: Number(row.collection_sanctioned_amount || row.sanctioned_amount || 0),
+            disbursedAmount: Number(row.disbursed_amount || row.final_disbursement || row.sanctioned_amount || 0),
+            interestRateValue: row.interest_rate_value != null ? Number(row.interest_rate_value) : null,
+            interestRateUnit: row.interest_rate_unit || null,
+            interestAmount: Number(row.interest_amount || row.total_interest_charge || 0),
+            penaltyRateValue: row.penalty_rate_value != null ? Number(row.penalty_rate_value) : null,
+            penaltyRateUnit: row.penalty_rate_unit || null,
+            penaltyAmount: Number(row.penalty_amount || row.charges_outstanding || 0),
             collectionDate: row.due_date || row.repayment_date || row.collection_created_at || row.journey_created_at,
             collectionDateLabel: formatDateLabel(row.due_date || row.repayment_date || row.collection_created_at || row.journey_created_at),
             tenure: row.collection_tenure_days
@@ -1369,7 +1382,7 @@ function registerAdminRoutes(app, deps) {
             principalOutstanding: Number(row.principal_outstanding || 0),
             interestOutstanding: Number(row.interest_outstanding || 0),
             chargesOutstanding: Number(row.charges_outstanding || 0),
-            bankName: null,
+            bankName: row.bank_name || null,
             applicationId: null,
             lastContactAt: row.last_contact_at || null,
             nextFollowUpAt: row.next_follow_up_at || null,

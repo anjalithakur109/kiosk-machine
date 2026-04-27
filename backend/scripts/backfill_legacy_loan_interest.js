@@ -1,0 +1,301 @@
+const db = require('../db')
+
+function toNumber(value, fallback = 0) {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? parsed : fallback
+}
+
+function roundMoney(value) {
+  return Math.round(toNumber(value, 0))
+}
+
+function bucketForDays(daysPastDue) {
+  const days = Math.max(0, toNumber(daysPastDue, 0))
+  if (days >= 90) return '90+'
+  if (days >= 60) return '60+'
+  if (days >= 30) return '30+'
+  if (days > 0) return '1-29'
+  return 'CURRENT'
+}
+
+async function recreateCollectionViews() {
+  const legacyInterestExpr = `COALESCE(
+    NULLIF(lj.total_interest_charge, 0),
+    CASE
+      WHEN la.loan_id IS NOT NULL THEN ROUND(COALESCE(la.loan_amount, 0) * (COALESCE(la.interest_rate, 0) / 100) * COALESCE(NULLIF(la.tenure_months, 0), 1))
+      ELSE 0
+    END,
+    0
+  )`
+
+  const legacyRepaymentExpr = `COALESCE(
+    NULLIF(lj.total_repayment_amount, 0),
+    ROUND(COALESCE(NULLIF(lj.sanctioned_amount, 0), la.loan_amount, 0) + ${legacyInterestExpr})
+  )`
+
+  await db.execute(`
+    CREATE OR REPLACE VIEW vw_collections_balance AS
+    SELECT
+      la.id AS loan_application_id,
+      lj.id AS loan_journey_id,
+      la.loan_id AS loan_id,
+      la.user_id AS user_id,
+      u.full_name AS full_name,
+      u.full_name AS customer_name,
+      u.mobile_number AS mobile_number,
+      COALESCE(lj.stage, 'DISBURSED') AS stage,
+      COALESCE(lj.payment_status, 'UNPAID') AS payment_status,
+      COALESCE(lj.sanctioned_amount, la.loan_amount) AS sanctioned_amount,
+      COALESCE(lj.final_disbursement, la.loan_amount) AS disbursed_amount,
+      lj.final_disbursement AS final_disbursement,
+      COALESCE(lj.tenure_days, (la.tenure_months * 30), 30) AS tenure_days,
+      COALESCE(lj.tenure_days, (la.tenure_months * 30), 30) AS collection_tenure_days,
+      ${legacyInterestExpr} AS total_interest_charge,
+      ${legacyRepaymentExpr} AS total_repayment_amount,
+      COALESCE(lj.disbursed_at, la.applied_at) AS disbursed_at,
+      COALESCE(
+        lj.repayment_date,
+        DATE_FORMAT(
+          COALESCE(lj.disbursed_at, la.applied_at) + INTERVAL COALESCE(lj.tenure_days, (la.tenure_months * 30), 30) DAY,
+          '%Y-%m-%d'
+        )
+      ) AS repayment_date,
+      COALESCE(
+        lj.repayment_date,
+        DATE_FORMAT(
+          COALESCE(lj.disbursed_at, la.applied_at) + INTERVAL COALESCE(lj.tenure_days, (la.tenure_months * 30), 30) DAY,
+          '%Y-%m-%d'
+        )
+      ) AS due_date,
+      COALESCE(
+        lj.repayment_date,
+        DATE_FORMAT(
+          COALESCE(lj.disbursed_at, la.applied_at) + INTERVAL COALESCE(lj.tenure_days, (la.tenure_months * 30), 30) DAY,
+          '%Y-%m-%d'
+        )
+      ) AS repayment_due_date,
+      lj.bank_name AS bank_name,
+      lj.account_last4 AS account_last4,
+      lj.ifsc_code AS ifsc_code,
+      COALESCE(SUM(CASE WHEN pt.status = 'SUCCESS' THEN pt.amount ELSE 0 END), 0) AS total_paid,
+      COALESCE(SUM(CASE WHEN pa.allocation_type = 'PRINCIPAL' THEN pa.allocated_amount ELSE 0 END), 0) AS principal_paid,
+      COALESCE(SUM(CASE WHEN pa.allocation_type = 'INTEREST' THEN pa.allocated_amount ELSE 0 END), 0) AS interest_paid,
+      COALESCE(SUM(CASE WHEN pa.allocation_type IN ('PROCESSING_FEE', 'GST', 'PENALTY', 'OTHER') THEN pa.allocated_amount ELSE 0 END), 0) AS charges_paid,
+      GREATEST(${legacyRepaymentExpr} - COALESCE(SUM(CASE WHEN pt.status = 'SUCCESS' THEN pt.amount ELSE 0 END), 0), 0) AS total_outstanding,
+      GREATEST(
+        DATEDIFF(
+          CURDATE(),
+          STR_TO_DATE(
+            COALESCE(
+              lj.repayment_date,
+              DATE_FORMAT(
+                COALESCE(lj.disbursed_at, la.applied_at) + INTERVAL COALESCE(lj.tenure_days, (la.tenure_months * 30), 30) DAY,
+                '%Y-%m-%d'
+              )
+            ),
+            '%Y-%m-%d'
+          )
+        ),
+        0
+      ) AS days_past_due,
+      lj.last_payment_at AS last_payment_at,
+      lj.closed_at AS closed_at
+    FROM loan_applications la
+    LEFT JOIN loan_journeys lj ON lj.loan_id = la.loan_id
+    LEFT JOIN users u ON u.id = la.user_id
+    LEFT JOIN payment_transactions pt ON pt.loan_id = la.loan_id
+    LEFT JOIN payment_allocations pa ON pa.payment_transaction_id = pt.id
+    WHERE la.application_status = 'DISBURSED'
+    GROUP BY
+      la.id,
+      lj.id,
+      la.loan_id,
+      la.user_id,
+      u.full_name,
+      u.mobile_number,
+      la.loan_amount,
+      la.tenure_months,
+      la.applied_at,
+      lj.stage,
+      lj.payment_status,
+      lj.sanctioned_amount,
+      lj.final_disbursement,
+      lj.total_interest_charge,
+      lj.total_repayment_amount,
+      lj.tenure_days,
+      lj.disbursed_at,
+      lj.repayment_date,
+      lj.bank_name,
+      lj.account_last4,
+      lj.ifsc_code,
+      lj.last_payment_at,
+      lj.closed_at
+  `)
+
+  await db.execute(`
+    CREATE OR REPLACE VIEW vw_collection_queue AS
+    SELECT
+      b.loan_application_id,
+      b.loan_journey_id,
+      b.loan_id,
+      b.user_id,
+      b.full_name,
+      b.customer_name,
+      b.mobile_number,
+      b.stage,
+      b.payment_status,
+      b.sanctioned_amount,
+      b.disbursed_amount,
+      b.final_disbursement,
+      b.tenure_days,
+      b.collection_tenure_days,
+      b.total_interest_charge,
+      b.total_repayment_amount,
+      b.disbursed_at,
+      b.repayment_date,
+      b.due_date,
+      b.bank_name,
+      b.account_last4,
+      b.ifsc_code,
+      b.total_paid,
+      b.principal_paid,
+      b.interest_paid,
+      b.charges_paid,
+      b.total_outstanding,
+      b.days_past_due,
+      cc.id AS collection_case_id,
+      COALESCE(cc.status, CASE WHEN b.total_outstanding <= 0 THEN 'RESOLVED' ELSE 'OPEN' END) AS case_status,
+      COALESCE(cc.bucket_code, CASE
+        WHEN b.total_outstanding <= 0 THEN 'CURRENT'
+        WHEN b.days_past_due >= 90 THEN '90+'
+        WHEN b.days_past_due >= 60 THEN '60+'
+        WHEN b.days_past_due >= 30 THEN '30+'
+        WHEN b.days_past_due > 0 THEN '1-29'
+        ELSE 'CURRENT'
+      END) AS collection_bucket,
+      cc.assigned_to AS assigned_to,
+      cc.last_contact_at AS last_contact_at,
+      cc.next_follow_up_at AS next_follow_up_at,
+      cc.notes AS notes,
+      CASE
+        WHEN b.total_outstanding <= 0 THEN 'PAID'
+        WHEN b.total_paid > 0 THEN 'PARTIAL'
+        ELSE 'UNPAID'
+      END AS payment_state
+    FROM vw_collections_balance b
+    LEFT JOIN collection_cases cc ON cc.loan_id = b.loan_id
+  `)
+}
+
+async function backfillLoanInterest(loanId) {
+  const normalizedLoanId = String(loanId || '').trim()
+  if (!normalizedLoanId) {
+    throw new Error('loanId is required')
+  }
+
+  const rows = await db.query(
+    `
+      SELECT
+        la.loan_id,
+        la.loan_amount,
+        la.interest_rate,
+        la.tenure_months,
+        la.application_status,
+        la.applied_at,
+        u.full_name,
+        u.mobile_number,
+        u.email
+      FROM loan_applications la
+      INNER JOIN users u ON u.id = la.user_id
+      WHERE la.loan_id = ?
+      LIMIT 1
+    `,
+    [normalizedLoanId]
+  )
+
+  const loan = rows[0]
+  if (!loan) {
+    throw new Error(`Loan application not found for loan ID ${normalizedLoanId}`)
+  }
+  if (String(loan.application_status || '').trim().toUpperCase() !== 'DISBURSED') {
+    throw new Error(`Loan ${normalizedLoanId} is not disbursed, so backfill was skipped`)
+  }
+
+  const sanctionedAmount = roundMoney(loan.loan_amount)
+  const tenureMonths = Math.max(1, toNumber(loan.tenure_months, 1))
+  const interestCharge = roundMoney(sanctionedAmount * (toNumber(loan.interest_rate, 0) / 100) * tenureMonths)
+  const totalRepaymentAmount = sanctionedAmount + interestCharge
+  const appliedAt = loan.applied_at ? new Date(loan.applied_at) : new Date()
+  const dueDate = new Date(appliedAt)
+  dueDate.setDate(dueDate.getDate() + Math.max(1, tenureMonths * 30))
+
+  await db.execute(
+    `
+      UPDATE collection_cases
+      SET
+        status = 'DUE',
+        bucket_code = ?,
+        days_past_due = GREATEST(DATEDIFF(CURDATE(), ?), 0),
+        total_outstanding = ?,
+        principal_outstanding = ?,
+        interest_outstanding = ?,
+        charges_outstanding = 0,
+        updated_at = NOW()
+      WHERE loan_id = ?
+    `,
+    [
+      bucketForDays(0),
+      dueDate.toISOString().slice(0, 10),
+      totalRepaymentAmount,
+      sanctionedAmount,
+      interestCharge,
+      normalizedLoanId
+    ]
+  )
+
+  const refreshedCase = await db.query(
+    `
+      SELECT
+        cc.loan_id,
+        cc.status,
+        cc.bucket_code,
+        cc.days_past_due,
+        cc.total_outstanding,
+        cc.principal_outstanding,
+        cc.interest_outstanding,
+        cc.charges_outstanding
+      FROM collection_cases cc
+      WHERE cc.loan_id = ?
+      LIMIT 1
+    `,
+    [normalizedLoanId]
+  )
+
+  return {
+    loanId: normalizedLoanId,
+    fullName: loan.full_name || null,
+    mobileNumber: loan.mobile_number || null,
+    email: loan.email || null,
+    loanAmount: sanctionedAmount,
+    interestRate: toNumber(loan.interest_rate, 0),
+    tenureMonths,
+    interestCharge,
+    totalRepaymentAmount,
+    dueDate: dueDate.toISOString().slice(0, 10),
+    collectionCase: refreshedCase[0] || null
+  }
+}
+
+async function main() {
+  const loanId = process.argv[2] || process.env.LOAN_ID || 'FC202604241225491119'
+  await recreateCollectionViews()
+  const result = await backfillLoanInterest(loanId)
+  console.log(JSON.stringify(result, null, 2))
+}
+
+main()
+  .then(() => process.exit(0))
+  .catch((error) => {
+    console.error(error.stack || error.message || String(error))
+    process.exit(1)
+  })

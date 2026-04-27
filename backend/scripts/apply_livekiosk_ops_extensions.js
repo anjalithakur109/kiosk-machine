@@ -296,6 +296,20 @@ async function main() {
     `);
     summary.viewsRefreshed.push('vw_support_incomplete_journeys');
 
+    const legacyFallbackInterestChargeExpr = `COALESCE(
+      NULLIF(lj.total_interest_charge, 0),
+      CASE
+        WHEN la.loan_id IS NOT NULL THEN ROUND(COALESCE(la.loan_amount, 0) * (COALESCE(la.interest_rate, 0) / 100) * COALESCE(NULLIF(la.tenure_months, 0), 1))
+        ELSE 0
+      END,
+      0
+    )`;
+
+    const legacyFallbackRepaymentAmountExpr = `COALESCE(
+      NULLIF(lj.total_repayment_amount, 0),
+      ROUND(COALESCE(NULLIF(lj.sanctioned_amount, 0), la.loan_amount, 0) + ${legacyFallbackInterestChargeExpr})
+    )`;
+
     await ensureView(connection, 'vw_collections_balance', `
       CREATE VIEW vw_collections_balance AS
       SELECT
@@ -303,19 +317,23 @@ async function main() {
         lj.loan_id,
         lj.user_id,
         u.full_name,
+        u.full_name AS customer_name,
         u.mobile_number,
         lj.stage,
         lj.payment_status,
         lj.sanctioned_amount,
+        COALESCE(lj.final_disbursement, lj.sanctioned_amount) AS disbursed_amount,
         lj.final_disbursement,
-        lj.total_interest_charge,
-        lj.total_repayment_amount,
+        ${legacyFallbackInterestChargeExpr} AS total_interest_charge,
+        ${legacyFallbackRepaymentAmountExpr} AS total_repayment_amount,
+        COALESCE(lj.tenure_days, 30) AS collection_tenure_days,
         COALESCE(SUM(CASE WHEN pt.status = 'SUCCESS' THEN pt.amount ELSE 0 END), 0) AS total_paid,
         COALESCE(SUM(CASE WHEN pa.allocation_type = 'PRINCIPAL' THEN pa.allocated_amount ELSE 0 END), 0) AS principal_paid,
         COALESCE(SUM(CASE WHEN pa.allocation_type = 'INTEREST' THEN pa.allocated_amount ELSE 0 END), 0) AS interest_paid,
         COALESCE(SUM(CASE WHEN pa.allocation_type IN ('PROCESSING_FEE','GST','PENALTY','OTHER') THEN pa.allocated_amount ELSE 0 END), 0) AS charges_paid,
-        GREATEST(lj.total_repayment_amount - COALESCE(SUM(CASE WHEN pt.status = 'SUCCESS' THEN pt.amount ELSE 0 END), 0), 0) AS total_outstanding,
+        GREATEST(${legacyFallbackRepaymentAmountExpr} - COALESCE(SUM(CASE WHEN pt.status = 'SUCCESS' THEN pt.amount ELSE 0 END), 0), 0) AS total_outstanding,
         GREATEST(DATEDIFF(CURDATE(), STR_TO_DATE(lj.repayment_date, '%Y-%m-%d')), 0) AS days_past_due,
+        lj.repayment_date AS due_date,
         lj.last_payment_at,
         lj.closed_at
       FROM loan_journeys lj
@@ -332,7 +350,27 @@ async function main() {
     await ensureView(connection, 'vw_collection_queue', `
       CREATE VIEW vw_collection_queue AS
       SELECT
-        b.*,
+        b.loan_journey_id,
+        b.loan_id,
+        b.user_id,
+        b.full_name,
+        b.customer_name,
+        b.mobile_number,
+        b.stage,
+        b.payment_status,
+        b.sanctioned_amount,
+        b.disbursed_amount,
+        b.final_disbursement,
+        b.collection_tenure_days,
+        b.total_interest_charge,
+        b.total_repayment_amount,
+        b.due_date,
+        b.total_paid,
+        b.principal_paid,
+        b.interest_paid,
+        b.charges_paid,
+        b.total_outstanding,
+        b.days_past_due,
         CASE
           WHEN b.total_outstanding <= 0 THEN 'PAID'
           WHEN b.total_paid > 0 THEN 'PARTIAL'

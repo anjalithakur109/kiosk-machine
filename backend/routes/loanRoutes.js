@@ -499,7 +499,7 @@ function registerLoanRoutes(app, deps) {
         [paymentStatus, loan.last_payment_at || null, paymentStatus, loan.loan_id]
       )
 
-      if (outstanding > 0 && daysPastDue > 0) {
+      if (outstanding > 0) {
         const principalOutstanding = Math.max(0, totalRepaymentAmount - Number(loan.total_interest_charge || 0) - totalPaid)
         const interestOutstanding = Math.max(0, Math.min(Number(loan.total_interest_charge || 0), outstanding))
         await db.execute(
@@ -518,7 +518,7 @@ function registerLoanRoutes(app, deps) {
           [
             loan.user_id || null,
             loan.loan_id,
-            daysPastDue >= 90 ? '90+' : daysPastDue >= 60 ? '60+' : daysPastDue >= 30 ? '30+' : '1-29',
+            daysPastDue >= 90 ? '90+' : daysPastDue >= 60 ? '60+' : daysPastDue >= 30 ? '30+' : daysPastDue > 0 ? '1-29' : 'CURRENT',
             daysPastDue,
             outstanding,
             Math.max(0, principalOutstanding),
@@ -544,7 +544,37 @@ function registerLoanRoutes(app, deps) {
     }
   }
 
-  const refreshAllOverdueCollectionCases = async () => {
+  const markLoanAsDisbursed = async ({ loan, loanId, productId, amount, referenceId, context = 'manual' }) => {
+    await db.execute(
+      `UPDATE loan_journeys
+       SET stage = 'DISBURSED',
+           disbursed_at = COALESCE(disbursed_at, NOW())
+       WHERE loan_id = ?`,
+      [loanId]
+    )
+    await refreshLoanOperationalState(loanId)
+    await logJourneyStepEvent({
+      userId: Number.isFinite(Number(loan?.user_id)) ? Number(loan.user_id) : null,
+      mobileNumber: loan?.mobile_number || null,
+      loanId,
+      stepCode: 'DISBURSAL_COMPLETED',
+      stepNumber: 7,
+      eventType: 'COMPLETED',
+      eventStatus: 'SUCCESS',
+      eventMessage: context === 'manual'
+        ? 'Loan marked as disbursed'
+        : 'Loan marked as disbursed without Hubble voucher order',
+      responsePayload: {
+        productId: productId || null,
+        amount: Number(amount || 0),
+        referenceId: referenceId || null,
+        hubbleVoucherEnabled: Boolean(HUBBLE_VOUCHER_ENABLED),
+        context
+      }
+    })
+  }
+
+  const refreshAllCollectionCases = async () => {
     try {
       const rows = await db.query(
         `SELECT loan_id
@@ -564,12 +594,12 @@ function registerLoanRoutes(app, deps) {
   }
 
   setTimeout(() => {
-    refreshAllOverdueCollectionCases().catch(() => {})
+    refreshAllCollectionCases().catch(() => {})
   }, 3000)
 
   const collectionRefreshIntervalMs = 15 * 60 * 1000
   setInterval(() => {
-    refreshAllOverdueCollectionCases().catch(() => {})
+    refreshAllCollectionCases().catch(() => {})
   }, collectionRefreshIntervalMs)
 
   const findActiveLoan = async ({ userId = null, mobile = '', panNumber = '' } = {}) => {
@@ -1776,7 +1806,6 @@ function registerLoanRoutes(app, deps) {
     const amount = Number(req.body?.amount || 0)
     const denominationDetails = Array.isArray(req.body?.denominationDetails) ? req.body.denominationDetails : []
     const referenceId = String(req.body?.referenceId || '').trim() || null
-    const markAsDisbursed = req.body?.markAsDisbursed === true
     const customerDetailsInput = req.body?.customerDetails && typeof req.body.customerDetails === 'object'
       ? req.body.customerDetails
       : null
@@ -1813,38 +1842,9 @@ function registerLoanRoutes(app, deps) {
       }
 
       if (!HUBBLE_VOUCHER_ENABLED) {
-        if (markAsDisbursed) {
-          await db.execute(
-            `UPDATE loan_journeys
-             SET stage = 'DISBURSED',
-                 disbursed_at = COALESCE(disbursed_at, NOW())
-             WHERE loan_id = ?`,
-            [loanId]
-          )
-          await refreshLoanOperationalState(loanId)
-          await logJourneyStepEvent({
-            userId: Number.isFinite(Number(loan.user_id)) ? Number(loan.user_id) : null,
-            mobileNumber: loan.mobile_number || null,
-            loanId,
-            stepCode: 'DISBURSAL_COMPLETED',
-            stepNumber: 7,
-            eventType: 'COMPLETED',
-            eventStatus: 'SUCCESS',
-            eventMessage: 'Loan marked as disbursed without Hubble voucher order',
-            responsePayload: {
-              productId,
-              amount,
-              referenceId,
-              hubbleVoucherEnabled: false
-            }
-          })
-        }
-
         return res.json({
           success: true,
-          message: markAsDisbursed
-            ? 'Loan marked as disbursed; Hubble voucher flow is disabled'
-            : 'Hubble voucher flow is disabled',
+          message: 'Hubble voucher flow is disabled',
           voucherOrder: {
             loan_id: loanId,
             reference_id: referenceId,
@@ -1896,32 +1896,6 @@ function registerLoanRoutes(app, deps) {
         referenceId
       })
 
-      if (markAsDisbursed) {
-        await db.execute(
-          `UPDATE loan_journeys
-           SET stage = 'DISBURSED',
-               disbursed_at = COALESCE(disbursed_at, NOW())
-           WHERE loan_id = ?`,
-          [loanId]
-        )
-        await refreshLoanOperationalState(loanId)
-        await logJourneyStepEvent({
-          userId: Number.isFinite(Number(loan.user_id)) ? Number(loan.user_id) : null,
-          mobileNumber: loan.mobile_number || null,
-          loanId,
-          stepCode: 'DISBURSAL_COMPLETED',
-          stepNumber: 7,
-          eventType: 'COMPLETED',
-          eventStatus: 'SUCCESS',
-          eventMessage: 'Loan marked as disbursed',
-          responsePayload: {
-            productId,
-            amount,
-            referenceId: voucherOrder?.reference_id || referenceId || null
-          }
-        })
-      }
-
       return res.json({
         success: true,
         message: normalizeVoucherOrderStatus(voucherOrder?.status) === 'SUCCESS'
@@ -1936,6 +1910,59 @@ function registerLoanRoutes(app, deps) {
         error: error.message,
         requestId: error.requestId || null,
         details: error.payload || null
+      })
+    }
+  })
+
+  app.post('/api/loan-journey/mark-disbursed', async (req, res) => {
+    const loanId = String(req.body?.loanId || '').trim()
+    const referenceId = String(req.body?.referenceId || '').trim() || null
+    const productId = String(req.body?.productId || '').trim() || null
+    const amount = Number(req.body?.amount || 0)
+
+    if (!loanId) {
+      return res.status(400).json({ success: false, message: 'loanId is required' })
+    }
+
+    try {
+      const loanRows = await db.query(
+        `SELECT loan_id, user_id, mobile_number
+         FROM loan_journeys
+         WHERE loan_id = ?
+         LIMIT 1`,
+        [loanId]
+      )
+      if (!loanRows.length) {
+        return res.status(404).json({ success: false, message: 'Loan not found' })
+      }
+
+      const loan = loanRows[0]
+      const voucherOrder = await getVoucherOrderByLoanId(loanId)
+      if (HUBBLE_VOUCHER_ENABLED && !voucherOrder) {
+        return res.status(409).json({
+          success: false,
+          message: 'Create the voucher order before marking the loan as disbursed'
+        })
+      }
+
+      await markLoanAsDisbursed({
+        loan,
+        loanId,
+        productId,
+        amount,
+        referenceId: referenceId || voucherOrder?.reference_id || null,
+        context: 'manual'
+      })
+
+      return res.json({
+        success: true,
+        message: 'Loan marked as disbursed successfully'
+      })
+    } catch (error) {
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to mark loan as disbursed',
+        error: error.message
       })
     }
   })

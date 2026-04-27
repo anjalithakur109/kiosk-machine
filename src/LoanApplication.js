@@ -3527,7 +3527,6 @@ function LoanApplication() {
                             quantity: 1
                         }
                     ],
-                    markAsDisbursed: true,
                     customerDetails: {
                         name: resolvedCustomerName,
                         phoneNumber: displayMobileNumber,
@@ -3539,6 +3538,23 @@ function LoanApplication() {
             const data = await response.json().catch(() => ({}));
             if (!response.ok || !data?.success) {
                 showPopup(data?.message || 'Disbursement failed. Please try again.', 'error');
+                return;
+            }
+
+            const markResponse = await fetch(`${baseUrl}/api/loan-journey/mark-disbursed`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    loanId,
+                    productId: disbursalProductCode,
+                    amount: disbursalAmount,
+                    referenceId: data?.voucherOrder?.reference_id || null
+                })
+            });
+
+            const markData = await markResponse.json().catch(() => ({}));
+            if (!markResponse.ok || !markData?.success) {
+                showPopup(markData?.message || 'Voucher was created, but disbursal confirmation failed.', 'error');
                 return;
             }
 

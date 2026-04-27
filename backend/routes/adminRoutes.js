@@ -394,7 +394,7 @@ function registerAdminRoutes(app, deps) {
         [paymentStatus, loan.last_payment_at || null, paymentStatus, loan.loan_id]
       )
 
-      if (outstanding > 0 && daysPastDue > 0) {
+      if (outstanding > 0) {
         const principalOutstanding = Math.max(0, totalRepaymentAmount - Number(loan.total_interest_charge || 0) - totalPaid)
         const interestOutstanding = Math.max(0, Math.min(Number(loan.total_interest_charge || 0), outstanding))
         await db.execute(
@@ -413,7 +413,7 @@ function registerAdminRoutes(app, deps) {
           [
             loan.user_id || null,
             loan.loan_id,
-            daysPastDue >= 90 ? '90+' : daysPastDue >= 60 ? '60+' : daysPastDue >= 30 ? '30+' : '1-29',
+            daysPastDue >= 90 ? '90+' : daysPastDue >= 60 ? '60+' : daysPastDue >= 30 ? '30+' : daysPastDue > 0 ? '1-29' : 'CURRENT',
             daysPastDue,
             outstanding,
             Math.max(0, principalOutstanding),
@@ -1229,6 +1229,227 @@ function registerAdminRoutes(app, deps) {
         }
       })
     } catch (err) {
+      res.status(500).json({ success: false, error: err.message })
+    }
+  })
+
+  app.get('/api/admin/collections/queue', async (req, res) => {
+    try {
+      const { page, pageSize, offset } = getPaginationQuery(req)
+      const nowMs = Date.now()
+      const dayMs = 24 * 60 * 60 * 1000
+
+      const formatDateLabel = (value) => {
+        if (!value) return '-'
+        const date = new Date(value)
+        if (Number.isNaN(date.getTime())) return String(value)
+        return date.toLocaleDateString('en-IN', {
+          year: 'numeric',
+          month: 'short',
+          day: '2-digit'
+        })
+      }
+
+      const bucketForDays = (daysPastDue) => {
+        if (daysPastDue >= 90) return '90+'
+        if (daysPastDue >= 60) return '60+'
+        if (daysPastDue >= 30) return '30+'
+        if (daysPastDue > 0) return '1-29'
+        return 'CURRENT'
+      }
+
+      const journeyRows = await db.query(
+        `SELECT cc.id AS collection_case_id,
+                cc.loan_id,
+                cc.user_id,
+                u.full_name,
+                u.mobile_number,
+                lj.stage,
+                lj.payment_status,
+                lj.repayment_date,
+                COALESCE(lj.tenure_days, la.tenure_months * 30, 30) AS tenure_days,
+                COALESCE(lj.tenure_days, la.tenure_months * 30, 30) AS collection_tenure_days,
+                lj.sanctioned_amount,
+                lj.processing_fee,
+                lj.gst_amount,
+                lj.final_disbursement,
+                lj.total_interest_charge,
+                lj.total_repayment_amount,
+                lj.disbursed_at,
+                COALESCE(
+                  lj.repayment_date,
+                  DATE_FORMAT(
+                    DATE_ADD(
+                      COALESCE(lj.disbursed_at, la.applied_at),
+                      INTERVAL COALESCE(lj.tenure_days, la.tenure_months * 30, 30) DAY
+                    ),
+                    '%Y-%m-%d'
+                  )
+                ) AS due_date,
+                lj.created_at AS journey_created_at,
+                lj.updated_at AS journey_updated_at,
+                cc.status AS collection_status,
+                cc.bucket_code,
+                cc.days_past_due,
+                cc.total_outstanding,
+                cc.principal_outstanding,
+                cc.interest_outstanding,
+                cc.charges_outstanding,
+                cc.assigned_to,
+                cc.last_contact_at,
+                cc.next_follow_up_at,
+                cc.notes,
+                cc.created_at AS collection_created_at,
+                cc.updated_at AS collection_updated_at
+         FROM collection_cases cc
+         INNER JOIN loan_journeys lj ON lj.loan_id = cc.loan_id
+         LEFT JOIN loan_applications la ON la.loan_id = cc.loan_id
+         INNER JOIN users u ON u.id = lj.user_id
+         ORDER BY cc.updated_at DESC, cc.id DESC`
+      )
+
+      const fallbackRows = await db.query(
+        `SELECT la.id AS application_id,
+                la.user_id,
+                u.full_name,
+                u.mobile_number,
+                la.loan_amount,
+                la.interest_rate,
+                la.tenure_months,
+                la.bank_name,
+                la.application_status,
+                la.applied_at
+         FROM loan_applications la
+         INNER JOIN users u ON u.id = la.user_id
+         LEFT JOIN loan_journeys lj ON lj.user_id = la.user_id
+         WHERE la.application_status = 'DISBURSED'
+           AND lj.id IS NULL
+         ORDER BY la.applied_at DESC, la.id DESC`
+      )
+
+      const collectionRows = [
+        ...journeyRows.map((row) => {
+          const totalOutstanding = Number(row.total_outstanding || 0)
+          const totalPaid = Math.max(0, Number(row.total_repayment_amount || 0) - totalOutstanding)
+          const repaymentDate = row.repayment_date ? new Date(row.repayment_date) : null
+          const daysPastDue = Number.isFinite(Number(row.days_past_due))
+            ? Number(row.days_past_due)
+            : (repaymentDate && !Number.isNaN(repaymentDate.getTime())
+              ? Math.max(0, Math.floor((nowMs - repaymentDate.getTime()) / dayMs))
+              : 0)
+          const collectionStatus = String(row.collection_status || '').trim().toUpperCase()
+          const paymentState = totalOutstanding <= 0
+            ? 'PAID'
+            : totalPaid > 0
+              ? 'PARTIAL'
+              : 'UNPAID'
+
+          return {
+            source: 'Case',
+            sourceType: 'CASE',
+            collectionCaseId: row.collection_case_id,
+            loanId: row.loan_id,
+            userId: row.user_id,
+            customerName: row.full_name || '-',
+            mobileNumber: row.mobile_number || null,
+            status: collectionStatus || (totalOutstanding <= 0 ? 'RESOLVED' : 'OPEN'),
+            paymentState,
+            collectionAmount: totalOutstanding,
+            collectionDate: row.due_date || row.repayment_date || row.collection_created_at || row.journey_created_at,
+            collectionDateLabel: formatDateLabel(row.due_date || row.repayment_date || row.collection_created_at || row.journey_created_at),
+            tenure: row.collection_tenure_days
+              ? `${row.collection_tenure_days} days`
+              : row.tenure_days
+                ? `${row.tenure_days} days`
+                : row.due_date
+                  ? formatDateLabel(row.due_date)
+                  : '-',
+            daysPastDue,
+            bucketCode: row.bucket_code || bucketForDays(daysPastDue),
+            principalOutstanding: Number(row.principal_outstanding || 0),
+            interestOutstanding: Number(row.interest_outstanding || 0),
+            chargesOutstanding: Number(row.charges_outstanding || 0),
+            bankName: null,
+            applicationId: null,
+            lastContactAt: row.last_contact_at || null,
+            nextFollowUpAt: row.next_follow_up_at || null,
+            notes: row.notes || null,
+            createdAt: row.collection_created_at || row.journey_created_at || null,
+            updatedAt: row.collection_updated_at || row.journey_updated_at || null
+          }
+        }),
+        ...fallbackRows.map((row) => {
+          const principal = Math.max(0, Number(row.loan_amount || 0))
+          const tenureMonths = Math.max(1, Number(row.tenure_months || 1))
+          const monthlyInterestRate = Math.max(0, Number(row.interest_rate || 0)) / 100
+          const estimatedInterest = Math.max(0, Math.round(principal * monthlyInterestRate * tenureMonths))
+          const totalOutstanding = principal + estimatedInterest
+          const appliedAt = row.applied_at ? new Date(row.applied_at) : new Date()
+          const dueDate = Number.isNaN(appliedAt.getTime())
+            ? new Date()
+            : new Date(appliedAt)
+          if (!Number.isNaN(dueDate.getTime())) {
+            dueDate.setMonth(dueDate.getMonth() + tenureMonths)
+          }
+          const daysPastDue = Number.isNaN(dueDate.getTime())
+            ? 0
+            : Math.max(0, Math.floor((nowMs - dueDate.getTime()) / dayMs))
+
+          return {
+            source: 'Application',
+            sourceType: 'APPLICATION',
+            collectionCaseId: null,
+            loanId: `APP-${row.application_id}`,
+            userId: row.user_id,
+            customerName: row.full_name || '-',
+            mobileNumber: row.mobile_number || null,
+            status: 'OPEN',
+            paymentState: principal > 0 ? 'UNPAID' : 'PENDING',
+            collectionAmount: totalOutstanding,
+            collectionDate: dueDate.toISOString(),
+            collectionDateLabel: formatDateLabel(dueDate),
+            tenure: `${tenureMonths} month${tenureMonths === 1 ? '' : 's'}`,
+            daysPastDue,
+            bucketCode: bucketForDays(daysPastDue),
+            principalOutstanding: principal,
+            interestOutstanding: estimatedInterest,
+            chargesOutstanding: 0,
+            bankName: row.bank_name || null,
+            applicationId: row.application_id,
+            applicationStatus: row.application_status || null,
+            createdAt: row.applied_at || null,
+            updatedAt: row.applied_at || null
+          }
+        })
+      ].sort((a, b) => {
+        const left = new Date(b.updatedAt || b.createdAt || b.collectionDate || 0).getTime()
+        const right = new Date(a.updatedAt || a.createdAt || a.collectionDate || 0).getTime()
+        return left - right
+      })
+
+      const summary = collectionRows.reduce((acc, row) => {
+        acc.total += 1
+        const status = String(row.paymentState || row.status || '').toUpperCase()
+        if (status === 'PARTIAL') {
+          acc.partial += 1
+        } else if (status === 'PAID' || status === 'RESOLVED' || status === 'CLOSED') {
+          acc.resolved += 1
+        } else {
+          acc.open += 1
+        }
+        return acc
+      }, { total: 0, open: 0, partial: 0, resolved: 0 })
+
+      const paged = buildPagedResponse(collectionRows, collectionRows.length, page, pageSize)
+      res.json({
+        success: true,
+        rows: paged.rows,
+        collections: paged.rows,
+        summary,
+        pagination: paged
+      })
+    } catch (err) {
+      console.error('Collections queue fetch error:', err.message)
       res.status(500).json({ success: false, error: err.message })
     }
   })

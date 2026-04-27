@@ -639,9 +639,11 @@ SELECT
   la.loan_id,
   la.client_id,
   c.full_name,
+  c.full_name AS customer_name,
   c.mobile_number,
   la.current_stage,
   la.net_disbursed_amount,
+  COALESCE(la.net_disbursed_amount, la.total_repayment_amount) AS disbursed_amount,
   la.total_interest_charge,
   la.total_repayment_amount,
   COALESCE(SUM(CASE WHEN pa.allocation_type = 'PRINCIPAL' THEN pa.allocated_amount ELSE 0 END), 0) AS principal_paid,
@@ -655,7 +657,9 @@ SELECT
     0
   ) AS total_outstanding,
   la.repayment_due_date,
+  la.repayment_due_date AS due_date,
   GREATEST(DATEDIFF(CURDATE(), la.repayment_due_date), 0) AS days_past_due,
+  la.tenure_days AS collection_tenure_days,
   la.last_payment_at
 FROM loan_accounts la
 INNER JOIN clients c ON c.id = la.client_id

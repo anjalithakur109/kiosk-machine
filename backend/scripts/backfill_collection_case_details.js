@@ -9,6 +9,14 @@ function roundMoney(value) {
   return Math.round(toNumber(value, 0))
 }
 
+function addDaysToDateOnly(value, days) {
+  const date = value instanceof Date ? value : new Date(value)
+  if (Number.isNaN(date.getTime())) return null
+  const normalized = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()))
+  normalized.setUTCDate(normalized.getUTCDate() + Math.max(0, toNumber(days, 0)))
+  return normalized
+}
+
 function parseLooseDate(value) {
   const text = String(value || '').trim()
   if (!text) return null
@@ -122,23 +130,18 @@ async function main() {
     const sanctionedAmount = roundMoney(row.journey_sanctioned_amount || row.loan_amount || 0)
     const disbursedAmount = roundMoney(row.final_disbursement || sanctionedAmount)
     const tenureDays = Math.max(1, toNumber(row.tenure_days, Math.max(1, toNumber(row.tenure_months, 1) * 30)))
+    const dailyInterestRate = sanctionedAmount > 0 ? 0.01 : null
     const applicationStatus = String(row.application_status || '').trim().toUpperCase()
     const sourceDisbursedAt = row.disbursed_at
       ? parseLooseDate(row.disbursed_at)
       : parseLooseDate(row.applied_at)
     const dueDate = parseLooseDate(row.repayment_date)
-      || (sourceDisbursedAt
-        ? new Date(sourceDisbursedAt.getTime() + tenureDays * 24 * 60 * 60 * 1000)
-        : null)
-    const totalInterestCharge = row.total_interest_charge != null && Number(row.total_interest_charge) > 0
-      ? roundMoney(row.total_interest_charge)
-      : roundMoney(sanctionedAmount * (toNumber(row.application_interest_rate, 0) / 100) * Math.max(1, toNumber(row.tenure_months, 1)))
-    const interestRateValue = row.total_interest_charge != null && sanctionedAmount > 0 && tenureDays > 0
-      ? Number((totalInterestCharge / (sanctionedAmount * tenureDays)).toFixed(5))
-      : (row.application_interest_rate != null ? Number(row.application_interest_rate) : null)
-    const interestRateUnit = row.total_interest_charge != null && sanctionedAmount > 0 && tenureDays > 0
-      ? 'PER_DAY'
-      : (row.application_interest_rate != null ? 'PER_MONTH' : null)
+      || addDaysToDateOnly(sourceDisbursedAt, tenureDays)
+    const totalInterestCharge = dailyInterestRate == null
+      ? 0
+      : roundMoney(sanctionedAmount * dailyInterestRate * tenureDays)
+    const interestRateValue = dailyInterestRate
+    const interestRateUnit = dailyInterestRate != null ? 'PER_DAY' : null
     const penaltyRateValue = 0.01
     const penaltyRateUnit = 'PER_DAY'
     const penaltyAmount = roundMoney(row.charges_outstanding || 0)

@@ -18,11 +18,19 @@ function bucketForDays(daysPastDue) {
   return 'CURRENT'
 }
 
+function addDaysToDateOnly(value, days) {
+  const date = value instanceof Date ? value : new Date(value)
+  if (Number.isNaN(date.getTime())) return null
+  const normalized = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()))
+  normalized.setUTCDate(normalized.getUTCDate() + Math.max(0, toNumber(days, 0)))
+  return normalized
+}
+
 async function recreateCollectionViews() {
   const legacyInterestExpr = `COALESCE(
     NULLIF(lj.total_interest_charge, 0),
     CASE
-      WHEN la.loan_id IS NOT NULL THEN ROUND(COALESCE(la.loan_amount, 0) * (COALESCE(la.interest_rate, 0) / 100) * COALESCE(NULLIF(la.tenure_months, 0), 1))
+      WHEN la.loan_id IS NOT NULL THEN ROUND(COALESCE(la.loan_amount, 0) * 0.01 * COALESCE(NULLIF(lj.tenure_days, 0), COALESCE(NULLIF(la.tenure_months, 0), 1) * 30))
       ELSE 0
     END,
     0
@@ -224,11 +232,12 @@ async function backfillLoanInterest(loanId) {
 
   const sanctionedAmount = roundMoney(loan.loan_amount)
   const tenureMonths = Math.max(1, toNumber(loan.tenure_months, 1))
-  const interestCharge = roundMoney(sanctionedAmount * (toNumber(loan.interest_rate, 0) / 100) * tenureMonths)
+  const tenureDays = Math.max(1, tenureMonths * 30)
+  const dailyInterestRate = sanctionedAmount > 0 ? 0.01 : 0
+  const interestCharge = roundMoney(sanctionedAmount * dailyInterestRate * tenureDays)
   const totalRepaymentAmount = sanctionedAmount + interestCharge
   const appliedAt = loan.applied_at ? new Date(loan.applied_at) : new Date()
-  const dueDate = new Date(appliedAt)
-  dueDate.setDate(dueDate.getDate() + Math.max(1, tenureMonths * 30))
+  const dueDate = addDaysToDateOnly(appliedAt, tenureDays)
   const dueDateIso = dueDate.toISOString().slice(0, 10)
 
   await db.execute(
@@ -272,8 +281,8 @@ async function backfillLoanInterest(loanId) {
       dueDateIso,
       sanctionedAmount,
       sanctionedAmount,
-      toNumber(loan.interest_rate, 0),
-      'PER_MONTH',
+      dailyInterestRate,
+      'PER_DAY',
       interestCharge,
       0.01,
       'PER_DAY',
@@ -306,7 +315,7 @@ async function backfillLoanInterest(loanId) {
     mobileNumber: loan.mobile_number || null,
     email: loan.email || null,
     loanAmount: sanctionedAmount,
-    interestRate: toNumber(loan.interest_rate, 0),
+    interestRate: dailyInterestRate,
     tenureMonths,
     interestCharge,
     totalRepaymentAmount,

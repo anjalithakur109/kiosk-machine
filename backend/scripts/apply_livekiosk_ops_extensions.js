@@ -327,7 +327,7 @@ async function main() {
     const legacyFallbackInterestChargeExpr = `COALESCE(
       NULLIF(lj.total_interest_charge, 0),
       CASE
-        WHEN la.loan_id IS NOT NULL THEN ROUND(COALESCE(la.loan_amount, 0) * (COALESCE(la.interest_rate, 0) / 100) * COALESCE(NULLIF(la.tenure_months, 0), 1))
+        WHEN la.loan_id IS NOT NULL THEN ROUND(COALESCE(la.loan_amount, 0) * 0.01 * COALESCE(NULLIF(lj.tenure_days, 0), COALESCE(NULLIF(la.tenure_months, 0), 1) * 30))
         ELSE 0
       END,
       0

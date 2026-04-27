@@ -53,6 +53,19 @@ function normalizeMobileNumber(value) {
   return normalized || null
 }
 
+function parseRepaymentDate(value) {
+  const text = String(value || '').trim()
+  if (!text) return null
+  const direct = new Date(text)
+  if (!Number.isNaN(direct.getTime())) return direct
+  const [day, month, year] = text.split(/[/-]/).map((item) => Number(item))
+  if (day && month && year) {
+    const parsed = new Date(year, month - 1, day)
+    return Number.isNaN(parsed.getTime()) ? null : parsed
+  }
+  return null
+}
+
 const ADMIN_PASSWORD_HASH_PREFIX = 'pbkdf2_sha256'
 const ADMIN_PASSWORD_HASH_ITERATIONS = 210000
 const ADMIN_PASSWORD_HASH_KEYLEN = 32
@@ -371,7 +384,7 @@ function registerAdminRoutes(app, deps) {
       const loan = rows[0]
       if (!loan?.loan_id) return
 
-      const safeRepaymentDate = loan.repayment_date ? new Date(loan.repayment_date) : null
+      const safeRepaymentDate = parseRepaymentDate(loan.repayment_date)
       const repaymentDayMs = safeRepaymentDate && !Number.isNaN(safeRepaymentDate.getTime())
         ? safeRepaymentDate.getTime()
         : null
@@ -397,10 +410,12 @@ function registerAdminRoutes(app, deps) {
       if (outstanding > 0) {
         const principalOutstanding = Math.max(0, totalRepaymentAmount - Number(loan.total_interest_charge || 0) - totalPaid)
         const interestOutstanding = Math.max(0, Math.min(Number(loan.total_interest_charge || 0), outstanding))
+        const dueDateValue = parseRepaymentDate(loan.repayment_date)
+        const dueDate = dueDateValue ? dueDateValue.toISOString().slice(0, 10) : null
         await db.execute(
           `INSERT INTO collection_cases
-           (user_id, loan_id, status, bucket_code, days_past_due, total_outstanding, principal_outstanding, interest_outstanding, charges_outstanding, updated_at)
-           VALUES (?, ?, 'OPEN', ?, ?, ?, ?, ?, 0, CURRENT_TIMESTAMP)
+           (user_id, loan_id, status, bucket_code, days_past_due, total_outstanding, principal_outstanding, interest_outstanding, charges_outstanding, due_date, updated_at)
+           VALUES (?, ?, 'OPEN', ?, ?, ?, ?, ?, 0, ?, CURRENT_TIMESTAMP)
            ON DUPLICATE KEY UPDATE
              status = CASE WHEN VALUES(total_outstanding) > 0 THEN 'OPEN' ELSE 'RESOLVED' END,
              bucket_code = VALUES(bucket_code),
@@ -409,6 +424,7 @@ function registerAdminRoutes(app, deps) {
              principal_outstanding = VALUES(principal_outstanding),
              interest_outstanding = VALUES(interest_outstanding),
              charges_outstanding = VALUES(charges_outstanding),
+             due_date = VALUES(due_date),
              updated_at = CURRENT_TIMESTAMP`,
           [
             loan.user_id || null,
@@ -417,10 +433,13 @@ function registerAdminRoutes(app, deps) {
             daysPastDue,
             outstanding,
             Math.max(0, principalOutstanding),
-            Math.max(0, lateInterestAccrued)
+            Math.max(0, lateInterestAccrued),
+            dueDate
           ]
         )
       } else {
+        const dueDateValue = parseRepaymentDate(loan.repayment_date)
+        const dueDate = dueDateValue ? dueDateValue.toISOString().slice(0, 10) : null
         await db.execute(
           `UPDATE collection_cases
            SET status = CASE WHEN ? <= 0 THEN 'RESOLVED' ELSE 'CLOSED' END,
@@ -429,9 +448,10 @@ function registerAdminRoutes(app, deps) {
                interest_outstanding = 0,
                charges_outstanding = 0,
                days_past_due = ?,
+               due_date = ?,
                updated_at = CURRENT_TIMESTAMP
            WHERE loan_id = ?`,
-          [outstanding, outstanding, daysPastDue, loan.loan_id]
+          [outstanding, outstanding, daysPastDue, dueDate, loan.loan_id]
         )
       }
     } catch (error) {

@@ -338,6 +338,11 @@ function registerLoanRoutes(app, deps) {
     return null
   }
 
+  const formatDateForDb = (value) => {
+    const date = safeDateFromRepaymentDate(value)
+    return date ? date.toISOString().slice(0, 10) : null
+  }
+
   const calculateDaysPastDue = (repaymentDate) => {
     const dueDate = safeDateFromRepaymentDate(repaymentDate)
     if (!dueDate) return 0
@@ -502,10 +507,11 @@ function registerLoanRoutes(app, deps) {
       if (outstanding > 0) {
         const principalOutstanding = Math.max(0, totalRepaymentAmount - Number(loan.total_interest_charge || 0) - totalPaid)
         const interestOutstanding = Math.max(0, Math.min(Number(loan.total_interest_charge || 0), outstanding))
+        const dueDate = formatDateForDb(loan.repayment_date)
         await db.execute(
           `INSERT INTO collection_cases
-           (user_id, loan_id, status, bucket_code, days_past_due, total_outstanding, principal_outstanding, interest_outstanding, charges_outstanding, updated_at)
-           VALUES (?, ?, 'OPEN', ?, ?, ?, ?, ?, 0, CURRENT_TIMESTAMP)
+           (user_id, loan_id, status, bucket_code, days_past_due, total_outstanding, principal_outstanding, interest_outstanding, charges_outstanding, due_date, updated_at)
+           VALUES (?, ?, 'OPEN', ?, ?, ?, ?, ?, 0, ?, CURRENT_TIMESTAMP)
            ON DUPLICATE KEY UPDATE
              status = CASE WHEN VALUES(total_outstanding) > 0 THEN 'OPEN' ELSE 'RESOLVED' END,
              bucket_code = VALUES(bucket_code),
@@ -514,6 +520,7 @@ function registerLoanRoutes(app, deps) {
              principal_outstanding = VALUES(principal_outstanding),
              interest_outstanding = VALUES(interest_outstanding),
              charges_outstanding = VALUES(charges_outstanding),
+             due_date = VALUES(due_date),
              updated_at = CURRENT_TIMESTAMP`,
           [
             loan.user_id || null,
@@ -522,10 +529,12 @@ function registerLoanRoutes(app, deps) {
             daysPastDue,
             outstanding,
             Math.max(0, principalOutstanding),
-            Math.max(0, lateInterestAccrued)
+            Math.max(0, lateInterestAccrued),
+            dueDate
           ]
         )
       } else {
+        const dueDate = formatDateForDb(loan.repayment_date)
         await db.execute(
           `UPDATE collection_cases
            SET status = CASE WHEN ? <= 0 THEN 'RESOLVED' ELSE 'CLOSED' END,
@@ -534,9 +543,10 @@ function registerLoanRoutes(app, deps) {
                interest_outstanding = 0,
                charges_outstanding = 0,
                days_past_due = ?,
+               due_date = ?,
                updated_at = CURRENT_TIMESTAMP
            WHERE loan_id = ?`,
-          [outstanding, outstanding, daysPastDue, loan.loan_id]
+          [outstanding, outstanding, daysPastDue, dueDate, loan.loan_id]
         )
       }
     } catch (error) {

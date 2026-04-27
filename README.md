@@ -8,8 +8,14 @@ In the project directory, you can run:
 
 ### `npm start`
 
-Runs the app in the development mode.\
+Runs the backend and frontend in development mode. Electron does not start by default.\
 Open [http://localhost:3000](http://localhost:3000) to view it in your browser.
+
+If you want the Electron shell during `npm start`, run:
+
+```bash
+START_ELECTRON_SHELL=true npm start
+```
 
 ### `npm run start:kiosk`
 

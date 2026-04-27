@@ -6,7 +6,7 @@ const http = require('http');
 const BACKEND_PORT = process.env.BACKEND_PORT || 5001;
 const FRONTEND_PORT = process.env.FRONTEND_PORT || 3000;
 const ELECTRON_START_URL = process.env.ELECTRON_START_URL || `http://localhost:${FRONTEND_PORT}`;
-const SHOULD_START_ELECTRON = String(process.env.START_ELECTRON_SHELL || 'true').toLowerCase() !== 'false';
+const SHOULD_START_ELECTRON = String(process.env.START_ELECTRON_SHELL || 'false').toLowerCase() !== 'false';
 
 const processes = [];
 let shuttingDown = false;
@@ -352,7 +352,7 @@ process.on('SIGTERM', () => shutdown(0));
       });
       console.log('Electron shell enabled for HTML-to-PDF rendering.');
     } else {
-      console.log('Electron shell disabled by START_ELECTRON_SHELL=false.');
+      console.log('Electron shell disabled by default. Set START_ELECTRON_SHELL=true to enable it.');
     }
     console.log('All checks passed: database connected, backend running, frontend running.');
   } catch (error) {

@@ -136,7 +136,8 @@ const LoginPage = () => {
     const [otpCooldown, setOtpCooldown] = useState(0);
     const [location, setLocation] = useState(null);
     const [showSensitiveFields, setShowSensitiveFields] = useState({
-        mobile: false
+        mobile: false,
+        panNumber: false
     });
     const [showPanFallback, setShowPanFallback] = useState(false);
     const panFallbackRef = useRef(null);
@@ -264,13 +265,19 @@ const LoginPage = () => {
             if (name === 'mobile') {
                 const nextMobile = val.slice(0, 10);
                 if (nextMobile.length > 0 && !/^[6-9]/.test(nextMobile)) {
+                    setFormData((prev) => ({
+                        ...prev,
+                        mobile: '',
+                        mobileOtp: ''
+                    }));
+                    setOtpSent((prev) => ({ ...prev, mobile: false }));
+                    setOtpCooldown(0);
                     return;
                 }
                 setFormData((prev) => ({
                     ...prev,
                     mobile: nextMobile,
-                    mobileOtp: '',
-                    panNumber: ''
+                    mobileOtp: ''
                 }));
                 setOtpSent((prev) => ({ ...prev, mobile: false }));
                 setOtpCooldown(0);
@@ -581,24 +588,35 @@ const LoginPage = () => {
                         
                         <div className="form-group slide-down">
                             <label htmlFor="panNumber" className="mobile-otp-label">PAN Number <span className="required">*</span></label>
-                            <input
-                                type="text"
-                                id="panNumber"
-                                name="panNumber"
-                                className="mobile-otp-input"
-                                placeholder="ABCDE1234F"
-                                value={formData.panNumber}
-                                onChange={handleChange}
-                                required
-                                maxLength="10"
-                                inputMode="none"
-                                data-layout="alpha-numeric"
-                                autoComplete="off"
-                                autoCorrect="off"
-                                autoCapitalize="characters"
-                                spellCheck="false"
-                                ref={panFallbackRef}
-                            />
+                            <div className="input-with-toggle">
+                                <input
+                                    type="text"
+                                    id="panNumber"
+                                    name="panNumber"
+                                    className={`mobile-otp-input ${showSensitiveFields.panNumber ? '' : 'masked-pan-input'}`}
+                                    placeholder="ABCDE1234F"
+                                    value={formData.panNumber}
+                                    onChange={handleChange}
+                                    required
+                                    maxLength="10"
+                                    inputMode="none"
+                                    data-layout="alpha-numeric"
+                                    autoComplete="off"
+                                    autoCorrect="off"
+                                    autoCapitalize="characters"
+                                    spellCheck="false"
+                                    ref={panFallbackRef}
+                                />
+                                <button
+                                    type="button"
+                                    className="visibility-toggle-btn"
+                                    onClick={() => toggleFieldVisibility('panNumber')}
+                                    aria-label={showSensitiveFields.panNumber ? 'Hide PAN number' : 'Show PAN number'}
+                                    aria-pressed={showSensitiveFields.panNumber}
+                                >
+                                    <VisibilityIcon visible={showSensitiveFields.panNumber} />
+                                </button>
+                            </div>
                         </div>
 
                         <div className="form-group" style={{ marginTop: '-4px' }}>

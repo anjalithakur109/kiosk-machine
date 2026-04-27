@@ -358,6 +358,10 @@ select {
     padding-right: 88px;
 }
 
+.masked-pan-input {
+    -webkit-text-security: disc;
+}
+
 .visibility-toggle-btn {
     position: absolute;
     top: 50%;

@@ -2778,41 +2778,6 @@ function LoanApplication() {
         }));
     }, [step]);
 
-    useEffect(() => {
-        if (step !== 2) return;
-
-        const suggestedIfscCode = String(
-            savedBankSuggestion?.ifscCode
-            || moneyOneState.selectedAccount?.ifscCode
-            || fetchedData?.camsProfile?.ifscCode
-            || loanJourney?.ifscCode
-            || ''
-        ).trim().toUpperCase();
-
-        if (!suggestedIfscCode) {
-            return;
-        }
-
-        setBankDetails((prev) => {
-            const nextIfscCode = prev.ifscCode || suggestedIfscCode;
-
-            if (nextIfscCode === prev.ifscCode) {
-                return prev;
-            }
-
-            return {
-                ...prev,
-                ifscCode: nextIfscCode
-            };
-        });
-    }, [
-        step,
-        savedBankSuggestion?.ifscCode,
-        moneyOneState.selectedAccount?.ifscCode,
-        fetchedData?.camsProfile?.ifscCode,
-        loanJourney?.ifscCode
-    ]);
-
     const stopCameraStream = () => {
         if (cameraRetryTimeoutRef.current) {
             window.clearTimeout(cameraRetryTimeoutRef.current);

@@ -580,9 +580,6 @@ const LoginPage = () => {
                         </div>
                         
                         <div className="form-group slide-down">
-                            <div style={{ marginBottom: '8px', fontSize: '1.05rem', fontWeight: 700, color: '#b45309' }}>
-                                Please enter your PAN number before requesting OTP.
-                            </div>
                             <label htmlFor="panNumber" className="mobile-otp-label">PAN Number <span className="required">*</span></label>
                             <input
                                 type="text"
@@ -682,11 +679,6 @@ const LoginPage = () => {
                                     disabled={
                                         isSendingOtp
                                         || otpCooldown > 0
-                                        || !String(formData.mobile || '').trim()
-                                        || !isValidMobileNumber(formData.mobile)
-                                        || !isValidPanNumber(formData.panNumber)
-                                        || !formData.consent
-                                        || !formData.consentTerms
                                     }
                                 >
                                     {isSendingOtp

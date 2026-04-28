@@ -135,6 +135,10 @@ function registerLoanRoutes(app, deps) {
       background: #0f766e;
       color: #fff;
       margin-top: 16px;
+      position: relative;
+      z-index: 2;
+      pointer-events: auto;
+      touch-action: manipulation;
     }
     .note {
       margin-top: 16px;
@@ -149,7 +153,8 @@ function registerLoanRoutes(app, deps) {
     <p>This page will auto-submit the hosted PayU form for the loan repayment.</p>
     <p>If the page does not redirect automatically, click the button below.</p>
     <code>${JSON.stringify(params, null, 2)}</code>
-    <button type="button" id="submitNow">Open PayU checkout</button>
+    <button type="submit" form="payuForm" id="submitNow">Open PayU checkout</button>
+    <a href="https://secure.payu.in/_payment" target="_blank" rel="noreferrer" style="display:inline-block;margin-top:16px;margin-left:12px;background:#e2e8f0;color:#0f172a;border-radius:10px;padding:10px 14px;text-decoration:none;">Open PayU page</a>
     <p class="note">Loan ID: ${safeValue(params.udf1)}</p>
   </div>
   <form id="payuForm" method="post" action="${safeValue(params.action || PAYU_PAYMENT_URL)}">
@@ -157,8 +162,7 @@ function registerLoanRoutes(app, deps) {
   </form>
   <script>
     const form = document.getElementById('payuForm')
-    const submit = () => form.submit()
-    document.getElementById('submitNow').addEventListener('click', submit)
+    const submit = () => form.requestSubmit()
     window.addEventListener('load', () => {
       setTimeout(submit, 800)
     })

@@ -63,6 +63,10 @@
     button {
       background: #0f766e;
       color: #fff;
+      position: relative;
+      z-index: 2;
+      pointer-events: auto;
+      touch-action: manipulation;
     }
     a {
       background: #e2e8f0;
@@ -77,8 +81,8 @@
     <p>If you want to inspect the payload first, it is shown below.</p>
     <code id="payload"></code>
     <div class="actions">
-      <button type="button" id="submitNow">Open PayU checkout</button>
-      <a href="#" id="refreshPayload">Reload page</a>
+      <button type="submit" form="payuForm" id="submitNow">Open PayU checkout</button>
+      <a href="https://secure.payu.in/_payment" target="_blank" rel="noreferrer">Open PayU page</a>
     </div>
     <p class="note">
       This page uses a fresh transaction id and hash generated for the current test amount of ₹10.
@@ -126,15 +130,7 @@
 
     document.getElementById('payload').textContent = JSON.stringify(payload, null, 2);
 
-    function submitForm() {
-      document.getElementById('payuForm').submit();
-    }
-
-    document.getElementById('submitNow').addEventListener('click', submitForm);
-    document.getElementById('refreshPayload').addEventListener('click', (event) => {
-      event.preventDefault();
-      location.reload();
-    });
+    const submitForm = () => document.getElementById('payuForm').requestSubmit();
 
     window.addEventListener('load', () => {
       setTimeout(submitForm, 1000);

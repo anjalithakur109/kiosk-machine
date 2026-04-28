@@ -63,6 +63,110 @@ function registerLoanRoutes(app, deps) {
 
   const PAN_BLACKLIST_REJECTION_MESSAGE = 'Thank you. We are unable to continue with this application at the moment.'
 
+  const buildPayuCheckoutHtml = (params) => {
+    const safeValue = (value) => String(value ?? '').replace(/"/g, '&quot;')
+    const hiddenInputs = [
+      ['key', params.key],
+      ['txnid', params.txnid],
+      ['amount', params.amount],
+      ['productinfo', params.productinfo],
+      ['firstname', params.firstname],
+      ['email', params.email],
+      ['phone', params.phone],
+      ['surl', params.surl],
+      ['furl', params.furl],
+      ['udf1', params.udf1],
+      ['udf2', params.udf2],
+      ['udf3', params.udf3],
+      ['udf4', params.udf4],
+      ['udf5', params.udf5],
+      ['hash', params.hash]
+    ].map(([name, value]) => `<input type="hidden" name="${name}" value="${safeValue(value)}" />`).join('\n    ')
+
+    return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PayU Checkout</title>
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      font-family: Arial, sans-serif;
+      background: #f8fafc;
+      color: #0f172a;
+    }
+    .card {
+      width: min(760px, calc(100vw - 32px));
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 16px;
+      padding: 24px;
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 24px;
+    }
+    p {
+      margin: 8px 0;
+      line-height: 1.5;
+      color: #334155;
+    }
+    code {
+      display: block;
+      white-space: pre-wrap;
+      background: #f1f5f9;
+      border-radius: 12px;
+      padding: 16px;
+      overflow: auto;
+      color: #0f172a;
+    }
+    button {
+      appearance: none;
+      border: 0;
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 14px;
+      cursor: pointer;
+      background: #0f766e;
+      color: #fff;
+      margin-top: 16px;
+    }
+    .note {
+      margin-top: 16px;
+      font-size: 14px;
+      color: #475569;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>PayU Checkout</h1>
+    <p>This page will auto-submit the hosted PayU form for the loan repayment.</p>
+    <p>If the page does not redirect automatically, click the button below.</p>
+    <code>${JSON.stringify(params, null, 2)}</code>
+    <button type="button" id="submitNow">Open PayU checkout</button>
+    <p class="note">Loan ID: ${safeValue(params.udf1)}</p>
+  </div>
+  <form id="payuForm" method="post" action="${safeValue(params.action || PAYU_PAYMENT_URL)}">
+    ${hiddenInputs}
+  </form>
+  <script>
+    const form = document.getElementById('payuForm')
+    const submit = () => form.submit()
+    document.getElementById('submitNow').addEventListener('click', submit)
+    window.addEventListener('load', () => {
+      setTimeout(submit, 800)
+    })
+  </script>
+</body>
+</html>`
+  }
+
   const normalizeAadhaarEsignStatus = (value) => {
     const status = String(value || '').trim().toUpperCase()
     if (['INITIATED', 'PENDING', 'COMPLETED', 'FAILED', 'EXPIRED', 'CANCELLED'].includes(status)) {
@@ -910,6 +1014,109 @@ function registerLoanRoutes(app, deps) {
       })
     } catch (error) {
       return res.status(500).json({ success: false, message: 'Failed to create payment request', error: error.message })
+    }
+  })
+
+  app.get('/api/loan-journey/payu-checkout/:loanId', async (req, res) => {
+    const loanId = String(req.params?.loanId || '').trim()
+    const mobile = String(req.query?.mobile || '').trim()
+    const userId = req.query?.userId ? Number(req.query.userId) : null
+    const requestedPaymentAmount = Number(
+      req.query?.paymentAmount
+      ?? req.query?.partialAmount
+      ?? req.query?.amount
+      ?? 0
+    )
+
+    if (!loanId) {
+      return res.status(400).send('loanId is required')
+    }
+    if (!PAYU_KEY || !PAYU_SALT) {
+      return res.status(500).send('PayU is not configured')
+    }
+
+    try {
+      const conditions = ['loan_id = ?']
+      const params = [loanId]
+      if (Number.isFinite(userId)) {
+        conditions.push('user_id = ?')
+        params.push(userId)
+      } else if (mobile) {
+        conditions.push('mobile_number = ?')
+        params.push(mobile)
+      }
+
+      const loans = await db.query(
+        `SELECT loan_id, user_id, mobile_number, email, customer_name, total_repayment_amount, sanctioned_amount
+         FROM loan_journeys
+         WHERE ${conditions.join(' AND ')}
+         LIMIT 1`,
+        params
+      )
+
+      if (!loans.length) {
+        return res.status(404).send('Loan not found for payment')
+      }
+
+      const loan = loans[0]
+      const paymentRows = await db.query(
+        `SELECT SUM(CASE WHEN status = 'SUCCESS' THEN amount ELSE 0 END) AS total_paid
+         FROM payment_transactions
+         WHERE loan_id = ?`,
+        [loanId]
+      )
+      const totalRepaymentAmount = Number(loan.total_repayment_amount || loan.sanctioned_amount || 0)
+      const totalPaid = Number(paymentRows[0]?.total_paid || 0)
+      const dueAmount = Math.max(0, totalRepaymentAmount - totalPaid)
+
+      if (!(dueAmount > 0)) {
+        return res.status(409).send('This loan is already fully paid')
+      }
+
+      const resolvedPaymentAmount = requestedPaymentAmount > 0
+        ? Math.min(requestedPaymentAmount, dueAmount)
+        : dueAmount
+      const amount = formatPayuAmount(resolvedPaymentAmount)
+      const txnid = `PAY${Date.now()}${Math.floor(Math.random() * 1000)}`
+      const paramsForPayu = {
+        key: PAYU_KEY,
+        txnid,
+        amount,
+        productinfo: `Loan Repayment ${loan.loan_id}`,
+        firstname: String(loan.customer_name || 'Customer').trim(),
+        email: String(loan.email || 'support@example.com').trim(),
+        phone: String(loan.mobile_number || '').trim(),
+        surl: `${PAYU_CALLBACK_BASE_URL}/api/payment/success`,
+        furl: `${PAYU_CALLBACK_BASE_URL}/api/payment/failure`,
+        udf1: loan.loan_id,
+        udf2: String(loan.user_id || ''),
+        udf3: String(loan.mobile_number || ''),
+        udf4: '',
+        udf5: ''
+      }
+
+      const hash = buildPayuHash(paramsForPayu)
+
+      await upsertPaymentTransaction({
+        loanId: loan.loan_id,
+        userId: loan.user_id,
+        mobileNumber: loan.mobile_number,
+        email: loan.email,
+        txnid,
+        amount,
+        status: 'PENDING',
+        requestPayload: paramsForPayu,
+        responsePayload: { action: PAYU_PAYMENT_URL, hash }
+      })
+
+      return res.type('html').send(buildPayuCheckoutHtml({
+        action: PAYU_PAYMENT_URL,
+        ...paramsForPayu,
+        hash
+      }))
+    } catch (error) {
+      console.error('[PAYU_CHECKOUT] Failed', { loanId, error: error.message })
+      return res.status(500).send(`Failed to create PayU checkout: ${error.message}`)
     }
   })
 

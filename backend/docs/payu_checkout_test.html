@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PayU Checkout Test</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: #f8fafc;
+      color: #0f172a;
+    }
+    .card {
+      width: min(760px, calc(100vw - 32px));
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 16px;
+      padding: 24px;
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 24px;
+    }
+    p {
+      margin: 8px 0;
+      line-height: 1.5;
+      color: #334155;
+    }
+    code {
+      display: block;
+      white-space: pre-wrap;
+      background: #f1f5f9;
+      border-radius: 12px;
+      padding: 16px;
+      overflow: auto;
+      color: #0f172a;
+    }
+    .note {
+      margin-top: 16px;
+      font-size: 14px;
+      color: #475569;
+    }
+    .actions {
+      margin-top: 16px;
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    button, a {
+      appearance: none;
+      border: 0;
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 14px;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    button {
+      background: #0f766e;
+      color: #fff;
+    }
+    a {
+      background: #e2e8f0;
+      color: #0f172a;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>PayU Checkout Test</h1>
+    <p>This page auto-submits a hosted PayU checkout for loan <strong>FC202604161047564213</strong>.</p>
+    <p>If you want to inspect the payload first, it is shown below.</p>
+    <code id="payload"></code>
+    <div class="actions">
+      <button type="button" id="submitNow">Open PayU checkout</button>
+      <a href="#" id="refreshPayload">Reload page</a>
+    </div>
+    <p class="note">
+      This page uses a fresh transaction id and hash generated for the current test amount of ₹10.
+      If you regenerate the payment request later, you should replace the values in this file.
+    </p>
+  </div>
+
+  <form id="payuForm" method="post" action="https://secure.payu.in/_payment">
+    <input type="hidden" name="key" value="TXQQXg" />
+    <input type="hidden" name="txnid" value="PAY1777402370461454" />
+    <input type="hidden" name="amount" value="10.00" />
+    <input type="hidden" name="productinfo" value="Loan Repayment FC202604161047564213" />
+    <input type="hidden" name="firstname" value="HARSH" />
+    <input type="hidden" name="email" value="prabhusingh12296@gmail.com" />
+    <input type="hidden" name="phone" value="9654999930" />
+    <input type="hidden" name="surl" value="https://app.finncube.com/api/payment/success" />
+    <input type="hidden" name="furl" value="https://app.finncube.com/api/payment/failure" />
+    <input type="hidden" name="udf1" value="FC202604161047564213" />
+    <input type="hidden" name="udf2" value="69" />
+    <input type="hidden" name="udf3" value="9654999930" />
+    <input type="hidden" name="udf4" value="" />
+    <input type="hidden" name="udf5" value="" />
+    <input type="hidden" name="hash" value="d4ba3fcabb3c966f29217dfcbf2d4da2dfa4be789348772e62244ad25beb7910cd499d68fc0f8e6ef6de9c622144e663b97f0d4dbe6a1c4367e78ae815e95c94" />
+  </form>
+
+  <script>
+    const payload = {
+      action: "https://secure.payu.in/_payment",
+      key: "TXQQXg",
+      txnid: "PAY1777402370461454",
+      amount: "10.00",
+      productinfo: "Loan Repayment FC202604161047564213",
+      firstname: "HARSH",
+      email: "prabhusingh12296@gmail.com",
+      phone: "9654999930",
+      surl: "https://app.finncube.com/api/payment/success",
+      furl: "https://app.finncube.com/api/payment/failure",
+      udf1: "FC202604161047564213",
+      udf2: "69",
+      udf3: "9654999930",
+      udf4: "",
+      udf5: "",
+      hash: "d4ba3fcabb3c966f29217dfcbf2d4da2dfa4be789348772e62244ad25beb7910cd499d68fc0f8e6ef6de9c622144e663b97f0d4dbe6a1c4367e78ae815e95c94"
+    };
+
+    document.getElementById('payload').textContent = JSON.stringify(payload, null, 2);
+
+    function submitForm() {
+      document.getElementById('payuForm').submit();
+    }
+
+    document.getElementById('submitNow').addEventListener('click', submitForm);
+    document.getElementById('refreshPayload').addEventListener('click', (event) => {
+      event.preventDefault();
+      location.reload();
+    });
+
+    window.addEventListener('load', () => {
+      setTimeout(submitForm, 1000);
+    });
+  </script>
+</body>
+</html>

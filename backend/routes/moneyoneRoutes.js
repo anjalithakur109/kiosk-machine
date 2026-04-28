@@ -249,6 +249,9 @@ function registerMoneyoneRoutes(app, deps) {
             FINDUIT_CONSENT_DEFAULT_FREQUENCY_VALUE
           ) || FINDUIT_CONSENT_DEFAULT_FREQUENCY_VALUE
         )
+        if (requestedFetchType === 'PERIODIC' && !String(providerPayload.consent || '').trim()) {
+          providerPayload.consent = 'Y'
+        }
         const reusableSession = await findMoneyoneSessionForWebhook({
           consentId: String(providerPayload.consentId || '').trim() || null,
           consentHandle: String(providerPayload.consentHandle || '').trim() || null,
@@ -465,9 +468,10 @@ function registerMoneyoneRoutes(app, deps) {
         requestPayload,
         responsePayload: error.payload || { error: error.message }
       })
+      const clientMessage = 'AA consent could not be started right now. Please try again.'
       return res.status(error.statusCode || 500).json({
         success: false,
-        message: error.message || 'Failed to create salary account consent',
+        message: clientMessage,
         error: error.payload || null
       })
     }

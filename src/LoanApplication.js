@@ -1293,7 +1293,6 @@ function LoanApplication() {
 
     const handleBackToDashboard = async () => {
         if (isSavingProgress) return;
-        setIsSavingProgress(true);
         try {
             const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
             if (autoSaveTimeoutRef.current) {
@@ -1308,6 +1307,7 @@ function LoanApplication() {
                 });
             }
         } finally {
+            setIsSavingProgress(false);
             navigate('/dashboard', { replace: true });
         }
     };
@@ -2567,6 +2567,7 @@ function LoanApplication() {
                 accountID: `USER-${storedUser.id || mobileNumber}`,
                 pan: panNumber || undefined,
                 fetchType: 'PERIODIC',
+                consent: 'Y',
                 months: 6,
                 frequencyUnit: 'MONTH',
                 frequencyValue: 1,
@@ -2595,7 +2596,7 @@ function LoanApplication() {
             const data = await response.json();
 
             if (!response.ok || !data.success) {
-                showPopup(data.message || "Unable to create salary account consent.", "error");
+                showPopup("AA consent could not be started right now. Please try again.", "warning");
                 setMoneyOneState((prev) => ({ ...prev, connecting: false }));
                 return;
             }

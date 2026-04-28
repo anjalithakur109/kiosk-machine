@@ -31,8 +31,9 @@ function registerAuthRoutes(app, deps) {
     normalizeMobileForComparison,
     PAN_MOBILE_MISMATCH_MESSAGE,
     getSavedPanVerification,
+    savePanVerificationToDb,
     extractPanLinkedMobile,
-    verifyPanWithSignzyPanFetchV3,
+    verifyPanWithDigitap,
     buildVerifiedFullName,
     updateUserRecordSafely,
     fetchAndStoreCrifCreditReportService,
@@ -793,9 +794,9 @@ function registerAuthRoutes(app, deps) {
 
     if (!panVerification || !panNumber) {
       try {
-        const panLookup = await verifyPanWithSignzyPanFetchV3(providedPanNumber, mobile)
-        const panLookupResult = panLookup?.normalizedResult || panLookup?.responseJson?.result || {}
-        const resolvedPanNumber = normalizePan(panLookupResult.pan || panLookupResult.number || providedPanNumber)
+        const panLookup = await verifyPanWithDigitap(providedPanNumber, mobile)
+        const panLookupResult = panLookup?.responseJson?.result || {}
+        const resolvedPanNumber = normalizePan(panLookupResult.pan || providedPanNumber)
         const resolvedName = buildVerifiedFullName(panLookupResult)
           || mobileUser?.full_name
           || leadRows[0]?.full_name
@@ -805,29 +806,7 @@ function registerAuthRoutes(app, deps) {
           isValid: Boolean(panLookup?.isValid),
           fromCache: false,
           clientRefNum: panLookup?.clientRefNum || null,
-          responseJson: {
-            ...(panLookup?.responseJson || {}),
-            result: {
-              ...panLookupResult,
-              pan: resolvedPanNumber,
-              name: resolvedName,
-              fullname: resolvedName,
-              first_name: panLookupResult.first_name || (resolvedName ? resolvedName.split(/\s+/)[0] : null),
-              middle_name: panLookupResult.middle_name || null,
-              last_name: panLookupResult.last_name || (resolvedName ? resolvedName.split(/\s+/).slice(1).join(' ') || null : null),
-              pan_type: panLookupResult.pan_type || panLookupResult.typeOfHolder || null,
-              aadhaar_linked: typeof panLookupResult.aadhaar_linked === 'boolean'
-                ? panLookupResult.aadhaar_linked
-                : panLookupResult.aadhaarSeedingStatusCode === 'Y'
-                  ? true
-                  : panLookupResult.aadhaarSeedingStatusCode === 'R'
-                    ? false
-                    : null,
-              mobile: panLookupResult.mobile || normalizeMobileForComparison(mobile),
-              address_json: panLookupResult.address_json || panLookupResult.address || {},
-              address: panLookupResult.address || panLookupResult.address_json || {}
-            }
-          }
+          responseJson: panLookup?.responseJson || {}
         }
         panData = panVerification.responseJson?.result || {}
         panNumber = resolvedPanNumber
@@ -875,6 +854,13 @@ function registerAuthRoutes(app, deps) {
       const targetUser = mobileUser || panUser || null
 
       if (targetUser) {
+        await savePanVerificationToDb({
+          userId: targetUser.id || null,
+          mobile: loginMobileForDb,
+          panNumber,
+          panVerification,
+          sourceMobile: mobile
+        })
         const updateFields = []
         const updateValues = []
         updateFields.push('pan_number = ?'); updateValues.push(panNumber)
@@ -1167,6 +1153,13 @@ function registerAuthRoutes(app, deps) {
         const resolvedKioskId = await resolveKioskId(process.env.REACT_APP_KIOSK_ID || req.body.kioskId || null)
         const insertSql = `INSERT INTO users (full_name, mobile_number, pan_number, registered_at_kiosk_id, registration_location) VALUES (?, ?, ?, ?, ?)`
         const insertResult = await db.execute(insertSql, [fullName, loginMobileForDb, panNumber, resolvedKioskId, location])
+        await savePanVerificationToDb({
+          userId: insertResult.insertId || null,
+          mobile: loginMobileForDb,
+          panNumber,
+          panVerification,
+          sourceMobile: mobile
+        })
         if ((!verifiedName || !isMeaningfulUserName(verifiedName)) && crifApplicantName && crifApplicantName !== fullName) {
           await updateUserRecordSafely(insertResult.insertId, { full_name: crifApplicantName }, {
             req,

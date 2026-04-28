@@ -238,20 +238,22 @@ function isDigilockerAuthorizationPendingError(error) {
 }
 const DIGITAP_PAN_URL = String(process.env.DIGITAP_PAN_URL || '').trim();
 const DIGITAP_PAN_AUTHORIZATION = String(process.env.DIGITAP_PAN_AUTHORIZATION || '').trim();
-const SIGNZY_PAN_FETCH_V3_URL = String(
-    process.env.SIGNZY_PAN_FETCH_V3_URL
-    || 'https://api.signzy.app/api/v3/pan/fetchV2'
+const SIGNZY_PAN_EXTENSIVE_URL = String(
+    process.env.SIGNZY_PAN_EXTENSIVE_URL
+    || process.env.SIGNZY_PAN_FETCH_V3_URL
+    || 'https://api.signzy.app/api/v3/panextensive'
 ).trim();
-const SIGNZY_PAN_FETCH_V3_AUTH_TOKEN = String(
-    process.env.SIGNZY_PAN_FETCH_V3_AUTH_TOKEN
+const SIGNZY_PAN_EXTENSIVE_AUTH_TOKEN = String(
+    process.env.SIGNZY_PAN_EXTENSIVE_AUTH_TOKEN
+    || process.env.SIGNZY_PAN_FETCH_V3_AUTH_TOKEN
     || process.env.SIGNZY_DIGILOCKER_AUTH_TOKEN
     || ''
 ).trim();
-const SIGNZY_PAN_FETCH_V3_RETURN_INDIVIDUAL_TAX_COMPLIANCE_INFO = String(
-    process.env.SIGNZY_PAN_FETCH_V3_RETURN_INDIVIDUAL_TAX_COMPLIANCE_INFO
-    || 'false'
-).trim().toLowerCase() === 'true';
-const SIGNZY_PAN_FETCH_V3_CONSENT = String(process.env.SIGNZY_PAN_FETCH_V3_CONSENT || 'Y').trim() || 'Y';
+const SIGNZY_PAN_EXTENSIVE_GET_STATUS_INFO = String(
+    process.env.SIGNZY_PAN_EXTENSIVE_GET_STATUS_INFO
+    || process.env.SIGNZY_PAN_FETCH_V3_RETURN_INDIVIDUAL_TAX_COMPLIANCE_INFO
+    || 'true'
+).trim().toLowerCase() !== 'false';
 const SIGNZY_BANK_VERIFICATION_URL = String(process.env.SIGNZY_BANK_VERIFICATION_URL || '').trim();
 const SIGNZY_PENNY_DROP_URL = String(process.env.SIGNZY_PENNY_DROP_URL || '').trim();
 const SIGNZY_UPLOAD_DOC_SIGN_CONFIG_URL = String(process.env.SIGNZY_UPLOAD_DOC_SIGN_CONFIG_URL || '').trim();
@@ -7281,21 +7283,20 @@ async function verifyPanWithDigitap(pan, mobile) {
 }
 
 async function verifyPanWithSignzyPanFetchV3(pan, mobile) {
-    if (!SIGNZY_PAN_FETCH_V3_URL || !SIGNZY_PAN_FETCH_V3_AUTH_TOKEN) {
-        throw new Error('Signzy PAN Fetch V3 is not configured');
+    if (!SIGNZY_PAN_EXTENSIVE_URL || !SIGNZY_PAN_EXTENSIVE_AUTH_TOKEN) {
+        throw new Error('Signzy PAN Extensive is not configured');
     }
 
     const clientRefNum = `${mobile || 'client'}-${Date.now()}`;
-    const response = await fetch(SIGNZY_PAN_FETCH_V3_URL, {
+    const response = await fetch(SIGNZY_PAN_EXTENSIVE_URL, {
         method: 'POST',
         headers: {
-            Authorization: SIGNZY_PAN_FETCH_V3_AUTH_TOKEN,
+            Authorization: SIGNZY_PAN_EXTENSIVE_AUTH_TOKEN,
             'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-            number: pan,
-            returnIndividualTaxComplianceInfo: SIGNZY_PAN_FETCH_V3_RETURN_INDIVIDUAL_TAX_COMPLIANCE_INFO ? 'true' : 'false',
-            consent: SIGNZY_PAN_FETCH_V3_CONSENT
+            panNumber: pan,
+            getStatusInfo: SIGNZY_PAN_EXTENSIVE_GET_STATUS_INFO
         })
     });
 
@@ -7308,49 +7309,61 @@ async function verifyPanWithSignzyPanFetchV3(pan, mobile) {
     }
 
     if (!response.ok) {
-        const message = extractProviderErrorMessage(responseJson, `Signzy PAN Fetch V3 failed with status ${response.status}`);
+        const message = extractProviderErrorMessage(responseJson, `Signzy PAN Extensive failed with status ${response.status}`);
         const err = new Error(message);
         err.statusCode = response.status;
         err.payload = responseJson;
         throw err;
     }
 
-    const result = responseJson?.result || {};
+    const result = responseJson?.result && typeof responseJson.result === 'object'
+        ? responseJson.result
+        : responseJson && typeof responseJson === 'object'
+            ? responseJson
+            : {};
     const normalizedResult = {
-        pan: normalizePan(result.number || pan),
-        name: String(result.name || '').trim() || null,
-        fullname: String(result.name || '').trim() || null,
-        first_name: String(result.firstName || '').trim() || null,
-        middle_name: String(result.middleName || '').trim() || null,
-        last_name: String(result.lastName || '').trim() || null,
+        pan: normalizePan(result.number || result.pan || pan),
+        name: String(result.name || result.fullName || '').trim() || null,
+        fullname: String(result.name || result.fullName || '').trim() || null,
+        first_name: String(result.firstName || result.first_name || '').trim() || null,
+        middle_name: String(result.middleName || result.middle_name || '').trim() || null,
+        last_name: String(result.lastName || result.last_name || '').trim() || null,
         title: String(result.title || '').trim() || null,
-        pan_type: String(result.typeOfHolder || '').trim() || null,
+        pan_type: String(result.typeOfHolder || result.panType || result.category || '').trim() || null,
         is_individual: typeof result.isIndividual === 'boolean' ? result.isIndividual : null,
         is_valid: typeof result.isValid === 'boolean' ? result.isValid : null,
         pan_status: String(result.panStatus || '').trim() || null,
         pan_status_code: String(result.panStatusCode || '').trim() || null,
-        aadhaar_linked: result.aadhaarSeedingStatusCode === 'Y'
+        aadhaar_linked: typeof result.aadhaarLinked === 'boolean'
+            ? result.aadhaarLinked
+            : result.aadhaarSeedingStatusCode === 'Y'
             ? true
             : result.aadhaarSeedingStatusCode === 'R'
                 ? false
                 : null,
         aadhaar_seeding_status: String(result.aadhaarSeedingStatus || '').trim() || null,
         aadhaar_seeding_status_code: String(result.aadhaarSeedingStatusCode || '').trim() || null,
+        masked_aadhaar_number: String(result.maskedAadhaarNumber || '').trim() || null,
         individual_tax_compliance_status: String(result.individualTaxComplianceStatus || '').trim() || null,
         last_updated_on: String(result.lastUpdatedOn || '').trim() || null,
         update_timestamp: result.updatetTimestamp ?? null,
-        gender: null,
-        dob: null,
+        gender: String(result.gender || '').trim() || null,
+        dob: String(result.dateOfBirth || result.dob || '').trim() || null,
         mobile: normalizeMobileForComparison(mobile) || null,
-        email: null,
-        address_json: {},
-        address: {},
+        email: String(result.emailId || result.email || '').trim() || null,
+        address_json: result.address || result.address_json || {},
+        address: result.address || result.address_json || {},
         rawResult: result
+    };
+
+    const responseJsonWithResult = {
+        ...(responseJson && typeof responseJson === 'object' ? responseJson : {}),
+        result: normalizedResult
     };
 
     return {
         isValid: Boolean(result.isValid),
-        responseJson,
+        responseJson: responseJsonWithResult,
         normalizedResult,
         clientRefNum
     };
@@ -7412,6 +7425,103 @@ async function getSavedPanVerification(pan, userId = null, mobile = null) {
             result
         }
     };
+}
+
+async function savePanVerificationToDb({
+    userId = null,
+    mobile = null,
+    panNumber,
+    panVerification,
+    sourceMobile = null
+}) {
+    const normalizedPan = normalizePan(panNumber || panVerification?.responseJson?.result?.pan || '')
+    if (!normalizedPan || !panVerification?.responseJson) return null
+
+    const result = panVerification.responseJson?.result || {}
+    const addressJson = result.address_json || result.address || {}
+    const apiResultCodeRaw = panVerification.responseJson?.result_code
+        ?? panVerification.responseJson?.http_response_code
+        ?? null
+    const apiResultCode = apiResultCodeRaw === null || typeof apiResultCodeRaw === 'undefined' || apiResultCodeRaw === ''
+        ? null
+        : Number(apiResultCodeRaw)
+    const requestId = panVerification.responseJson?.request_id || null
+    const clientRefNum = panVerification.responseJson?.client_ref_num || panVerification.clientRefNum || null
+    const normalizedMobile = normalizeMobileForComparison(mobile || sourceMobile || result.mobile || result.mobileNumber || '')
+    const existingRows = await db.query(
+        `SELECT id
+         FROM pan_details
+         WHERE (? IS NOT NULL AND user_id = ?)
+            OR pan = ?
+         ORDER BY verified_at DESC, id DESC
+         LIMIT 1`,
+        [Number.isFinite(userId) ? userId : null, Number.isFinite(userId) ? userId : null, normalizedPan]
+    )
+    const existingRow = existingRows[0] || null
+
+    const values = [
+        Number.isFinite(userId) ? userId : null,
+        normalizedMobile || String(mobile || sourceMobile || '').trim(),
+        normalizedPan,
+        result.pan_type || result.typeOfHolder || result.panType || null,
+        result.fullname || result.name || null,
+        result.first_name || result.firstName || null,
+        result.middle_name || result.middleName || null,
+        result.last_name || result.lastName || null,
+        result.gender || null,
+        result.aadhaar_number || result.maskedAadhaarNumber || null,
+        typeof result.aadhaar_linked === 'boolean' ? result.aadhaar_linked : result.aadhaarLinked === true ? true : result.aadhaarLinked === false ? false : null,
+        result.dob || result.dateOfBirth || null,
+        result.mobile || result.mobileNumber || null,
+        result.email || result.emailId || null,
+        JSON.stringify(addressJson || {}),
+        Number.isFinite(apiResultCode) ? apiResultCode : null,
+        requestId,
+        clientRefNum,
+        JSON.stringify(panVerification.responseJson)
+    ]
+
+    if (existingRow?.id) {
+        await db.execute(
+            `UPDATE pan_details
+             SET user_id = ?,
+                 mobile_number = ?,
+                 pan = ?,
+                 pan_type = ?,
+                 fullname = ?,
+                 first_name = ?,
+                 middle_name = ?,
+                 last_name = ?,
+                 gender = ?,
+                 aadhaar_number = ?,
+                 aadhaar_linked = ?,
+                 dob = ?,
+                 mobile = ?,
+                 email = ?,
+                 address_json = ?,
+                 api_result_code = ?,
+                 request_id = ?,
+                 client_ref_num = ?,
+                 response_payload = ?,
+                 verified_at = NOW()
+             WHERE id = ?`,
+            [...values, existingRow.id]
+        )
+    } else {
+        await db.execute(
+            `INSERT INTO pan_details
+             (user_id, mobile_number, pan, pan_type, fullname, first_name, middle_name, last_name, gender, aadhaar_number, aadhaar_linked, dob, mobile, email, address_json, api_result_code, request_id, client_ref_num, response_payload, verified_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+            values
+        )
+    }
+
+    return {
+        pan: normalizedPan,
+        userId: Number.isFinite(userId) ? userId : null,
+        mobile_number: normalizedMobile || String(mobile || sourceMobile || '').trim(),
+        responseJson: panVerification.responseJson
+    }
 }
 
 function normalizeMobileForComparison(value) {
@@ -8831,6 +8941,7 @@ registerEligibilityRoutes(app, {
     fetchImpl: fetch,
     normalizePan,
     verifyPanWithDigitap,
+    savePanVerificationToDb,
     fetchAndStoreCrifCreditReportService,
     CRIF_API_URL,
     CRIF_CUSTOMER_ID,
@@ -9081,9 +9192,9 @@ registerAuthRoutes(app, {
     normalizeMobileForComparison,
     PAN_MOBILE_MISMATCH_MESSAGE,
     getSavedPanVerification,
+    savePanVerificationToDb,
     extractPanLinkedMobile,
     verifyPanWithDigitap,
-    verifyPanWithSignzyPanFetchV3,
     buildVerifiedFullName,
     updateUserRecordSafely,
     fetchAndStoreCrifCreditReportService,

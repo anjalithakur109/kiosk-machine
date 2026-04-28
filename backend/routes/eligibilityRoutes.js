@@ -17,6 +17,7 @@ function registerEligibilityRoutes(app, deps) {
     fetchImpl,
     normalizePan,
     verifyPanWithDigitap,
+    savePanVerificationToDb,
     fetchAndStoreCrifCreditReportService,
     CRIF_API_URL,
     CRIF_CUSTOMER_ID,
@@ -156,6 +157,13 @@ function registerEligibilityRoutes(app, deps) {
           })
         }
         panData = panVerification.responseJson.result || {}
+        await savePanVerificationToDb({
+          userId: Number.isFinite(userId) ? userId : null,
+          mobile,
+          panNumber,
+          panVerification,
+          sourceMobile: mobile
+        })
       }
 
       const creditReport = await fetchAndStoreCrifCreditReportService({

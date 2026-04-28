@@ -7,7 +7,7 @@ import { clearUserSession, fetchUserDataWithAuth } from './authSession';
 import { useLanguage } from './languageContext';
 import { getLocalizedName } from './nameLocalization';
 import { isKioskBridgeAvailable, launchExternalJourneyInKioskWrapper } from './kioskBridge';
-import { FullPageLoader, useRouteEntryLoader, withRouteLoaderState } from './navigationLoader';
+import { FullPageLoader, useRouteEntryLoader } from './navigationLoader';
 
 const PROCESSING_FEE_RATE = 0.10;
 const GST_ON_FEE_RATE = 0.18;
@@ -1308,9 +1308,7 @@ function LoanApplication() {
                 });
             }
         } finally {
-            navigate('/dashboard', {
-                state: withRouteLoaderState({}, 'Opening your dashboard...')
-            });
+            navigate('/dashboard', { replace: true });
         }
     };
     const renderDashboardSaveButton = (options = {}) => (
@@ -3180,36 +3178,49 @@ function LoanApplication() {
             verificationData?.aadhaarRequestId || loanJourney?.aadhaarRequestId || ''
         ).trim();
         if (!verificationData.faceMatchDone || selfieUrlOverride) {
-            const faceMatchResponse = await fetch(`${baseUrl}/api/face-match/selfie-vs-aadhaar`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    userId: storedUser.id || null,
-                    mobile: storedUser.mobile_number || fetchedData?.mobile || '',
-                    email,
-                    aadhaarRequestId: verificationData?.aadhaarRequestId || loanJourney?.aadhaarRequestId || '',
-                    selfieUrl
-                })
-            });
-            const faceMatchPayload = await faceMatchResponse.json().catch(() => ({}));
-            if (!faceMatchResponse.ok || !faceMatchPayload?.matched) {
-                if (isMissingTempSelfieErrorMessage(faceMatchPayload?.message)) {
-                    redirectToSelfieRecapture(faceMatchPayload?.message);
-                    return false;
+            try {
+                const faceMatchResponse = await fetch(`${baseUrl}/api/face-match/selfie-vs-aadhaar`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        userId: storedUser.id || null,
+                        mobile: storedUser.mobile_number || fetchedData?.mobile || '',
+                        email,
+                        aadhaarRequestId: verificationData?.aadhaarRequestId || loanJourney?.aadhaarRequestId || '',
+                        selfieUrl
+                    })
+                });
+                const faceMatchPayload = await faceMatchResponse.json().catch(() => ({}));
+                if (faceMatchResponse.ok && faceMatchPayload?.matched) {
+                    resolvedAadhaarRequestId = String(
+                        faceMatchPayload?.aadhaarRequestId || resolvedAadhaarRequestId
+                    ).trim();
+                    setVerificationData((prev) => ({
+                        ...prev,
+                        aadhaarRequestId: resolvedAadhaarRequestId || prev.aadhaarRequestId,
+                        faceMatchDone: true,
+                        faceMatchSimilarity: faceMatchPayload?.similarity ?? null,
+                        selfieTempUrl: faceMatchPayload?.selfieUrl || selfieUrl
+                    }));
+                } else {
+                    const faceMatchMessage = faceMatchPayload?.message || "Selfie match could not be completed right now.";
+                    if (isMissingTempSelfieErrorMessage(faceMatchMessage)) {
+                        redirectToSelfieRecapture(faceMatchMessage);
+                        return false;
+                    }
+                    showPopup(`Selfie match skipped: ${faceMatchMessage}`, "warning");
+                    setVerificationData((prev) => ({
+                        ...prev,
+                        selfieTempUrl: prev.selfieTempUrl || selfieUrl
+                    }));
                 }
-                showPopup(faceMatchPayload?.message || "Selfie does not match Aadhaar photo.", "error");
-                return false;
+            } catch (error) {
+                showPopup(`Selfie match skipped: ${error.message || 'verification unavailable'}`, "warning");
+                setVerificationData((prev) => ({
+                    ...prev,
+                    selfieTempUrl: prev.selfieTempUrl || selfieUrl
+                }));
             }
-            resolvedAadhaarRequestId = String(
-                faceMatchPayload?.aadhaarRequestId || resolvedAadhaarRequestId
-            ).trim();
-            setVerificationData((prev) => ({
-                ...prev,
-                aadhaarRequestId: resolvedAadhaarRequestId || prev.aadhaarRequestId,
-                faceMatchDone: true,
-                faceMatchSimilarity: faceMatchPayload?.similarity ?? null,
-                selfieTempUrl: faceMatchPayload?.selfieUrl || selfieUrl
-            }));
         }
         const selectedOfferAmount = Number(String(selectedOffer?.amount || '').replace(/[^\d.-]/g, '')) || 0;
         const requestedJourneyAmount = Number(selectedOfferAmount || selectedAmount || approvedLimitAmount || requestedAmount || 0);

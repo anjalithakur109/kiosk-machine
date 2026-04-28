@@ -146,16 +146,12 @@ function buildDigilockerSmsMessage(url) {
     return `Finncube Aadhaar verification link: ${url} Open this secure link to continue Digilocker authorization.`;
 }
 
+const SANCTION_LETTER_SMS_TEMPLATE = 'Dear Customer Please click the link below to download the sanction Letter. {#var#} Thanks Team Finncube';
+
 function buildSanctionLetterSmsMessage(url) {
-    return [
-        'Dear Customer',
-        '',
-        'Please click the link below to view your sanction letter.',
-        url,
-        '',
-        'Thanks',
-        'Team Finncube'
-    ].join('\n');
+    const sanitizedUrl = String(url || '').trim();
+    if (!sanitizedUrl) return SANCTION_LETTER_SMS_TEMPLATE;
+    return SANCTION_LETTER_SMS_TEMPLATE.replace('{#var#}', sanitizedUrl);
 }
 
 function getSanctionLetterLinkSecret() {
@@ -2377,6 +2373,7 @@ function extractSalaryFromTransactions(accounts = []) {
             latestSalaryAmount: null,
             latestSalaryDate: null,
             latestSalaryNarration: null,
+            salaryWindowMonths: 0,
             salaryCreditCount: 0
         };
     }
@@ -2386,7 +2383,8 @@ function extractSalaryFromTransactions(accounts = []) {
         latestSalaryAmount: inferredSalary.latestSalaryAmount,
         latestSalaryDate: inferredSalary.latestSalaryDate,
         latestSalaryNarration: inferredSalary.latestSalaryNarration,
-        salaryCreditCount: inferredSalary.salaryCreditCountLast3Months
+        salaryWindowMonths: inferredSalary.salaryWindowMonths || inferredSalary.matchedMonthCount || 0,
+        salaryCreditCount: inferredSalary.salaryCreditCountLastWindowMonths || inferredSalary.salaryCreditCountLast3Months || 0
     };
 }
 
@@ -2435,8 +2433,79 @@ function buildCamsSalaryProfile(payload = {}, normalized = {}, model = null) {
         latestSalaryAmount: txnSalary.latestSalaryAmount,
         latestSalaryDate: txnSalary.latestSalaryDate,
         latestSalaryNarration: txnSalary.latestSalaryNarration,
+        salaryWindowMonths: txnSalary.salaryWindowMonths || 0,
         salaryCreditCount: txnSalary.salaryCreditCount
     };
+}
+
+function coerceObjectArray(value) {
+    if (!value) return [];
+    if (Array.isArray(value)) {
+        return value.filter((item) => item && typeof item === 'object');
+    }
+    return typeof value === 'object' ? [value] : [];
+}
+
+function normalizeCamsProcessedTransaction(txn = {}, txnIndex = 0, defaults = {}) {
+    if (!txn || typeof txn !== 'object') return null;
+
+    return {
+        categoryGroup: String(defaults.categoryGroup || 'DIRECT').trim().toUpperCase() || 'DIRECT',
+        categoryName: defaults.categoryName == null ? null : String(defaults.categoryName).trim() || null,
+        txnIndex,
+        txnId: String(txn.txnId || txn.txn_id || txn.id || '').trim() || null,
+        transactionTimestamp: String(txn.transactionTimestamp || txn.transaction_timestamp || txn.valueDate || txn.value_date || '').trim() || null,
+        txnType: String(txn.type || defaults.defaultTxnType || 'CREDIT').trim().toUpperCase() || 'CREDIT',
+        amount: normalizeDecimal(txn.amount),
+        classification: String(txn.classification || '').trim() || null,
+        counterParty: String(txn.counterParty || txn.counter_party || '').trim() || null,
+        currentBalance: normalizeDecimal(txn.currentBalance || txn.current_balance),
+        instrument: String(txn.instrument || '').trim() || null,
+        txnMode: String(txn.mode || txn.txnMode || txn.txn_mode || '').trim() || null,
+        narration: String(txn.narration || '').trim() || null,
+        purpose: String(txn.purpose || '').trim() || null,
+        referenceId: txn.reference == null ? null : String(txn.reference).trim() || null
+    };
+}
+
+function collectCamsProcessedEntities(txnData = {}) {
+    const candidates = [
+        txnData?.data?.entity,
+        txnData?.data?.entities,
+        txnData?.data?.accounts,
+        txnData?.entity,
+        txnData?.entities,
+        txnData?.accounts,
+        txnData?.account
+    ];
+
+    const entities = [];
+    const seen = new Set();
+
+    for (const candidate of candidates) {
+        for (const entity of coerceObjectArray(candidate)) {
+            if (seen.has(entity)) continue;
+            seen.add(entity);
+            entities.push(entity);
+        }
+    }
+
+    return entities;
+}
+
+function collectDirectCamsTransactions(entity = {}) {
+    const sources = [
+        entity?.transactions,
+        entity?.transaction,
+        entity?.txns,
+        entity?.txn,
+        entity?.data?.transactions,
+        entity?.data?.transaction,
+        entity?.data?.txns,
+        entity?.data?.txn
+    ];
+
+    return sources.flatMap((source) => coerceObjectArray(source));
 }
 
 function buildCamsProcessedDataModel(payload = {}, normalized = {}) {
@@ -2448,7 +2517,7 @@ function buildCamsProcessedDataModel(payload = {}, normalized = {}) {
     const txnData = parseJsonObject(dataDetail.txnData);
     const jsonData = parseJsonObject(dataDetail.jsonData);
     const reportData = parseJsonObject(dataDetail.reportData);
-    const entities = Array.isArray(txnData?.data?.entity) ? txnData.data.entity : [];
+    const entities = collectCamsProcessedEntities(txnData);
 
     const accounts = [];
     let totalCategories = 0;
@@ -2515,16 +2584,37 @@ function buildCamsProcessedDataModel(payload = {}, normalized = {}) {
             });
         });
 
+        if (!transactions.length) {
+            const directTransactions = collectDirectCamsTransactions(entity);
+            directTransactions.forEach((txn, txnIndex) => {
+                const normalizedTxn = normalizeCamsProcessedTransaction(txn, txnIndex, {
+                    categoryGroup: 'DIRECT',
+                    categoryName: null,
+                    defaultTxnType: txn?.type || 'CREDIT'
+                });
+                if (normalizedTxn) {
+                    transactions.push(normalizedTxn);
+                }
+            });
+        }
+
         totalCategories += categories.length;
         totalTransactions += transactions.length;
 
         accounts.push({
             entityIndex,
-            accType: String(entity.accType || '').trim() || null,
-            accountNumberMasked: String(entity.acc_no || '').trim() || null,
-            bankName: String(entity.bank_name || '').trim() || null,
-            currentBalance: normalizeDecimal(entity.currentBalance),
-            endDate: String(entity.endDate || '').trim() || null,
+            accType: String(entity.accType || entity.accountType || entity.account_type || entity.type || '').trim() || null,
+            accountNumberMasked: String(
+                entity.acc_no ||
+                entity.accountNumberMasked ||
+                entity.account_number_masked ||
+                entity.accountNumber ||
+                entity.maskedAccountNumber ||
+                ''
+            ).trim() || null,
+            bankName: String(entity.bank_name || entity.bankName || entity.bankname || '').trim() || null,
+            currentBalance: normalizeDecimal(entity.currentBalance || entity.current_balance || entity.balance),
+            endDate: String(entity.endDate || entity.end_date || '').trim() || null,
             categories,
             transactions
         });

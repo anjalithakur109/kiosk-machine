@@ -242,13 +242,43 @@ function buildAaCompositeSignal(transactions = [], fallbackProfile = null) {
     }
   }
 
-  if (fallbackProfile?.salary_amount != null && Number(fallbackProfile.salary_credit_count || 0) >= 3) {
+  const fallbackSalaryCreditCount = Number(fallbackProfile?.salary_credit_count || 0)
+  const fallbackSalaryWindowMonths = Number(
+    fallbackProfile?.salary_window_months
+    || fallbackProfile?.salaryWindowMonths
+    || fallbackSalaryCreditCount
+    || 0
+  )
+
+  if (fallbackProfile?.salary_amount != null && fallbackSalaryWindowMonths >= 5) {
+    return {
+      monthlySalary: Number(fallbackProfile.salary_amount),
+      totalSalary: Number(fallbackProfile.salary_amount),
+      salarySource: 'ACCOUNT_AGGREGATOR',
+      salaryDetectionMode: 'AA_PROFILE_STABLE_5M',
+      salaryCreditCountLast3Months: fallbackSalaryCreditCount,
+      salaryCreditCountLastWindowMonths: fallbackSalaryCreditCount,
+      salaryWindowMonths: 5,
+      matchedMonthCount: null,
+      inferredEmployerName: null,
+      latestSalaryAmount: fallbackProfile.latest_salary_amount == null ? null : Number(fallbackProfile.latest_salary_amount),
+      latestSalaryDate: fallbackProfile.latest_salary_date || null,
+      latestSalaryNarration: fallbackProfile.latest_salary_narration || null,
+      confidence: 'LOW',
+      ...supplementalSignals,
+      ...bounceSignals
+    }
+  }
+
+  if (fallbackProfile?.salary_amount != null && fallbackSalaryCreditCount >= 3) {
     return {
       monthlySalary: Number(fallbackProfile.salary_amount),
       totalSalary: Number(fallbackProfile.salary_amount),
       salarySource: 'ACCOUNT_AGGREGATOR',
       salaryDetectionMode: 'AA_PROFILE_STABLE_3M',
-      salaryCreditCountLast3Months: Number(fallbackProfile.salary_credit_count || 0),
+      salaryCreditCountLast3Months: fallbackSalaryCreditCount,
+      salaryCreditCountLastWindowMonths: fallbackSalaryCreditCount,
+      salaryWindowMonths: fallbackSalaryWindowMonths >= 3 ? 3 : fallbackSalaryCreditCount,
       matchedMonthCount: null,
       inferredEmployerName: null,
       latestSalaryAmount: fallbackProfile.latest_salary_amount == null ? null : Number(fallbackProfile.latest_salary_amount),
@@ -266,6 +296,8 @@ function buildAaCompositeSignal(transactions = [], fallbackProfile = null) {
     salarySource: null,
     salaryDetectionMode: null,
     salaryCreditCountLast3Months: 0,
+    salaryCreditCountLastWindowMonths: 0,
+    salaryWindowMonths: 0,
     matchedMonthCount: 0,
     inferredEmployerName: null,
     latestSalaryAmount: null,
@@ -368,7 +400,7 @@ async function getRecentCamsSalarySignal({
         narration: row.narration || null,
         purpose: row.purpose || null
       }))
-      const inferredFromBatch = buildAaCompositeSignal(transactions, null)
+  const inferredFromBatch = buildAaCompositeSignal(transactions, null)
 
       if (inferredFromBatch?.monthlySalary != null || inferredFromBatch?.averageEligibleAaCreditsLast6Months != null) {
         return inferredFromBatch

@@ -429,11 +429,17 @@ function registerWebhookRoutes(app, deps) {
           camsWebhookEventId,
           source: 'general-ingest'
         })
-        const batchId = await ingestCamsProcessedData(payload, normalizedCams, {
+        let batchId = await ingestCamsProcessedData(payload, normalizedCams, {
           generalWebhookLogId,
           camsWebhookEventId,
           source: 'general-ingest'
         })
+        if (!batchId && normalizedCams.purpose === 'Processed_Data' && generalWebhookLogId) {
+          const retryResult = await reprocessGeneralWebhookLogIntoCamsProcessedData(generalWebhookLogId, { force: true })
+          if (retryResult?.success && retryResult.batchId) {
+            batchId = retryResult.batchId
+          }
+        }
         if (!batchId && normalizedCams.purpose === 'Processed_Data') {
           console.error('CAMS general-ingest processing failed after raw log insert', {
             generalWebhookLogId,

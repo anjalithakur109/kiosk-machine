@@ -57,14 +57,14 @@ function buildRepresentativeMonthlyCredits(items = []) {
     .sort((a, b) => a.monthIndex - b.monthIndex)
 }
 
-function findStableConsecutiveMonthlyWindow(items = [], minDistinctMonths = 3, maxVarianceRatio = 0.1) {
+function findStableConsecutiveMonthlyWindow(items = [], windowMonths = 3, maxVarianceRatio = 0.1) {
   const monthlyCredits = buildRepresentativeMonthlyCredits(items)
-  if (monthlyCredits.length < minDistinctMonths) return null
+  if (monthlyCredits.length < windowMonths) return null
 
   let bestWindow = null
-  for (let startIndex = 0; startIndex <= monthlyCredits.length - minDistinctMonths; startIndex += 1) {
-    const windowItems = monthlyCredits.slice(startIndex, startIndex + minDistinctMonths)
-    if (windowItems.length < minDistinctMonths) continue
+  for (let startIndex = 0; startIndex <= monthlyCredits.length - windowMonths; startIndex += 1) {
+    const windowItems = monthlyCredits.slice(startIndex, startIndex + windowMonths)
+    if (windowItems.length < windowMonths) continue
 
     let isConsecutive = true
     for (let idx = 1; idx < windowItems.length; idx += 1) {
@@ -78,12 +78,13 @@ function findStableConsecutiveMonthlyWindow(items = [], minDistinctMonths = 3, m
     const amounts = windowItems
       .map((entry) => entry.txn?.amount)
       .filter((value) => value != null)
-    if (amounts.length < minDistinctMonths) continue
+    if (amounts.length < windowMonths) continue
     if (amountVarianceRatio(amounts) > maxVarianceRatio) continue
 
     const candidate = {
       entries: windowItems,
       monthsCount: windowItems.length,
+      windowMonths,
       averageAmount: Number((amounts.reduce((sum, value) => sum + value, 0) / amounts.length).toFixed(2)),
       latestMonthIndex: windowItems[windowItems.length - 1].monthIndex
     }
@@ -98,6 +99,45 @@ function findStableConsecutiveMonthlyWindow(items = [], minDistinctMonths = 3, m
       || (
         candidate.latestMonthIndex === bestWindow.latestMonthIndex
         && candidate.averageAmount > bestWindow.averageAmount
+      )
+    ) {
+      bestWindow = candidate
+    }
+  }
+
+  return bestWindow
+}
+
+function findBestStableMonthlyWindow(items = [], preferredWindowMonths = [5, 3], maxVarianceRatio = 0.1) {
+  const monthsToTry = Array.isArray(preferredWindowMonths) && preferredWindowMonths.length
+    ? preferredWindowMonths
+    : [5, 3]
+
+  let bestWindow = null
+  for (const windowMonths of monthsToTry) {
+    const stableWindow = findStableConsecutiveMonthlyWindow(items, Number(windowMonths) || 0, maxVarianceRatio)
+    if (!stableWindow) continue
+    const candidate = {
+      ...stableWindow,
+      windowMonths: Number(windowMonths) || stableWindow.windowMonths || stableWindow.monthsCount
+    }
+
+    if (!bestWindow) {
+      bestWindow = candidate
+      continue
+    }
+
+    if (
+      candidate.windowMonths > bestWindow.windowMonths
+      || (
+        candidate.windowMonths === bestWindow.windowMonths
+        && (
+          candidate.latestMonthIndex > bestWindow.latestMonthIndex
+          || (
+            candidate.latestMonthIndex === bestWindow.latestMonthIndex
+            && candidate.averageAmount > bestWindow.averageAmount
+          )
+        )
       )
     ) {
       bestWindow = candidate
@@ -160,7 +200,7 @@ function getSourceLabel(txn = {}) {
 
 function analyzeAaSalaryTransactions(transactions = [], options = {}) {
   const {
-    minDistinctMonths = 3,
+    preferredWindowMonths = [5, 3],
     maxVarianceRatio = 0.1
   } = options
 
@@ -213,7 +253,7 @@ function analyzeAaSalaryTransactions(transactions = [], options = {}) {
 
   let bestGroup = null
   for (const [sourceKey, items] of groupedBySource.entries()) {
-    const stableWindow = findStableConsecutiveMonthlyWindow(items, minDistinctMonths, maxVarianceRatio)
+    const stableWindow = findBestStableMonthlyWindow(items, preferredWindowMonths, maxVarianceRatio)
     if (!stableWindow) continue
 
     const hasSalaryKeyword = items.some((item) => hasExplicitSalaryKeyword(item.combinedText))
@@ -224,6 +264,7 @@ function analyzeAaSalaryTransactions(transactions = [], options = {}) {
       sourceKey,
       items: stableWindow.entries.map((entry) => entry.txn),
       monthsCount: stableWindow.monthsCount,
+      windowMonths: stableWindow.windowMonths || stableWindow.monthsCount,
       averageAmount: stableWindow.averageAmount,
       hasSalaryKeyword,
       hasCompanyLikeSource,
@@ -239,14 +280,20 @@ function analyzeAaSalaryTransactions(transactions = [], options = {}) {
     const bestScore = (bestGroup.hasSalaryKeyword ? 5 : 0) + (bestGroup.hasCompanyLikeSource ? 3 : 0) + (bestGroup.hasStableMonthlyCredits ? 2 : 0) + bestGroup.monthsCount
     const candidateScore = (candidate.hasSalaryKeyword ? 5 : 0) + (candidate.hasCompanyLikeSource ? 3 : 0) + (candidate.hasStableMonthlyCredits ? 2 : 0) + candidate.monthsCount
     if (
-      candidateScore > bestScore
+      candidate.windowMonths > bestGroup.windowMonths
       || (
-        candidateScore === bestScore
+        candidate.windowMonths === bestGroup.windowMonths
         && (
-          candidate.latestMonthIndex > bestGroup.latestMonthIndex
+          candidateScore > bestScore
           || (
-            candidate.latestMonthIndex === bestGroup.latestMonthIndex
-            && candidate.averageAmount > bestGroup.averageAmount
+            candidateScore === bestScore
+            && (
+              candidate.latestMonthIndex > bestGroup.latestMonthIndex
+              || (
+                candidate.latestMonthIndex === bestGroup.latestMonthIndex
+                && candidate.averageAmount > bestGroup.averageAmount
+              )
+            )
           )
         )
       )
@@ -258,11 +305,12 @@ function analyzeAaSalaryTransactions(transactions = [], options = {}) {
   if (!bestGroup) return null
 
   const latest = [...bestGroup.items].sort((a, b) => b.transactionDate.getTime() - a.transactionDate.getTime())[0] || null
+  const detectionModePrefix = bestGroup.windowMonths >= 5 ? 'AA_5M' : 'AA_3M'
   const detectionMode = bestGroup.hasSalaryKeyword
-    ? 'AA_3M_SALARY_KEYWORD'
+    ? `${detectionModePrefix}_SALARY_KEYWORD`
     : bestGroup.hasCompanyLikeSource
-      ? 'AA_3M_COMPANY_PATTERN'
-      : 'AA_3M_FIXED_CREDIT_PATTERN'
+      ? `${detectionModePrefix}_COMPANY_PATTERN`
+      : `${detectionModePrefix}_FIXED_CREDIT_PATTERN`
   const confidence = bestGroup.hasSalaryKeyword
     ? 'HIGH'
     : bestGroup.hasCompanyLikeSource || bestGroup.hasStableMonthlyCredits
@@ -275,6 +323,8 @@ function analyzeAaSalaryTransactions(transactions = [], options = {}) {
     salarySource: 'ACCOUNT_AGGREGATOR',
     salaryDetectionMode: detectionMode,
     salaryCreditCountLast3Months: bestGroup.items.length,
+    salaryCreditCountLastWindowMonths: bestGroup.items.length,
+    salaryWindowMonths: bestGroup.windowMonths || bestGroup.monthsCount,
     matchedMonthCount: bestGroup.monthsCount,
     inferredEmployerName: bestGroup.sourceKey || null,
     latestSalaryAmount: latest?.amount || null,

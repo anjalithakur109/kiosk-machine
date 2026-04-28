@@ -1294,6 +1294,10 @@ function LoanApplication() {
     const handleBackToDashboard = async () => {
         if (isSavingProgress) return;
         try {
+            stopDigilockerPolling({ closePopup: true, clearSession: true });
+            stopMoneyonePolling();
+            stopAaStatusPolling();
+            stopAadhaarEsignPolling();
             const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
             if (autoSaveTimeoutRef.current) {
                 window.clearTimeout(autoSaveTimeoutRef.current);
@@ -1308,7 +1312,7 @@ function LoanApplication() {
             }
         } finally {
             setIsSavingProgress(false);
-            navigate('/dashboard', { replace: true });
+            window.location.replace('/dashboard');
         }
     };
     const renderDashboardSaveButton = (options = {}) => (
@@ -2313,14 +2317,11 @@ function LoanApplication() {
         }
         if (!session?.requestId) return;
 
-        setVerificationData((prev) => ({
-            ...prev,
-            aadhaarRequestId: prev.aadhaarRequestId || session.requestId
-        }));
         setDigilockerState((prev) => ({
             ...prev,
             url: session.url || prev.url,
-            requestId: session.requestId
+            requestId: session.requestId,
+            polling: false
         }));
     }, []);
 
@@ -2421,7 +2422,7 @@ function LoanApplication() {
     });
 
     useEffect(() => {
-        if (!verificationData.aadhaarRequestId || aadhaarFetchState.fetched) return;
+        if (step !== 4 || !verificationData.aadhaarRequestId || aadhaarFetchState.fetched) return;
         if (digilockerTerminalRequestRef.current === verificationData.aadhaarRequestId) return;
         if (
             digilockerPollingRequestRef.current === verificationData.aadhaarRequestId &&
@@ -2445,7 +2446,7 @@ function LoanApplication() {
             }
             digilockerPollingRequestRef.current = '';
         };
-    }, [verificationData.aadhaarRequestId, aadhaarFetchState.fetched, pollDigilockerStatus]);
+    }, [step, verificationData.aadhaarRequestId, aadhaarFetchState.fetched, pollDigilockerStatus]);
 
     const pollMoneyoneSession = useEffectEvent(async (consentHandle) => {
         if (!consentHandle) return null;

@@ -1267,13 +1267,12 @@ function registerLoanRoutes(app, deps) {
         : null
       const downloadUrl = buildSanctionLetterDownloadUrl(loanId)
       const smsTemplateId = String(
-        process.env.SMS_TEMPLATE_ID_sanstion_letter
-        || process.env.SMS_TEMPLATE_ID_SANCTION_LETTER
-        || '1707177519690687290'
+        process.env.SMS_TEMPLATE_ID_SANCTION_LETTER
+        || process.env.SMS_TEMPLATE_ID_sanstion_letter
         || ''
       ).trim()
       const sanctionLink = viewUrl || downloadUrl
-      if (row.mobile_number && sanctionLink) {
+      if (row.mobile_number && sanctionLink && smsTemplateId) {
         sms.attempted = true
         try {
           const smsConfig = buildSmsProviderConfig()
@@ -1288,6 +1287,8 @@ function registerLoanRoutes(app, deps) {
         } catch (error) {
           sms.message = error.message || 'Failed to send sanction letter SMS'
         }
+      } else if (!smsTemplateId) {
+        sms.message = 'Sanction letter SMS template is not configured'
       } else if (!sanctionLink) {
         sms.message = 'Public sanction link is not configured'
       }

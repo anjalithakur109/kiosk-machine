@@ -25,24 +25,36 @@ function registerDigilockerRoutes(app, deps) {
   } = deps
 
   app.post('/api/digilocker/eaadhaar', async (req, res) => {
-    const requestId = String(req.body?.requestId || '').trim()
-    const userId = req.body?.userId ? Number(req.body.userId) : null
-    const mobile = String(req.body?.mobile || '').trim()
-    const email = String(req.body?.email || '').trim().toLowerCase()
-
-    if (!requestId) {
-      return res.status(400).json({ success: false, message: 'Digilocker requestId is required' })
-    }
+    const requestId = String(
+      req.body?.requestId ||
+      req.body?.requestID ||
+      req.query?.requestId ||
+      req.query?.requestID ||
+      ''
+    ).trim()
+    const userId = req.body?.userId ? Number(req.body.userId) : (req.query?.userId ? Number(req.query.userId) : null)
+    const mobile = String(req.body?.mobile || req.body?.mobileNumber || req.query?.mobile || req.query?.mobileNumber || '').trim()
+    const email = String(req.body?.email || req.query?.email || '').trim().toLowerCase()
 
     try {
-      const payload = await fetchEAadhaarFromSignzy(requestId)
+      let sessionRow = null
+      if (!requestId) {
+        sessionRow = await findLatestDigilockerSession({ userId, mobile, email })
+      }
+
+      const resolvedRequestId = requestId || sessionRow?.request_id || null
+      if (!resolvedRequestId) {
+        return res.status(400).json({ success: false, message: 'Digilocker requestId is required' })
+      }
+
+      const payload = await fetchEAadhaarFromSignzy(resolvedRequestId)
       const parsed = parseEAadhaarResult(payload?.result || {})
 
       await upsertEAadhaarVerification({
-        requestId,
-        userId,
-        mobile,
-        email,
+        requestId: resolvedRequestId,
+        userId: Number.isFinite(userId) ? userId : (sessionRow?.user_id || null),
+        mobile: mobile || sessionRow?.mobile_number || '',
+        email: email || sessionRow?.email || '',
         parsed,
         payload
       })
@@ -51,7 +63,7 @@ function registerDigilockerRoutes(app, deps) {
         success: true,
         message: 'e-Aadhaar fetched successfully',
         aadhaar: {
-          requestId,
+          requestId: resolvedRequestId,
           name: parsed.name,
           maskedUid: parsed.maskedUid,
           aadhaarLast4: parsed.aadhaarLast4,

@@ -2,13 +2,24 @@ import React, { useEffect } from 'react';
 
 function DigilockerClosePage() {
   useEffect(() => {
-    const timer = window.setTimeout(() => {
+    const closeWindow = () => {
       try {
+        if (window.opener && !window.opener.closed) {
+          window.opener.postMessage({ type: 'DIGILOCKER_CLOSE' }, window.location.origin);
+        }
+      } catch (_error) {
+        // Ignore opener messaging failures.
+      }
+
+      try {
+        window.open('', '_self');
         window.close();
       } catch (_error) {
         // Ignore close failures; the page is only a fallback landing screen.
       }
-    }, 2000);
+    };
+
+    const timer = window.setTimeout(closeWindow, 0);
 
     return () => window.clearTimeout(timer);
   }, []);

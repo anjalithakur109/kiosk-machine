@@ -2325,6 +2325,17 @@ function LoanApplication() {
         }));
     }, []);
 
+    useEffect(() => {
+        const handleDigilockerCloseMessage = (event) => {
+            if (event.origin !== window.location.origin) return;
+            if (event?.data?.type !== 'DIGILOCKER_CLOSE') return;
+            closeDigilockerPopupWindow();
+        };
+
+        window.addEventListener('message', handleDigilockerCloseMessage);
+        return () => window.removeEventListener('message', handleDigilockerCloseMessage);
+    }, []);
+
     const pollDigilockerStatus = useEffectEvent(async (requestId, { silent = false } = {}) => {
         if (!requestId) return false;
         if (digilockerTerminalRequestRef.current === requestId) return false;

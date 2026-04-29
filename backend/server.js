@@ -1844,6 +1844,30 @@ const getRequestOrigin = (req) => {
     return `${protocol}://${hostHeader}`;
 };
 
+const resolveDigilockerCallbackUrl = () => {
+    if (/\/api\/digilocker\/eaadhaar(?:[?#].*)?$/i.test(SIGNZY_DIGILOCKER_CALLBACK_URL)) {
+        return SIGNZY_DIGILOCKER_CALLBACK_URL;
+    }
+
+    const appBase = String(
+        process.env.PUBLIC_BASE_URL
+        || process.env.PUBLIC_APP_BASE_URL
+        || process.env.APP_BASE_URL
+        || process.env.REACT_APP_PUBLIC_URL
+        || ''
+    ).trim();
+
+    if (appBase) {
+        try {
+            return new URL('/api/digilocker/eaadhaar', new URL(appBase).origin).toString();
+        } catch (_error) {
+            // Ignore URL construction failures and fall back to any configured value.
+        }
+    }
+
+    return SIGNZY_DIGILOCKER_CALLBACK_URL || null;
+};
+
 const buildCamsConsentCallbackUrl = (req, redirectTarget) => {
     const origin = getRequestOrigin(req);
     if (!origin) return String(redirectTarget || '').trim() || null;
@@ -5674,7 +5698,8 @@ async function createDigilockerUrlViaSignzy({ internalId } = {}) {
         getEAadhaarJpeg: toProviderBoolean(SIGNZY_DIGILOCKER_GET_JPEG)
     };
 
-    if (SIGNZY_DIGILOCKER_CALLBACK_URL) requestBody.callbackUrl = SIGNZY_DIGILOCKER_CALLBACK_URL;
+    const callbackUrl = resolveDigilockerCallbackUrl();
+    if (callbackUrl) requestBody.callbackUrl = callbackUrl;
     if (SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_URL) requestBody.successRedirectUrl = SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_URL;
     if (SIGNZY_DIGILOCKER_FAILURE_REDIRECT_URL) requestBody.failureRedirectUrl = SIGNZY_DIGILOCKER_FAILURE_REDIRECT_URL;
     if (SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_TIME > 0) requestBody.successRedirectTime = SIGNZY_DIGILOCKER_SUCCESS_REDIRECT_TIME;

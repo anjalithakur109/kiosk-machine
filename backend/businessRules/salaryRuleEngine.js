@@ -108,6 +108,26 @@ function findStableConsecutiveMonthlyWindow(items = [], windowMonths = 3, maxVar
   return bestWindow
 }
 
+function findSalaryAnchorCandidate(items = [], minimumAmount = 50000) {
+  const candidates = items.filter((txn) => {
+    if (!txn || txn.amount == null || txn.amount < minimumAmount) return false
+    if (!txn.transactionDate) return false
+    if (isLikelyNonSalaryCredit(`${txn.counterParty || ''} ${txn.narration || ''} ${txn.classification || ''}`)) return false
+
+    // Prefer clearly salary-like or employer-like credits. This keeps the
+    // anchor override focused on obvious salary credits and away from generic
+    // self-transfers, refunds, or charges.
+    return hasExplicitSalaryKeyword(txn.combinedText) || looksLikeCompanySource(txn.sourceLabel)
+  })
+
+  if (!candidates.length) return null
+
+  return [...candidates].sort((a, b) => {
+    if (b.amount !== a.amount) return b.amount - a.amount
+    return b.transactionDate.getTime() - a.transactionDate.getTime()
+  })[0] || null
+}
+
 function findBestStableMonthlyWindow(items = [], preferredWindowMonths = [5, 3], maxVarianceRatio = 0.1) {
   const monthsToTry = Array.isArray(preferredWindowMonths) && preferredWindowMonths.length
     ? preferredWindowMonths
@@ -231,6 +251,8 @@ function analyzeAaSalaryTransactions(transactions = [], options = {}) {
     .filter((txn) => txn.txnType === 'CREDIT')
     .filter((txn) => txn.amount != null && txn.amount > 0 && txn.transactionDate)
 
+  const salaryAnchorCandidate = findSalaryAnchorCandidate(normalizedTransactions)
+
   const candidateTransactions = normalizedTransactions.filter((txn) => {
     if (isLikelyNonSalaryCredit(`${txn.counterParty} ${txn.narration} ${txn.classification}`)) return false
     return hasExplicitSalaryKeyword(txn.combinedText) || looksLikeCompanySource(txn.sourceLabel) || Boolean(normalizeSalarySourceText(txn.sourceLabel))
@@ -299,6 +321,38 @@ function analyzeAaSalaryTransactions(transactions = [], options = {}) {
       )
     ) {
       bestGroup = candidate
+    }
+  }
+
+  if (
+    salaryAnchorCandidate
+    && (
+      !bestGroup
+      || salaryAnchorCandidate.amount >= Math.max(50000, (bestGroup.averageAmount || 0) * 2)
+      || (salaryAnchorCandidate.amount >= 100000 && bestGroup.windowMonths < 5)
+    )
+  ) {
+    const detectionModePrefix = 'AA_ANCHOR'
+    const detectionMode = hasExplicitSalaryKeyword(salaryAnchorCandidate.combinedText)
+      ? `${detectionModePrefix}_SALARY_KEYWORD`
+      : looksLikeCompanySource(salaryAnchorCandidate.sourceLabel)
+        ? `${detectionModePrefix}_COMPANY_PATTERN`
+        : `${detectionModePrefix}_FIXED_CREDIT_PATTERN`
+
+    return {
+      monthlySalary: salaryAnchorCandidate.amount,
+      totalSalary: salaryAnchorCandidate.amount,
+      salarySource: 'ACCOUNT_AGGREGATOR',
+      salaryDetectionMode: detectionMode,
+      salaryCreditCountLast3Months: 1,
+      salaryCreditCountLastWindowMonths: 1,
+      salaryWindowMonths: 1,
+      matchedMonthCount: 1,
+      inferredEmployerName: salaryAnchorCandidate.sourceLabel || null,
+      latestSalaryAmount: salaryAnchorCandidate.amount,
+      latestSalaryDate: salaryAnchorCandidate.transactionTimestamp || null,
+      latestSalaryNarration: salaryAnchorCandidate.narration || salaryAnchorCandidate.counterParty || null,
+      confidence: 'HIGH'
     }
   }
 

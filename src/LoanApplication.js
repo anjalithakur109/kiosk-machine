@@ -1438,8 +1438,8 @@ function LoanApplication() {
         }, Math.max(0, Number(delayMs || 0)));
     };
     const primeDigilockerPopup = () => {
-        const popupWidth = 600;
-        const popupHeight = 960;
+        const popupWidth = 520;
+        const popupHeight = 760;
         const left = Math.max(0, Math.round((window.screen.width - popupWidth) / 2));
         const top = Math.max(0, Math.round((window.screen.height - popupHeight) / 2));
         const popupFeatures = `popup=yes,width=${popupWidth},height=${popupHeight},left=${left},top=${top},resizable=yes,scrollbars=yes`;
@@ -3429,8 +3429,8 @@ function LoanApplication() {
                 const launchedInKiosk = await launchExternalJourneyInKioskWrapper({
                     url,
                     title: 'Aadhaar Verification',
-                    width: 600,
-                    height: 960
+                    width: 520,
+                    height: 760
                 });
                 if (!launchedInKiosk?.ok) {
                     showPopup("Aadhaar verification could not open in kiosk mode. Please restart the kiosk app and try again.", "error");

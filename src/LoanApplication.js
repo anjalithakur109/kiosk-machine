@@ -15,8 +15,9 @@ const DAILY_INTEREST_RATE = 0.01;
 const DIGILOCKER_SESSION_STORAGE_KEY = 'pendingDigilockerSession';
 const DIGILOCKER_POLL_LOCK_PREFIX = 'digilockerPollLock:';
 const CAMS_CALLBACK_STORAGE_PREFIX = 'camsConsentCallbackLogged:';
-const DIGILOCKER_POLL_INTERVAL_MS = 8000;
-const DIGILOCKER_MIN_POLL_GAP_MS = 6000;
+const DIGILOCKER_POLL_INTERVAL_MS = 2000;
+const DIGILOCKER_MIN_POLL_GAP_MS = 2000;
+const DIGILOCKER_MAX_POLL_DURATION_MS = 30000;
 const DIGILOCKER_POPUP_NAME = 'finncube-digilocker-verification';
 const MONEYONE_POLL_INTERVAL_MS = 5000;
 const MONEYONE_MAX_POLL_ATTEMPTS = 18;
@@ -1379,6 +1380,7 @@ function LoanApplication() {
     const aadhaarEsignPollRef = useRef(null);
     const aadhaarEsignStatusRequestRef = useRef({ inFlight: false, loanId: '' });
     const digilockerPollingRequestRef = useRef('');
+    const digilockerPollingStartedAtRef = useRef(0);
     const digilockerStatusRequestRef = useRef({ inFlight: false, requestId: '' });
     const digilockerTerminalRequestRef = useRef('');
     const moneyOnePollRef = useRef(null);
@@ -1556,6 +1558,7 @@ function LoanApplication() {
             digilockerPollRef.current = null;
         }
         digilockerPollingRequestRef.current = '';
+        digilockerPollingStartedAtRef.current = 0;
         closeDigilockerPopupWindow();
         setDigilockerModal({ open: false, url: '' });
     });
@@ -1566,6 +1569,7 @@ function LoanApplication() {
             digilockerPollRef.current = null;
         }
         digilockerPollingRequestRef.current = '';
+        digilockerPollingStartedAtRef.current = 0;
         digilockerStatusRequestRef.current = { inFlight: false, requestId: '' };
         if (digilockerPopupCloseTimerRef.current) {
             window.clearTimeout(digilockerPopupCloseTimerRef.current);
@@ -2339,6 +2343,15 @@ function LoanApplication() {
     const pollDigilockerStatus = useEffectEvent(async (requestId, { silent = false } = {}) => {
         if (!requestId) return false;
         if (digilockerTerminalRequestRef.current === requestId) return false;
+        const pollingStartedAt = Number(digilockerPollingStartedAtRef.current || 0);
+        if (pollingStartedAt && (Date.now() - pollingStartedAt) >= DIGILOCKER_MAX_POLL_DURATION_MS) {
+            digilockerTerminalRequestRef.current = requestId;
+            stopDigilockerPolling({ closePopup: true, clearSession: true });
+            if (!silent) {
+                showPopup('Digilocker verification timed out after 30 seconds. Please try again.', 'error');
+            }
+            return false;
+        }
         const lastPollAt = readDigilockerPollLock(requestId);
         if (lastPollAt && (Date.now() - lastPollAt) < DIGILOCKER_MIN_POLL_GAP_MS) {
             return false;
@@ -2444,6 +2457,9 @@ function LoanApplication() {
         }
         setDigilockerState((prev) => ({ ...prev, polling: true, requestId: verificationData.aadhaarRequestId }));
         digilockerPollingRequestRef.current = verificationData.aadhaarRequestId;
+        if (!digilockerPollingStartedAtRef.current) {
+            digilockerPollingStartedAtRef.current = Date.now();
+        }
         pollDigilockerStatus(verificationData.aadhaarRequestId, { silent: true });
         if (digilockerPollRef.current) {
             window.clearInterval(digilockerPollRef.current);
@@ -3430,6 +3446,7 @@ function LoanApplication() {
                 requestId,
                 polling: true
             });
+            digilockerPollingStartedAtRef.current = Date.now();
             clearDigilockerPollLock(requestId);
             digilockerTerminalRequestRef.current = '';
             digilockerStatusRequestRef.current = { inFlight: false, requestId: '' };

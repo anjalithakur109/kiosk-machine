@@ -2373,7 +2373,20 @@ function extractIfscCodeFromPayload(payload = {}) {
 function extractAadhaarLast4FromPayload(payload = {}) {
     const value = findNestedFirstValue(payload, (key, currentValue) => {
         const normalizedKey = String(key || '').trim().toLowerCase();
-        return ['aadhaar', 'aadhar', 'aadhaar_number', 'aadhar_number', 'masked_uid', 'aadhaarlast4', 'aadhaar_last4'].includes(normalizedKey)
+        return [
+            'aadhaar',
+            'aadhar',
+            'aadhaar_number',
+            'aadhar_number',
+            'aadhaarno',
+            'aadharnumber',
+            'masked_uid',
+            'maskeduid',
+            'masked_aadhaar_number',
+            'maskedaadhaarnumber',
+            'aadhaar_last4',
+            'aadhaarlast4'
+        ].includes(normalizedKey)
             && currentValue != null;
     });
     const digits = String(value || '').replace(/\D/g, '');
@@ -5622,13 +5635,23 @@ const flattenAddressPart = (value) => {
 };
 
 const parseEAadhaarResult = (result = {}) => {
-    const maskedUid = String(result.uid || '').trim();
+    const maskedUid = String(
+        result.uid ||
+        result.maskedUid ||
+        result.masked_uid ||
+        result.maskedAadhaarNumber ||
+        result.masked_aadhaar_number ||
+        result.aadhaarNumber ||
+        result.aadhaar_number ||
+        ''
+    ).trim();
     const uidDigits = maskedUid.replace(/\D/g, '');
     const splitAddress = result.splitAddress || {};
+    const aadhaarLast4 = extractAadhaarLast4FromPayload(result) || (uidDigits.length >= 4 ? uidDigits.slice(-4) : null);
     return {
         name: String(result.name || '').trim() || null,
         maskedUid: maskedUid || null,
-        aadhaarLast4: uidDigits.length >= 4 ? uidDigits.slice(-4) : null,
+        aadhaarLast4,
         dob: String(result.dob || '').trim() || null,
         gender: String(result.gender || '').trim() || null,
         address: String(result.address || splitAddress.addressLine || '').trim() || null,

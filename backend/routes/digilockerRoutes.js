@@ -24,12 +24,14 @@ function registerDigilockerRoutes(app, deps) {
     buildDigilockerSmsMessage
   } = deps
 
-  app.post('/api/digilocker/eaadhaar', async (req, res) => {
+  app.all('/api/digilocker/eaadhaar', async (req, res) => {
     const requestId = String(
       req.body?.requestId ||
       req.body?.requestID ||
+      req.body?.state ||
       req.query?.requestId ||
       req.query?.requestID ||
+      req.query?.state ||
       ''
     ).trim()
     const userId = req.body?.userId ? Number(req.body.userId) : (req.query?.userId ? Number(req.query.userId) : null)

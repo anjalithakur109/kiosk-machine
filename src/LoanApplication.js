@@ -2400,7 +2400,8 @@ function LoanApplication() {
                 clearDigilockerPollLock(requestId);
                 applyFetchedAadhaarDetails(data.aadhaar);
                 setDigilockerState((prev) => ({ ...prev, polling: false, requestId, url: prev.url || '' }));
-                scheduleDigilockerPopupClose(2000);
+                closeDigilockerPopupWindow();
+                scheduleDigilockerPopupClose(500);
                 showPopup(`e-Aadhaar fetched for ${getLocalizedName(data.aadhaar.name || 'customer', language) || data.aadhaar.name || 'customer'}`, "success");
                 return true;
             }

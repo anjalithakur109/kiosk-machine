@@ -47,6 +47,7 @@ function registerLoanRoutes(app, deps) {
     createSanctionLetterPdf,
     buildSanctionLetterDownloadUrl,
     buildSanctionLetterViewUrl,
+    upsertSanctionLetterLinks,
     verifySanctionLetterDownloadToken,
     buildSanctionLetterSmsMessage,
     buildSmsProviderConfig,
@@ -62,6 +63,55 @@ function registerLoanRoutes(app, deps) {
   const { getPanBlacklistStatus, normalizePan: normalizeBlacklistPan } = require('../services/panBlacklistService')
 
   const PAN_BLACKLIST_REJECTION_MESSAGE = 'Thank you. We are unable to continue with this application at the moment.'
+
+  const persistSanctionLetterLinks = async ({ loanId, userId = null, generatedSource = 'JOURNEY_HTML' }) => {
+    if (typeof upsertSanctionLetterLinks !== 'function') return null
+    try {
+      return await upsertSanctionLetterLinks({ loanId, userId, generatedSource })
+    } catch (error) {
+      console.warn('[SANCTION_LINKS] Failed to persist sanction letter links', {
+        loanId: String(loanId || '').trim() || null,
+        error: error?.message || String(error)
+      })
+      return null
+    }
+  }
+
+  const findSanctionLetterLinkByShortCode = async (shortCode) => {
+    const normalizedShortCode = String(shortCode || '').trim()
+    if (!normalizedShortCode) return null
+    const rows = await db.query(
+      `SELECT loan_id, short_code, view_url, download_url, short_view_url, short_download_url, token_expires_at
+       FROM sanction_letter_links
+       WHERE short_code = ?
+       LIMIT 1`,
+      [normalizedShortCode]
+    )
+    return rows[0] || null
+  }
+
+  const redirectSanctionLink = async (res, shortCode, kind) => {
+    const link = await findSanctionLetterLinkByShortCode(shortCode)
+    if (!link) {
+      return res.status(404).json({ success: false, message: 'Short sanction letter link not found' })
+    }
+
+    const expiresAt = new Date(link.token_expires_at)
+    if (Number.isFinite(expiresAt.getTime()) && Date.now() > expiresAt.getTime()) {
+      return res.status(410).json({ success: false, message: 'Short sanction letter link expired' })
+    }
+
+    const target = String(
+      kind === 'download'
+        ? (link.short_download_url || link.download_url || '')
+        : (link.short_view_url || link.view_url || '')
+    ).trim()
+    if (!target) {
+      return res.status(500).json({ success: false, message: `Short sanction letter ${kind} target is missing` })
+    }
+
+    return res.redirect(302, target)
+  }
 
   const buildPayuCheckoutHtml = (params) => {
     const safeValue = (value) => String(value ?? '').replace(/"/g, '&quot;')
@@ -1386,6 +1436,11 @@ function registerLoanRoutes(app, deps) {
           sanctionLetter.html
         ]
       )
+      await persistSanctionLetterLinks({
+        loanId,
+        userId: Number.isFinite(userId) ? userId : null,
+        generatedSource: 'JOURNEY_HTML'
+      })
 
       await logJourneyStepEvent({
         userId,
@@ -1473,10 +1528,15 @@ function registerLoanRoutes(app, deps) {
       console.log('[SANCTION_EMAIL] Processed successfully', { loanId, email: row.email || null, emailSent: Boolean(row.email_sent) })
 
       const sms = { attempted: false, sent: false, message: '' }
-      const viewUrl = typeof buildSanctionLetterViewUrl === 'function'
+      const linkRecord = await persistSanctionLetterLinks({
+        loanId,
+        userId: Number.isFinite(Number(row.user_id)) ? Number(row.user_id) : null,
+        generatedSource: 'SMS'
+      })
+      const viewUrl = linkRecord?.shortViewUrl || linkRecord?.viewUrl || (typeof buildSanctionLetterViewUrl === 'function'
         ? buildSanctionLetterViewUrl(loanId)
-        : null
-      const downloadUrl = buildSanctionLetterDownloadUrl(loanId)
+        : null)
+      const downloadUrl = linkRecord?.shortDownloadUrl || linkRecord?.downloadUrl || buildSanctionLetterDownloadUrl(loanId)
       const smsTemplateId = String(
         process.env.SMS_TEMPLATE_ID_SANCTION_LETTER
         || process.env.SMS_TEMPLATE_ID_sanstion_letter
@@ -2088,6 +2148,78 @@ function registerLoanRoutes(app, deps) {
       return res.status(500).json({
         success: false,
         message: 'Failed to load sanction letter view',
+        error: error.message
+      })
+    }
+  })
+
+  app.get('/api/loan-journey/s/:shortCode', async (req, res) => {
+    const shortCode = String(req.params?.shortCode || '').trim()
+    if (!shortCode) {
+      return res.status(400).json({ success: false, message: 'shortCode is required' })
+    }
+
+    try {
+      return await redirectSanctionLink(res, shortCode, 'view')
+    } catch (error) {
+      console.error('[SANCTION_SHORT_VIEW] Error', { shortCode, error: error.message })
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to load short sanction letter link',
+        error: error.message
+      })
+    }
+  })
+
+  app.get('/api/loan-journey/s/:shortCode/download', async (req, res) => {
+    const shortCode = String(req.params?.shortCode || '').trim()
+    if (!shortCode) {
+      return res.status(400).json({ success: false, message: 'shortCode is required' })
+    }
+
+    try {
+      return await redirectSanctionLink(res, shortCode, 'download')
+    } catch (error) {
+      console.error('[SANCTION_SHORT_DOWNLOAD] Error', { shortCode, error: error.message })
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to load short sanction letter download link',
+        error: error.message
+      })
+    }
+  })
+
+  app.get('/FINCUB/:shortCode', async (req, res) => {
+    const shortCode = String(req.params?.shortCode || '').trim()
+    if (!shortCode) {
+      return res.status(400).json({ success: false, message: 'shortCode is required' })
+    }
+
+    try {
+      return await redirectSanctionLink(res, shortCode, 'view')
+    } catch (error) {
+      console.error('[SANCTION_PUBLIC_SHORT_VIEW] Error', { shortCode, error: error.message })
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to load public short sanction letter link',
+        error: error.message
+      })
+    }
+  })
+
+  app.get('/FINCUB/:shortCode/download', async (req, res) => {
+    const shortCode = String(req.params?.shortCode || '').trim()
+    if (!shortCode) {
+      return res.status(400).json({ success: false, message: 'shortCode is required' })
+    }
+
+    try {
+      return await redirectSanctionLink(res, shortCode, 'download')
+    } catch (error) {
+      console.error('[SANCTION_PUBLIC_SHORT_DOWNLOAD] Error', { shortCode, error: error.message })
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to load public short sanction letter download link',
         error: error.message
       })
     }

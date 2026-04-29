@@ -325,6 +325,23 @@ CREATE TABLE IF NOT EXISTS sanction_letter_documents (
     INDEX idx_sanction_letter_documents_status (document_status)
 );
 
+-- 7d. Sanction Letter Links Table
+-- Stores generated browser-openable URLs for each loan.
+CREATE TABLE IF NOT EXISTS sanction_letter_links (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    loan_id VARCHAR(32) NOT NULL UNIQUE,
+    user_id INT NULL,
+    view_url TEXT NOT NULL,
+    download_url TEXT NOT NULL,
+    token_expires_at DATETIME NOT NULL,
+    generated_source VARCHAR(32) NOT NULL DEFAULT 'JOURNEY_HTML',
+    generated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL,
+    INDEX idx_sanction_letter_links_user_id (user_id),
+    INDEX idx_sanction_letter_links_token_expires_at (token_expires_at)
+);
+
 -- 7b. PayU Webhook Events Table
 -- Stores redacted PayU callback payloads and settlement metadata
 CREATE TABLE IF NOT EXISTS payu_webhook_events (

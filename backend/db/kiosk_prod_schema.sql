@@ -375,6 +375,20 @@ CREATE TABLE IF NOT EXISTS sanction_letter_documents (
   INDEX idx_sanction_letter_documents_status (document_status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS sanction_letter_links (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  loan_id VARCHAR(32) NOT NULL UNIQUE,
+  user_id BIGINT NULL,
+  view_url TEXT NOT NULL,
+  download_url TEXT NOT NULL,
+  token_expires_at DATETIME NOT NULL,
+  generated_source VARCHAR(32) NOT NULL DEFAULT 'JOURNEY_HTML',
+  generated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_sanction_letter_links_user_id (user_id),
+  INDEX idx_sanction_letter_links_token_expires_at (token_expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS loan_disbursals (
   id BIGINT AUTO_INCREMENT PRIMARY KEY,
   loan_account_id BIGINT NOT NULL,

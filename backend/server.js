@@ -220,6 +220,98 @@ function buildSanctionLetterViewUrl(loanId) {
     return `${baseUrl}/api/loan-journey/sanction-letter/${safeLoanId}/view?token=${safeToken}`;
 }
 
+function getConfiguredSanctionLetterShortBaseUrl() {
+    return String(
+        process.env.SANCTION_LETTER_SHORT_BASE_URL
+        || process.env.PUBLIC_BASE_URL
+        || process.env.APP_BASE_URL
+        || getConfiguredPublicBaseUrl()
+        || ''
+    ).trim().replace(/\/+$/, '');
+}
+
+function getConfiguredSanctionLetterShortPrefix() {
+    return String(process.env.SANCTION_LETTER_SHORT_PATH_PREFIX || 'FINCUB').trim().replace(/^\/+|\/+$/g, '');
+}
+
+function generateSanctionLetterShortCode(length = 6) {
+    const alphabet = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    const safeLength = Math.max(4, Math.min(12, Number(length) || 6));
+    let code = '';
+    while (code.length < safeLength) {
+        const bytes = crypto.randomBytes(safeLength);
+        for (const byte of bytes) {
+            code += alphabet[byte % alphabet.length];
+            if (code.length >= safeLength) break;
+        }
+    }
+    return code.slice(0, safeLength);
+}
+
+async function upsertSanctionLetterLinks({
+    loanId,
+    userId = null,
+    generatedSource = 'JOURNEY_HTML'
+} = {}) {
+    const normalizedLoanId = String(loanId || '').trim();
+    const normalizedUserId = Number.isFinite(Number(userId)) ? Number(userId) : null;
+    if (!normalizedLoanId) return null;
+
+    const viewUrl = buildSanctionLetterViewUrl(normalizedLoanId);
+    const downloadUrl = buildSanctionLetterDownloadUrl(normalizedLoanId);
+    if (!viewUrl || !downloadUrl) return null;
+    const shortCode = generateSanctionLetterShortCode(6);
+    const shortBaseUrl = getConfiguredSanctionLetterShortBaseUrl();
+    const shortPrefix = getConfiguredSanctionLetterShortPrefix();
+    const shortViewUrl = shortBaseUrl
+        ? `${shortBaseUrl}/${encodeURIComponent(shortPrefix)}/${encodeURIComponent(shortCode)}`
+        : null;
+    const shortDownloadUrl = shortBaseUrl
+        ? `${shortBaseUrl}/${encodeURIComponent(shortPrefix)}/${encodeURIComponent(shortCode)}/download`
+        : null;
+
+    const tokenExpiresAt = new Date(Date.now() + (24 * 60 * 60 * 1000));
+    await db.execute(
+        `INSERT INTO sanction_letter_links
+         (loan_id, user_id, short_code, view_url, download_url, short_view_url, short_download_url, token_expires_at, generated_source, generated_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
+         ON DUPLICATE KEY UPDATE
+           user_id = VALUES(user_id),
+           short_code = VALUES(short_code),
+           view_url = VALUES(view_url),
+           download_url = VALUES(download_url),
+           short_view_url = VALUES(short_view_url),
+           short_download_url = VALUES(short_download_url),
+           token_expires_at = VALUES(token_expires_at),
+           generated_source = VALUES(generated_source),
+           generated_at = NOW(),
+           updated_at = NOW()`,
+        [
+            normalizedLoanId,
+            normalizedUserId,
+            shortCode,
+            viewUrl,
+            downloadUrl,
+            shortViewUrl,
+            shortDownloadUrl,
+            tokenExpiresAt,
+            String(generatedSource || 'JOURNEY_HTML').trim() || 'JOURNEY_HTML'
+        ]
+    );
+
+    return {
+        loanId: normalizedLoanId,
+        userId: normalizedUserId,
+        shortCode,
+        viewUrl,
+        downloadUrl,
+        shortViewUrl,
+        shortDownloadUrl,
+        tokenExpiresAt: tokenExpiresAt.toISOString(),
+        generatedSource: String(generatedSource || 'JOURNEY_HTML').trim() || 'JOURNEY_HTML'
+    };
+}
+
 function isDigilockerAuthorizationPendingError(error) {
     const message = String(error?.message || '').trim().toLowerCase();
     if (!message) return false;
@@ -4367,6 +4459,65 @@ async function ensureSanctionLetterDocumentsTable() {
     await ensureTableColumn('sanction_letter_documents', 'pdf_sha256', 'VARCHAR(64) NULL');
     await ensureTableColumn('sanction_letter_documents', 'pdf_size_bytes', 'INT NULL');
     await ensureTableColumn('sanction_letter_documents', 'generated_source', `VARCHAR(32) NOT NULL DEFAULT 'PDF_GENERATION'`);
+}
+
+async function ensureSanctionLetterLinksTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS sanction_letter_links (
+            id BIGINT AUTO_INCREMENT PRIMARY KEY,
+            loan_id VARCHAR(32) NOT NULL UNIQUE,
+            user_id INT NULL,
+            short_code VARCHAR(16) NULL,
+            view_url TEXT NOT NULL,
+            download_url TEXT NOT NULL,
+            short_view_url TEXT NULL,
+            short_download_url TEXT NULL,
+            token_expires_at DATETIME NOT NULL,
+            generated_source VARCHAR(32) NOT NULL DEFAULT 'JOURNEY_HTML',
+            generated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY uniq_sanction_letter_links_short_code (short_code),
+            INDEX idx_sanction_letter_links_user_id (user_id),
+            INDEX idx_sanction_letter_links_token_expires_at (token_expires_at),
+            CONSTRAINT fk_sanction_letter_links_user
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+        )
+    `;
+    await db.execute(sql);
+    await ensureTableColumn('sanction_letter_links', 'short_code', 'VARCHAR(16) NULL');
+    await ensureTableColumn('sanction_letter_links', 'short_view_url', 'TEXT NULL');
+    await ensureTableColumn('sanction_letter_links', 'short_download_url', 'TEXT NULL');
+    await ensureIndexOnCurrentDatabase('sanction_letter_links', 'uniq_sanction_letter_links_short_code', 'short_code', true);
+}
+
+async function backfillSanctionLetterLinksTable() {
+    try {
+        const rows = await db.query(
+            `SELECT loan_id, user_id
+             FROM loan_journeys
+             WHERE sanction_letter_html IS NOT NULL
+               AND TRIM(sanction_letter_html) <> ''
+             ORDER BY created_at ASC, id ASC`
+        );
+
+        let backfilledCount = 0;
+        for (const row of rows) {
+            const result = await upsertSanctionLetterLinks({
+                loanId: row.loan_id,
+                userId: Number.isFinite(Number(row.user_id)) ? Number(row.user_id) : null,
+                generatedSource: 'BACKFILL'
+            });
+            if (result) {
+                backfilledCount += 1;
+            }
+        }
+
+        if (backfilledCount > 0) {
+            console.log(`[DB_SCHEMA] Backfilled sanction_letter_links: ${backfilledCount}`);
+        }
+    } catch (error) {
+        console.warn('[DB_SCHEMA] Failed to backfill sanction_letter_links table', error.message);
+    }
 }
 
 async function ensureLoanApplicationProgressTable() {
@@ -8630,6 +8781,11 @@ ensureLoanJourneysTable().catch((err) => {
 ensureSanctionLetterDocumentsTable().catch((err) => {
     console.error('Sanction Letter Documents Table Init Error:', err.message);
 });
+ensureSanctionLetterLinksTable()
+    .then(() => backfillSanctionLetterLinksTable())
+    .catch((err) => {
+        console.error('Sanction Letter Links Table Init Error:', err.message);
+    });
 ensureLoanApplicationProgressTable().catch((err) => {
     console.error('Loan Application Progress Table Init Error:', err.message);
 });
@@ -9048,6 +9204,7 @@ registerLoanRoutes(app, {
     buildLoanFinancials,
     buildSanctionLetterContent,
     createSanctionLetterPdf,
+    upsertSanctionLetterLinks,
     attemptSanctionEmailForLoan,
     scheduleSanctionEmailRetry,
     createAadhaarEsignUrlViaSignzy,

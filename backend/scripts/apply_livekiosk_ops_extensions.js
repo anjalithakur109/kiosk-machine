@@ -53,6 +53,22 @@ async function ensureIndex(connection, tableName, indexName, indexSql) {
   return true;
 }
 
+async function ensureEnumValue(connection, tableName, columnName, enumSql, enumValue) {
+  const [rows] = await connection.query(
+    `SELECT COLUMN_TYPE
+     FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME = ?
+       AND COLUMN_NAME = ?
+     LIMIT 1`,
+    [tableName, columnName]
+  );
+  const columnType = String(rows[0]?.COLUMN_TYPE || '').toUpperCase();
+  if (columnType.includes(String(enumValue || '').toUpperCase())) return false;
+  await connection.query(`ALTER TABLE ${tableName} MODIFY COLUMN ${columnName} ${enumSql}`);
+  return true;
+}
+
 async function ensureTable(connection, createSql) {
   await connection.query(createSql);
 }
@@ -129,7 +145,7 @@ async function main() {
         id BIGINT AUTO_INCREMENT PRIMARY KEY,
         payment_transaction_id INT NOT NULL,
         loan_id VARCHAR(32) NOT NULL,
-        allocation_type ENUM('PRINCIPAL','INTEREST','PROCESSING_FEE','GST','PENALTY','OTHER') NOT NULL,
+        allocation_type ENUM('PRINCIPAL','INTEREST','PROCESSING_FEE','GST','PENALTY','OTHER','EXTRA') NOT NULL,
         allocated_amount DECIMAL(15,2) NOT NULL DEFAULT 0,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         INDEX idx_payment_allocations_txn (payment_transaction_id),
@@ -141,6 +157,16 @@ async function main() {
       )
     `);
     summary.tablesEnsured.push('payment_allocations');
+
+    if (await ensureEnumValue(
+      connection,
+      'payment_allocations',
+      'allocation_type',
+      "ENUM('PRINCIPAL','INTEREST','PROCESSING_FEE','GST','PENALTY','OTHER','EXTRA') NOT NULL",
+      'EXTRA'
+    )) {
+      summary.columnsAdded.push('payment_allocations.allocation_type:EXTRA');
+    }
 
     await ensureTable(connection, `
       CREATE TABLE IF NOT EXISTS collection_cases (
@@ -359,6 +385,7 @@ async function main() {
         COALESCE(SUM(CASE WHEN pa.allocation_type = 'PRINCIPAL' THEN pa.allocated_amount ELSE 0 END), 0) AS principal_paid,
         COALESCE(SUM(CASE WHEN pa.allocation_type = 'INTEREST' THEN pa.allocated_amount ELSE 0 END), 0) AS interest_paid,
         COALESCE(SUM(CASE WHEN pa.allocation_type IN ('PROCESSING_FEE','GST','PENALTY','OTHER') THEN pa.allocated_amount ELSE 0 END), 0) AS charges_paid,
+        COALESCE(SUM(CASE WHEN pa.allocation_type = 'EXTRA' THEN pa.allocated_amount ELSE 0 END), 0) AS extra_paid,
         GREATEST(${legacyFallbackRepaymentAmountExpr} - COALESCE(SUM(CASE WHEN pt.status = 'SUCCESS' THEN pt.amount ELSE 0 END), 0), 0) AS total_outstanding,
         GREATEST(DATEDIFF(CURDATE(), STR_TO_DATE(lj.repayment_date, '%Y-%m-%d')), 0) AS days_past_due,
         lj.repayment_date AS due_date,
@@ -398,6 +425,7 @@ async function main() {
         b.principal_paid,
         b.interest_paid,
         b.charges_paid,
+        b.extra_paid,
         b.total_outstanding,
         b.days_past_due,
         CASE

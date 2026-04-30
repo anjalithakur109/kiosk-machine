@@ -89,6 +89,7 @@ async function recreateCollectionViews() {
       COALESCE(SUM(CASE WHEN pa.allocation_type = 'PRINCIPAL' THEN pa.allocated_amount ELSE 0 END), 0) AS principal_paid,
       COALESCE(SUM(CASE WHEN pa.allocation_type = 'INTEREST' THEN pa.allocated_amount ELSE 0 END), 0) AS interest_paid,
       COALESCE(SUM(CASE WHEN pa.allocation_type IN ('PROCESSING_FEE', 'GST', 'PENALTY', 'OTHER') THEN pa.allocated_amount ELSE 0 END), 0) AS charges_paid,
+      COALESCE(SUM(CASE WHEN pa.allocation_type = 'EXTRA' THEN pa.allocated_amount ELSE 0 END), 0) AS extra_paid,
       GREATEST(${legacyRepaymentExpr} - COALESCE(SUM(CASE WHEN pt.status = 'SUCCESS' THEN pt.amount ELSE 0 END), 0), 0) AS total_outstanding,
       GREATEST(
         DATEDIFF(
@@ -169,6 +170,7 @@ async function recreateCollectionViews() {
       b.principal_paid,
       b.interest_paid,
       b.charges_paid,
+      b.extra_paid,
       b.total_outstanding,
       b.days_past_due,
       cc.id AS collection_case_id,

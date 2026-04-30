@@ -554,9 +554,11 @@ function registerLoanRoutes(app, deps) {
     try {
       const rows = await db.query(
         `SELECT pt.id, pt.loan_id, pt.amount,
-                lj.total_interest_charge, lj.total_repayment_amount, lj.processing_fee, lj.gst_amount
+                lj.total_interest_charge, lj.total_repayment_amount, lj.processing_fee, lj.gst_amount,
+                COALESCE(cc.charges_outstanding, cc.penalty_amount, 0) AS penalty_outstanding
          FROM payment_transactions pt
          INNER JOIN loan_journeys lj ON lj.loan_id = pt.loan_id
+         LEFT JOIN collection_cases cc ON cc.loan_id = pt.loan_id
          WHERE pt.txnid = ?
            AND pt.status = 'SUCCESS'
          LIMIT 1`,
@@ -577,7 +579,8 @@ function registerLoanRoutes(app, deps) {
       const priorRows = await db.query(
         `SELECT COALESCE(SUM(pa.allocated_amount), 0) AS allocated_total,
                 COALESCE(SUM(CASE WHEN pa.allocation_type = 'INTEREST' THEN pa.allocated_amount ELSE 0 END), 0) AS interest_paid,
-                COALESCE(SUM(CASE WHEN pa.allocation_type = 'PRINCIPAL' THEN pa.allocated_amount ELSE 0 END), 0) AS principal_paid
+                COALESCE(SUM(CASE WHEN pa.allocation_type = 'PRINCIPAL' THEN pa.allocated_amount ELSE 0 END), 0) AS principal_paid,
+                COALESCE(SUM(CASE WHEN pa.allocation_type = 'PENALTY' THEN pa.allocated_amount ELSE 0 END), 0) AS penalty_paid
          FROM payment_allocations pa
          INNER JOIN payment_transactions pt ON pt.id = pa.payment_transaction_id
          WHERE pa.loan_id = ?
@@ -590,8 +593,10 @@ function registerLoanRoutes(app, deps) {
       const totalInterest = Math.max(0, Number(paymentRow.total_interest_charge || 0))
       const totalRepayment = Math.max(0, Number(paymentRow.total_repayment_amount || 0))
       const totalPrincipal = Math.max(0, totalRepayment - totalInterest)
+      const totalPenalty = Math.max(0, Number(paymentRow.penalty_outstanding || 0))
       const priorInterestPaid = Math.max(0, Number(priorRows[0]?.interest_paid || 0))
       const priorPrincipalPaid = Math.max(0, Number(priorRows[0]?.principal_paid || 0))
+      const priorPenaltyPaid = Math.max(0, Number(priorRows[0]?.penalty_paid || 0))
 
       const allocations = []
       const remainingInterest = Math.max(0, totalInterest - priorInterestPaid)
@@ -608,8 +613,15 @@ function registerLoanRoutes(app, deps) {
         remaining -= principalAllocation
       }
 
+      const remainingPenalty = Math.max(0, totalPenalty - priorPenaltyPaid)
+      const penaltyAllocation = Math.min(remaining, remainingPenalty)
+      if (penaltyAllocation > 0) {
+        allocations.push(['PENALTY', penaltyAllocation])
+        remaining -= penaltyAllocation
+      }
+
       if (remaining > 0) {
-        allocations.push(['OTHER', remaining])
+        allocations.push(['EXTRA', remaining])
       }
 
       for (const [allocationType, allocatedAmount] of allocations) {
@@ -818,7 +830,7 @@ function registerLoanRoutes(app, deps) {
       return res.status(400).json({ success: false, message: 'userId or mobile is required' })
     }
 
-    try {
+    const loadRepaymentLoans = async ({ useLegacyCollectionStatus = false } = {}) => {
       const conditions = []
       const params = []
       if (Number.isFinite(userId)) {
@@ -853,7 +865,7 @@ function registerLoanRoutes(app, deps) {
           lj.processing_fee,
           lj.gst_amount,
           cc.id AS collection_case_id,
-          cc.case_status,
+          ${useLegacyCollectionStatus ? 'cc.status' : 'cc.case_status'} AS collection_status,
           cc.bucket_code,
           cc.days_past_due,
           cc.total_outstanding AS collection_total_outstanding,
@@ -880,6 +892,21 @@ function registerLoanRoutes(app, deps) {
          ORDER BY lj.created_at DESC, lj.id DESC`,
         params
       )
+
+      return loans
+    }
+
+    try {
+      let loans
+      try {
+        loans = await loadRepaymentLoans()
+      } catch (error) {
+        if (/case_status/i.test(error.message || '')) {
+          loans = await loadRepaymentLoans({ useLegacyCollectionStatus: true })
+        } else {
+          throw error
+        }
+      }
 
       const loanIds = loans.map((loan) => String(loan.loan_id || '').trim()).filter(Boolean)
       let payments = []
@@ -938,7 +965,7 @@ function registerLoanRoutes(app, deps) {
           repaymentDate: loan.collection_due_date || loan.repayment_date || null,
           dueDate: loan.collection_due_date || loan.repayment_date || null,
           stage: loan.stage || null,
-          collectionStatus: loan.case_status || null,
+          collectionStatus: loan.collection_status || null,
           collectionCaseId: loan.collection_case_id || null,
           bucketCode: loan.bucket_code || null,
           daysPastDue: Number(loan.days_past_due || 0),

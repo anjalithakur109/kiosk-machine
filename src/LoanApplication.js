@@ -3758,10 +3758,10 @@ function LoanApplication() {
     const tenureDays = clampLoanTenureDays(
         Number(String(loanJourney?.tenureDays || selectedTenureDays || '30').replace(/\D/g, '')) || selectedTenureDays
     );
-    const sanctionedAmount = loanJourney?.sanctionedAmount ?? breakdown?.principal ?? requestedAmount;
-    const processingFee = loanJourney?.processingFee ?? breakdown?.processingFee ?? 0;
-    const gstAmount = loanJourney?.gstAmount ?? breakdown?.gst ?? 0;
-    const finalDisbursement = loanJourney?.finalDisbursement ?? breakdown?.finalDisbursement ?? 0;
+    const sanctionedAmount = breakdown?.principal ?? loanJourney?.sanctionedAmount ?? requestedAmount;
+    const processingFee = breakdown?.processingFee ?? loanJourney?.processingFee ?? 0;
+    const gstAmount = breakdown?.gst ?? loanJourney?.gstAmount ?? 0;
+    const finalDisbursement = breakdown?.finalDisbursement ?? loanJourney?.finalDisbursement ?? 0;
     const baseInterestCharge = Math.round(sanctionedAmount * interestPerDayRate * tenureDays);
     const totalInterestCharge = loanJourney?.totalInterestCharge ?? baseInterestCharge;
     const totalRepaymentAmount = loanJourney?.totalRepaymentAmount ?? Math.round(sanctionedAmount + totalInterestCharge);

@@ -667,16 +667,17 @@ function registerLoanRoutes(app, deps) {
       return res.status(400).json({ success: false, message: 'userId or mobile is required' })
     }
 
-    const loadRepaymentLoans = async ({ useLegacyCollectionStatus = false } = {}) => {
+    const loadRepaymentLoans = async ({ useLegacyCollectionStatus = false, mobileOverride = null } = {}) => {
       const conditions = []
       const params = []
       if (Number.isFinite(userId)) {
-        conditions.push('user_id = ?')
+        conditions.push('lj.user_id = ?')
         params.push(userId)
       }
-      if (mobile) {
-        conditions.push('mobile_number = ?')
-        params.push(mobile)
+      const resolvedMobile = String(mobileOverride || mobile || '').trim()
+      if (resolvedMobile) {
+        conditions.push('lj.mobile_number = ?')
+        params.push(resolvedMobile)
       }
 
       const loans = await db.query(
@@ -749,6 +750,21 @@ function registerLoanRoutes(app, deps) {
           loans = await loadRepaymentLoans({ useLegacyCollectionStatus: true })
         } else {
           throw error
+        }
+      }
+
+      if (!loans.length && Number.isFinite(userId) && !mobile) {
+        const fallbackMobile = String(Math.trunc(userId)).trim()
+        if (/^\d{10,15}$/.test(fallbackMobile)) {
+          try {
+            loans = await loadRepaymentLoans({ mobileOverride: fallbackMobile })
+          } catch (error) {
+            if (/case_status/i.test(error.message || '')) {
+              loans = await loadRepaymentLoans({ useLegacyCollectionStatus: true, mobileOverride: fallbackMobile })
+            } else {
+              throw error
+            }
+          }
         }
       }
 

@@ -55,12 +55,13 @@
 }
 
 .journey-tracker-wrap {
-    background: #f8fafc;
-    border: 1px solid #e2e8f0;
-    border-radius: 16px;
-    padding: 14px 14px 10px;
+    background: #fff;
+    border: 1.5px solid #e2e8f0;
+    border-radius: 18px;
+    padding: 16px 16px 12px;
     text-align: left;
     margin-top: 16px;
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
 }
 
 .journey-tracker-header {
@@ -68,85 +69,127 @@
     justify-content: space-between;
     align-items: center;
     gap: 8px;
-    margin-bottom: 10px;
+    margin-bottom: 12px;
 }
 
 .journey-tracker-header h3 {
     margin: 0;
-    font-size: 0.95rem;
+    font-size: 0.9rem;
+    font-weight: 700;
     color: #0f172a;
 }
 
 .journey-tracker-header span {
-    font-size: 0.78rem;
-    color: #475569;
-    background: #fff;
-    border: 1px solid #e2e8f0;
+    font-size: 0.75rem;
+    color: #f97316;
+    background: #fff7ed;
+    border: 1px solid #fed7aa;
     border-radius: 999px;
-    padding: 2px 8px;
+    padding: 3px 10px;
     font-weight: 700;
+    white-space: nowrap;
 }
 
 .journey-tracker-bar {
-    height: 6px;
+    height: 5px;
     background: #e2e8f0;
     border-radius: 999px;
     overflow: hidden;
-    margin-bottom: 12px;
+    margin-bottom: 14px;
 }
 
 .journey-tracker-fill {
     height: 100%;
     background: linear-gradient(90deg, #f97316 0%, #fb923c 100%);
-    transition: width 0.3s ease;
+    border-radius: 999px;
+    transition: width 0.4s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
+/* 8 equal columns — one per JOURNEY_STAGE */
 .journey-tracker-steps {
     display: grid;
-    grid-template-columns: repeat(7, minmax(0, 1fr));
-    gap: 8px;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    gap: 4px;
+    position: relative;
 }
 
 .journey-tracker-step {
-    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    position: relative;
+}
+
+/* Connector line between dots */
+.journey-tracker-step:not(:last-child)::after {
+    content: '';
+    position: absolute;
+    top: 13px;
+    left: calc(50% + 13px);
+    right: calc(-50% + 13px);
+    height: 2px;
+    background: #e2e8f0;
+    z-index: 0;
+}
+
+.journey-tracker-step.completed:not(:last-child)::after {
+    background: #86efac;
 }
 
 .journey-tracker-dot {
-    width: 22px;
-    height: 22px;
-    margin: 0 auto 4px;
+    width: 26px;
+    height: 26px;
     border-radius: 50%;
-    background: #fff;
-    border: 1px solid #cbd5e1;
-    color: #64748b;
-    font-size: 0.72rem;
-    font-weight: 700;
-    display: grid;
-    place-items: center;
+    background: #f1f5f9;
+    border: 2px solid #cbd5e1;
+    color: #94a3b8;
+    font-size: 0.7rem;
+    font-weight: 800;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    z-index: 1;
+    flex-shrink: 0;
+    transition: background 0.2s, border-color 0.2s, color 0.2s, transform 0.2s;
 }
 
 .journey-tracker-step.completed .journey-tracker-dot {
     background: #dcfce7;
-    border-color: #86efac;
-    color: #047857;
+    border-color: #4ade80;
+    color: #15803d;
+    font-size: 0.75rem;
 }
 
 .journey-tracker-step.current .journey-tracker-dot {
-    background: #ffedd5;
-    border-color: #fdba74;
-    color: #c2410c;
+    background: linear-gradient(135deg, #f97316, #ea580c);
+    border-color: #f97316;
+    color: #fff;
+    transform: scale(1.18);
+    box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.22);
 }
 
 .journey-tracker-step p {
     margin: 0;
-    font-size: 0.67rem;
-    line-height: 1.2;
-    color: #64748b;
+    font-size: 0.6rem;
+    line-height: 1.25;
+    color: #94a3b8;
+    text-align: center;
+    word-break: break-word;
+    hyphens: auto;
+    max-width: 52px;
+}
+
+.journey-tracker-step.completed p {
+    color: #15803d;
+    font-weight: 600;
 }
 
 .journey-tracker-step.current p {
-    color: #c2410c;
-    font-weight: 700;
+    color: #ea580c;
+    font-weight: 800;
+    font-size: 0.63rem;
 }
 
 .progress-bar {
@@ -1503,7 +1546,32 @@
     }
 
     .journey-tracker-steps {
-        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-template-columns: repeat(8, minmax(0, 1fr));
+        gap: 2px;
+    }
+
+    .journey-tracker-dot {
+        width: 22px;
+        height: 22px;
+        font-size: 0.62rem;
+    }
+
+    /* Hide labels on mobile; show only the active step's label */
+    .journey-tracker-step p {
+        display: none;
+    }
+
+    .journey-tracker-step.current p {
+        display: block;
+        font-size: 0.58rem;
+        max-width: 40px;
+    }
+
+    /* Shorten connector lines */
+    .journey-tracker-step:not(:last-child)::after {
+        top: 11px;
+        left: calc(50% + 11px);
+        right: calc(-50% + 11px);
     }
 
     .digilocker-panel-header,

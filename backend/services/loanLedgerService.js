@@ -153,9 +153,24 @@ function createLoanLedgerService({
 
     const loanRows = await db.query(
       `SELECT lj.loan_id, lj.user_id, lj.sanctioned_amount, lj.total_interest_charge, lj.total_repayment_amount,
-              COALESCE(cc.charges_outstanding, cc.penalty_amount, 0) AS penalty_amount
+              COALESCE(
+                JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.lateInterestAccrued')),
+                JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.penaltyAmount')),
+                cc.amount,
+                0
+              ) AS penalty_amount
        FROM loan_journeys lj
-       LEFT JOIN collection_cases cc ON cc.loan_id = lj.loan_id
+       LEFT JOIN (
+         SELECT l1.loan_id, l1.id, l1.status, l1.amount, l1.metadata_json, l1.created_at, l1.updated_at
+         FROM loan_ledger_entries l1
+         INNER JOIN (
+           SELECT loan_id, MAX(id) AS latest_id
+           FROM loan_ledger_entries
+           WHERE entry_type = 'COLLECTION_SNAPSHOT'
+           GROUP BY loan_id
+         ) latest ON latest.loan_id = l1.loan_id AND latest.latest_id = l1.id
+         WHERE l1.entry_type = 'COLLECTION_SNAPSHOT'
+       ) cc ON cc.loan_id = lj.loan_id
        WHERE lj.loan_id = ?
        LIMIT 1`,
       [normalizedLoanId]
@@ -165,9 +180,13 @@ function createLoanLedgerService({
     if (!loan?.loan_id) return { deleted: 0, inserted: 0 }
 
     const successfulPayments = await db.query(
-      `SELECT id, txnid, amount
-       FROM payment_transactions
+      `SELECT
+          COALESCE(payment_transaction_id, id) AS ledger_event_id,
+          reference_id AS txnid,
+          amount
+       FROM loan_ledger_entries
        WHERE loan_id = ?
+         AND entry_type = 'PAYMENT_EVENT'
          AND status = 'SUCCESS'
        ORDER BY created_at ASC, id ASC`,
       [normalizedLoanId]
@@ -183,27 +202,51 @@ function createLoanLedgerService({
 
       const interestAllocation = Math.min(remaining, remainingInterest)
       if (interestAllocation > 0) {
-        allocations.push([payment.id, normalizedLoanId, 'INTEREST', interestAllocation])
+        allocations.push({
+          paymentLedgerEventId: payment.ledger_event_id,
+          loanId: normalizedLoanId,
+          allocationType: 'INTEREST',
+          amount: interestAllocation,
+          txnid: payment.txnid
+        })
         remaining -= interestAllocation
         remainingInterest -= interestAllocation
       }
 
       const principalAllocation = Math.min(remaining, remainingPrincipal)
       if (principalAllocation > 0) {
-        allocations.push([payment.id, normalizedLoanId, 'PRINCIPAL', principalAllocation])
+        allocations.push({
+          paymentLedgerEventId: payment.ledger_event_id,
+          loanId: normalizedLoanId,
+          allocationType: 'PRINCIPAL',
+          amount: principalAllocation,
+          txnid: payment.txnid
+        })
         remaining -= principalAllocation
         remainingPrincipal -= principalAllocation
       }
 
       const penaltyAllocation = Math.min(remaining, remainingPenalty)
       if (penaltyAllocation > 0) {
-        allocations.push([payment.id, normalizedLoanId, 'PENALTY', penaltyAllocation])
+        allocations.push({
+          paymentLedgerEventId: payment.ledger_event_id,
+          loanId: normalizedLoanId,
+          allocationType: 'PENALTY',
+          amount: penaltyAllocation,
+          txnid: payment.txnid
+        })
         remaining -= penaltyAllocation
         remainingPenalty -= penaltyAllocation
       }
 
       if (remaining > 0) {
-        allocations.push([payment.id, normalizedLoanId, 'EXTRA', remaining])
+        allocations.push({
+          paymentLedgerEventId: payment.ledger_event_id,
+          loanId: normalizedLoanId,
+          allocationType: 'EXTRA',
+          amount: remaining,
+          txnid: payment.txnid
+        })
       }
     }
 
@@ -225,27 +268,32 @@ function createLoanLedgerService({
         `INSERT INTO payment_allocations
          (payment_transaction_id, loan_id, allocation_type, allocated_amount)
          VALUES (?, ?, ?, ?)`,
-        allocation
-      )
+        [
+          allocation.paymentLedgerEventId,
+          allocation.loanId,
+          allocation.allocationType,
+          allocation.amount
+        ]
+    )
     }
 
     for (const payment of successfulPayments) {
-      const paymentAllocations = allocations.filter((allocation) => allocation[0] === payment.id)
+      const paymentAllocations = allocations.filter((allocation) => allocation.paymentLedgerEventId === payment.ledger_event_id)
       for (const allocation of paymentAllocations) {
         await recordLedgerEntry({
           loanId: normalizedLoanId,
           userId: loan.user_id || null,
           entryType: 'PAYMENT_ALLOCATION',
-          allocationType: allocation[2],
+          allocationType: allocation.allocationType,
           direction: 'CREDIT',
-          amount: allocation[3],
+          amount: allocation.amount,
           referenceType: 'PAYMENT_TRANSACTION',
-          referenceId: payment.txnid || String(payment.id),
-          paymentTransactionId: payment.id,
+          referenceId: allocation.txnid || payment.txnid || String(payment.ledger_event_id),
+          paymentTransactionId: payment.ledger_event_id,
           status: 'SUCCESS',
           sourceTable: 'payment_allocations',
           metadata: {
-            allocatedAmount: allocation[3]
+            allocatedAmount: allocation.amount
           }
         })
       }
@@ -474,9 +522,10 @@ function createLoanLedgerService({
        WHERE stage IN ('SUMMARY_CONFIRMED', 'DISBURSEMENT_READY', 'DISBURSED')
           OR EXISTS (
             SELECT 1
-            FROM payment_transactions pt
-            WHERE pt.loan_id = loan_journeys.loan_id
-              AND pt.status = 'SUCCESS'
+            FROM loan_ledger_entries lle
+            WHERE lle.loan_id = loan_journeys.loan_id
+              AND lle.entry_type = 'PAYMENT_EVENT'
+              AND lle.status = 'SUCCESS'
           )`
     )
 
@@ -501,8 +550,10 @@ function createLoanLedgerService({
 
     const rows = await db.query(
       `SELECT loan_id
-       FROM payment_transactions
-       WHERE txnid = ?
+       FROM loan_ledger_entries
+       WHERE reference_type = 'PAYU_TXN'
+         AND reference_id = ?
+         AND entry_type = 'PAYMENT_EVENT'
          AND status = 'SUCCESS'
        LIMIT 1`,
       [normalizedTxnId]

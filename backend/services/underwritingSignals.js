@@ -642,7 +642,8 @@ function deriveActiveLoanAmountSignal(tradelines = []) {
 function isExplicitDpdSource(source) {
   const key = String(source || '').trim().toUpperCase()
   if (!key) return false
-  return /(MAX[-\s]?DPD|DPD|PAST DUE|DAYS PAST DUE|HISTORY|DELINQ|OVERDUE|WORST DPD)/i.test(key)
+  // Keep DPD limited to explicit day-past-due / history style sources.
+  return /(MAX[-\s]?DPD|DPD|PAST DUE|DAYS PAST DUE|HISTORY|DELINQ|WORST DPD)/i.test(key)
 }
 
 function deriveMaxDpdLast3Months(creditReport = {}, normalizedTradelines = []) {

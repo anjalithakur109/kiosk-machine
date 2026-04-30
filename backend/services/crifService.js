@@ -254,7 +254,9 @@ function extractRecentDpdSignals(tradeline, parseNumberLike) {
   }
 
   const paymentHistoryCandidates = Object.entries(tradeline || {})
-    .filter(([key]) => /(HISTORY|DPD|PAST DUE|DAYS PAST DUE|DELINQ|OVERDUE|WORST DPD)/i.test(String(key || '')))
+    // DPD should come from payment-history style buckets like `013/STD`,
+    // not from overdue amount fields such as `OVERDUE-AMT`.
+    .filter(([key]) => /(HISTORY|DPD|PAST DUE|DAYS PAST DUE|DELINQ|WORST DPD)/i.test(String(key || '')))
 
   let maxDpdLast3Months = null
   let dpdSource = null

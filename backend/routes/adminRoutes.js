@@ -2274,6 +2274,69 @@ function registerAdminRoutes(app, deps) {
       res.status(500).json({ success: false, error: err.message })
     }
   })
+
+  // ─── Offer Decision Audit Logs ────────────────────────────────────────────
+  app.get('/api/admin/offer-decision-audit-logs', requireAdminAuth, async (req, res) => {
+    try {
+      const page     = Math.max(1, parseInt(req.query.page     || '1', 10))
+      const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize || '25', 10)))
+      const offset   = (page - 1) * pageSize
+      const search   = String(req.query.search   || '').trim()
+      const decision = String(req.query.decision || '').trim().toUpperCase() // APPROVED | DECLINED | ALL
+      const sortBy   = ['created_at', 'offered_amount', 'credit_score', 'id'].includes(req.query.sortBy)
+        ? req.query.sortBy : 'created_at'
+      const sortDir  = req.query.sortDir === 'ASC' ? 'ASC' : 'DESC'
+
+      const conditions = []
+      const params     = []
+
+      if (search) {
+        conditions.push('(mobile_number LIKE ? OR pan_number LIKE ? OR segment_code LIKE ? OR product_code LIKE ? OR rule_code LIKE ?)')
+        const like = `%${search}%`
+        params.push(like, like, like, like, like)
+      }
+      if (decision === 'APPROVED') {
+        conditions.push('approved = 1')
+      } else if (decision === 'DECLINED') {
+        conditions.push('approved = 0')
+      }
+
+      const whereSql = conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''
+
+      const [countRows, rows] = await Promise.all([
+        db.query(`SELECT COUNT(*) AS total FROM offer_decision_audit_logs ${whereSql}`, params),
+        db.query(
+          `SELECT id, user_id, mobile_number, pan_number, source_context, engine_version,
+                  approved, offered_amount, decision_status, rule_code, reason,
+                  decision_basis_summary, decision_explanation_title, decision_explanation_text,
+                  decision_method, decision_signal_summary, segment_code, product_code,
+                  credit_score, salary_amount, salary_source, salary_detection_mode,
+                  created_at
+           FROM offer_decision_audit_logs
+           ${whereSql}
+           ORDER BY ${sortBy} ${sortDir}
+           LIMIT ? OFFSET ?`,
+          [...params, pageSize, offset]
+        )
+      ])
+
+      res.json({
+        success: true,
+        total: Number(countRows[0]?.total || 0),
+        page,
+        pageSize,
+        rows: rows.map(r => ({
+          ...r,
+          approved: Boolean(r.approved),
+          offered_amount: Number(r.offered_amount || 0),
+          credit_score: r.credit_score != null ? Number(r.credit_score) : null,
+          salary_amount: r.salary_amount != null ? Number(r.salary_amount) : null
+        }))
+      })
+    } catch (err) {
+      res.status(500).json({ success: false, error: err.message })
+    }
+  })
 }
 
 module.exports = {

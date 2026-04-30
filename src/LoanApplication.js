@@ -36,14 +36,14 @@ const DEMO_DISBURSAL_MOBILE = '9000000001';
 const FIXED_LOAN_LIMIT_UPTO_AMOUNT = 100000;
 const JOURNEY_COMPLETION_STORAGE_PREFIX = 'loanJourneyCompleted:';
 const JOURNEY_STAGES = [
-    { id: 1, title: 'Offer Details' },
-    { id: 2, title: 'Account Aggregator' },
-    { id: 3, title: 'Loan Details' },
-    { id: 4, title: 'Aadhaar Verification' },
-    { id: 5, title: 'Selfie KYC' },
-    { id: 6, title: 'Loan Summary' },
-    { id: 7, title: 'Penny Drop' },
-    { id: 8, title: 'Disbursement' }
+    { id: 1, title: 'Offer Details',       icon: '📋' },
+    { id: 2, title: 'Account Aggregator',  icon: '🏦' },
+    { id: 3, title: 'Loan Details',        icon: '🎚️' },
+    { id: 4, title: 'Aadhaar Verify',      icon: '🛡️' },
+    { id: 5, title: 'Selfie KYC',          icon: '🤳' },
+    { id: 6, title: 'Loan Summary',        icon: '📑' },
+    { id: 7, title: 'Penny Drop',          icon: '💳' },
+    { id: 8, title: 'Disbursement',        icon: '💸' }
 ];
 
 const DEFAULT_VERIFICATION_DATA = {
@@ -3825,8 +3825,12 @@ function LoanApplication() {
                         <div
                             key={stage.id}
                             className={`journey-tracker-step ${completed ? 'completed' : ''} ${current ? 'current' : ''}`}
+                            title={stage.title}
+                            aria-label={`Step ${stage.id}: ${stage.title}${completed ? ' (done)' : current ? ' (current)' : ''}`}
                         >
-                            <div className="journey-tracker-dot">{completed ? '✓' : stage.id}</div>
+                            <div className="journey-tracker-dot">
+                                {completed ? '✓' : current ? stage.icon : stage.id}
+                            </div>
                             <p>{stage.title}</p>
                         </div>
                     );

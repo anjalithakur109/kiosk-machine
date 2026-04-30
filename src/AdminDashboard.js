@@ -29,6 +29,366 @@ function JsonBlock({ data }) {
   );
 }
 
+function CopyButton({ data }) {
+  const [copied, setCopied] = React.useState(false);
+  const handleCopy = () => {
+    navigator.clipboard.writeText(JSON.stringify(data || {}, null, 2)).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    });
+  };
+  return (
+    <button className="crif-copy-btn" onClick={handleCopy} title="Copy JSON">
+      {copied ? '✓ Copied' : '⎘ Copy'}
+    </button>
+  );
+}
+
+function CollapsibleJsonCard({ title, icon, data }) {
+  const [open, setOpen] = React.useState(false);
+  const isEmpty = !data || Object.keys(data).length === 0;
+  return (
+    <div className={`crif-json-card ${open ? 'is-open' : ''}`}>
+      <button className="crif-json-toggle" onClick={() => setOpen((p) => !p)}>
+        <span className="crif-json-toggle-left">
+          <span className="crif-section-icon">{icon}</span>
+          <span className="crif-json-title-text">{title}</span>
+          {isEmpty && <span className="crif-json-empty-badge">empty</span>}
+        </span>
+        <span className="crif-json-toggle-right">
+          {!isEmpty && <CopyButton data={data} />}
+          <span className={`crif-chevron ${open ? 'up' : ''}`}>▾</span>
+        </span>
+      </button>
+      {open && !isEmpty && (
+        <div className="crif-json-body">
+          <JsonBlock data={data} />
+        </div>
+      )}
+      {open && isEmpty && (
+        <div className="crif-json-body crif-json-no-data">No data available</div>
+      )}
+    </div>
+  );
+}
+
+function InfoRow({ icon, label, value, mono }) {
+  return (
+    <div className="crif-info-row">
+      <span className="crif-info-icon">{icon}</span>
+      <span className="crif-info-label">{label}</span>
+      <span className={`crif-info-value ${mono ? 'mono' : ''}`}>{value || '—'}</span>
+    </div>
+  );
+}
+
+function ReportPreview({ baseUrl, report }) {
+  const [loading, setLoading] = React.useState(true);
+  const isPdf = report.has_pdf_report && !report.has_html_report;
+  const src = `${baseUrl}${report.view_url}`;
+  return (
+    <div className="crif-preview-wrapper">
+      <div className="crif-preview-bar">
+        <span className="crif-preview-label">
+          {isPdf ? '📄 PDF Report' : '🌐 HTML Report'} — {report.inquiry_ref_no || `Report #${report.id}`}
+        </span>
+        <span className="crif-preview-meta">{loading ? 'Loading…' : 'Loaded'}</span>
+      </div>
+      {isPdf ? (
+        <object
+          data={src}
+          type="application/pdf"
+          className="crif-preview-frame"
+          title="CRIF PDF Report"
+          onLoad={() => setLoading(false)}
+        >
+          <div className="crif-preview-fallback">
+            <p>Your browser cannot display this PDF inline.</p>
+            <a href={src} target="_blank" rel="noreferrer" className="setup-btn crif-action-link">
+              Open PDF
+            </a>
+          </div>
+        </object>
+      ) : (
+        <iframe
+          src={src}
+          className="crif-preview-frame"
+          title="CRIF HTML Report"
+          sandbox="allow-same-origin allow-scripts"
+          onLoad={() => setLoading(false)}
+        />
+      )}
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════
+   Offer Decision Audit Logs Tab
+═══════════════════════════════════════════════════════ */
+function DecisionBadge({ approved, status }) {
+  const isApproved = Boolean(approved);
+  return (
+    <span className={`oda-badge ${isApproved ? 'oda-badge--approved' : 'oda-badge--declined'}`}>
+      {isApproved ? '✓ Approved' : '✕ Declined'}
+    </span>
+  );
+}
+
+function RuleChip({ value, color }) {
+  if (!value) return <span className="oda-null">—</span>;
+  return <code className={`oda-chip oda-chip--${color || 'gray'}`}>{value}</code>;
+}
+
+function AuditRow({ row, index }) {
+  const [expanded, setExpanded] = React.useState(false);
+  const fmt = (n) => n != null ? `₹${Number(n).toLocaleString('en-IN')}` : '₹0';
+  const fmtScore = (s) => s != null ? String(s) : '—';
+  const dt = (v) => {
+    if (!v) return '—';
+    return new Date(v).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  };
+  const hasRuleDetail = row.decision_basis_summary || row.decision_explanation_text || row.reason || row.decision_signal_summary;
+  return (
+    <>
+      <tr className={`oda-row ${row.approved ? 'oda-row--approved' : 'oda-row--declined'}`}>
+        <td className="oda-cell oda-cell--num">{index}</td>
+        <td className="oda-cell oda-cell--time">
+          <div className="oda-time">{dt(row.created_at)}</div>
+          <div className="oda-sub">#{row.id}</div>
+        </td>
+        <td className="oda-cell">
+          <div className="oda-identity-name">{row.segment_code ? <RuleChip value={row.segment_code} color="blue" /> : null}</div>
+          <div className="oda-identity-name" style={{ marginTop: row.segment_code ? 4 : 0 }}>
+            {row.product_code ? <RuleChip value={row.product_code} color="purple" /> : null}
+          </div>
+          <div className="oda-mono">{row.mobile_number || '—'}</div>
+          <div className="oda-mono oda-pan">{row.pan_number || '—'}</div>
+        </td>
+        <td className="oda-cell">
+          <DecisionBadge approved={row.approved} status={row.decision_status} />
+          <div className="oda-sub" style={{ marginTop: 4 }}>{row.decision_status || ''}</div>
+        </td>
+        <td className="oda-cell oda-cell--amount">
+          <div className={`oda-amount ${row.approved ? 'oda-amount--green' : 'oda-amount--gray'}`}>{fmt(row.offered_amount)}</div>
+          <div className="oda-sub">{row.source_context || '—'}</div>
+        </td>
+        <td className="oda-cell">
+          <div className="oda-score-row">
+            <span className="oda-score-label">Score</span>
+            <span className="oda-score-val">{fmtScore(row.credit_score)}</span>
+          </div>
+          <div className="oda-score-row">
+            <span className="oda-score-label">Salary</span>
+            <span className="oda-score-val">{fmt(row.salary_amount)}</span>
+          </div>
+          {row.salary_source && <div className="oda-sub">{row.salary_source}</div>}
+        </td>
+        <td className="oda-cell">
+          <RuleChip value={row.rule_code} color="orange" />
+          <div className="oda-sub" style={{ marginTop: 4 }}>Engine: {row.engine_version || '—'}</div>
+        </td>
+        <td className="oda-cell oda-cell--reason">
+          {row.reason
+            ? <div className="oda-reason-text">{row.reason}</div>
+            : <span className="oda-null">—</span>}
+        </td>
+        <td className="oda-cell oda-cell--actions">
+          {hasRuleDetail && (
+            <button
+              className={`oda-expand-btn ${expanded ? 'open' : ''}`}
+              onClick={() => setExpanded(p => !p)}
+              title={expanded ? 'Collapse rule trace' : 'Expand rule trace'}
+            >
+              {expanded ? '▴ Collapse' : '▾ Trace'}
+            </button>
+          )}
+        </td>
+      </tr>
+      {expanded && hasRuleDetail && (
+        <tr className="oda-detail-row">
+          <td colSpan={9} className="oda-detail-cell">
+            <div className="oda-detail-grid">
+              {row.decision_explanation_title && (
+                <div className="oda-detail-block oda-detail-block--full">
+                  <div className="oda-detail-label">📋 Decision Title</div>
+                  <div className="oda-detail-value oda-detail-value--bold">{row.decision_explanation_title}</div>
+                </div>
+              )}
+              {row.decision_explanation_text && (
+                <div className="oda-detail-block oda-detail-block--full">
+                  <div className="oda-detail-label">🔍 Explanation</div>
+                  <div className="oda-detail-value">{row.decision_explanation_text}</div>
+                </div>
+              )}
+              {row.decision_basis_summary && (
+                <div className="oda-detail-block oda-detail-block--full">
+                  <div className="oda-detail-label">📊 Basis Summary</div>
+                  <div className="oda-detail-value">{row.decision_basis_summary}</div>
+                </div>
+              )}
+              {row.reason && (
+                <div className="oda-detail-block">
+                  <div className="oda-detail-label">⚠️ Reason</div>
+                  <div className="oda-detail-value">{row.reason}</div>
+                </div>
+              )}
+              {row.decision_signal_summary && (
+                <div className="oda-detail-block">
+                  <div className="oda-detail-label">📡 Signal Summary</div>
+                  <div className="oda-detail-value">{row.decision_signal_summary}</div>
+                </div>
+              )}
+              {row.decision_method && (
+                <div className="oda-detail-block">
+                  <div className="oda-detail-label">⚙️ Method</div>
+                  <code className="oda-detail-code">{row.decision_method}</code>
+                </div>
+              )}
+              {row.salary_detection_mode && (
+                <div className="oda-detail-block">
+                  <div className="oda-detail-label">💼 Salary Detection</div>
+                  <code className="oda-detail-code">{row.salary_detection_mode}</code>
+                </div>
+              )}
+            </div>
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+function OfferAuditTab({ baseUrl, token }) {
+  const getHeaders = () => token ? { Authorization: `Bearer ${token}` } : {};
+  const [rows, setRows]         = React.useState([]);
+  const [total, setTotal]       = React.useState(0);
+  const [loading, setLoading]   = React.useState(false);
+  const [error, setError]       = React.useState('');
+  const [search, setSearch]     = React.useState('');
+  const [decision, setDecision] = React.useState('ALL');
+  const [page, setPage]         = React.useState(1);
+  const PAGE_SIZE = 25;
+
+  const load = React.useCallback(async (pg = 1, q = search, dec = decision) => {
+    setLoading(true);
+    setError('');
+    try {
+      const params = new URLSearchParams({ page: String(pg), pageSize: String(PAGE_SIZE), sortBy: 'created_at', sortDir: 'DESC' });
+      if (q) params.set('search', q);
+      if (dec !== 'ALL') params.set('decision', dec);
+      const res = await fetch(`${baseUrl}/api/admin/offer-decision-audit-logs?${params}`, { headers: getHeaders() });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Failed to load audit logs');
+      setRows(Array.isArray(data.rows) ? data.rows : []);
+      setTotal(Number(data.total || 0));
+      setPage(pg);
+    } catch (e) { setError(e.message); }
+    finally { setLoading(false); }
+  }, [baseUrl, search, decision]); // eslint-disable-line
+
+  React.useEffect(() => { load(1, search, decision); }, []); // eslint-disable-line
+
+  const handleSearch = (e) => {
+    e.preventDefault();
+    load(1, search, decision);
+  };
+
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const approvedCount = rows.filter(r => r.approved).length;
+  const declinedCount = rows.filter(r => !r.approved).length;
+
+  return (
+    <div className="oda-tab">
+      {/* Header */}
+      <div className="oda-header">
+        <div>
+          <h2 className="oda-title">Offer Decision Audit Logs</h2>
+          <p className="oda-desc">Clean review table for decision outcome, applicant identity, offer amount, score inputs, and rule trace.</p>
+        </div>
+        <div className="oda-header-stats">
+          <div className="oda-stat oda-stat--total">
+            <span className="oda-stat-val">{total.toLocaleString('en-IN')}</span>
+            <span className="oda-stat-lbl">Total</span>
+          </div>
+          <div className="oda-stat oda-stat--approved">
+            <span className="oda-stat-val">{approvedCount}</span>
+            <span className="oda-stat-lbl">Approved</span>
+          </div>
+          <div className="oda-stat oda-stat--declined">
+            <span className="oda-stat-val">{declinedCount}</span>
+            <span className="oda-stat-lbl">Declined</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Toolbar */}
+      <form className="oda-toolbar" onSubmit={handleSearch}>
+        <div className="oda-search-wrap">
+          <span className="oda-search-icon">🔍</span>
+          <input
+            className="oda-search"
+            placeholder="Search mobile, PAN, rule code, segment…"
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+          />
+        </div>
+        <div className="oda-filter-group">
+          {['ALL', 'APPROVED', 'DECLINED'].map(d => (
+            <button
+              key={d}
+              type="button"
+              className={`oda-filter-btn ${decision === d ? 'active' : ''} oda-filter-btn--${d.toLowerCase()}`}
+              onClick={() => { setDecision(d); load(1, search, d); }}
+            >{d}</button>
+          ))}
+        </div>
+        <button className="oda-refresh-btn" type="submit" disabled={loading}>↻ Refresh</button>
+      </form>
+
+      {/* States */}
+      {error && <div className="oda-error">⚠ {error}</div>}
+      {loading && <div className="oda-loading"><span className="oda-spinner" />Loading audit logs…</div>}
+
+      {/* Table */}
+      {!loading && !error && (
+        <div className="oda-table-wrap">
+          <table className="oda-table">
+            <thead>
+              <tr>
+                <th className="oda-th">S.No</th>
+                <th className="oda-th">Decision Time</th>
+                <th className="oda-th">Identity</th>
+                <th className="oda-th">Decision</th>
+                <th className="oda-th">Offer</th>
+                <th className="oda-th">Score &amp; Salary</th>
+                <th className="oda-th">Rule Trace</th>
+                <th className="oda-th">Reason</th>
+                <th className="oda-th">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.length === 0 ? (
+                <tr><td colSpan={9} className="oda-empty">No audit records found.</td></tr>
+              ) : rows.map((row, i) => (
+                <AuditRow key={row.id} row={row} index={(page - 1) * PAGE_SIZE + i + 1} />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Pagination */}
+      {!loading && totalPages > 1 && (
+        <div className="oda-pagination">
+          <button className="oda-page-btn" disabled={page <= 1} onClick={() => load(page - 1)}>‹ Prev</button>
+          <span className="oda-page-info">Page {page} of {totalPages} · {total.toLocaleString('en-IN')} records</span>
+          <button className="oda-page-btn" disabled={page >= totalPages} onClick={() => load(page + 1)}>Next ›</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function AdminDashboard() {
   const baseUrl = useMemo(() => getApiBaseUrl(), []);
   const [activeTab, setActiveTab] = useState('crif');
@@ -54,6 +414,7 @@ function AdminDashboard() {
   const [selectedReport, setSelectedReport] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState('');
+  const [previewOpen, setPreviewOpen] = useState(false);
   const getAdminAuthHeaders = useCallback((extraHeaders = {}) => {
     const token = String(adminSession?.token || '').trim();
     return token
@@ -128,6 +489,7 @@ function AdminDashboard() {
   useEffect(() => {
     if (!adminSession || !selectedReportId) {
       setSelectedReport(null);
+      setPreviewOpen(false);
       return;
     }
     let cancelled = false;
@@ -265,7 +627,16 @@ function AdminDashboard() {
           role="button"
           tabIndex={0}
         >
-          <span>CRIF Data</span>
+          <span>📊 CRIF Data</span>
+        </div>
+
+        <div
+          className={`nav-item ${activeTab === 'offer-audit' ? 'active' : ''}`}
+          onClick={() => setActiveTab('offer-audit')}
+          role="button"
+          tabIndex={0}
+        >
+          <span>🧮 Decision Audit</span>
         </div>
 
         <button className="admin-logout-btn" onClick={handleLogout}>
@@ -274,6 +645,11 @@ function AdminDashboard() {
       </aside>
 
       <main className="admin-content">
+        {activeTab === 'offer-audit' && (
+          <OfferAuditTab baseUrl={baseUrl} token={adminSession?.token} />
+        )}
+
+        {activeTab === 'crif' && (<>
         <div className="admin-header">
           <div className="header-text">
             <h1>CRIF Data</h1>
@@ -340,62 +716,67 @@ function AdminDashboard() {
                     <p className="crif-detail-caption">Inquiry Ref: {selectedReport.inquiry_ref_no || '-'}</p>
                   </div>
                   <div className="crif-action-row">
-                    <a
-                      className="setup-btn crif-action-link"
-                      href={`${baseUrl}${selectedReport.view_url}`}
-                      target="_blank"
-                      rel="noreferrer"
+                    <button
+                      className={`setup-btn crif-preview-toggle-btn ${previewOpen ? 'active' : ''}`}
+                      onClick={() => setPreviewOpen((p) => !p)}
                     >
-                      View Report
-                    </a>
+                      {previewOpen ? '✕ Close Preview' : '👁 Preview Report'}
+                    </button>
                     <a
-                      className="setup-btn crif-action-link"
+                      className="setup-btn crif-action-link crif-btn-outline"
                       href={`${baseUrl}${selectedReport.download_url}`}
                       target="_blank"
                       rel="noreferrer"
                     >
-                      Download
+                      ⬇ Download
                     </a>
                   </div>
                 </div>
 
-                <div className="crif-summary-grid">
-                  <div className="stat-card">
-                    <span className="stat-label">Mobile</span>
-                    <div className="stat-value crif-mini-value">{selectedReport.mobile_number || '-'}</div>
-                  </div>
-                  <div className="stat-card">
-                    <span className="stat-label">PAN</span>
-                    <div className="stat-value crif-mini-value">{selectedReport.pan_number || '-'}</div>
-                  </div>
-                  <div className="stat-card">
-                    <span className="stat-label">Credit Score</span>
-                    <div className="stat-value">{selectedReport.credit_score ?? '-'}</div>
-                  </div>
-                  <div className="stat-card">
-                    <span className="stat-label">Report Type</span>
-                    <div className="stat-value crif-mini-value">{selectedReport.decoded_report_type || (selectedReport.has_html_report ? 'html' : '-')}</div>
-                  </div>
+                {/* ── Inline Report Preview ── */}
+                {previewOpen && (
+                  <ReportPreview baseUrl={baseUrl} report={selectedReport} />
+                )}
+
+                {/* ── Customer Information ── */}
+                <div className="crif-section-heading">
+                  <span>👤 Customer Information</span>
+                </div>
+                <div className="crif-info-card">
+                  <InfoRow icon="📱" label="Mobile" value={selectedReport.mobile_number} mono />
+                  <InfoRow icon="🪪" label="PAN" value={selectedReport.pan_number} mono />
+                  <InfoRow icon="📊" label="Credit Score" value={selectedReport.credit_score != null ? String(selectedReport.credit_score) : null} />
+                  <InfoRow icon="📄" label="Report Type" value={selectedReport.decoded_report_type || (selectedReport.has_html_report ? 'HTML' : null)} />
+                  <InfoRow icon="📅" label="Bureau Status" value={selectedReport.bureau_status} />
+                  <InfoRow icon="🔖" label="Inquiry Ref" value={selectedReport.inquiry_ref_no} mono />
                 </div>
 
+                {/* ── Documents & Payloads ── */}
+                <div className="crif-section-heading">
+                  <span>📂 Documents &amp; Payloads</span>
+                </div>
                 <div className="crif-json-sections">
-                  <div className="crif-json-card">
-                    <div className="crif-json-title">Parsed Summary JSON</div>
-                    <JsonBlock data={selectedReport.parsed_summary} />
-                  </div>
-                  <div className="crif-json-card">
-                    <div className="crif-json-title">Request Payload</div>
-                    <JsonBlock data={selectedReport.request_payload} />
-                  </div>
-                  <div className="crif-json-card">
-                    <div className="crif-json-title">Response Payload</div>
-                    <JsonBlock data={selectedReport.response_payload} />
-                  </div>
+                  <CollapsibleJsonCard
+                    title="Parsed Summary"
+                    icon="📋"
+                    data={selectedReport.parsed_summary}
+                  />
+                  <CollapsibleJsonCard
+                    title="Request Payload"
+                    icon="📤"
+                    data={selectedReport.request_payload}
+                  />
+                  <CollapsibleJsonCard
+                    title="Response Payload"
+                    icon="📥"
+                    data={selectedReport.response_payload}
+                  />
                 </div>
               </div>
             ) : null}
           </section>
         </div>
+        </>)}
       </main>
     </div>
   );

@@ -689,7 +689,7 @@ function registerLoanRoutes(app, deps) {
       return res.status(400).json({ success: false, message: 'userId or mobile is required' })
     }
 
-    const loadRepaymentLoans = async ({ useLegacyCollectionStatus = false, mobileOverride = null } = {}) => {
+    const loadRepaymentLoans = async ({ mobileOverride = null } = {}) => {
       const conditions = []
       const params = []
       if (Number.isFinite(userId)) {
@@ -725,29 +725,35 @@ function registerLoanRoutes(app, deps) {
           lj.processing_fee,
           lj.gst_amount,
           cc.id AS collection_case_id,
-          ${useLegacyCollectionStatus ? 'cc.status' : 'cc.case_status'} AS collection_status,
-          cc.bucket_code,
-          cc.days_past_due,
-          cc.total_outstanding AS collection_total_outstanding,
-          cc.principal_outstanding AS collection_principal_outstanding,
-          cc.interest_outstanding AS collection_interest_outstanding,
-          cc.charges_outstanding AS collection_charges_outstanding,
-          cc.customer_name AS collection_customer_name,
-          cc.mobile_number AS collection_mobile_number,
-          cc.pan_number AS collection_pan_number,
-          cc.aadhaar_last4 AS collection_aadhaar_last4,
-          cc.disbursed_at AS collection_disbursed_at,
-          cc.due_date AS collection_due_date,
-          cc.sanctioned_amount AS collection_sanctioned_amount,
-          cc.disbursed_amount AS collection_disbursed_amount,
-          cc.interest_rate_value,
-          cc.interest_rate_unit,
-          cc.interest_amount,
-          cc.penalty_rate_value,
-          cc.penalty_rate_unit,
-          cc.penalty_amount
+          cc.status AS collection_status,
+          JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.bucketCode')) AS bucket_code,
+          JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.daysPastDue')) AS days_past_due,
+          cc.amount AS collection_total_outstanding,
+          JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.principalOutstanding')) AS collection_principal_outstanding,
+          JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.interestOutstanding')) AS collection_interest_outstanding,
+          JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.chargesOutstanding')) AS collection_charges_outstanding,
+          JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.customerName')) AS collection_customer_name,
+          JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.mobileNumber')) AS collection_mobile_number,
+          JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.panNumber')) AS collection_pan_number,
+          JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.aadhaarLast4')) AS collection_aadhaar_last4,
+          JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.disbursedAt')) AS collection_disbursed_at,
+          JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.dueDate')) AS collection_due_date,
+          JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.sanctionedAmount')) AS collection_sanctioned_amount,
+          JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.disbursedAmount')) AS collection_disbursed_amount,
+          JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.interestAmount')) AS collection_interest_amount,
+          JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.penaltyAmount')) AS collection_penalty_amount
          FROM loan_journeys lj
-         LEFT JOIN collection_cases cc ON cc.loan_id = lj.loan_id
+         LEFT JOIN (
+           SELECT l1.loan_id, l1.id, l1.status, l1.amount, l1.metadata_json, l1.created_at, l1.updated_at
+           FROM loan_ledger_entries l1
+           INNER JOIN (
+             SELECT loan_id, MAX(id) AS latest_id
+             FROM loan_ledger_entries
+             WHERE entry_type = 'COLLECTION_SNAPSHOT'
+             GROUP BY loan_id
+           ) latest ON latest.loan_id = l1.loan_id AND latest.latest_id = l1.id
+           WHERE l1.entry_type = 'COLLECTION_SNAPSHOT'
+         ) cc ON cc.loan_id = lj.loan_id
          WHERE ${conditions.join(' OR ')}
          ORDER BY lj.created_at DESC, lj.id DESC`,
         params
@@ -764,29 +770,12 @@ function registerLoanRoutes(app, deps) {
     }
 
     try {
-      let loans
-      try {
-        loans = await loadRepaymentLoans()
-      } catch (error) {
-        if (/case_status/i.test(error.message || '')) {
-          loans = await loadRepaymentLoans({ useLegacyCollectionStatus: true })
-        } else {
-          throw error
-        }
-      }
+      let loans = await loadRepaymentLoans()
 
       if (!loans.length && Number.isFinite(userId) && !mobile) {
         const fallbackMobile = String(Math.trunc(userId)).trim()
         if (/^\d{10,15}$/.test(fallbackMobile)) {
-          try {
-            loans = await loadRepaymentLoans({ mobileOverride: fallbackMobile })
-          } catch (error) {
-            if (/case_status/i.test(error.message || '')) {
-              loans = await loadRepaymentLoans({ useLegacyCollectionStatus: true, mobileOverride: fallbackMobile })
-            } else {
-              throw error
-            }
-          }
+          loans = await loadRepaymentLoans({ mobileOverride: fallbackMobile })
         }
       }
 

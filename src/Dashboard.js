@@ -1004,8 +1004,8 @@ function Dashboard() {
                                 <div className="profile-stat-value" style={{ color: '#3b82f6' }}>
                                     ₹{repaymentState.loans.reduce((sum, loan) => sum + Number(loan.dueAmount || 0), 0).toLocaleString('en-IN')}
                                 </div>
-                                <div className="profile-stat-label">{isHindi ? 'बकाया देय' : 'Outstanding Due'}</div>
-                                <div className="profile-stat-sub">{isHindi ? 'अभी देय' : 'Payable now'}</div>
+                                <div className="profile-stat-label">{isHindi ? 'अभी देय भुगतान' : 'Payable Now'}</div>
+                                <div className="profile-stat-sub">{isHindi ? 'कलेक्शन/पेनल्टी सहित' : 'Includes collection / penalty if any'}</div>
                             </div>
                             <div className="profile-stat-divider" />
                             <div className="profile-stat">
@@ -1048,11 +1048,23 @@ function Dashboard() {
                                                 <strong>₹{Number(loan.totalRepaymentAmount || 0).toLocaleString('en-IN')}</strong>
                                             </div>
                                             <div>
+                                                <span>{isHindi ? 'बेस देय राशि' : 'Base Repayment Due'}</span>
+                                                <strong>₹{Number(loan.baseRepaymentDue || 0).toLocaleString('en-IN')}</strong>
+                                            </div>
+                                            <div>
+                                                <span>{isHindi ? 'ओवरड्यू/कलेक्शन' : 'Overdue / Collection Due'}</span>
+                                                <strong>₹{Number(loan.collectionDueAmount || loan.dueAmount || 0).toLocaleString('en-IN')}</strong>
+                                            </div>
+                                            <div>
+                                                <span>{isHindi ? 'लेट इंटरेस्ट/पेनल्टी' : 'Late Interest / Penalty'}</span>
+                                                <strong>₹{Number(loan.penaltyLateInterest || 0).toLocaleString('en-IN')}</strong>
+                                            </div>
+                                            <div>
                                                 <span>{isHindi ? 'अब तक चुकाया' : 'Paid Till Now'}</span>
                                                 <strong>₹{Number(loan.totalPaid || 0).toLocaleString('en-IN')}</strong>
                                             </div>
                                             <div>
-                                                <span>{isHindi ? 'आज की देय पुनर्भुगतान राशि' : 'Due Today'}</span>
+                                                <span>{isHindi ? 'अभी देय भुगतान' : 'Payable Now'}</span>
                                                 <strong>₹{Number(loan.dueAmount || 0).toLocaleString('en-IN')}</strong>
                                             </div>
                                             <div>
@@ -1060,8 +1072,14 @@ function Dashboard() {
                                                 <strong>₹{Number(loan.overpaidAmount || 0).toLocaleString('en-IN')}</strong>
                                             </div>
                                             <div>
-                                                <span>{isHindi ? 'बकाया' : 'Outstanding'}</span>
-                                                <strong>₹{Number(loan.dueAmount || 0).toLocaleString('en-IN')}</strong>
+                                                <span>{isHindi ? 'बकाया स्थिति' : 'Outstanding State'}</span>
+                                                <strong>
+                                                    {getRepaymentDisplayState(loan) === 'PENDING'
+                                                        ? (isHindi ? 'देय' : 'Due')
+                                                        : getRepaymentDisplayState(loan) === 'OVERPAID'
+                                                            ? (isHindi ? 'अधिक भुगतान' : 'Overpaid')
+                                                            : (isHindi ? 'भुगतान हो चुका' : 'Paid')}
+                                                </strong>
                                             </div>
                                             <div>
                                                 <span>{isHindi ? 'पुनर्भुगतान तिथि' : 'Repayment Date'}</span>

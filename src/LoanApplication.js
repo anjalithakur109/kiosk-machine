@@ -2967,9 +2967,12 @@ function LoanApplication() {
         const activeLoan = await fetchActiveRepaymentLoan();
         if (activeLoan) {
             const dueAmount = Number(activeLoan.dueAmount || 0);
+            const baseRepaymentDue = Number(activeLoan.baseRepaymentDue || Math.max(0, Number(activeLoan.totalRepaymentAmount || 0) - Number(activeLoan.totalPaid || 0)));
+            const collectionDueAmount = Number(activeLoan.collectionDueAmount || dueAmount);
+            const penaltyLateInterest = Number(activeLoan.penaltyLateInterest || Math.max(0, collectionDueAmount - baseRepaymentDue));
             showPopup(
                 dueAmount > 0
-                    ? `You already have a running loan with ₹${dueAmount.toLocaleString('en-IN')} pending. Please complete repayment before applying again.`
+                    ? `You already have a running loan with ₹${baseRepaymentDue.toLocaleString('en-IN')} base repayment due, ₹${collectionDueAmount.toLocaleString('en-IN')} payable now, and ₹${penaltyLateInterest.toLocaleString('en-IN')} late interest/penalty. Please complete repayment before applying again.`
                     : "You already have a running loan. Please complete repayment before applying again.",
                 "error"
             );

@@ -642,7 +642,52 @@ function deriveSalaryFromCrifFallback(snapshot = {}) {
 
 function deriveIncomeValidationStatus(snapshot = {}) {
   const monthlySalary = toNumber(snapshot.monthlySalary ?? snapshot.totalSalary)
-  const hasAaSalary = monthlySalary !== null && String(snapshot.salarySource || '').trim().toUpperCase() === 'ACCOUNT_AGGREGATOR'
+  const salarySource = String(snapshot.salarySource || '').trim().toUpperCase()
+  const salaryDetectionMode = String(snapshot.salaryDetectionMode || '').trim().toUpperCase()
+  const salaryCreditCountLastWindowMonths = toNumber(snapshot.salaryCreditCountLastWindowMonths)
+  const salaryCreditCountLast3Months = toNumber(snapshot.salaryCreditCountLast3Months)
+  const averageEligibleAaCreditsLast6Months = toNumber(snapshot.averageEligibleAaCreditsLast6Months)
+  const inferredEmployerName = String(snapshot.inferredEmployerName || '').trim().toLowerCase()
+  const latestSalaryNarration = String(snapshot.latestSalaryNarration || '').trim().toLowerCase()
+  const companyLikeSalaryNarration = [
+    inferredEmployerName,
+    latestSalaryNarration
+  ].some((text) => [
+    'private limited',
+    'pvt ltd',
+    'limited',
+    'ltd',
+    'llp',
+    'corporation',
+    'corp',
+    'company',
+    'fintech',
+    'services',
+    'solutions',
+    'systems',
+    'technology',
+    'technologies',
+    'consulting',
+    'ventures',
+    'group',
+    'holdings',
+    'engineering',
+    'software',
+    'labs',
+    'network',
+    'telecom',
+    'finance'
+  ].some((term) => text.includes(term)))
+  const hasAaSalary = monthlySalary !== null && monthlySalary > 0 && (
+    salarySource === 'ACCOUNT_AGGREGATOR'
+    || salarySource === 'RAW_WEBHOOK'
+    || salarySource.includes('ACCOUNT_AGGREGATOR')
+    || salaryDetectionMode.startsWith('AA_')
+    || (Number.isFinite(salaryCreditCountLastWindowMonths) && salaryCreditCountLastWindowMonths > 0)
+    || (Number.isFinite(salaryCreditCountLast3Months) && salaryCreditCountLast3Months > 0)
+    || (Number.isFinite(averageEligibleAaCreditsLast6Months) && averageEligibleAaCreditsLast6Months > 0)
+    || companyLikeSalaryNarration
+  )
   const scoreEvaluationStatus = getScoreEvaluationStatus(snapshot.cibilScore)
   const hasProvidedAaAccount = Boolean(snapshot.hasProvidedAaAccount)
   const hasBureauLoanSignal = Boolean(

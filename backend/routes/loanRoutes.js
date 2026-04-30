@@ -59,12 +59,14 @@ function registerLoanRoutes(app, deps) {
     insertGeneralWebhookLog,
     insertPayuWebhookEvent,
     insertEsignLog,
-    SIGNZY_ONBOARDING_CALLBACK_SECRET
+    SIGNZY_ONBOARDING_CALLBACK_SECRET,
+    appendLoanLedgerEntry
   } = deps
   const { getPanBlacklistStatus, normalizePan: normalizeBlacklistPan } = require('../services/panBlacklistService')
   const loanLedgerService = createLoanLedgerService({
     db,
-    defaultPenalInterestRate: DEFAULT_PENAL_INTEREST_RATE
+    defaultPenalInterestRate: DEFAULT_PENAL_INTEREST_RATE,
+    appendLoanLedgerEntry
   })
 
   const PAN_BLACKLIST_REJECTION_MESSAGE = 'Thank you. We are unable to continue with this application at the moment.'
@@ -558,6 +560,7 @@ function registerLoanRoutes(app, deps) {
   const upsertPaymentAllocationsForSuccess = async (txnid) => loanLedgerService.rebuildPaymentAllocationsForTransaction(txnid)
 
   const refreshLoanOperationalState = async (loanId) => loanLedgerService.syncLoanOperationalState(loanId)
+  const loadLoanLedgerSnapshot = async (loanId) => loanLedgerService.loadLedgerSnapshot(loanId)
 
   const markLoanAsDisbursed = async ({ loan, loanId, productId, amount, referenceId, context = 'manual' }) => {
     await db.execute(
@@ -568,6 +571,23 @@ function registerLoanRoutes(app, deps) {
       [loanId]
     )
     await refreshLoanOperationalState(loanId)
+    if (typeof appendLoanLedgerEntry === 'function') {
+      await appendLoanLedgerEntry({
+        loanId,
+        userId: Number.isFinite(Number(loan?.user_id)) ? Number(loan.user_id) : null,
+        entryType: 'DISBURSAL',
+        direction: 'DEBIT',
+        amount: Number(amount || 0),
+        referenceType: 'HUBBLE_VOUCHER',
+        referenceId: referenceId || loanId,
+        status: 'SUCCESS',
+        sourceTable: 'loan_journeys',
+        metadata: {
+          productId: productId || null,
+          context
+        }
+      })
+    }
     await logJourneyStepEvent({
       userId: Number.isFinite(Number(loan?.user_id)) ? Number(loan.user_id) : null,
       mobileNumber: loan?.mobile_number || null,
@@ -623,17 +643,10 @@ function registerLoanRoutes(app, deps) {
       `SELECT lj.loan_id, lj.repayment_date,
               COALESCE(lj.total_repayment_amount, lj.sanctioned_amount, 0) AS stored_total_repayment_amount,
               COALESCE(lj.sanctioned_amount, 0) AS sanctioned_amount,
-              COALESCE(lj.total_interest_charge, 0) AS total_interest_charge,
-              COALESCE(payments.total_paid, 0) AS total_paid
+              COALESCE(lj.total_interest_charge, 0) AS total_interest_charge
        FROM loan_journeys lj
-       LEFT JOIN (
-           SELECT loan_id, SUM(CASE WHEN status = 'SUCCESS' THEN amount ELSE 0 END) AS total_paid
-           FROM payment_transactions
-           GROUP BY loan_id
-       ) payments ON payments.loan_id = lj.loan_id
        WHERE (${conditions.join(' OR ')})
          AND lj.stage IN ('EMAIL_AADHAAR_VERIFIED', 'SUMMARY_CONFIRMED', 'DISBURSEMENT_READY', 'DISBURSED')
-         AND GREATEST(COALESCE(lj.total_repayment_amount, lj.sanctioned_amount, 0), COALESCE(lj.sanctioned_amount, 0) + COALESCE(lj.total_interest_charge, 0)) > COALESCE(payments.total_paid, 0)
        ORDER BY lj.created_at DESC, lj.id DESC
       LIMIT 1`,
       params
@@ -646,14 +659,23 @@ function registerLoanRoutes(app, deps) {
     const sanctionedAmount = Math.max(0, Number(loan.sanctioned_amount || 0))
     const totalInterestCharge = Math.max(0, Number(loan.total_interest_charge || 0))
     const expectedRepaymentAmount = Math.max(storedTotalRepayment, sanctionedAmount + totalInterestCharge)
-    const totalPaid = Math.max(0, Number(loan.total_paid || 0))
-    const dueAmount = Math.max(0, expectedRepaymentAmount - totalPaid)
-    const overpaidAmount = Math.max(0, totalPaid - expectedRepaymentAmount)
+    const ledgerSnapshot = await loadLoanLedgerSnapshot(loan.loan_id)
+    const totalPaid = ledgerSnapshot ? Math.max(0, Number(ledgerSnapshot.totalPaid || 0)) : 0
+    const baseRepaymentDue = Math.max(0, expectedRepaymentAmount - totalPaid)
+    const collectionDueAmount = ledgerSnapshot?.latestCollection?.amount != null
+      ? Math.max(0, Number(ledgerSnapshot.latestCollection.amount || 0))
+      : baseRepaymentDue
+    const penaltyLateInterest = Math.max(0, collectionDueAmount - baseRepaymentDue)
+    const dueAmount = collectionDueAmount
+    const overpaidAmount = Math.max(0, totalPaid - collectionDueAmount)
 
     return {
       ...loan,
       total_repayment_amount: expectedRepaymentAmount,
       due_amount: dueAmount,
+      base_repayment_due: baseRepaymentDue,
+      collection_due_amount: collectionDueAmount,
+      penalty_late_interest: penaltyLateInterest,
       overpaid_amount: overpaidAmount,
       payment_state: overpaidAmount > 0 ? 'OVERPAID' : dueAmount > 0 ? 'PENDING' : 'PAID'
     }
@@ -768,40 +790,27 @@ function registerLoanRoutes(app, deps) {
         }
       }
 
-      const loanIds = loans.map((loan) => String(loan.loan_id || '').trim()).filter(Boolean)
-      let payments = []
-      if (loanIds.length) {
-        const placeholders = loanIds.map(() => '?').join(', ')
-        payments = await db.query(
-          `SELECT loan_id,
-                  SUM(CASE WHEN status = 'SUCCESS' THEN amount ELSE 0 END) AS total_paid,
-                  MAX(updated_at) AS latest_update
-           FROM payment_transactions
-           WHERE loan_id IN (${placeholders})
-           GROUP BY loan_id`,
-          loanIds
-        ).catch(() => [])
-      }
-
-      const paymentMap = new Map(
-        (Array.isArray(payments) ? payments : []).map((row) => [
-          String(row.loan_id || ''),
-          {
-            totalPaid: Number(row.total_paid || 0),
-            latestUpdate: row.latest_update || null
-          }
-        ])
+      const snapshotEntries = await Promise.all(
+        loans.map(async (loan) => {
+          const snapshot = await loadLoanLedgerSnapshot(loan.loan_id)
+          return [String(loan.loan_id || ''), snapshot]
+        })
       )
+      const snapshotMap = new Map(snapshotEntries)
 
       const rows = loans.map((loan) => {
-        const paymentSummary = paymentMap.get(String(loan.loan_id || '')) || { totalPaid: 0, status: null }
         const expectedRepaymentAmount = resolveExpectedRepaymentAmount(loan)
-        const totalPaid = Math.max(0, Number(paymentSummary.totalPaid || 0))
-        const collectionOutstanding = loan.collection_total_outstanding != null
-          ? Math.max(0, Number(loan.collection_total_outstanding || 0))
-          : null
-        const calculatedDueAmount = Math.max(0, expectedRepaymentAmount - totalPaid)
-        const overpaidAmount = Math.max(0, totalPaid - expectedRepaymentAmount)
+        const ledgerSnapshot = snapshotMap.get(String(loan.loan_id || '')) || null
+        const totalPaid = ledgerSnapshot ? Math.max(0, Number(ledgerSnapshot.totalPaid || 0)) : 0
+        const baseRepaymentDue = Math.max(0, expectedRepaymentAmount - totalPaid)
+        const collectionOutstanding = ledgerSnapshot?.latestCollection?.amount != null
+          ? Math.max(0, Number(ledgerSnapshot.latestCollection.amount || 0))
+          : (loan.collection_total_outstanding != null
+            ? Math.max(0, Number(loan.collection_total_outstanding || 0))
+            : null)
+        const calculatedDueAmount = collectionOutstanding == null ? baseRepaymentDue : collectionOutstanding
+        const penaltyLateInterest = Math.max(0, calculatedDueAmount - baseRepaymentDue)
+        const overpaidAmount = Math.max(0, totalPaid - calculatedDueAmount)
         const sanitizedDueAmount = overpaidAmount > 0
           ? 0
           : (collectionOutstanding == null
@@ -826,6 +835,9 @@ function registerLoanRoutes(app, deps) {
           sanctionedAmount: Number(loan.collection_sanctioned_amount || loan.sanctioned_amount || 0),
           disbursedAmount: Number(loan.collection_disbursed_amount || loan.final_disbursement || loan.sanctioned_amount || 0),
           totalRepaymentAmount: expectedRepaymentAmount,
+          baseRepaymentDue,
+          collectionDueAmount: calculatedDueAmount,
+          penaltyLateInterest,
           totalPaid,
           dueAmount: sanitizedDueAmount,
           overpaidAmount,
@@ -846,7 +858,7 @@ function registerLoanRoutes(app, deps) {
           penaltyRateUnit: loan.penalty_rate_unit || null,
           penaltyAmount: Number(loan.penalty_amount || 0),
           createdAt: loan.created_at || null,
-          latestPaymentAt: paymentSummary.latestUpdate || loan.last_payment_at || null,
+          latestPaymentAt: ledgerSnapshot?.lastPaymentAt || loan.last_payment_at || null,
           paymentStatus: paymentState
         }
       })
@@ -899,15 +911,15 @@ function registerLoanRoutes(app, deps) {
       }
 
       const loan = loans[0]
-      const paymentRows = await db.query(
-        `SELECT SUM(CASE WHEN status = 'SUCCESS' THEN amount ELSE 0 END) AS total_paid
-         FROM payment_transactions
-         WHERE loan_id = ?`,
-        [loanId]
-      )
+      const paymentSnapshot = await loadLoanLedgerSnapshot(loanId)
       const totalRepaymentAmount = Number(loan.total_repayment_amount || loan.sanctioned_amount || 0)
-      const totalPaid = Number(paymentRows[0]?.total_paid || 0)
-      const dueAmount = Math.max(0, totalRepaymentAmount - totalPaid)
+      const totalPaid = Number(paymentSnapshot?.totalPaid || 0)
+      const baseRepaymentDue = Math.max(0, totalRepaymentAmount - totalPaid)
+      const collectionDueAmount = paymentSnapshot?.latestCollection?.amount != null
+        ? Math.max(0, Number(paymentSnapshot.latestCollection.amount || 0))
+        : baseRepaymentDue
+      const penaltyLateInterest = Math.max(0, collectionDueAmount - baseRepaymentDue)
+      const dueAmount = collectionDueAmount
 
       if (!(dueAmount > 0)) {
         return res.status(409).json({ success: false, message: 'This loan is already fully paid', totalPaid, dueAmount: 0 })
@@ -952,6 +964,9 @@ function registerLoanRoutes(app, deps) {
       return res.json({
         success: true,
         totalRepaymentAmount,
+        baseRepaymentDue,
+        collectionDueAmount,
+        penaltyLateInterest,
         totalPaid,
         dueAmount,
         requestedPaymentAmount: requestedPaymentAmount > 0 ? requestedPaymentAmount : dueAmount,
@@ -1007,15 +1022,15 @@ function registerLoanRoutes(app, deps) {
       }
 
       const loan = loans[0]
-      const paymentRows = await db.query(
-        `SELECT SUM(CASE WHEN status = 'SUCCESS' THEN amount ELSE 0 END) AS total_paid
-         FROM payment_transactions
-         WHERE loan_id = ?`,
-        [loanId]
-      )
+      const paymentSnapshot = await loadLoanLedgerSnapshot(loanId)
       const totalRepaymentAmount = Number(loan.total_repayment_amount || loan.sanctioned_amount || 0)
-      const totalPaid = Number(paymentRows[0]?.total_paid || 0)
-      const dueAmount = Math.max(0, totalRepaymentAmount - totalPaid)
+      const totalPaid = Number(paymentSnapshot?.totalPaid || 0)
+      const baseRepaymentDue = Math.max(0, totalRepaymentAmount - totalPaid)
+      const collectionDueAmount = paymentSnapshot?.latestCollection?.amount != null
+        ? Math.max(0, Number(paymentSnapshot.latestCollection.amount || 0))
+        : baseRepaymentDue
+      const penaltyLateInterest = Math.max(0, collectionDueAmount - baseRepaymentDue)
+      const dueAmount = collectionDueAmount
 
       if (!(dueAmount > 0)) {
         return res.status(409).send('This loan is already fully paid')

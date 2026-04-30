@@ -3257,8 +3257,63 @@ const upsertPaymentTransaction = async (details = {}) => {
                 details.errorMessage || null
             ]
         );
+        await appendLoanLedgerEntry({
+            loanId: details.loanId || null,
+            userId: details.userId || null,
+            entryType: 'PAYMENT_EVENT',
+            direction: details.status === 'SUCCESS' ? 'CREDIT' : 'INFO',
+            amount: formatPayuAmount(details.amount || 0),
+            referenceType: 'PAYU_TXN',
+            referenceId: details.txnid || null,
+            status: details.status || 'PENDING',
+            sourceTable: 'payment_transactions',
+            metadata: {
+                providerName: details.providerName || 'PAYU',
+                providerReferenceId: details.providerReferenceId || null
+            }
+        });
     } catch (error) {
         console.error('Payment Transaction Log Error:', error.message);
+    }
+};
+
+const appendLoanLedgerEntry = async (details = {}) => {
+    try {
+        await db.execute(
+            `INSERT INTO loan_ledger_entries
+             (loan_id, user_id, entry_type, allocation_type, direction, amount, balance_before, balance_after, reference_type, reference_id, payment_transaction_id, status, source_table, metadata_json)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+                loan_id = VALUES(loan_id),
+                user_id = VALUES(user_id),
+                direction = VALUES(direction),
+                amount = VALUES(amount),
+                balance_before = VALUES(balance_before),
+                balance_after = VALUES(balance_after),
+                payment_transaction_id = VALUES(payment_transaction_id),
+                status = VALUES(status),
+                source_table = VALUES(source_table),
+                metadata_json = VALUES(metadata_json),
+                updated_at = CURRENT_TIMESTAMP`,
+            [
+                details.loanId || null,
+                details.userId || null,
+                String(details.entryType || 'SYSTEM_EVENT').trim() || 'SYSTEM_EVENT',
+                String(details.allocationType || '').trim(),
+                String(details.direction || 'INFO').trim() || 'INFO',
+                formatPayuAmount(details.amount || 0),
+                details.balanceBefore == null ? null : formatPayuAmount(details.balanceBefore),
+                details.balanceAfter == null ? null : formatPayuAmount(details.balanceAfter),
+                String(details.referenceType || '').trim(),
+                String(details.referenceId || '').trim(),
+                details.paymentTransactionId || null,
+                details.status || null,
+                details.sourceTable || null,
+                JSON.stringify(details.metadata || {})
+            ]
+        );
+    } catch (error) {
+        console.error('Loan Ledger Entry Log Error:', error.message);
     }
 };
 
@@ -5722,6 +5777,189 @@ async function ensurePaymentTransactionsTable() {
     await db.execute(sql);
 }
 
+async function ensureLoanLedgerEntriesTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS loan_ledger_entries (
+            id BIGINT AUTO_INCREMENT PRIMARY KEY,
+            loan_id VARCHAR(32) NOT NULL,
+            user_id INT NULL,
+            entry_type VARCHAR(64) NOT NULL,
+            allocation_type VARCHAR(32) NOT NULL DEFAULT '',
+            direction VARCHAR(16) NOT NULL DEFAULT 'INFO',
+            amount DECIMAL(15, 2) NOT NULL DEFAULT 0,
+            balance_before DECIMAL(15, 2) NULL,
+            balance_after DECIMAL(15, 2) NULL,
+            reference_type VARCHAR(64) NOT NULL DEFAULT '',
+            reference_id VARCHAR(128) NOT NULL DEFAULT '',
+            payment_transaction_id INT NULL,
+            status VARCHAR(32) NULL,
+            source_table VARCHAR(64) NULL,
+            metadata_json JSON NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY uniq_loan_ledger_entries_event (entry_type, reference_type, reference_id, allocation_type),
+            INDEX idx_loan_ledger_entries_loan (loan_id),
+            INDEX idx_loan_ledger_entries_user (user_id),
+            INDEX idx_loan_ledger_entries_type (entry_type),
+            INDEX idx_loan_ledger_entries_reference (reference_type, reference_id),
+            INDEX idx_loan_ledger_entries_created (created_at)
+        )
+    `;
+    await db.execute(sql);
+}
+
+async function backfillLoanLedgerEntriesTable() {
+    try {
+        const paymentEvents = await db.execute(
+            `INSERT INTO loan_ledger_entries
+             (loan_id, user_id, entry_type, allocation_type, direction, amount, reference_type, reference_id, payment_transaction_id, status, source_table, metadata_json)
+             SELECT
+                pt.loan_id,
+                pt.user_id,
+                'PAYMENT_EVENT',
+                '',
+                CASE WHEN pt.status = 'SUCCESS' THEN 'CREDIT' ELSE 'INFO' END,
+                pt.amount,
+                'PAYU_TXN',
+                pt.txnid,
+                pt.id,
+                pt.status,
+                'payment_transactions',
+                JSON_OBJECT(
+                    'providerName', pt.provider_name,
+                    'providerReferenceId', pt.provider_reference_id
+                )
+             FROM payment_transactions pt
+             ON DUPLICATE KEY UPDATE
+                user_id = VALUES(user_id),
+                direction = VALUES(direction),
+                amount = VALUES(amount),
+                payment_transaction_id = VALUES(payment_transaction_id),
+                status = VALUES(status),
+                source_table = VALUES(source_table),
+                metadata_json = VALUES(metadata_json),
+                updated_at = CURRENT_TIMESTAMP`
+        );
+
+        const allocationEvents = await db.execute(
+            `INSERT INTO loan_ledger_entries
+             (loan_id, user_id, entry_type, allocation_type, direction, amount, reference_type, reference_id, payment_transaction_id, status, source_table, metadata_json)
+             SELECT
+                pa.loan_id,
+                lj.user_id,
+                'PAYMENT_ALLOCATION',
+                pa.allocation_type,
+                'CREDIT',
+                pa.allocated_amount,
+                'PAYMENT_TRANSACTION',
+                pt.txnid,
+                pa.payment_transaction_id,
+                COALESCE(pt.status, 'SUCCESS'),
+                'payment_allocations',
+                JSON_OBJECT(
+                    'allocatedAmount', pa.allocated_amount
+                )
+             FROM payment_allocations pa
+             INNER JOIN payment_transactions pt ON pt.id = pa.payment_transaction_id
+             LEFT JOIN loan_journeys lj ON lj.loan_id = pa.loan_id
+             ON DUPLICATE KEY UPDATE
+                user_id = VALUES(user_id),
+                direction = VALUES(direction),
+                amount = VALUES(amount),
+                payment_transaction_id = VALUES(payment_transaction_id),
+                status = VALUES(status),
+                source_table = VALUES(source_table),
+                metadata_json = VALUES(metadata_json),
+                updated_at = CURRENT_TIMESTAMP`
+        );
+
+        const disbursalEvents = await db.execute(
+            `INSERT INTO loan_ledger_entries
+             (loan_id, user_id, entry_type, allocation_type, direction, amount, reference_type, reference_id, status, source_table, metadata_json)
+             SELECT
+                lj.loan_id,
+                lj.user_id,
+                'DISBURSAL',
+                '',
+                'DEBIT',
+                COALESCE(lj.final_disbursement, lj.sanctioned_amount, 0),
+                'LOAN_JOURNEY',
+                lj.loan_id,
+                'SUCCESS',
+                'loan_journeys',
+                JSON_OBJECT(
+                    'stage', lj.stage,
+                    'disbursedAt', lj.disbursed_at,
+                    'sanctionedAmount', lj.sanctioned_amount,
+                    'finalDisbursement', lj.final_disbursement
+                )
+             FROM loan_journeys lj
+             WHERE lj.disbursed_at IS NOT NULL
+                OR UPPER(COALESCE(lj.stage, '')) = 'DISBURSED'
+             ON DUPLICATE KEY UPDATE
+                user_id = VALUES(user_id),
+                direction = VALUES(direction),
+                amount = VALUES(amount),
+                status = VALUES(status),
+                source_table = VALUES(source_table),
+                metadata_json = VALUES(metadata_json),
+                updated_at = CURRENT_TIMESTAMP`
+        );
+
+        const collectionEvents = await db.execute(
+            `INSERT INTO loan_ledger_entries
+             (loan_id, user_id, entry_type, allocation_type, direction, amount, reference_type, reference_id, status, source_table, metadata_json)
+             SELECT
+                cc.loan_id,
+                cc.user_id,
+                'COLLECTION_SNAPSHOT',
+                '',
+                'INFO',
+                cc.total_outstanding,
+                'COLLECTION_CASE',
+                cc.loan_id,
+                cc.status,
+                'collection_cases',
+                JSON_OBJECT(
+                    'bucketCode', cc.bucket_code,
+                    'daysPastDue', cc.days_past_due,
+                    'totalOutstanding', cc.total_outstanding,
+                    'principalOutstanding', cc.principal_outstanding,
+                    'interestOutstanding', cc.interest_outstanding,
+                    'chargesOutstanding', cc.charges_outstanding,
+                    'disbursedAt', cc.disbursed_at,
+                    'dueDate', cc.due_date,
+                    'sanctionedAmount', cc.sanctioned_amount,
+                    'disbursedAmount', cc.disbursed_amount,
+                    'interestAmount', cc.interest_amount,
+                    'penaltyAmount', cc.penalty_amount
+                )
+             FROM collection_cases cc
+             ON DUPLICATE KEY UPDATE
+                user_id = VALUES(user_id),
+                direction = VALUES(direction),
+                amount = VALUES(amount),
+                status = VALUES(status),
+                source_table = VALUES(source_table),
+                metadata_json = VALUES(metadata_json),
+                updated_at = CURRENT_TIMESTAMP`
+        );
+
+        const counts = {
+            paymentEvents: paymentEvents?.affectedRows ?? paymentEvents?.affectedRows ?? null,
+            allocationEvents: allocationEvents?.affectedRows ?? allocationEvents?.affectedRows ?? null,
+            disbursalEvents: disbursalEvents?.affectedRows ?? disbursalEvents?.affectedRows ?? null,
+            collectionEvents: collectionEvents?.affectedRows ?? collectionEvents?.affectedRows ?? null
+        };
+
+        console.log('[DB_SCHEMA] Backfilled loan_ledger_entries', counts);
+        return counts;
+    } catch (error) {
+        console.warn('[DB_SCHEMA] Failed to backfill loan_ledger_entries table', error.message);
+        return null;
+    }
+}
+
 async function ensureCreditBureauChecksTable() {
     const sql = `
         CREATE TABLE IF NOT EXISTS credit_bureau_checks (
@@ -7992,6 +8230,11 @@ function buildCrifRequestPayload({ panNumber, mobile, panData = {} }) {
                     'APPLICANT-ID': '1',
                     'FIRST-NAME': firstName.toUpperCase(),
                     'LAST-NAME': lastName.toUpperCase(),
+                    ...(dobDt ? {
+                        DOB: {
+                            'DOB-DT': dobDt
+                        }
+                    } : {}),
                     IDS: [
                         {
                             TYPE: CRIF_ID_TYPE,
@@ -8849,6 +9092,13 @@ ensureCamsProcessedDataTables().catch((err) => {
 ensurePaymentTransactionsTable().catch((err) => {
     console.error('Payment Transactions Table Init Error:', err.message);
 });
+const loanLedgerEntriesInit = ensureLoanLedgerEntriesTable();
+loanLedgerEntriesInit
+    .then(() => backfillLoanLedgerEntriesTable())
+    .catch((err) => {
+        console.error('Loan Ledger Entries Table Init Error:', err.message);
+        console.error('Loan Ledger Entries Backfill Error:', err.message);
+    });
 ensureBrePassTable().catch((err) => {
     console.error('BRE Pass Table Init Error:', err.message);
 });
@@ -9231,7 +9481,8 @@ registerLoanRoutes(app, {
     cleanupTemporaryFiles,
     insertGeneralWebhookLog,
     insertPayuWebhookEvent,
-    insertEsignLog
+    insertEsignLog,
+    appendLoanLedgerEntry
 });
 
 registerWebhookRoutes(app, {
@@ -9533,7 +9784,8 @@ registerAdminRoutes(app, {
     ADMIN_DB_NAME,
     issueAdminAccessToken: adminAccessTokenService.issueToken,
     verifyAdminAccessToken: adminAccessTokenService.verifyToken,
-    extractBearerToken: adminAccessTokenService.extractBearerToken
+    extractBearerToken: adminAccessTokenService.extractBearerToken,
+    appendLoanLedgerEntry
 });
 
 

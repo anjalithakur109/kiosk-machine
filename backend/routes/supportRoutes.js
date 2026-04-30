@@ -699,7 +699,7 @@ function registerSupportRoutes(app, deps) {
            LIMIT 1`,
           [user.id, mobile, user.email || '']
         )
-        const sanctionLetterRows = await db.query(
+        let sanctionLetterRows = await db.query(
           `SELECT loan_id, sanction_letter_html, sanction_letter_sent_at, created_at
            FROM loan_journeys
            WHERE user_id = ? OR mobile_number = ?
@@ -707,6 +707,27 @@ function registerSupportRoutes(app, deps) {
            LIMIT 1`,
           [user.id, mobile]
         )
+        if (!sanctionLetterRows.length) {
+          const ledgerLoanRows = await db.query(
+            `SELECT loan_id
+             FROM loan_ledger_entries
+             WHERE user_id = ?
+               AND entry_type IN ('DISBURSAL', 'COLLECTION_SNAPSHOT')
+             ORDER BY created_at DESC, id DESC
+             LIMIT 1`,
+            [user.id]
+          )
+          const ledgerLoanId = String(ledgerLoanRows[0]?.loan_id || '').trim()
+          if (ledgerLoanId) {
+            sanctionLetterRows = await db.query(
+              `SELECT loan_id, sanction_letter_html, sanction_letter_sent_at, created_at
+               FROM loan_journeys
+               WHERE loan_id = ?
+               LIMIT 1`,
+              [ledgerLoanId]
+            )
+          }
+        }
 
         let aadhaarLast4 = null
         let panAddress = null

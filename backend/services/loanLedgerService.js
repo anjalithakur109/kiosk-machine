@@ -9,13 +9,27 @@
 
 function createLoanLedgerService({
   db,
-  defaultPenalInterestRate = 0.01
+  defaultPenalInterestRate = 0.01,
+  appendLoanLedgerEntry = null
 } = {}) {
   if (!db) {
     throw new Error('Database instance is required for loan ledger synchronization')
   }
 
   const safeNumber = (value) => Math.max(0, Number(value || 0))
+  const recordLedgerEntry = async (entry = {}) => {
+    if (typeof appendLoanLedgerEntry !== 'function') return null
+    try {
+      return await appendLoanLedgerEntry(entry)
+    } catch (error) {
+      console.warn('[LOAN_LEDGER] Failed to append ledger entry', {
+        loanId: String(entry?.loanId || '').trim() || null,
+        entryType: String(entry?.entryType || '').trim() || null,
+        error: error.message
+      })
+      return null
+    }
+  }
 
   const safeDateFromRepaymentDate = (value) => {
     const text = String(value || '').trim()
@@ -59,12 +73,86 @@ function createLoanLedgerService({
     return Math.max(storedTotalRepayment, sanctionedAmount + totalInterestCharge)
   }
 
+  const loadLedgerSnapshot = async (loanId) => {
+    const normalizedLoanId = String(loanId || '').trim()
+    if (!normalizedLoanId) return null
+
+    const rows = await db.query(
+      `SELECT
+          SUM(CASE WHEN entry_type = 'PAYMENT_EVENT' AND status = 'SUCCESS' THEN amount ELSE 0 END) AS total_paid,
+          MAX(CASE WHEN entry_type = 'PAYMENT_EVENT' AND status = 'SUCCESS' THEN created_at ELSE NULL END) AS last_payment_at,
+          MAX(CASE WHEN entry_type = 'COLLECTION_SNAPSHOT' THEN id ELSE NULL END) AS latest_collection_entry_id,
+          MAX(CASE WHEN entry_type = 'DISBURSAL' THEN id ELSE NULL END) AS latest_disbursal_entry_id
+       FROM loan_ledger_entries
+       WHERE loan_id = ?`,
+      [normalizedLoanId]
+    )
+
+    const latestCollectionRows = await db.query(
+      `SELECT id, status, amount, metadata_json, created_at
+       FROM loan_ledger_entries
+       WHERE loan_id = ?
+         AND entry_type = 'COLLECTION_SNAPSHOT'
+       ORDER BY created_at DESC, id DESC
+       LIMIT 1`,
+      [normalizedLoanId]
+    )
+
+    const latestDisbursalRows = await db.query(
+      `SELECT id, amount, metadata_json, created_at
+       FROM loan_ledger_entries
+       WHERE loan_id = ?
+         AND entry_type = 'DISBURSAL'
+       ORDER BY created_at DESC, id DESC
+       LIMIT 1`,
+      [normalizedLoanId]
+    )
+
+    const paymentRow = rows[0] || {}
+    const collectionRow = latestCollectionRows[0] || null
+    const disbursalRow = latestDisbursalRows[0] || null
+
+    return {
+      totalPaid: safeNumber(paymentRow.total_paid),
+      lastPaymentAt: paymentRow.last_payment_at || null,
+      latestCollection: collectionRow
+        ? {
+            id: collectionRow.id,
+            status: collectionRow.status || null,
+            amount: safeNumber(collectionRow.amount),
+            metadata: (() => {
+              try {
+                return JSON.parse(collectionRow.metadata_json || '{}')
+              } catch (_error) {
+                return {}
+              }
+            })(),
+            createdAt: collectionRow.created_at || null
+          }
+        : null,
+      latestDisbursal: disbursalRow
+        ? {
+            id: disbursalRow.id,
+            amount: safeNumber(disbursalRow.amount),
+            metadata: (() => {
+              try {
+                return JSON.parse(disbursalRow.metadata_json || '{}')
+              } catch (_error) {
+                return {}
+              }
+            })(),
+            createdAt: disbursalRow.created_at || null
+          }
+        : null
+    }
+  }
+
   const rebuildPaymentAllocationsForLoan = async (loanId) => {
     const normalizedLoanId = String(loanId || '').trim()
     if (!normalizedLoanId) return { deleted: 0, inserted: 0 }
 
     const loanRows = await db.query(
-      `SELECT lj.loan_id, lj.sanctioned_amount, lj.total_interest_charge, lj.total_repayment_amount,
+      `SELECT lj.loan_id, lj.user_id, lj.sanctioned_amount, lj.total_interest_charge, lj.total_repayment_amount,
               COALESCE(cc.charges_outstanding, cc.penalty_amount, 0) AS penalty_amount
        FROM loan_journeys lj
        LEFT JOIN collection_cases cc ON cc.loan_id = lj.loan_id
@@ -77,7 +165,7 @@ function createLoanLedgerService({
     if (!loan?.loan_id) return { deleted: 0, inserted: 0 }
 
     const successfulPayments = await db.query(
-      `SELECT id, amount
+      `SELECT id, txnid, amount
        FROM payment_transactions
        WHERE loan_id = ?
          AND status = 'SUCCESS'
@@ -125,6 +213,13 @@ function createLoanLedgerService({
       [normalizedLoanId]
     )
 
+    await db.execute(
+      `DELETE FROM loan_ledger_entries
+       WHERE loan_id = ?
+         AND entry_type = 'PAYMENT_ALLOCATION'`,
+      [normalizedLoanId]
+    )
+
     for (const allocation of allocations) {
       await db.execute(
         `INSERT INTO payment_allocations
@@ -132,6 +227,28 @@ function createLoanLedgerService({
          VALUES (?, ?, ?, ?)`,
         allocation
       )
+    }
+
+    for (const payment of successfulPayments) {
+      const paymentAllocations = allocations.filter((allocation) => allocation[0] === payment.id)
+      for (const allocation of paymentAllocations) {
+        await recordLedgerEntry({
+          loanId: normalizedLoanId,
+          userId: loan.user_id || null,
+          entryType: 'PAYMENT_ALLOCATION',
+          allocationType: allocation[2],
+          direction: 'CREDIT',
+          amount: allocation[3],
+          referenceType: 'PAYMENT_TRANSACTION',
+          referenceId: payment.txnid || String(payment.id),
+          paymentTransactionId: payment.id,
+          status: 'SUCCESS',
+          sourceTable: 'payment_allocations',
+          metadata: {
+            allocatedAmount: allocation[3]
+          }
+        })
+      }
     }
 
     return {
@@ -150,36 +267,8 @@ function createLoanLedgerService({
               lj.processing_fee, lj.gst_amount, lj.final_disbursement,
               lj.payment_status AS existing_payment_status,
               lj.last_payment_at AS existing_last_payment_at,
-              lj.closed_at AS existing_closed_at,
-              COALESCE(pt.total_paid, 0) AS total_paid,
-              pt.last_payment_at,
-              cc.id AS collection_case_id,
-              cc.status AS collection_status,
-              cc.bucket_code AS collection_bucket_code,
-              cc.days_past_due AS collection_days_past_due,
-              cc.total_outstanding AS collection_total_outstanding,
-              cc.principal_outstanding AS collection_principal_outstanding,
-              cc.interest_outstanding AS collection_interest_outstanding,
-              cc.charges_outstanding AS collection_charges_outstanding,
-              cc.customer_name AS collection_customer_name,
-              cc.mobile_number AS collection_mobile_number,
-              cc.pan_number AS collection_pan_number,
-              cc.aadhaar_last4 AS collection_aadhaar_last4,
-              cc.disbursed_at AS collection_disbursed_at,
-              cc.due_date AS collection_due_date,
-              cc.sanctioned_amount AS collection_sanctioned_amount,
-              cc.disbursed_amount AS collection_disbursed_amount,
-              cc.interest_amount AS collection_interest_amount,
-              cc.penalty_amount AS collection_penalty_amount
+              lj.closed_at AS existing_closed_at
        FROM loan_journeys lj
-       LEFT JOIN (
-         SELECT loan_id,
-                SUM(CASE WHEN status = 'SUCCESS' THEN amount ELSE 0 END) AS total_paid,
-                MAX(CASE WHEN status = 'SUCCESS' THEN updated_at ELSE NULL END) AS last_payment_at
-         FROM payment_transactions
-         GROUP BY loan_id
-       ) pt ON pt.loan_id = lj.loan_id
-       LEFT JOIN collection_cases cc ON cc.loan_id = lj.loan_id
        WHERE lj.loan_id = ?
        LIMIT 1`,
       [normalizedLoanId]
@@ -188,10 +277,11 @@ function createLoanLedgerService({
     const loan = rows[0]
     if (!loan?.loan_id) return null
 
+    const ledgerSnapshot = await loadLedgerSnapshot(normalizedLoanId)
     const sanctionedAmount = safeNumber(loan.sanctioned_amount)
     const totalInterestCharge = safeNumber(loan.total_interest_charge)
-    const totalPaid = safeNumber(loan.total_paid)
-    const repaymentDate = loan.repayment_date || loan.collection_due_date || null
+    const totalPaid = ledgerSnapshot ? safeNumber(ledgerSnapshot.totalPaid) : 0
+    const repaymentDate = loan.repayment_date || null
     const daysPastDue = calculateDaysPastDue(repaymentDate)
     const lateInterestAccrued = daysPastDue > 0
       ? Math.round(sanctionedAmount * safeNumber(defaultPenalInterestRate) * daysPastDue)
@@ -206,7 +296,7 @@ function createLoanLedgerService({
         : 'PAID'
 
     const loanTotalRepaymentAmount = expectedRepaymentAmount
-    const shouldMaintainCollectionCase = Boolean(loan.collection_case_id)
+    const shouldMaintainCollectionCase = Boolean(ledgerSnapshot?.latestCollection)
       || ['DISBURSEMENT_READY', 'DISBURSED', 'SUMMARY_CONFIRMED'].includes(String(loan.stage || '').trim().toUpperCase())
       || totalPaid > 0
       || dueAmount > 0
@@ -222,24 +312,32 @@ function createLoanLedgerService({
       [
         loanTotalRepaymentAmount,
         paymentStatus,
-        loan.last_payment_at || loan.existing_last_payment_at || null,
+        ledgerSnapshot?.lastPaymentAt || loan.existing_last_payment_at || null,
         paymentStatus,
         normalizedLoanId
       ]
     )
 
     if (shouldMaintainCollectionCase) {
-      const collectionStatus = dueAmount > 0
-        ? 'OPEN'
-        : (paymentStatus === 'OVERPAID' ? 'CLOSED' : 'RESOLVED')
+      const collectionStatus = ledgerSnapshot?.latestCollection?.status || (
+        dueAmount > 0
+          ? 'OPEN'
+          : (paymentStatus === 'OVERPAID' ? 'CLOSED' : 'RESOLVED')
+      )
       const principalOutstanding = Math.max(0, dueAmount - Math.max(0, totalInterestCharge + lateInterestAccrued - totalPaid))
       const interestOutstanding = Math.max(0, Math.min(totalInterestCharge + lateInterestAccrued, dueAmount))
       const chargesOutstanding = lateInterestAccrued
+      const collectionMeta = ledgerSnapshot?.latestCollection?.metadata || {}
+      const collectionCustomerName = collectionMeta.customerName || loan.customer_name || null
+      const collectionMobileNumber = collectionMeta.mobileNumber || loan.mobile_number || null
+      const collectionPanNumber = collectionMeta.panNumber || loan.pan_number || null
+      const collectionAadhaarLast4 = collectionMeta.aadhaarLast4 || loan.aadhaar_last4 || null
+      const collectionDisbursedAt = collectionMeta.disbursedAt || loan.disbursed_at || null
       const collectionDueDate = formatDateForDb(repaymentDate)
-      const bucketCode = buildBucketCode(daysPastDue)
-      const disbursedAmount = safeNumber(loan.collection_disbursed_amount || loan.final_disbursement || loan.sanctioned_amount)
+      const bucketCode = collectionMeta.bucketCode || buildBucketCode(daysPastDue)
+      const disbursedAmount = safeNumber(collectionMeta.disbursedAmount || loan.final_disbursement || loan.sanctioned_amount)
 
-      if (loan.collection_case_id) {
+      if (ledgerSnapshot?.latestCollection) {
         await db.execute(
           `UPDATE collection_cases
            SET status = ?,
@@ -268,10 +366,10 @@ function createLoanLedgerService({
             principalOutstanding,
             interestOutstanding,
             chargesOutstanding,
-            loan.collection_customer_name || null,
-            loan.collection_mobile_number || null,
-            loan.collection_pan_number || null,
-            loan.collection_aadhaar_last4 || null,
+            collectionCustomerName,
+            collectionMobileNumber,
+            collectionPanNumber,
+            collectionAadhaarLast4,
             disbursedAmount,
             sanctionedAmount,
             totalInterestCharge,
@@ -314,11 +412,11 @@ function createLoanLedgerService({
             principalOutstanding,
             interestOutstanding,
             chargesOutstanding,
-            loan.collection_customer_name || null,
-            loan.collection_mobile_number || null,
-            loan.collection_pan_number || null,
-            loan.collection_aadhaar_last4 || null,
-            loan.collection_disbursed_at || null,
+            collectionCustomerName,
+            collectionMobileNumber,
+            collectionPanNumber,
+            collectionAadhaarLast4,
+            collectionDisbursedAt,
             collectionDueDate,
             sanctionedAmount,
             disbursedAmount,
@@ -327,6 +425,32 @@ function createLoanLedgerService({
           ]
         )
       }
+
+      await recordLedgerEntry({
+        loanId: normalizedLoanId,
+        userId: loan.user_id || null,
+        entryType: 'COLLECTION_SNAPSHOT',
+        direction: 'INFO',
+        amount: dueAmount,
+        referenceType: 'COLLECTION_CASE',
+        referenceId: normalizedLoanId,
+        status: collectionStatus,
+        sourceTable: 'collection_cases',
+        metadata: {
+          bucketCode,
+          daysPastDue,
+          dueAmount,
+          principalOutstanding,
+          interestOutstanding,
+          chargesOutstanding,
+          disbursedAmount,
+          sanctionedAmount,
+          totalInterestCharge,
+          lateInterestAccrued,
+          collectionDueDate,
+          collectionStatus
+        }
+      })
     }
 
     await rebuildPaymentAllocationsForLoan(normalizedLoanId)
@@ -395,6 +519,7 @@ function createLoanLedgerService({
     formatDateForDb,
     rebuildPaymentAllocationsForLoan,
     rebuildPaymentAllocationsForTransaction,
+    loadLedgerSnapshot,
     resolveExpectedRepaymentAmount,
     syncEligibleLoanStates,
     syncLoanOperationalState

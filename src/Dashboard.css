@@ -741,6 +741,12 @@
     color: #047857;
 }
 
+.repayment-status-pill.overpaid {
+    border-color: #93c5fd;
+    background: #eff6ff;
+    color: #1d4ed8;
+}
+
 .repayment-loan-metrics {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));

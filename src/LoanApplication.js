@@ -87,6 +87,16 @@ const DEFAULT_MONEYONE_STATE = {
     session: null
 };
 
+const getRepaymentDisplayState = (loan) => {
+    const dueAmount = Math.max(0, Number(loan?.dueAmount || 0));
+    const overpaidAmount = Math.max(0, Number(loan?.overpaidAmount || 0));
+    const paymentStatus = String(loan?.paymentStatus || '').trim().toUpperCase();
+
+    if (paymentStatus === 'OVERPAID' || overpaidAmount > 0) return 'OVERPAID';
+    if (paymentStatus === 'PENDING' || dueAmount > 0) return 'PENDING';
+    return 'PAID';
+};
+
 const MIN_LOAN_TENURE_DAYS = 7;
 const MAX_LOAN_TENURE_DAYS = 45;
 
@@ -2036,7 +2046,7 @@ function LoanApplication() {
             const response = await fetch(`${getApiBaseUrl()}/api/repayments?${query.toString()}`);
             const data = await response.json().catch(() => ({}));
             if (!response.ok || !data.success) return null;
-            return (Array.isArray(data.loans) ? data.loans : []).find((loan) => Number(loan?.dueAmount || 0) > 0) || null;
+            return (Array.isArray(data.loans) ? data.loans : []).find((loan) => getRepaymentDisplayState(loan) === 'PENDING') || null;
         } catch (_error) {
             return null;
         }

@@ -828,11 +828,16 @@ function registerLoanRoutes(app, deps) {
     const sanctionedAmount = Math.max(0, Number(loan.sanctioned_amount || 0))
     const totalInterestCharge = Math.max(0, Number(loan.total_interest_charge || 0))
     const expectedRepaymentAmount = Math.max(storedTotalRepayment, sanctionedAmount + totalInterestCharge)
+    const totalPaid = Math.max(0, Number(loan.total_paid || 0))
+    const dueAmount = Math.max(0, expectedRepaymentAmount - totalPaid)
+    const overpaidAmount = Math.max(0, totalPaid - expectedRepaymentAmount)
 
     return {
       ...loan,
       total_repayment_amount: expectedRepaymentAmount,
-      due_amount: Math.max(0, expectedRepaymentAmount - Math.max(0, Number(loan.total_paid || 0)))
+      due_amount: dueAmount,
+      overpaid_amount: overpaidAmount,
+      payment_state: overpaidAmount > 0 ? 'OVERPAID' : dueAmount > 0 ? 'PENDING' : 'PAID'
     }
   }
 
@@ -957,15 +962,24 @@ function registerLoanRoutes(app, deps) {
       const rows = loans.map((loan) => {
         const paymentSummary = paymentMap.get(String(loan.loan_id || '')) || { totalPaid: 0, status: null }
         const expectedRepaymentAmount = resolveExpectedRepaymentAmount(loan)
+        const totalPaid = Math.max(0, Number(paymentSummary.totalPaid || 0))
         const collectionOutstanding = loan.collection_total_outstanding != null
           ? Math.max(0, Number(loan.collection_total_outstanding || 0))
           : null
-        const calculatedDueAmount = Math.max(0, expectedRepaymentAmount - Number(paymentSummary.totalPaid || 0))
-        const sanitizedDueAmount = collectionOutstanding == null
-          ? calculatedDueAmount
-          : Math.max(collectionOutstanding, calculatedDueAmount)
+        const calculatedDueAmount = Math.max(0, expectedRepaymentAmount - totalPaid)
+        const overpaidAmount = Math.max(0, totalPaid - expectedRepaymentAmount)
+        const sanitizedDueAmount = overpaidAmount > 0
+          ? 0
+          : (collectionOutstanding == null
+            ? calculatedDueAmount
+            : Math.max(collectionOutstanding, calculatedDueAmount))
         const collectionCustomerName = String(loan.collection_customer_name || '').trim()
         const collectionMobile = String(loan.collection_mobile_number || '').trim()
+        const paymentState = overpaidAmount > 0
+          ? 'OVERPAID'
+          : sanitizedDueAmount > 0
+            ? 'PENDING'
+            : 'PAID'
 
         return {
           loanId: loan.loan_id,
@@ -978,8 +992,9 @@ function registerLoanRoutes(app, deps) {
           sanctionedAmount: Number(loan.collection_sanctioned_amount || loan.sanctioned_amount || 0),
           disbursedAmount: Number(loan.collection_disbursed_amount || loan.final_disbursement || loan.sanctioned_amount || 0),
           totalRepaymentAmount: expectedRepaymentAmount,
-          totalPaid: Number(paymentSummary.totalPaid || 0),
+          totalPaid,
           dueAmount: sanitizedDueAmount,
+          overpaidAmount,
           repaymentDate: loan.collection_due_date || loan.repayment_date || null,
           dueDate: loan.collection_due_date || loan.repayment_date || null,
           stage: loan.stage || null,
@@ -998,7 +1013,7 @@ function registerLoanRoutes(app, deps) {
           penaltyAmount: Number(loan.penalty_amount || 0),
           createdAt: loan.created_at || null,
           latestPaymentAt: paymentSummary.latestUpdate || loan.last_payment_at || null,
-          paymentStatus: sanitizedDueAmount <= 0 ? 'PAID' : 'PENDING'
+          paymentStatus: paymentState
         }
       })
 

@@ -144,6 +144,16 @@ const getAadhaarDisplayValue = (maskedUid, aadhaarLast4) => {
     return safeAadhaarLast4 ? `XXXX XXXX ${safeAadhaarLast4}` : '--';
 };
 
+const getRepaymentDisplayState = (loan) => {
+    const dueAmount = Math.max(0, Number(loan?.dueAmount || 0));
+    const overpaidAmount = Math.max(0, Number(loan?.overpaidAmount || 0));
+    const paymentStatus = String(loan?.paymentStatus || '').trim().toUpperCase();
+
+    if (paymentStatus === 'OVERPAID' || overpaidAmount > 0) return 'OVERPAID';
+    if (paymentStatus === 'PENDING' || dueAmount > 0) return 'PENDING';
+    return 'PAID';
+};
+
 const formatDobDisplayValue = (dob) => {
     const raw = String(dob || '').trim();
     if (!raw) return '--';
@@ -888,10 +898,12 @@ function Dashboard() {
                                                 <h3>{loan.loanId}</h3>
                                                 <p>{getLocalizedName(loan.customerName || user.name, language) || (loan.customerName || user.name)}</p>
                                             </div>
-                                            <span className={`repayment-status-pill ${Number(loan.dueAmount || 0) > 0 ? 'pending' : 'paid'}`}>
-                                                {Number(loan.dueAmount || 0) > 0
+                                            <span className={`repayment-status-pill ${getRepaymentDisplayState(loan) === 'PENDING' ? 'pending' : getRepaymentDisplayState(loan) === 'OVERPAID' ? 'overpaid' : 'paid'}`}>
+                                                {getRepaymentDisplayState(loan) === 'PENDING'
                                                     ? (isHindi ? 'सक्रिय' : 'Active')
-                                                    : (isHindi ? 'बंद' : 'Closed')}
+                                                    : getRepaymentDisplayState(loan) === 'OVERPAID'
+                                                        ? (isHindi ? 'अधिक भुगतान' : 'Overpaid')
+                                                        : (isHindi ? 'बंद' : 'Closed')}
                                             </span>
                                         </div>
                                         <div className="repayment-loan-metrics">
@@ -1022,10 +1034,12 @@ function Dashboard() {
                                                 <h3>{loan.loanId}</h3>
                                                 <p>{getLocalizedName(loan.customerName || user.name, language) || (loan.customerName || user.name)}</p>
                                             </div>
-                                            <span className={`repayment-status-pill ${Number(loan.dueAmount || 0) > 0 ? 'pending' : 'paid'}`}>
-                                                {Number(loan.dueAmount || 0) > 0
+                                            <span className={`repayment-status-pill ${getRepaymentDisplayState(loan) === 'PENDING' ? 'pending' : getRepaymentDisplayState(loan) === 'OVERPAID' ? 'overpaid' : 'paid'}`}>
+                                                {getRepaymentDisplayState(loan) === 'PENDING'
                                                     ? (isHindi ? 'अभी देय' : 'Due now')
-                                                    : (isHindi ? 'भुगतान हो चुका' : 'Paid')}
+                                                    : getRepaymentDisplayState(loan) === 'OVERPAID'
+                                                        ? (isHindi ? 'अधिक भुगतान' : 'Overpaid')
+                                                        : (isHindi ? 'भुगतान हो चुका' : 'Paid')}
                                             </span>
                                         </div>
                                         <div className="repayment-loan-metrics">
@@ -1040,6 +1054,10 @@ function Dashboard() {
                                             <div>
                                                 <span>{isHindi ? 'आज की देय पुनर्भुगतान राशि' : 'Due Today'}</span>
                                                 <strong>₹{Number(loan.dueAmount || 0).toLocaleString('en-IN')}</strong>
+                                            </div>
+                                            <div>
+                                                <span>{isHindi ? 'अधिक भुगतान' : 'Overpaid'}</span>
+                                                <strong>₹{Number(loan.overpaidAmount || 0).toLocaleString('en-IN')}</strong>
                                             </div>
                                             <div>
                                                 <span>{isHindi ? 'बकाया' : 'Outstanding'}</span>

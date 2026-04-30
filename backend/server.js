@@ -27,6 +27,7 @@ const { createProviderClientService } = require('./services/providerClientServic
 const { createSmsService } = require('./services/smsService');
 const { createEmailService } = require('./services/emailService');
 const { createEsignService } = require('./services/esignService');
+const { createLoanLedgerService } = require('./services/loanLedgerService');
 const { registerEligibilityRoutes } = require('./routes/eligibilityRoutes');
 const { registerLoanRoutes } = require('./routes/loanRoutes');
 const { registerBankVerificationRoutes } = require('./routes/bankVerificationRoutes');
@@ -1157,6 +1158,7 @@ async function attemptSanctionEmailForLoan(loanId) {
          WHERE loan_id = ?`,
         [loanId]
     );
+    await loanLedgerService.syncLoanOperationalState(loanId);
 
     return {
         ...row,
@@ -3415,6 +3417,10 @@ const renderHtmlList = (items = []) => `
 const DEFAULT_TENURE_DAYS = 30;
 const DEFAULT_DAILY_INTEREST_RATE = 0.01;
 const DEFAULT_PENAL_INTEREST_RATE = 0.01;
+const loanLedgerService = createLoanLedgerService({
+    db,
+    defaultPenalInterestRate: DEFAULT_PENAL_INTEREST_RATE
+});
 
 const toFiniteNumber = (value, fallback = 0) => {
     const numeric = Number(value);

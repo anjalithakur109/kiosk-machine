@@ -1,4 +1,5 @@
 const crypto = require('crypto')
+const { createLoanLedgerService } = require('../services/loanLedgerService')
 
 /**
  * Admin and kiosk operations routes.
@@ -263,6 +264,10 @@ function registerAdminRoutes(app, deps) {
     verifyAdminAccessToken,
     extractBearerToken
   } = deps
+  const loanLedgerService = createLoanLedgerService({
+    db,
+    defaultPenalInterestRate: 0.01
+  })
 
   const adminLoginMaxAttempts = Math.max(1, Number(getConfiguredRateLimitNumber?.('loginAttemptMax') || 12))
   const adminLoginWindowMs = Math.max(1000, Number(getConfiguredRateLimitNumber?.('loginAttemptWindowMs') || 5 * 60 * 1000))
@@ -291,185 +296,9 @@ function registerAdminRoutes(app, deps) {
     }
   }
 
-  const upsertPaymentAllocationsForSuccess = async (txnid) => {
-    try {
-      const rows = await db.query(
-        `SELECT pt.id, pt.loan_id, pt.amount,
-                lj.total_interest_charge, lj.total_repayment_amount, lj.processing_fee, lj.gst_amount,
-                COALESCE(cc.charges_outstanding, cc.penalty_amount, 0) AS penalty_outstanding
-         FROM payment_transactions pt
-         INNER JOIN loan_journeys lj ON lj.loan_id = pt.loan_id
-         LEFT JOIN collection_cases cc ON cc.loan_id = pt.loan_id
-         WHERE pt.txnid = ?
-           AND pt.status = 'SUCCESS'
-         LIMIT 1`,
-        [txnid]
-      )
+  const upsertPaymentAllocationsForSuccess = async (txnid) => loanLedgerService.rebuildPaymentAllocationsForTransaction(txnid)
 
-      const paymentRow = rows[0]
-      if (!paymentRow?.id || !paymentRow?.loan_id) return
-
-      const existing = await db.query(
-        `SELECT COUNT(*) AS total
-         FROM payment_allocations
-         WHERE payment_transaction_id = ?`,
-        [paymentRow.id]
-      )
-      if (Number(existing[0]?.total || 0) > 0) return
-
-      const priorRows = await db.query(
-        `SELECT COALESCE(SUM(pa.allocated_amount), 0) AS allocated_total,
-                COALESCE(SUM(CASE WHEN pa.allocation_type = 'INTEREST' THEN pa.allocated_amount ELSE 0 END), 0) AS interest_paid,
-                COALESCE(SUM(CASE WHEN pa.allocation_type = 'PRINCIPAL' THEN pa.allocated_amount ELSE 0 END), 0) AS principal_paid,
-                COALESCE(SUM(CASE WHEN pa.allocation_type = 'PENALTY' THEN pa.allocated_amount ELSE 0 END), 0) AS penalty_paid
-         FROM payment_allocations pa
-         INNER JOIN payment_transactions pt ON pt.id = pa.payment_transaction_id
-         WHERE pa.loan_id = ?
-           AND pt.status = 'SUCCESS'
-           AND pt.id <> ?`,
-        [paymentRow.loan_id, paymentRow.id]
-      )
-
-      let remaining = Number(paymentRow.amount || 0)
-      const totalInterest = Math.max(0, Number(paymentRow.total_interest_charge || 0))
-      const totalRepayment = Math.max(0, Number(paymentRow.total_repayment_amount || 0))
-      const totalPrincipal = Math.max(0, totalRepayment - totalInterest)
-      const totalPenalty = Math.max(0, Number(paymentRow.penalty_outstanding || 0))
-      const priorInterestPaid = Math.max(0, Number(priorRows[0]?.interest_paid || 0))
-      const priorPrincipalPaid = Math.max(0, Number(priorRows[0]?.principal_paid || 0))
-      const priorPenaltyPaid = Math.max(0, Number(priorRows[0]?.penalty_paid || 0))
-
-      const allocations = []
-      const remainingInterest = Math.max(0, totalInterest - priorInterestPaid)
-      const interestAllocation = Math.min(remaining, remainingInterest)
-      if (interestAllocation > 0) {
-        allocations.push(['INTEREST', interestAllocation])
-        remaining -= interestAllocation
-      }
-
-      const remainingPrincipal = Math.max(0, totalPrincipal - priorPrincipalPaid)
-      const principalAllocation = Math.min(remaining, remainingPrincipal)
-      if (principalAllocation > 0) {
-        allocations.push(['PRINCIPAL', principalAllocation])
-        remaining -= principalAllocation
-      }
-
-      const remainingPenalty = Math.max(0, totalPenalty - priorPenaltyPaid)
-      const penaltyAllocation = Math.min(remaining, remainingPenalty)
-      if (penaltyAllocation > 0) {
-        allocations.push(['PENALTY', penaltyAllocation])
-        remaining -= penaltyAllocation
-      }
-
-      if (remaining > 0) {
-        allocations.push(['EXTRA', remaining])
-      }
-
-      for (const [allocationType, allocatedAmount] of allocations) {
-        await db.execute(
-          `INSERT INTO payment_allocations
-           (payment_transaction_id, loan_id, allocation_type, allocated_amount)
-           VALUES (?, ?, ?, ?)`,
-          [paymentRow.id, paymentRow.loan_id, allocationType, allocatedAmount]
-        )
-      }
-    } catch (error) {
-      console.error('Admin payment allocation update error:', error.message)
-    }
-  }
-
-  const refreshLoanOperationalState = async (loanId) => {
-    try {
-      const rows = await db.query(
-        `SELECT lj.id, lj.loan_id, lj.user_id, lj.repayment_date, lj.total_interest_charge,
-                lj.total_repayment_amount, lj.sanctioned_amount,
-                COALESCE(SUM(CASE WHEN pt.status = 'SUCCESS' THEN pt.amount ELSE 0 END), 0) AS total_paid,
-                MAX(CASE WHEN pt.status = 'SUCCESS' THEN pt.updated_at ELSE NULL END) AS last_payment_at
-         FROM loan_journeys lj
-         LEFT JOIN payment_transactions pt ON pt.loan_id = lj.loan_id
-         WHERE lj.loan_id = ?
-         GROUP BY lj.id, lj.loan_id, lj.user_id, lj.repayment_date, lj.total_interest_charge, lj.total_repayment_amount, lj.sanctioned_amount
-         LIMIT 1`,
-        [loanId]
-      )
-
-      const loan = rows[0]
-      if (!loan?.loan_id) return
-
-      const safeRepaymentDate = parseRepaymentDate(loan.repayment_date)
-      const repaymentDayMs = safeRepaymentDate && !Number.isNaN(safeRepaymentDate.getTime())
-        ? safeRepaymentDate.getTime()
-        : null
-      const totalRepaymentAmount = Number(loan.total_repayment_amount || loan.sanctioned_amount || 0)
-      const totalPaid = Number(loan.total_paid || 0)
-      const daysPastDue = repaymentDayMs ? Math.max(0, Math.floor((Date.now() - repaymentDayMs) / (24 * 60 * 60 * 1000))) : 0
-      const lateInterestAccrued = daysPastDue > 0
-        ? Math.round(Number(loan.sanctioned_amount || 0) * 0.01 * daysPastDue)
-        : 0
-      const outstanding = Math.max(0, totalRepaymentAmount - totalPaid + lateInterestAccrued)
-      const paymentStatus = outstanding <= 0 ? 'PAID' : totalPaid > 0 ? 'PARTIAL' : 'UNPAID'
-
-      await db.execute(
-        `UPDATE loan_journeys
-         SET payment_status = ?,
-             last_payment_at = ?,
-             closed_at = CASE WHEN ? = 'PAID' THEN COALESCE(closed_at, NOW()) ELSE NULL END,
-             updated_at = CURRENT_TIMESTAMP
-         WHERE loan_id = ?`,
-        [paymentStatus, loan.last_payment_at || null, paymentStatus, loan.loan_id]
-      )
-
-      if (outstanding > 0) {
-        const principalOutstanding = Math.max(0, totalRepaymentAmount - Number(loan.total_interest_charge || 0) - totalPaid)
-        const interestOutstanding = Math.max(0, Math.min(Number(loan.total_interest_charge || 0), outstanding))
-        const dueDateValue = parseRepaymentDate(loan.repayment_date)
-        const dueDate = dueDateValue ? dueDateValue.toISOString().slice(0, 10) : null
-        await db.execute(
-          `INSERT INTO collection_cases
-           (user_id, loan_id, status, bucket_code, days_past_due, total_outstanding, principal_outstanding, interest_outstanding, charges_outstanding, due_date, updated_at)
-           VALUES (?, ?, 'OPEN', ?, ?, ?, ?, ?, 0, ?, CURRENT_TIMESTAMP)
-           ON DUPLICATE KEY UPDATE
-             status = CASE WHEN VALUES(total_outstanding) > 0 THEN 'OPEN' ELSE 'RESOLVED' END,
-             bucket_code = VALUES(bucket_code),
-             days_past_due = VALUES(days_past_due),
-             total_outstanding = VALUES(total_outstanding),
-             principal_outstanding = VALUES(principal_outstanding),
-             interest_outstanding = VALUES(interest_outstanding),
-             charges_outstanding = VALUES(charges_outstanding),
-             due_date = VALUES(due_date),
-             updated_at = CURRENT_TIMESTAMP`,
-          [
-            loan.user_id || null,
-            loan.loan_id,
-            daysPastDue >= 90 ? '90+' : daysPastDue >= 60 ? '60+' : daysPastDue >= 30 ? '30+' : daysPastDue > 0 ? '1-29' : 'CURRENT',
-            daysPastDue,
-            outstanding,
-            Math.max(0, principalOutstanding),
-            Math.max(0, lateInterestAccrued),
-            dueDate
-          ]
-        )
-      } else {
-        const dueDateValue = parseRepaymentDate(loan.repayment_date)
-        const dueDate = dueDateValue ? dueDateValue.toISOString().slice(0, 10) : null
-        await db.execute(
-          `UPDATE collection_cases
-           SET status = CASE WHEN ? <= 0 THEN 'RESOLVED' ELSE 'CLOSED' END,
-               total_outstanding = ?,
-               principal_outstanding = 0,
-               interest_outstanding = 0,
-               charges_outstanding = 0,
-               days_past_due = ?,
-               due_date = ?,
-               updated_at = CURRENT_TIMESTAMP
-           WHERE loan_id = ?`,
-          [outstanding, outstanding, daysPastDue, dueDate, loan.loan_id]
-        )
-      }
-    } catch (error) {
-      console.error('Admin loan operational state refresh error:', error.message)
-    }
-  }
+  const refreshLoanOperationalState = async (loanId) => loanLedgerService.syncLoanOperationalState(loanId)
 
   const getAdminLoginRateKey = (req, username) => `admin-login:${String(username || 'unknown').trim().toLowerCase()}:${String(req.ip || req.socket?.remoteAddress || 'unknown').trim().toLowerCase()}`
 

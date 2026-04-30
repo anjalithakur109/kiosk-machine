@@ -803,7 +803,9 @@ function registerLoanRoutes(app, deps) {
 
     const rows = await db.query(
       `SELECT lj.loan_id, lj.repayment_date,
-              COALESCE(lj.total_repayment_amount, lj.sanctioned_amount, 0) AS total_repayment_amount,
+              COALESCE(lj.total_repayment_amount, lj.sanctioned_amount, 0) AS stored_total_repayment_amount,
+              COALESCE(lj.sanctioned_amount, 0) AS sanctioned_amount,
+              COALESCE(lj.total_interest_charge, 0) AS total_interest_charge,
               COALESCE(payments.total_paid, 0) AS total_paid
        FROM loan_journeys lj
        LEFT JOIN (
@@ -813,13 +815,25 @@ function registerLoanRoutes(app, deps) {
        ) payments ON payments.loan_id = lj.loan_id
        WHERE (${conditions.join(' OR ')})
          AND lj.stage IN ('EMAIL_AADHAAR_VERIFIED', 'SUMMARY_CONFIRMED', 'DISBURSEMENT_READY', 'DISBURSED')
-         AND COALESCE(lj.total_repayment_amount, lj.sanctioned_amount, 0) > COALESCE(payments.total_paid, 0)
+         AND GREATEST(COALESCE(lj.total_repayment_amount, lj.sanctioned_amount, 0), COALESCE(lj.sanctioned_amount, 0) + COALESCE(lj.total_interest_charge, 0)) > COALESCE(payments.total_paid, 0)
        ORDER BY lj.created_at DESC, lj.id DESC
-       LIMIT 1`,
+      LIMIT 1`,
       params
     )
 
-    return rows[0] || null
+    const loan = rows[0] || null
+    if (!loan) return null
+
+    const storedTotalRepayment = Math.max(0, Number(loan.stored_total_repayment_amount || 0))
+    const sanctionedAmount = Math.max(0, Number(loan.sanctioned_amount || 0))
+    const totalInterestCharge = Math.max(0, Number(loan.total_interest_charge || 0))
+    const expectedRepaymentAmount = Math.max(storedTotalRepayment, sanctionedAmount + totalInterestCharge)
+
+    return {
+      ...loan,
+      total_repayment_amount: expectedRepaymentAmount,
+      due_amount: Math.max(0, expectedRepaymentAmount - Math.max(0, Number(loan.total_paid || 0)))
+    }
   }
 
   app.get('/api/repayments', async (req, res) => {
@@ -896,6 +910,13 @@ function registerLoanRoutes(app, deps) {
       return loans
     }
 
+    const resolveExpectedRepaymentAmount = (loan = {}) => {
+      const storedTotalRepayment = Math.max(0, Number(loan.total_repayment_amount || 0))
+      const sanctionedAmount = Math.max(0, Number(loan.sanctioned_amount || 0))
+      const totalInterestCharge = Math.max(0, Number(loan.total_interest_charge || 0))
+      return Math.max(storedTotalRepayment, sanctionedAmount + totalInterestCharge)
+    }
+
     try {
       let loans
       try {
@@ -935,17 +956,14 @@ function registerLoanRoutes(app, deps) {
 
       const rows = loans.map((loan) => {
         const paymentSummary = paymentMap.get(String(loan.loan_id || '')) || { totalPaid: 0, status: null }
-        const totalRepaymentAmount = Number(
-          loan.collection_total_outstanding != null
-            ? Number(loan.collection_total_outstanding || 0) + Number(paymentSummary.totalPaid || 0)
-            : (loan.total_repayment_amount || loan.sanctioned_amount || 0)
-        )
-        const dueAmount = Number(
-          loan.collection_total_outstanding != null
-            ? Number(loan.collection_total_outstanding || 0)
-            : Math.max(0, totalRepaymentAmount - Number(paymentSummary.totalPaid || 0))
-        )
-        const sanitizedDueAmount = Math.max(0, dueAmount)
+        const expectedRepaymentAmount = resolveExpectedRepaymentAmount(loan)
+        const collectionOutstanding = loan.collection_total_outstanding != null
+          ? Math.max(0, Number(loan.collection_total_outstanding || 0))
+          : null
+        const calculatedDueAmount = Math.max(0, expectedRepaymentAmount - Number(paymentSummary.totalPaid || 0))
+        const sanitizedDueAmount = collectionOutstanding == null
+          ? calculatedDueAmount
+          : Math.max(collectionOutstanding, calculatedDueAmount)
         const collectionCustomerName = String(loan.collection_customer_name || '').trim()
         const collectionMobile = String(loan.collection_mobile_number || '').trim()
 
@@ -959,7 +977,7 @@ function registerLoanRoutes(app, deps) {
           aadhaarLast4: loan.collection_aadhaar_last4 || loan.aadhaar_last4 || null,
           sanctionedAmount: Number(loan.collection_sanctioned_amount || loan.sanctioned_amount || 0),
           disbursedAmount: Number(loan.collection_disbursed_amount || loan.final_disbursement || loan.sanctioned_amount || 0),
-          totalRepaymentAmount,
+          totalRepaymentAmount: expectedRepaymentAmount,
           totalPaid: Number(paymentSummary.totalPaid || 0),
           dueAmount: sanitizedDueAmount,
           repaymentDate: loan.collection_due_date || loan.repayment_date || null,

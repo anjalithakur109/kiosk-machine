@@ -57,13 +57,13 @@ function normalizeMobileNumber(value) {
 function parseRepaymentDate(value) {
   const text = String(value || '').trim()
   if (!text) return null
-  const direct = new Date(text)
-  if (!Number.isNaN(direct.getTime())) return direct
   const [day, month, year] = text.split(/[/-]/).map((item) => Number(item))
   if (day && month && year) {
     const parsed = new Date(year, month - 1, day)
     return Number.isNaN(parsed.getTime()) ? null : parsed
   }
+  const direct = new Date(text)
+  if (!Number.isNaN(direct.getTime())) return direct
   return null
 }
 

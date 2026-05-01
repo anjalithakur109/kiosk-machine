@@ -1154,13 +1154,13 @@ function Dashboard() {
                                 </div>
                                 <p className="repayment-header-copy" style={{ color: 'rgba(255,255,255,0.75)', margin: '6px 0 0', fontSize: '0.9rem' }}>
                                     {isHindi
-                                        ? 'यही वही स्वीकृति पत्र है जो आपके जर्नी में सेव हुआ था।'
-                                        : 'This is the exact sanction letter HTML saved in your loan journey.'}
+                                        ? 'यह लाइव स्वीकृति पत्र प्रिव्यू है।'
+                                        : 'This is the live sanction letter preview rendered from the backend.'}
                                 </p>
                             </div>
                         </div>
 
-                        {latestSanctionLetter?.html ? (
+                        {(latestSanctionLetter?.viewUrl || latestSanctionLetter?.html) ? (
                             <div className="dashboard-panel" style={{ padding: '18px', background: '#fff' }}>
                                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
                                     <div>
@@ -1184,7 +1184,8 @@ function Dashboard() {
                                 </div>
                                 <iframe
                                     title="Sanction Letter Preview"
-                                    srcDoc={latestSanctionLetter.html}
+                                    src={latestSanctionLetter.viewUrl || undefined}
+                                    srcDoc={latestSanctionLetter.viewUrl ? undefined : latestSanctionLetter.html}
                                     style={{
                                         width: '100%',
                                         minHeight: '1200px',

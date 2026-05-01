@@ -245,13 +245,13 @@ function buildSanctionLetterDocHtml({
             </div>
             <div style="margin-top:14px;text-align:center;">
                 <div style="display:inline-flex;align-items:flex-end;gap:14px;justify-content:center;margin:10px 0 8px;">
-                    ${hasSignature ? `<img src="${SANCTION_LETTER_SIGNATURE_DATA_URI}" alt="Digitally signed" style="width:72px;height:auto;object-fit:contain;" />` : ''}
                     <div style="font-size:11pt;line-height:1.35;text-align:left;">
                         <div><strong>Digitally Signed by:</strong> Name: ${signatoryNameHtml}</div>
                         <div><strong>Date:</strong> ${escapeHtml(acceptedAt)}</div>
                     </div>
                 </div>
                 <div style="font-size:11pt;line-height:1.35;">Kind Regards</div>
+                ${hasSignature ? `<div style="margin:6px 0 4px;"><img src="${SANCTION_LETTER_SIGNATURE_DATA_URI}" alt="Signatory signature" style="width:92px;height:auto;object-fit:contain;display:inline-block;" /></div>` : ''}
                 <div style="font-size:11pt;line-height:1.35;">Authorized Signatory</div>
                 <div style="font-size:11pt;line-height:1.35;">Finncube on behalf of ${lenderNameHtml}</div>
             </div>

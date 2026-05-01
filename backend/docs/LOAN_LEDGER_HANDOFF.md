@@ -9,7 +9,7 @@ This document is the handoff note for the new canonical money ledger in the kios
 ## 1. What Was Added
 
 The new canonical table is:
-
+  
 - `loan_ledger_entries`
 
 It now stores the money-event history for each loan, including:

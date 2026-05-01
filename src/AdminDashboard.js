@@ -188,8 +188,18 @@ function AuditRow({ row, index }) {
           <div className="oda-sub" style={{ marginTop: 4 }}>Engine: {row.engine_version || '—'}</div>
         </td>
         <td className="oda-cell oda-cell--reason">
-          {row.reason
-            ? <div className="oda-reason-text">{row.reason}</div>
+          {[row.reason, row.decision_explanation_text, row.decision_basis_summary]
+            .filter(Boolean)
+            .length > 0
+            ? [row.reason, row.decision_explanation_text, row.decision_basis_summary]
+                .filter(Boolean)
+                .map((txt, i, arr) => (
+                  <div
+                    key={i}
+                    className="oda-reason-text"
+                    style={i < arr.length - 1 ? { marginBottom: 6, paddingBottom: 6, borderBottom: '1px dashed #e2e8f0' } : {}}
+                  >{txt}</div>
+                ))
             : <span className="oda-null">—</span>}
         </td>
         <td className="oda-cell oda-cell--actions">

@@ -5,6 +5,7 @@ import { getApiBaseUrl } from './apiBaseUrl';
 import { clearUserSession, fetchUserDataWithAuth } from './authSession';
 import {
     getKioskRuntimeConfig,
+    generateSanctionLetterPdfInKioskWrapper,
     launchPayuInKioskWrapper,
     requestKioskAdminExit,
     subscribeToKioskSystemEvents
@@ -353,6 +354,7 @@ function Dashboard() {
         loans: [],
         error: ''
     });
+    const [sanctionDownloadBusy, setSanctionDownloadBusy] = useState(false);
     const creditScoreMetaBase = getCreditScoreMeta(user.cibilScore);
     const creditScoreMeta = {
         ...creditScoreMetaBase,
@@ -398,6 +400,42 @@ function Dashboard() {
             : (isHindi
                 ? `${journeyProgressMeta.totalSteps} में से ${completedJourneySteps} स्टेप पूरे`
                 : `${completedJourneySteps} of ${journeyProgressMeta.totalSteps} steps completed`)
+    };
+    const handleSanctionPdfDownload = async () => {
+        if (!latestSanctionLetter?.downloadUrl) return;
+        if (sanctionDownloadBusy) return;
+        setSanctionDownloadBusy(true);
+        try {
+            const kioskPdfResult = await generateSanctionLetterPdfInKioskWrapper({
+                viewUrl: latestSanctionLetter.viewUrl,
+                html: latestSanctionLetter.html,
+                fileName: `loan-sanction-letter-${latestSanctionLetter.loanId || 'loan'}.pdf`
+            });
+
+            if (kioskPdfResult?.ok && kioskPdfResult.pdfBase64) {
+                const binary = atob(kioskPdfResult.pdfBase64);
+                const bytes = new Uint8Array(binary.length);
+                for (let i = 0; i < binary.length; i += 1) {
+                    bytes[i] = binary.charCodeAt(i);
+                }
+                const blob = new Blob([bytes], { type: 'application/pdf' });
+                const blobUrl = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = blobUrl;
+                link.download = kioskPdfResult.fileName || `loan-sanction-letter-${latestSanctionLetter.loanId || 'loan'}.pdf`;
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+                return;
+            }
+
+            window.open(latestSanctionLetter.downloadUrl, '_blank', 'noopener,noreferrer');
+        } catch (_error) {
+            window.open(latestSanctionLetter.downloadUrl, '_blank', 'noopener,noreferrer');
+        } finally {
+            setSanctionDownloadBusy(false);
+        }
     };
     const sidebarItems = [
         { key: 'dashboard', label: isHindi ? 'डैशबोर्ड' : 'Dashboard', icon: 'home' },
@@ -1176,9 +1214,16 @@ function Dashboard() {
                                             </a>
                                         )}
                                         {latestSanctionLetter.downloadUrl && (
-                                            <a className="hero-ghost-btn" href={latestSanctionLetter.downloadUrl} target="_blank" rel="noreferrer">
-                                                {isHindi ? 'PDF डाउनलोड' : 'Download PDF'}
-                                            </a>
+                                            <button
+                                                type="button"
+                                                className="hero-ghost-btn"
+                                                onClick={handleSanctionPdfDownload}
+                                                disabled={sanctionDownloadBusy}
+                                            >
+                                                {sanctionDownloadBusy
+                                                    ? (isHindi ? 'बन रहा है…' : 'Preparing…')
+                                                    : (isHindi ? 'PDF डाउनलोड' : 'Download PDF')}
+                                            </button>
                                         )}
                                     </div>
                                 </div>

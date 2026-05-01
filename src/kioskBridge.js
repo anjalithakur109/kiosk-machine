@@ -97,3 +97,19 @@ export async function launchExternalJourneyInKioskWrapper(params) {
         };
     }
 }
+
+export async function generateSanctionLetterPdfInKioskWrapper(params) {
+    const bridge = resolveKioskBridge();
+    if (!bridge || typeof bridge.generateSanctionLetterPdf !== 'function') {
+        return { ok: false, reason: 'bridge-unavailable' };
+    }
+
+    try {
+        return await bridge.generateSanctionLetterPdf(params);
+    } catch (error) {
+        return {
+            ok: false,
+            reason: error?.message || 'request-failed'
+        };
+    }
+}

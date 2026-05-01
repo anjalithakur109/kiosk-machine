@@ -549,6 +549,66 @@ ipcMain.handle('kiosk:cancel-admin-exit', async () => {
 
 ipcMain.handle('kiosk:launch-payu-checkout', async (_event, params) => openPayuWindow(params));
 ipcMain.handle('kiosk:launch-external-journey', async (_event, params) => openExternalJourneyWindow(params));
+ipcMain.handle('kiosk:generate-sanction-letter-pdf', async (_event, params = {}) => {
+    const viewUrl = String(params.viewUrl || '').trim();
+    const html = String(params.html || '').trim();
+    const fileName = String(params.fileName || 'sanction-letter.pdf').trim() || 'sanction-letter.pdf';
+
+    if (!viewUrl && !html) {
+        return { ok: false, reason: 'view-url-or-html-required' };
+    }
+
+    const pdfWindow = new BrowserWindow({
+        show: false,
+        width: 1200,
+        height: 1600,
+        backgroundColor: '#ffffff',
+        webPreferences: {
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true
+        }
+    });
+
+    try {
+        if (viewUrl) {
+            await pdfWindow.loadURL(viewUrl);
+        } else {
+            const htmlDocument = html.startsWith('<!doctype') ? html : `<!doctype html><html><head><meta charset="utf-8"></head><body>${html}</body></html>`;
+            await pdfWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(htmlDocument)}`);
+        }
+
+        try {
+            await pdfWindow.webContents.executeJavaScript(
+                'document.fonts ? document.fonts.ready.catch(() => null) : Promise.resolve(null)',
+                true
+            );
+        } catch (_error) {
+            // Fonts are best-effort only for PDF generation.
+        }
+
+        const pdfBuffer = await pdfWindow.webContents.printToPDF({
+            printBackground: true,
+            preferCSSPageSize: true,
+            pageSize: 'A4'
+        });
+
+        return {
+            ok: true,
+            fileName,
+            pdfBase64: pdfBuffer.toString('base64')
+        };
+    } catch (error) {
+        return {
+            ok: false,
+            reason: error?.message || 'failed-to-render-pdf'
+        };
+    } finally {
+        if (!pdfWindow.isDestroyed()) {
+            pdfWindow.close();
+        }
+    }
+});
 
 app.whenReady().then(() => {
     startPdfRendererServer();

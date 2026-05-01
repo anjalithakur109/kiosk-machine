@@ -17,7 +17,7 @@ const DIGILOCKER_POLL_LOCK_PREFIX = 'digilockerPollLock:';
 const CAMS_CALLBACK_STORAGE_PREFIX = 'camsConsentCallbackLogged:';
 const DIGILOCKER_POLL_INTERVAL_MS = 2000;
 const DIGILOCKER_MIN_POLL_GAP_MS = 2000;
-const DIGILOCKER_MAX_POLL_DURATION_MS = 30000;
+const DIGILOCKER_MAX_POLL_DURATION_MS = 15 * 60 * 1000;
 const DIGILOCKER_POPUP_NAME = 'finncube-digilocker-verification';
 const MONEYONE_POLL_INTERVAL_MS = 5000;
 const MONEYONE_MAX_POLL_ATTEMPTS = 18;
@@ -530,7 +530,6 @@ const buildDemoLoanJourney = ({ fetchedData, storedUser, principal, tenureDays }
         email,
         mobile,
         panNumber,
-        aadhaarRequestId: 'DEMO-AADHAAR-REQ',
         aadhaarLast4,
         bankName,
         ifscCode,
@@ -1035,7 +1034,6 @@ function LoanApplication() {
         });
         setVerificationData((prev) => ({
             ...prev,
-            aadhaarRequestId: prev.aadhaarRequestId || 'DEMO-AADHAAR-REQ',
             officialEmail: prev.officialEmail || storedUserSnapshotEmail || 'demo.disbursal@finncube.test',
             selfieTempUrl: prev.selfieTempUrl || 'demo-selfie.png',
             faceMatchDone: true,
@@ -2384,7 +2382,7 @@ function LoanApplication() {
             digilockerTerminalRequestRef.current = requestId;
             stopDigilockerPolling({ closePopup: true, clearSession: true });
             if (!silent) {
-                showPopup('Digilocker verification timed out after 30 seconds. Please try again.', 'error');
+                showPopup('Digilocker verification is taking longer than expected. Please complete Aadhaar approval and try again if needed.', 'error');
             }
             return false;
         }
@@ -3419,37 +3417,6 @@ function LoanApplication() {
         }
     };
     const handleCreateDigilockerUrl = async () => {
-        if (isDemoDisbursalUser) {
-            setVerificationData((prev) => ({
-                ...prev,
-                aadhaarRequestId: prev.aadhaarRequestId || 'DEMO-AADHAAR-REQ'
-            }));
-            setDigilockerState({
-                creating: false,
-                url: 'demo://digilocker',
-                requestId: 'DEMO-AADHAAR-REQ',
-                polling: false
-            });
-            setAadhaarFetchState({
-                loading: false,
-                fetched: true,
-                details: {
-                    name: fetchedData?.name || storedUserSnapshot.full_name || 'Demo Disbursal User',
-                    maskedUid: 'XXXX XXXX 1234',
-                    aadhaarLast4: '1234',
-                    dob: fetchedData?.dob || '1995-01-15',
-                    gender: 'MALE',
-                    address: fetchedData?.panAddress || 'Demo Address, Bengaluru, Karnataka, 560001',
-                    district: 'Bengaluru',
-                    state: 'Karnataka',
-                    pincode: '560001',
-                    validAadhaarDsc: 'YES'
-                }
-            });
-            showPopup("Demo Aadhaar verification completed.", "success");
-            return;
-        }
-
         if (aadhaarFetchState.fetched && aadhaarFetchState.details?.aadhaarLast4) {
             showPopup("e-Aadhaar is already verified for this journey.", "info");
             return;

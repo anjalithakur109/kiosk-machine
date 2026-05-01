@@ -236,37 +236,33 @@ function buildSanctionLetterDocHtml({
         </tr>
     `).join('');
     const pageShell = (contentHtml, pageBreakAfter = true) => `
-        <div style="page-break-after:${pageBreakAfter ? 'always' : 'auto'};width:210mm;min-height:297mm;margin:0 auto;background:#ffffff;box-sizing:border-box;padding:16mm 15mm 14mm;font-family:'Times New Roman', Times, serif;color:#111;">
-            <div style="min-height:267mm;display:flex;flex-direction:column;">
-                <div style="display:flex;justify-content:center;align-items:center;margin-bottom:12px;">
-                    ${hasHeaderLogo ? `<img src="${SANCTION_LETTER_HEADER_LOGO_DATA_URI}" alt="Finncube" style="max-width:160mm;max-height:30mm;object-fit:contain;" />` : ''}
-                </div>
-                <div style="flex:1 1 auto;">
-                    ${contentHtml}
-                </div>
-                <div style="margin-top:10px;display:flex;justify-content:center;">
-                    <div style="max-width:100%;text-align:center;">
-                        <div style="display:flex;align-items:flex-end;gap:14px;justify-content:center;margin:14px 0 8px;">
-                            ${hasSignature ? `<img src="${SANCTION_LETTER_SIGNATURE_DATA_URI}" alt="Digitally signed" style="width:78px;height:auto;object-fit:contain;" />` : ''}
-                            <div style="font-size:11pt;line-height:1.35;text-align:left;">
-                                <div><strong>Digitally Signed by:</strong> Name: ${signatoryNameHtml}</div>
-                                <div><strong>Date:</strong> ${escapeHtml(acceptedAt)}</div>
-                            </div>
-                        </div>
-                        <div style="font-size:11pt;line-height:1.35;">Kind Regards</div>
-                        <div style="font-size:11pt;line-height:1.35;">Authorized Signatory</div>
-                        <div style="font-size:11pt;line-height:1.35;">Finncube on behalf of ${lenderNameHtml}</div>
+        <div style="page-break-after:${pageBreakAfter ? 'always' : 'auto'};width:210mm;margin:0 auto;background:#ffffff;box-sizing:border-box;padding:14mm 15mm 12mm;font-family:'Times New Roman', Times, serif;color:#111;">
+            <div style="text-align:center;margin-bottom:12px;">
+                ${hasHeaderLogo ? `<img src="${SANCTION_LETTER_HEADER_LOGO_DATA_URI}" alt="Finncube" style="max-width:170mm;max-height:30mm;object-fit:contain;display:inline-block;" />` : ''}
+            </div>
+            <div style="font-size:11pt;line-height:1.45;">
+                ${contentHtml}
+            </div>
+            <div style="margin-top:14px;text-align:center;">
+                <div style="display:inline-flex;align-items:flex-end;gap:14px;justify-content:center;margin:10px 0 8px;">
+                    ${hasSignature ? `<img src="${SANCTION_LETTER_SIGNATURE_DATA_URI}" alt="Digitally signed" style="width:72px;height:auto;object-fit:contain;" />` : ''}
+                    <div style="font-size:11pt;line-height:1.35;text-align:left;">
+                        <div><strong>Digitally Signed by:</strong> Name: ${signatoryNameHtml}</div>
+                        <div><strong>Date:</strong> ${escapeHtml(acceptedAt)}</div>
                     </div>
                 </div>
-                <div style="margin-top:10px;">
-                    ${hasFooterBanner ? `<img src="${SANCTION_LETTER_FOOTER_BANNER_DATA_URI}" alt="Pawansut Holdings Limited" style="width:100%;height:auto;display:block;object-fit:cover;" />` : ''}
-                </div>
+                <div style="font-size:11pt;line-height:1.35;">Kind Regards</div>
+                <div style="font-size:11pt;line-height:1.35;">Authorized Signatory</div>
+                <div style="font-size:11pt;line-height:1.35;">Finncube on behalf of ${lenderNameHtml}</div>
+            </div>
+            <div style="margin-top:10px;">
+                ${hasFooterBanner ? `<img src="${SANCTION_LETTER_FOOTER_BANNER_DATA_URI}" alt="Pawansut Holdings Limited" style="width:100%;height:auto;display:block;object-fit:cover;" />` : ''}
             </div>
         </div>
     `;
 
     const pageOne = `
-        <div style="font-size:12pt;line-height:1.55;">
+        <div style="line-height:1.55;">
             <div style="text-align:center;font-size:20pt;font-weight:700;letter-spacing:0.04em;margin:2px 0 16px;">SANCTION LETTER</div>
             <p style="margin:0 0 10px;">Dear ${borrowerNameHtml},</p>
             <p style="margin:0 0 10px;">Address: ${borrowerAddressHtml}<br />Mobile: ${borrowerMobileHtml}<br />PAN No: ${borrowerPanHtml}</p>
@@ -303,7 +299,7 @@ function buildSanctionLetterDocHtml({
     `;
 
     const pageTwo = `
-        <div style="font-size:12pt;line-height:1.55;">
+        <div style="line-height:1.55;">
             <div style="font-size:16pt;font-weight:700;margin:0 0 10px;">Details of the Loan</div>
             <div style="font-size:13pt;font-weight:700;margin:0 0 10px;">Key Fact Statement (KFS)</div>
             <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;font-size:10.5pt;margin:0 0 14px;">
@@ -364,7 +360,7 @@ function buildSanctionLetterDocHtml({
     `;
 
     const pageThree = `
-        <div style="font-size:12pt;line-height:1.55;">
+        <div style="line-height:1.55;">
             <div style="font-size:18pt;font-weight:700;margin:0 0 10px;">LOAN CUM COMMERCIAL TERMS</div>
             <p style="margin:0 0 10px;">By clicking the "I AGREE" button, you acknowledge that you have read, understood, and accepted the terms and conditions set forth herein ("Terms"). You further agree to be bound by these Terms and will be fully responsible for complying with them. If you do not agree with any provision of these Terms, do not click the "I AGREE" button.</p>
             <p style="margin:0 0 10px;">Upon your acceptance of these Terms and the Key Fact Statement ("KFS"), you, the borrower ("Borrower")—which term shall include individual, legal heir(s), successor(s), and permitted assignee(s), unless repugnant to the context—confirm having requested a credit facility from ${lenderNameHtml} having its registered office at 3rd Floor, L-5, Sant Nagar, East of Kailash, New Delhi-110065 ("Lender"), under the conditions specified herein.</p>

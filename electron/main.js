@@ -405,8 +405,9 @@ function buildPrintableHtmlDocument(html) {
 async function renderHtmlToPdfBuffer(html) {
     const pdfWindow = new BrowserWindow({
         show: false,
-        width: 1200,
-        height: 1600,
+        width: 794,
+        height: 1123,
+        useContentSize: true,
         backgroundColor: '#ffffff',
         webPreferences: {
             contextIsolation: true,
@@ -420,8 +421,23 @@ async function renderHtmlToPdfBuffer(html) {
         await pdfWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(printableHtml)}`);
 
         try {
+            await pdfWindow.webContents.setZoomFactor(1);
+        } catch (_error) {
+            // Best effort only.
+        }
+
+        try {
             await pdfWindow.webContents.executeJavaScript(
-                'document.fonts ? document.fonts.ready.catch(() => null) : Promise.resolve(null)',
+                `Promise.all([
+                    document.fonts ? document.fonts.ready.catch(() => null) : Promise.resolve(null),
+                    Promise.all(Array.from(document.images || []).map((img) => {
+                        if (img.complete) return Promise.resolve();
+                        return new Promise((resolve) => {
+                            img.addEventListener('load', resolve, { once: true });
+                            img.addEventListener('error', resolve, { once: true });
+                        });
+                    }))
+                ]).then(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))`,
                 true
             );
         } catch (_error) {
@@ -431,7 +447,11 @@ async function renderHtmlToPdfBuffer(html) {
         return await pdfWindow.webContents.printToPDF({
             printBackground: true,
             preferCSSPageSize: true,
-            pageSize: 'A4'
+            pageSize: 'A4',
+            landscape: false,
+            displayHeaderFooter: false,
+            marginsType: 0,
+            scaleFactor: 1
         });
     } finally {
         if (!pdfWindow.isDestroyed()) {
@@ -560,8 +580,9 @@ ipcMain.handle('kiosk:generate-sanction-letter-pdf', async (_event, params = {})
 
     const pdfWindow = new BrowserWindow({
         show: false,
-        width: 1200,
-        height: 1600,
+        width: 794,
+        height: 1123,
+        useContentSize: true,
         backgroundColor: '#ffffff',
         webPreferences: {
             contextIsolation: true,
@@ -579,18 +600,37 @@ ipcMain.handle('kiosk:generate-sanction-letter-pdf', async (_event, params = {})
         }
 
         try {
+            await pdfWindow.webContents.setZoomFactor(1);
+        } catch (_error) {
+            // Best effort only.
+        }
+
+        try {
             await pdfWindow.webContents.executeJavaScript(
-                'document.fonts ? document.fonts.ready.catch(() => null) : Promise.resolve(null)',
+                `Promise.all([
+                    document.fonts ? document.fonts.ready.catch(() => null) : Promise.resolve(null),
+                    Promise.all(Array.from(document.images || []).map((img) => {
+                        if (img.complete) return Promise.resolve();
+                        return new Promise((resolve) => {
+                            img.addEventListener('load', resolve, { once: true });
+                            img.addEventListener('error', resolve, { once: true });
+                        });
+                    }))
+                ]).then(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))`,
                 true
             );
         } catch (_error) {
-            // Fonts are best-effort only for PDF generation.
+            // Fonts and images are best-effort only for PDF generation.
         }
 
         const pdfBuffer = await pdfWindow.webContents.printToPDF({
             printBackground: true,
             preferCSSPageSize: true,
-            pageSize: 'A4'
+            pageSize: 'A4',
+            landscape: false,
+            displayHeaderFooter: false,
+            marginsType: 0,
+            scaleFactor: 1
         });
 
         return {

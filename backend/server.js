@@ -314,6 +314,11 @@ async function upsertSanctionLetterLinks({
 }
 
 function isDigilockerAuthorizationPendingError(error) {
+    const statusCode = Number(error?.statusCode || error?.status || 0);
+    if (statusCode === 409) {
+        return true;
+    }
+
     const message = String(error?.message || '').trim().toLowerCase();
     if (!message) return false;
 

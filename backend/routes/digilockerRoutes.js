@@ -143,6 +143,15 @@ function registerDigilockerRoutes(app, deps) {
       })
     } catch (error) {
       console.error('Signzy e-Aadhaar Fetch Error:', error.message)
+      if (isDigilockerAuthorizationPendingError(error)) {
+        return res.json({
+          success: true,
+          authorized: false,
+          pending: true,
+          requestId: resolvedRequestId,
+          message: 'Awaiting Digilocker authorization on the customer device.'
+        })
+      }
       return res.status(error.statusCode || 500).json({
         success: false,
         message: error.message || 'Failed to fetch e-Aadhaar',

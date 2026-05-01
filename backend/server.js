@@ -155,6 +155,297 @@ function buildSanctionLetterSmsMessage(url) {
     return SANCTION_LETTER_SMS_TEMPLATE.replace('{#var#}', sanitizedUrl);
 }
 
+function readSanctionLetterAssetDataUri(relativeFilePath, mimeType) {
+    try {
+        const absolutePath = path.join(__dirname, relativeFilePath);
+        if (!fs.existsSync(absolutePath)) return '';
+        const fileBuffer = fs.readFileSync(absolutePath);
+        if (!fileBuffer || !fileBuffer.length) return '';
+        return `data:${mimeType};base64,${fileBuffer.toString('base64')}`;
+    } catch (error) {
+        console.warn('[SANCTION_LETTER_ASSET] Failed to load asset', {
+            relativeFilePath,
+            error: error.message
+        });
+        return '';
+    }
+}
+
+const SANCTION_LETTER_HEADER_LOGO_DATA_URI = readSanctionLetterAssetDataUri(
+    'assets/sanction-letter/header-finncube-logo.jpeg',
+    'image/jpeg'
+);
+const SANCTION_LETTER_FOOTER_BANNER_DATA_URI = readSanctionLetterAssetDataUri(
+    'assets/sanction-letter/footer-banner.png',
+    'image/png'
+);
+const SANCTION_LETTER_SIGNATURE_DATA_URI = readSanctionLetterAssetDataUri(
+    'assets/sanction-letter/signature-mark.png',
+    'image/png'
+);
+
+function buildSanctionLetterDocHtml({
+    borrowerNameHtml,
+    borrowerAddressHtml,
+    borrowerMobileHtml,
+    borrowerPanHtml,
+    lenderNameHtml,
+    brandNameHtml,
+    supportEmailHtml,
+    grievanceEmailHtml,
+    grievanceOfficerNameHtml,
+    grievanceOfficerAddressHtml,
+    grievanceOfficerPhoneHtml,
+    signatoryNameHtml,
+    signatoryRoleHtml,
+    loanIdHtml,
+    sanctionDateText,
+    amountWordsHtml,
+    principalAmountText,
+    processingFeeAmountText,
+    gstAmountText,
+    totalFeesText,
+    netDisbursedAmountText,
+    totalRepaymentAmountText,
+    totalInterestChargeText,
+    repaymentDateText,
+    requestedTenureDays,
+    aprText,
+    docKfsRows,
+    legalDefinitions,
+    borrowerRepresentations,
+    repaymentClauses,
+    eventOfDefaultClauses,
+    lenderRightsClauses,
+    miscellaneousClauses,
+    acceptedAt
+}) {
+    const hasHeaderLogo = Boolean(SANCTION_LETTER_HEADER_LOGO_DATA_URI);
+    const hasFooterBanner = Boolean(SANCTION_LETTER_FOOTER_BANNER_DATA_URI);
+    const hasSignature = Boolean(SANCTION_LETTER_SIGNATURE_DATA_URI);
+    const renderList = (items) => `
+        <ul style="margin:0;padding-left:18px;font-size:11pt;line-height:1.45;color:#111;">
+            ${items.map((item) => `<li style="margin:0 0 6px;">${escapeHtml(item)}</li>`).join('')}
+        </ul>
+    `;
+    const renderTableRows = (rows) => rows.map(([id, label, detail]) => `
+        <tr>
+            <td style="padding:7px 8px;border:1px solid #808080;vertical-align:top;width:7%;">${escapeHtml(id)}</td>
+            <td style="padding:7px 8px;border:1px solid #808080;vertical-align:top;width:38%;">${escapeHtml(label)}</td>
+            <td style="padding:7px 8px;border:1px solid #808080;vertical-align:top;width:55%;">${detail}</td>
+        </tr>
+    `).join('');
+    const pageShell = (contentHtml, pageBreakAfter = true) => `
+        <div style="page-break-after:${pageBreakAfter ? 'always' : 'auto'};width:210mm;min-height:297mm;margin:0 auto;background:#ffffff;box-sizing:border-box;padding:16mm 15mm 14mm;font-family:'Times New Roman', Times, serif;color:#111;">
+            <div style="min-height:267mm;display:flex;flex-direction:column;">
+                <div style="display:flex;justify-content:center;align-items:center;margin-bottom:12px;">
+                    ${hasHeaderLogo ? `<img src="${SANCTION_LETTER_HEADER_LOGO_DATA_URI}" alt="Finncube" style="max-width:160mm;max-height:30mm;object-fit:contain;" />` : ''}
+                </div>
+                <div style="flex:1 1 auto;">
+                    ${contentHtml}
+                </div>
+                <div style="margin-top:10px;display:flex;justify-content:center;">
+                    <div style="max-width:100%;text-align:center;">
+                        <div style="display:flex;align-items:flex-end;gap:14px;justify-content:center;margin:14px 0 8px;">
+                            ${hasSignature ? `<img src="${SANCTION_LETTER_SIGNATURE_DATA_URI}" alt="Digitally signed" style="width:78px;height:auto;object-fit:contain;" />` : ''}
+                            <div style="font-size:11pt;line-height:1.35;text-align:left;">
+                                <div><strong>Digitally Signed by:</strong> Name: ${signatoryNameHtml}</div>
+                                <div><strong>Date:</strong> ${escapeHtml(acceptedAt)}</div>
+                            </div>
+                        </div>
+                        <div style="font-size:11pt;line-height:1.35;">Kind Regards</div>
+                        <div style="font-size:11pt;line-height:1.35;">Authorized Signatory</div>
+                        <div style="font-size:11pt;line-height:1.35;">Finncube on behalf of ${lenderNameHtml}</div>
+                    </div>
+                </div>
+                <div style="margin-top:10px;">
+                    ${hasFooterBanner ? `<img src="${SANCTION_LETTER_FOOTER_BANNER_DATA_URI}" alt="Pawansut Holdings Limited" style="width:100%;height:auto;display:block;object-fit:cover;" />` : ''}
+                </div>
+            </div>
+        </div>
+    `;
+
+    const pageOne = `
+        <div style="font-size:12pt;line-height:1.55;">
+            <div style="text-align:center;font-size:20pt;font-weight:700;letter-spacing:0.04em;margin:2px 0 16px;">SANCTION LETTER</div>
+            <p style="margin:0 0 10px;">Dear ${borrowerNameHtml},</p>
+            <p style="margin:0 0 10px;">Address: ${borrowerAddressHtml}<br />Mobile: ${borrowerMobileHtml}<br />PAN No: ${borrowerPanHtml}</p>
+            <p style="margin:0 0 10px;"><strong>Sub:</strong> Short Term Personal Loan from ${lenderNameHtml}.</p>
+            <p style="margin:0 0 12px;">With reference to your application dated ${sanctionDateText} for a Short Term Personal Loan, we have the pleasure of sanctioning you an amount of Rs. ${principalAmountText} (${amountWordsHtml}) subject to the following terms and conditions:</p>
+            <div style="margin:0 0 12px;">
+                <div>Loan Amount: Rs. ${principalAmountText}</div>
+                <div>Interest Rate: 1% per day</div>
+            </div>
+            <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;margin:0 0 12px;font-size:11pt;">
+                <tr>
+                    <td style="padding:7px 8px;border:1px solid #808080;background:#f5f5f5;font-weight:700;">Component</td>
+                    <td style="padding:7px 8px;border:1px solid #808080;background:#f5f5f5;font-weight:700;">Details</td>
+                </tr>
+                <tr>
+                    <td style="padding:7px 8px;border:1px solid #808080;">Interest on the Loan</td>
+                    <td style="padding:7px 8px;border:1px solid #808080;">1% per day from the date of disbursal until the date of repayment. In the event of failure to make payment on due date, a 2% per day shall be applicable from the due date until the date of payment.</td>
+                </tr>
+                <tr>
+                    <td style="padding:7px 8px;border:1px solid #808080;">Processing Fee</td>
+                    <td style="padding:7px 8px;border:1px solid #808080;">The lender will charge a processing fee of INR ${processingFeeAmountText} ( 10 % exclusive of GST ).</td>
+                </tr>
+                <tr>
+                    <td style="padding:7px 8px;border:1px solid #808080;">Late Fee</td>
+                    <td style="padding:7px 8px;border:1px solid #808080;">In case of delay in payment of amount due, late fee charges shall be INR 2% of the loan amount, whichever is higher.</td>
+                </tr>
+                <tr>
+                    <td style="padding:7px 8px;border:1px solid #808080;">Maximum interest rate</td>
+                    <td style="padding:7px 8px;border:1px solid #808080;">The Interest rate on the loan shall not exceed 30.00% per month.</td>
+                </tr>
+            </table>
+            <p style="margin:0 0 10px;">The Lender, may at its sole discretion, waive or reduce the charges as mentioned above, on a case to case basis. For any queries, you may write to us at ${supportEmailHtml}, ${grievanceEmailHtml}</p>
+        </div>
+    `;
+
+    const pageTwo = `
+        <div style="font-size:12pt;line-height:1.55;">
+            <div style="font-size:16pt;font-weight:700;margin:0 0 10px;">Details of the Loan</div>
+            <div style="font-size:13pt;font-weight:700;margin:0 0 10px;">Key Fact Statement (KFS)</div>
+            <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;font-size:10.5pt;margin:0 0 14px;">
+                <tr>
+                    <td style="padding:7px 8px;border:1px solid #808080;background:#f5f5f5;font-weight:700;width:6%;">S.No.</td>
+                    <td style="padding:7px 8px;border:1px solid #808080;background:#f5f5f5;font-weight:700;width:44%;">Parameters</td>
+                    <td style="padding:7px 8px;border:1px solid #808080;background:#f5f5f5;font-weight:700;width:50%;">Details</td>
+                </tr>
+                ${renderTableRows(docKfsRows)}
+            </table>
+            <p style="margin:0 0 10px;">*A cooling off period allows you / Borrower / end-user to cancel or withdraw from the loan until the Cooling-off Period. Upon expiry of the Cooling-off Period, the loan terms shall be deemed to be accepted by you. The Cooling-off Period on the loan commences / starts from the date of signing / accepting the loan terms / agreement and ends on the third (3) day from such acceptance. The Lender shall not levy any penalty or pre-payment charges for cancellation during the Cooling-off Period.</p>
+            <p style="margin:0 0 12px;">To apply for cancellation of loan during the Cooling-off Period, a request must be submitted by the Borrower at ${supportEmailHtml}, ${grievanceEmailHtml}. After submission of such request, the Borrower must submit a copy of the bank account statement in which the said loan amount was disbursed along with an undertaking that such loan amount was not utilized by the Borrower during the Cooling-off Period. The cancellation request will only be accepted, if (a) the loan has not been utilized; and (b) the Borrower repays the principal amount along with the Rate of Interest.</p>
+            <div style="font-size:16pt;font-weight:700;margin:0 0 10px;">Grievance Redressal Mechanism</div>
+            <div style="border:1px solid #808080;padding:12px 14px;margin:0 0 12px;">
+                <div style="margin:0 0 8px;"><strong>Level 1</strong><br />Grievance Redressal Officer (GRO)</div>
+                <div style="margin:0 0 8px;">Borrowers can refer to Grievance Redressal Policy at https://www.finncube.com/</div>
+                <div style="margin:0 0 8px;">Grievance Redressal Officer (GRO)<br />${grievanceOfficerNameHtml}<br />Address: ${grievanceOfficerAddressHtml}</div>
+                <div style="margin:0;">Contact No: ${grievanceOfficerPhoneHtml}<br />Email: ${supportEmailHtml}<br />LSP</div>
+            </div>
+            <div style="font-size:16pt;font-weight:700;margin:0 0 10px;">TERMS &amp; CONDITIONS OF RECOVERY MECHANISM</div>
+            <p style="margin:0 0 8px;">The Lender undertakes the recovery practices considering the following terms.</p>
+            ${renderList([
+                'In-house/Outsource Recovery',
+                'Telephone Recovery {Human / IVR / Robo Calls}',
+                'Digital Recovery',
+                'Reminder Communication',
+                'Legal Notice',
+                'Arbitration & Conciliation',
+                'The Borrower authorizes us to inform Borrower’s employer of any default in repayment and agrees to do things necessary to fulfill Borrower’s obligations.',
+                'In case of default in repayment of the Loan amount, Borrower authorizes us and our collection assistance specialist engaged, to contact Borrower over phone, office or visit Borrower’s residence or such other place where Borrower is located.',
+                'For the purpose of undertaking collection and recovery the Lender may, either on its own or through the service provider (including its agents etc.), undertake collection or recovery from the Borrower.'
+            ])}
+            <div style="font-size:16pt;font-weight:700;margin:14px 0 10px;">REPAYMENT SCHEDULE</div>
+            <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;font-size:10.5pt;margin:0 0 12px;">
+                <tr>
+                    <td style="padding:7px 8px;border:1px solid #808080;background:#f5f5f5;font-weight:700;">S.No.</td>
+                    <td style="padding:7px 8px;border:1px solid #808080;background:#f5f5f5;font-weight:700;">Principal (INR)</td>
+                    <td style="padding:7px 8px;border:1px solid #808080;background:#f5f5f5;font-weight:700;">Interest (INR)</td>
+                    <td style="padding:7px 8px;border:1px solid #808080;background:#f5f5f5;font-weight:700;">Fees (INR)</td>
+                    <td style="padding:7px 8px;border:1px solid #808080;background:#f5f5f5;font-weight:700;">Due Date</td>
+                    <td style="padding:7px 8px;border:1px solid #808080;background:#f5f5f5;font-weight:700;">Repayable (INR)</td>
+                </tr>
+                <tr>
+                    <td style="padding:7px 8px;border:1px solid #808080;">1</td>
+                    <td style="padding:7px 8px;border:1px solid #808080;">Rs. ${principalAmountText}</td>
+                    <td style="padding:7px 8px;border:1px solid #808080;">Rs. ${totalInterestChargeText}</td>
+                    <td style="padding:7px 8px;border:1px solid #808080;">Rs. ${totalFeesText}</td>
+                    <td style="padding:7px 8px;border:1px solid #808080;">${repaymentDateText}</td>
+                    <td style="padding:7px 8px;border:1px solid #808080;">Rs. ${totalRepaymentAmountText}</td>
+                </tr>
+            </table>
+            <p style="margin:0 0 8px;">For any queries, you may write to us at ${supportEmailHtml}, ${grievanceEmailHtml}</p>
+            <p style="margin:0 0 4px;">Look forward to serving you.</p>
+            <p style="margin:0 0 4px;">${signatoryNameHtml}</p>
+            <p style="margin:0 0 4px;">Authorized Signatory</p>
+            <p style="margin:0 0 6px;">Finncube on behalf of ${lenderNameHtml}</p>
+        </div>
+    `;
+
+    const pageThree = `
+        <div style="font-size:12pt;line-height:1.55;">
+            <div style="font-size:18pt;font-weight:700;margin:0 0 10px;">LOAN CUM COMMERCIAL TERMS</div>
+            <p style="margin:0 0 10px;">By clicking the "I AGREE" button, you acknowledge that you have read, understood, and accepted the terms and conditions set forth herein ("Terms"). You further agree to be bound by these Terms and will be fully responsible for complying with them. If you do not agree with any provision of these Terms, do not click the "I AGREE" button.</p>
+            <p style="margin:0 0 10px;">Upon your acceptance of these Terms and the Key Fact Statement ("KFS"), you, the borrower ("Borrower")—which term shall include individual, legal heir(s), successor(s), and permitted assignee(s), unless repugnant to the context—confirm having requested a credit facility from ${lenderNameHtml} having its registered office at 3rd Floor, L-5, Sant Nagar, East of Kailash, New Delhi-110065 ("Lender"), under the conditions specified herein.</p>
+            <p style="margin:0 0 10px;">The Borrower hereby understands and acknowledges that these Terms are for two loan products, namely (a) Bullet Repayment; (b) EMI / Installment and that based on the nature / type of Loan availed by me / us through the Application Form and thereafter accepted in the KFS, only the respective Loan product Terms shall apply.</p>
+            <div style="font-weight:700;margin:0 0 8px;">Definition:</div>
+            <p style="margin:0 0 8px;">In these Terms, the capitalized words shall have the following meanings. All terms capitalized but not defined below shall have such meaning as ascribed to them in the Commercial Terms:</p>
+            ${renderList(legalDefinitions)}
+            <div style="font-weight:700;margin:10px 0 8px;">Borrower's Representations, Warranties and Undertakings:</div>
+            <p style="margin:0 0 8px;">The Borrower hereby represents and warrants as follows:</p>
+            ${renderList(borrowerRepresentations)}
+            <div style="font-weight:700;margin:10px 0 8px;">Loan Disbursement:</div>
+            <p style="margin:0 0 8px;">The Lender shall disburse the Loan into an account specified in Commercial Terms, below and/or such other account as indicated in the Loan disbursal request form ("DRF").</p>
+            <div style="font-weight:700;margin:10px 0 8px;">Repayment:</div>
+            <p style="margin:0 0 8px;">The Borrower hereby agrees and undertakes:</p>
+            ${renderList(repaymentClauses)}
+            <div style="font-weight:700;margin:10px 0 8px;">Interest &amp; Costs:</div>
+            <p style="margin:0 0 8px;">The borrower shall pay interest, processing fee, taxes, statutory levies and such other charges as specified in the sanction letter and KFS.</p>
+            <div style="font-weight:700;margin:10px 0 8px;">Prepayment:</div>
+            <p style="margin:0 0 8px;">In the event the Borrower wishes to prepay the Loan, the same shall be subject to Prepayment Fees...</p>
+            <div style="font-weight:700;margin:10px 0 8px;">Default/ Penal Interest:</div>
+            <p style="margin:0 0 8px;">In the event of default, the lender may levy default / penal interest on the outstanding amount until full and final settlement.</p>
+            <div style="font-weight:700;margin:10px 0 8px;">Events of Default and Remedies:</div>
+            ${renderList(eventOfDefaultClauses)}
+            <div style="font-weight:700;margin:10px 0 8px;">Lender's Rights on Event of Default:</div>
+            ${renderList(lenderRightsClauses)}
+            <div style="font-weight:700;margin:10px 0 8px;">Unconditional Cancellability:</div>
+            <p style="margin:0 0 8px;">The Borrower may cancel the Loan subject to the cooling-off conditions and other terms reflected in the KFS and this Agreement.</p>
+            <div style="font-weight:700;margin:10px 0 8px;">Disclaimer:</div>
+            <p style="margin:0 0 8px;">The Borrower acknowledges that the Loan is being offered on the basis of information and declarations provided by the Borrower and that the Lender is entitled to rely on the same.</p>
+            <div style="font-weight:700;margin:10px 0 8px;">Disclosure:</div>
+            <p style="margin:0 0 8px;">The Borrower authorizes the Lender to disclose information in accordance with applicable law, regulatory requirements, and recovery-related obligations.</p>
+            <div style="font-weight:700;margin:10px 0 8px;">Indemnity:</div>
+            <p style="margin:0 0 8px;">The Borrower shall indemnify the Lender against losses arising from breach, misrepresentation, or failure to meet obligations under these Terms.</p>
+            <div style="font-weight:700;margin:10px 0 8px;">Evidence to Debt/ Electronic Evidence:</div>
+            <p style="margin:0 0 8px;">Electronic records, digital logs, and data maintained by the Lender shall be admissible evidence to prove indebtedness and related obligations.</p>
+            <div style="font-weight:700;margin:10px 0 8px;">Assignment:</div>
+            <p style="margin:0 0 8px;">The Lender may assign or transfer its rights and obligations under these Terms to any person as permitted by law.</p>
+            <div style="font-weight:700;margin:10px 0 8px;">Dispute Resolution:</div>
+            <p style="margin:0 0 8px;">Any dispute shall be resolved in accordance with the dispute resolution mechanism and arbitration provisions agreed by the parties.</p>
+            <div style="font-weight:700;margin:10px 0 8px;">Governing Law:</div>
+            <p style="margin:0 0 8px;">These Terms shall be governed by the laws of India and subject to the jurisdiction specified in the Agreement.</p>
+            <div style="font-weight:700;margin:10px 0 8px;">Notices:</div>
+            <p style="margin:0 0 8px;">All notices and communications may be served through the registered contact details provided by the Borrower.</p>
+            <div style="font-weight:700;margin:10px 0 8px;">Joint and Several Liability:</div>
+            <p style="margin:0 0 8px;">Where applicable, the Borrower and any co-borrowers shall be jointly and severally liable for the Loan obligations.</p>
+            <div style="font-weight:700;margin:10px 0 8px;">NACH Mandate:</div>
+            <p style="margin:0 0 8px;">The Borrower authorizes the Lender to present and enforce repayment instruments and mandates in accordance with the chosen repayment mode.</p>
+            <div style="font-weight:700;margin:10px 0 8px;">In Witness Whereof:</div>
+            <p style="margin:0 0 8px;">The Borrower hereby accepts the terms and conditions this Agreement.</p>
+            <div style="font-weight:700;margin:10px 0 8px;">Appropriation:</div>
+            <p style="margin:0 0 8px;">The Lender may appropriate any amounts received toward outstanding dues in the order determined by the Lender and permitted by law.</p>
+            <div style="font-weight:700;margin:10px 0 8px;">Set-off:</div>
+            <p style="margin:0 0 8px;">The Lender may exercise a right of set-off against amounts payable by or due to the Borrower in accordance with the Agreement and applicable law.</p>
+            <div style="font-weight:700;margin:10px 0 8px;">Contact Information</div>
+            <p style="margin:0 0 8px;">For any queries, you may write to us at ${supportEmailHtml}, ${grievanceEmailHtml}</p>
+            <div style="font-weight:700;margin:10px 0 8px;">LOAN AGREEMENT</div>
+            <p style="margin:0 0 8px;">THIS LOAN AGREEMENT is made at the date and place set out in Schedule A hereto BY AND BETWEEN:</p>
+            <p style="margin:0 0 8px;">The entity listed in Schedule A ...</p>
+            <p style="margin:0 0 8px;">AND</p>
+            <p style="margin:0 0 8px;">The Person(s) listed in Schedule A hereto...</p>
+            <div style="font-weight:700;margin:10px 0 8px;">Schedule A</div>
+            <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;font-size:10.5pt;">
+                <tr>
+                    <td style="padding:7px 8px;border:1px solid #808080;background:#f5f5f5;font-weight:700;">S.No.</td>
+                    <td style="padding:7px 8px;border:1px solid #808080;background:#f5f5f5;font-weight:700;">Particular</td>
+                    <td style="padding:7px 8px;border:1px solid #808080;background:#f5f5f5;font-weight:700;">Details</td>
+                </tr>
+                ${renderTableRows(docKfsRows)}
+            </table>
+        </div>
+    `;
+
+    return `
+        <div style="margin:0;background:#ffffff;color:#111;">
+            ${pageShell(pageOne, true)}
+            ${pageShell(pageTwo, true)}
+            ${pageShell(pageThree, false)}
+        </div>
+    `;
+}
+
 function getSanctionLetterLinkSecret() {
     return SANCTION_LETTER_LINK_SECRET;
 }
@@ -4288,6 +4579,71 @@ const buildSanctionLetterContent = ({
         `Digitally Signed by: ${customerName || 'Customer'}`,
         `Date: ${acceptedAt}`
     ].join('\n');
+
+    return {
+        html: buildSanctionLetterDocHtml({
+            borrowerNameHtml: docBorrowerNameHtml,
+            borrowerAddressHtml: docBorrowerAddressHtml,
+            borrowerMobileHtml: docBorrowerMobileHtml,
+            borrowerPanHtml: docBorrowerPanHtml,
+            lenderNameHtml: docLenderNameHtml,
+            brandNameHtml: docBrandNameHtml,
+            supportEmailHtml: docSupportEmailHtml,
+            grievanceEmailHtml: docGrievanceEmailHtml,
+            grievanceOfficerNameHtml: docGrievanceOfficerNameHtml,
+            grievanceOfficerAddressHtml: docGrievanceOfficerAddressHtml,
+            grievanceOfficerPhoneHtml: docGrievanceOfficerPhoneHtml,
+            signatoryNameHtml: docSignatoryNameHtml,
+            signatoryRoleHtml: docSignatoryRoleHtml,
+            loanIdHtml: docLoanIdHtml,
+            sanctionDateText: docSanctionDateText,
+            amountWordsHtml: escapeHtml(docAmountWords),
+            principalAmountText: docPrincipalAmountText,
+            processingFeeAmountText: docProcessingFeeAmountText,
+            gstAmountText: docGstAmountText,
+            totalFeesText: docTotalFeesText,
+            netDisbursedAmountText: docNetDisbursedAmountText,
+            totalRepaymentAmountText: docTotalRepaymentAmountText,
+            totalInterestChargeText: docTotalInterestChargeText,
+            repaymentDateText: docRepaymentDateText,
+            requestedTenureDays,
+            aprText: docAprText,
+            docKfsRows,
+            legalDefinitions,
+            borrowerRepresentations,
+            repaymentClauses,
+            eventOfDefaultClauses,
+            lenderRightsClauses,
+            miscellaneousClauses,
+            acceptedAt
+        }),
+        text,
+        customerName,
+        customerAddress,
+        dateOfBirth,
+        mobile,
+        email,
+        panNumber,
+        aadhaarLast4,
+        bankName,
+        ifscCode,
+        accountLast4,
+        sanctionedAmount,
+        processingFee,
+        gstAmount,
+        finalDisbursement,
+        today,
+        totalFees,
+        repaymentDate,
+        tenureDays: requestedTenureDays,
+        baseTenureDays: requestedTenureDays,
+        interestPerDay: resolvedDailyInterestRate,
+        penalInterestRate: resolvedPenalInterestRate,
+        baseInterestCharge: Math.round(Number(sanctionedAmount || 0) * resolvedDailyInterestRate * baseInterestDays),
+        overdueInterestCharge: Math.round(Number(sanctionedAmount || 0) * resolvedPenalInterestRate * overdueDays),
+        totalInterestCharge,
+        totalRepaymentAmount
+    };
 
     return {
         html,

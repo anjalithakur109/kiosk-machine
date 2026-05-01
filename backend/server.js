@@ -6029,37 +6029,82 @@ const flattenAddressPart = (value) => {
     return String(value || '').trim();
 };
 
-const parseEAadhaarResult = (result = {}) => {
-    const maskedUid = String(
-        result.uid ||
-        result.maskedUid ||
-        result.masked_uid ||
-        result.maskedAadhaarNumber ||
-        result.masked_aadhaar_number ||
-        result.aadhaarNumber ||
-        result.aadhaar_number ||
-        ''
-    ).trim();
+const extractEAadhaarField = (payload = {}, keys = []) => {
+    const value = findNestedFirstValue(payload, (key, currentValue) => {
+        const normalizedKey = String(key || '').trim().toLowerCase();
+        return keys.includes(normalizedKey) && currentValue != null && String(currentValue).trim();
+    });
+    return String(value || '').trim() || null;
+};
+
+const extractEAadhaarSubjectName = (payload = {}) => {
+    const directSubjectName = extractEAadhaarField(payload, ['subjectname', 'x509_subject_name', 'x509subjectname']);
+    if (directSubjectName) return directSubjectName;
+
+    const nestedCommonName = findNestedFirstValue(payload, (key, currentValue) => {
+        const normalizedKey = String(key || '').trim().toLowerCase();
+        return ['commonname', 'subjectname'].includes(normalizedKey) && typeof currentValue === 'string' && currentValue.trim();
+    });
+    return String(nestedCommonName || '').trim() || null;
+};
+
+const hasMeaningfulEAadhaarData = (parsed = {}) => Boolean(
+    parsed.name ||
+    parsed.maskedUid ||
+    parsed.aadhaarLast4 ||
+    parsed.dob ||
+    parsed.gender ||
+    parsed.address ||
+    parsed.district ||
+    parsed.city ||
+    parsed.state ||
+    parsed.pincode ||
+    parsed.country ||
+    parsed.photoUrl ||
+    parsed.aadhaarPdfUrl ||
+    parsed.aadhaarJpegUrl ||
+    parsed.x509SubjectName ||
+    parsed.validAadhaarDsc
+);
+
+const parseEAadhaarResult = (payload = {}) => {
+    const maskedUid = extractEAadhaarField(payload, [
+        'uid',
+        'maskeduid',
+        'masked_uid',
+        'maskedaadhaarnumber',
+        'masked_aadhaar_number',
+        'aadhaarnumber',
+        'aadhaar_number',
+        'aadhaar',
+        'aadhar',
+        'aadhar_number'
+    ]);
     const uidDigits = maskedUid.replace(/\D/g, '');
-    const splitAddress = result.splitAddress || {};
-    const aadhaarLast4 = extractAadhaarLast4FromPayload(result) || (uidDigits.length >= 4 ? uidDigits.slice(-4) : null);
+    const splitAddress = findNestedFirstValue(payload, (key, currentValue) => {
+        return String(key || '').trim().toLowerCase() === 'splitaddress'
+            && currentValue
+            && typeof currentValue === 'object'
+            && !Array.isArray(currentValue);
+    }) || {};
+    const aadhaarLast4 = extractAadhaarLast4FromPayload(payload) || (uidDigits.length >= 4 ? uidDigits.slice(-4) : null);
     return {
-        name: String(result.name || '').trim() || null,
+        name: extractEAadhaarField(payload, ['name', 'fullname', 'full_name', 'holdername', 'holder_name']) || null,
         maskedUid: maskedUid || null,
         aadhaarLast4,
-        dob: String(result.dob || '').trim() || null,
-        gender: String(result.gender || '').trim() || null,
-        address: String(result.address || splitAddress.addressLine || '').trim() || null,
+        dob: extractEAadhaarField(payload, ['dob', 'dateofbirth', 'date_of_birth']) || null,
+        gender: extractEAadhaarField(payload, ['gender', 'sex']) || null,
+        address: extractEAadhaarField(payload, ['address', 'addressline', 'address_line', 'fulladdress', 'full_address']) || String(splitAddress.addressLine || '').trim() || null,
         district: flattenAddressPart(splitAddress.district) || null,
         city: flattenAddressPart(splitAddress.city) || null,
         state: flattenAddressPart(splitAddress.state) || null,
         pincode: String(splitAddress.pincode || '').trim() || null,
         country: flattenAddressPart(splitAddress.country) || null,
-        photoUrl: String(result.photo || '').trim() || null,
-        aadhaarPdfUrl: String(result.aadhaarPdf || '').trim() || null,
-        aadhaarJpegUrl: String(result.aadhaarJpeg || '').trim() || null,
-        x509SubjectName: String(result.x509Data?.subjectName || '').trim() || null,
-        validAadhaarDsc: String(result.x509Data?.validAadhaarDSC || '').trim() || null
+        photoUrl: extractEAadhaarField(payload, ['photo', 'photo_url', 'photourl']) || null,
+        aadhaarPdfUrl: extractEAadhaarField(payload, ['aadhaarpdf', 'aadhaar_pdf', 'aadhaar_pdf_url', 'aadhaarpdfurl']) || null,
+        aadhaarJpegUrl: extractEAadhaarField(payload, ['aadhaarjpeg', 'aadhaar_jpeg', 'aadhaar_jpeg_url', 'aadhaarjpegurl']) || null,
+        x509SubjectName: extractEAadhaarSubjectName(payload),
+        validAadhaarDsc: extractEAadhaarField(payload, ['validaadhaardsc', 'valid_aadhaar_dsc']) || null
     };
 };
 
@@ -9555,6 +9600,7 @@ registerDigilockerRoutes(app, {
     db,
     fetchEAadhaarFromSignzy,
     parseEAadhaarResult,
+    hasMeaningfulEAadhaarData,
     upsertEAadhaarVerification,
     findLatestDigilockerSession,
     mapEAadhaarRowToResponse,

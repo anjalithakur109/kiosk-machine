@@ -3423,6 +3423,12 @@ function LoanApplication() {
             showPopup("Demo Aadhaar verification completed.", "success");
             return;
         }
+
+        if (aadhaarFetchState.fetched && aadhaarFetchState.details?.aadhaarLast4) {
+            showPopup("e-Aadhaar is already verified for this journey.", "info");
+            return;
+        }
+
         const useKioskJourneyWindow = isKioskBridgeAvailable();
         const preparedPopup = useKioskJourneyWindow ? null : primeDigilockerPopup();
         setDigilockerState((prev) => ({ ...prev, creating: true }));
@@ -3477,7 +3483,7 @@ function LoanApplication() {
                 if (!launchedInKiosk?.ok) {
                     showPopup("Aadhaar verification could not open in kiosk mode. Please restart the kiosk app and try again.", "error");
                 } else {
-                    showPopup("Digilocker opened in the fixed verification window. Complete the authorization there.", "info");
+                    showPopup("Aadhaar verification opened in the fixed verification window. Complete the authorization there.", "info");
                 }
             } else {
                 const popupLaunch = openDigilockerPopup(url);
@@ -3487,7 +3493,7 @@ function LoanApplication() {
                     }
                     showPopup("Unable to open the Aadhaar verification window. Please allow popups and try again.", "error");
                 } else {
-                    showPopup("Digilocker opened in a separate verification window. Complete the authorization there.", "info");
+                    showPopup("Aadhaar verification opened in a separate verification window. Complete the authorization there.", "info");
                 }
             }
         } catch (error) {
@@ -3515,7 +3521,7 @@ function LoanApplication() {
             return;
         }
         if (!aadhaarRequestId) {
-            showPopup("Please complete Digilocker Aadhaar verification before continuing.", "error");
+            showPopup("Please complete e-Aadhaar verification before continuing.", "error");
             return;
         }
         if (officialEmail && !isValidEmail(officialEmail)) {
@@ -3523,7 +3529,7 @@ function LoanApplication() {
             return;
         }
         if (!aadhaarFetchState.fetched || !aadhaarFetchState.details?.aadhaarLast4) {
-            showPopup("Please fetch verified e-Aadhaar details from Digilocker before continuing.", "error");
+            showPopup("Please fetch verified e-Aadhaar details before continuing.", "error");
             return;
         }
         setStep(5);
@@ -4682,7 +4688,7 @@ function LoanApplication() {
                             <div style={{ fontSize: '3rem', marginBottom: '15px', textAlign: 'center' }}>🛡️</div>
                             <h3 style={{ fontSize: '1.5rem', color: '#1e293b', textAlign: 'center' }}>Final Verification</h3>
                             <p style={{ color: '#64748b', marginBottom: '25px', textAlign: 'center' }}>
-                                Complete Digilocker Aadhaar verification before selfie KYC.
+                                Complete e-Aadhaar verification before selfie KYC.
                             </p>
 
                             <form onSubmit={handleAadhaarVerificationContinue} noValidate>
@@ -4735,19 +4741,19 @@ function LoanApplication() {
                                 </div>
 
                                 <div className="form-group">
-                                    <label>DigiLocker Aadhaar Verification</label>
+                                    <label>e-Aadhaar Verification</label>
                                     <div className="digilocker-panel">
                                         <div className="digilocker-panel-header">
                                             <div>
                                                 <h4>Aadhaar verification</h4>
-                                                <p>Click the button below to continue Aadhaar verification in a separate verification window.</p>
+                                                <p>Click the button below to continue e-Aadhaar verification in a separate verification window.</p>
                                             </div>
                                             <div className={`digilocker-status-circle ${aadhaarFetchState.fetched ? 'success' : digilockerState.polling ? 'pending' : 'idle'}`}>
                                                 {aadhaarFetchState.fetched ? '✓' : ''}
                                             </div>
                                         </div>
                                         <div className="digilocker-status-text">
-                                            {aadhaarFetchState.fetched ? 'Aadhaar check done' : digilockerState.polling ? 'Waiting for Aadhaar approval' : 'Not started'}
+                                            {aadhaarFetchState.fetched ? 'e-Aadhaar check done' : digilockerState.polling ? 'Waiting for e-Aadhaar approval' : 'Not started'}
                                         </div>
 
                                         <div className="digilocker-actions">
@@ -4758,26 +4764,27 @@ function LoanApplication() {
                                                 disabled={digilockerState.creating || aadhaarFetchState.fetched}
                                             >
                                                 {aadhaarFetchState.fetched
-                                                    ? 'Aadhaar Already Verified'
+                                                    ? 'e-Aadhaar Already Verified'
                                                     : digilockerState.creating
                                                         ? 'Starting verification...'
-                                                        : 'Start Aadhaar Verification'}
+                                                        : 'Start e-Aadhaar Verification'}
                                             </button>
                                         </div>
 
                                         {digilockerState.polling && (
                                             <div className="digilocker-auto-note">
-                                                Verification will update here automatically once Aadhaar is approved.
+                                                Verification will update here automatically once e-Aadhaar is approved.
                                             </div>
                                         )}
                                     </div>
                                 </div>
 
-                                {/* {aadhaarFetchState.fetched && aadhaarFetchState.details && (
+                                {aadhaarFetchState.fetched && aadhaarFetchState.details && (
                                     <div className="form-group slide-down">
                                         <label>Verified e-Aadhaar Details</label>
                                         <div className="digilocker-result-card">
-                                            <div><strong>Name:</strong> {localizedAadhaarName}</div>
+                                            <div><strong>Name:</strong> {getLocalizedName(aadhaarFetchState.details.name || 'customer', language) || aadhaarFetchState.details.name || '--'}</div>
+                                            <div><strong>Request ID:</strong> {verificationData.aadhaarRequestId || '--'}</div>
                                             <div><strong>Masked Aadhaar:</strong> {aadhaarFetchState.details.maskedUid || `XXXX XXXX ${aadhaarFetchState.details.aadhaarLast4 || '--'}`}</div>
                                             <div><strong>DOB:</strong> {aadhaarFetchState.details.dob || '--'}</div>
                                             <div><strong>Gender:</strong> {aadhaarFetchState.details.gender || '--'}</div>
@@ -4787,7 +4794,7 @@ function LoanApplication() {
                                             <div><strong>DSC Valid:</strong> {aadhaarFetchState.details.validAadhaarDsc || '--'}</div>
                                         </div>
                                     </div>
-                                )} */}
+                                )}
 
                                 <div className="form-group aadhaar-consent-group">
                                     <label className="aadhaar-consent-title">Consent <span style={{ color: '#ef4444' }}>*</span></label>
@@ -4804,7 +4811,7 @@ function LoanApplication() {
                                             {aadhaarConsent ? '✓' : ''}
                                         </span>
                                         <span className="aadhaar-consent-text">
-                                            I consent to Digilocker e-Aadhaar verification and data processing.
+                                            I consent to e-Aadhaar verification and data processing.
                                         </span>
                                     </label>
                                 </div>

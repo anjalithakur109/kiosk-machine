@@ -12,6 +12,7 @@ function registerDigilockerRoutes(app, deps) {
     db,
     fetchEAadhaarFromSignzy,
     parseEAadhaarResult,
+    hasMeaningfulEAadhaarData,
     upsertEAadhaarVerification,
     findLatestDigilockerSession,
     mapEAadhaarRowToResponse,
@@ -23,6 +24,62 @@ function registerDigilockerRoutes(app, deps) {
     isSmsSuccess,
     buildDigilockerSmsMessage
   } = deps
+
+  const buildCloseOnlyHtml = () => `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Closing Verification</title>
+  <style>
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      background: #ffffff;
+      color: #0f172a;
+      font-family: Arial, sans-serif;
+    }
+    body {
+      display: grid;
+      place-items: center;
+      text-align: center;
+    }
+    .msg {
+      padding: 24px;
+      font-size: 16px;
+      line-height: 1.6;
+    }
+  </style>
+</head>
+<body>
+  <div class="msg">Closing Aadhaar verification...</div>
+  <script>
+    (function () {
+      try {
+        if (window.opener && !window.opener.closed) {
+          window.opener.postMessage({ type: 'DIGILOCKER_CLOSE' }, window.location.origin);
+        }
+      } catch (_error) {}
+
+      setTimeout(function () {
+        try {
+          window.open('', '_self');
+          window.close();
+        } catch (_error) {}
+      }, 0);
+    })();
+  </script>
+</body>
+</html>`
+
+  app.all('/api/digilocker/close-window', (_req, res) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8')
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')
+    res.setHeader('Pragma', 'no-cache')
+    res.setHeader('Expires', '0')
+    return res.status(200).send(buildCloseOnlyHtml())
+  })
 
   app.all('/api/digilocker/eaadhaar', async (req, res) => {
     const requestId = String(
@@ -50,7 +107,7 @@ function registerDigilockerRoutes(app, deps) {
       }
 
       const payload = await fetchEAadhaarFromSignzy(resolvedRequestId)
-      const parsed = parseEAadhaarResult(payload?.result || {})
+      const parsed = parseEAadhaarResult(payload || {})
 
       await upsertEAadhaarVerification({
         requestId: resolvedRequestId,
@@ -132,9 +189,9 @@ function registerDigilockerRoutes(app, deps) {
 
       try {
         const payload = await fetchEAadhaarFromSignzy(sessionRow.request_id)
-        const parsed = parseEAadhaarResult(payload?.result || {})
+        const parsed = parseEAadhaarResult(payload || {})
 
-        if (parsed.aadhaarLast4) {
+        if (hasMeaningfulEAadhaarData(parsed)) {
           await upsertEAadhaarVerification({
             requestId: sessionRow.request_id,
             userId: Number.isFinite(userId) ? userId : sessionRow.user_id,

@@ -4303,27 +4303,8 @@ const buildSanctionLetterContent = ({
         ['16.', 'Cooling Period', '7 days']
     ];
     const sanctionLetterHeader = `
-        <div style="padding:26px 28px 18px;background:#ffffff;border-bottom:1px solid #e5e7eb;">
-            <div style="height:16px;margin:0 0 18px;">
-                <div style="height:100%;margin:0 130px;background:#c8c4b8;border-radius:999px;"></div>
-            </div>
-            <table role="presentation" cellpadding="0" cellspacing="0" width="100%">
-                <tr>
-                    <td valign="top" style="width:42%;padding-right:16px;">
-                        ${SANCTION_LETTER_HEADER_LOGO_DATA_URI ? `<img src="${SANCTION_LETTER_HEADER_LOGO_DATA_URI}" alt="Finncube" style="max-width:190px;height:auto;display:block;" />` : ''}
-                    </td>
-                    <td valign="top" style="width:58%;text-align:left;">
-                        <div style="font-size:15px;line-height:1.5;color:#111827;font-weight:800;text-transform:uppercase;">Pawansut Holdings Limited</div>
-                        <div style="font-size:13px;line-height:1.6;color:#111827;font-weight:700;">CIN: ${lenderCin}</div>
-                        <div style="margin-top:6px;font-size:13px;line-height:1.6;color:#374151;">
-                            ${lenderRegisteredOffice.map((line) => escapeHtml(line)).join('<br />')}
-                        </div>
-                        <div style="margin-top:6px;font-size:13px;line-height:1.6;color:#374151;">${lenderPhone}</div>
-                        <div style="font-size:13px;line-height:1.6;color:#374151;">${lenderMail}</div>
-                    </td>
-                </tr>
-            </table>
-            <div style="height:7px;margin-top:16px;border-radius:999px;background:linear-gradient(90deg,#000000 0%,#000000 40%,#d6d3c7 40%,#d6d3c7 100%);"></div>
+        <div style="padding:22px 28px 16px;background:#ffffff;border-bottom:1px solid #e5e7eb;text-align:center;">
+            ${SANCTION_LETTER_HEADER_LOGO_DATA_URI ? `<img src="${SANCTION_LETTER_HEADER_LOGO_DATA_URI}" alt="Finncube" style="max-width:240px;height:auto;display:inline-block;" />` : ''}
         </div>
     `;
     const sanctionLetterFooter = `

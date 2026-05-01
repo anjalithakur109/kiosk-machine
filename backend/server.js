@@ -529,7 +529,9 @@ function getConfiguredSanctionLetterShortBaseUrl() {
 }
 
 function getConfiguredSanctionLetterShortPrefix() {
-    return String(process.env.SANCTION_LETTER_SHORT_PATH_PREFIX || 'FINCUB').trim().replace(/^\/+|\/+$/g, '');
+    return String(process.env.SANCTION_LETTER_SHORT_PATH_PREFIX || 'api/loan-journey/sanction-letter-short')
+        .trim()
+        .replace(/^\/+|\/+$/g, '');
 }
 
 function generateSanctionLetterShortCode(length = 6) {
@@ -3771,6 +3773,219 @@ const renderHtmlList = (items = []) => `
         ${items.map((item) => `<li style="margin-bottom:6px;">${escapeHtml(item)}</li>`).join('')}
     </ol>
 `;
+const SANCTION_LETTER_TEMPLATE_PATH = path.join(__dirname, 'templates', 'loan_sanction_letter_fixed.html');
+let SANCTION_LETTER_TEMPLATE_CACHE = null;
+const getSanctionLetterTemplateHtml = () => {
+    if (!SANCTION_LETTER_TEMPLATE_CACHE) {
+        SANCTION_LETTER_TEMPLATE_CACHE = fs.readFileSync(SANCTION_LETTER_TEMPLATE_PATH, 'utf8');
+    }
+    return SANCTION_LETTER_TEMPLATE_CACHE;
+};
+const replaceAllText = (html, search, replacement) => String(html || '').split(String(search)).join(String(replacement));
+const buildWordSpanSequence = (words, style = 'color:#333333') => {
+    const tokens = Array.isArray(words)
+        ? words.map((word) => String(word || '').trim()).filter(Boolean)
+        : [];
+    if (!tokens.length) return '';
+    return tokens.map((word, index) => {
+        const safeWord = escapeHtml(word);
+        return index === 0
+            ? `<span style="${style}">${safeWord}</span>`
+            : `<span style="${style}"> </span><span style="${style}">${safeWord}</span>`;
+    }).join('');
+};
+const replaceWordSpanSequence = (html, sampleWords, replacementWords, style = 'color:#333333') => {
+    const needle = buildWordSpanSequence(sampleWords, style);
+    if (!needle) return html;
+    const replacement = buildWordSpanSequence(replacementWords, style);
+    return replaceAllText(html, needle, replacement);
+};
+const normalizeWordList = (value) => String(value || '').trim().split(/\s+/).filter(Boolean);
+const formatSignedAmountWords = (amount) => {
+    const words = convertNumberToIndianWords(Math.max(0, Math.round(Number(amount || 0)))).split(/\s+/).filter(Boolean);
+    if (words.length) {
+        words.push('Rupees', 'Only)');
+    }
+    return words;
+};
+const buildSanctionLetterTemplateHtml = ({
+    loanId,
+    customerName,
+    customerAddress,
+    dateOfBirth,
+    mobile,
+    email,
+    panNumber,
+    aadhaarLast4,
+    bankName,
+    ifscCode,
+    accountLast4,
+    sanctionedAmount,
+    processingFee,
+    gstAmount,
+    finalDisbursement,
+    tenureDays = DEFAULT_TENURE_DAYS,
+    interestPerDay = null,
+    processingFeeRate = null,
+    penalInterestRate = DEFAULT_PENAL_INTEREST_RATE,
+    totalInterestCharge: providedTotalInterestCharge = null,
+    totalRepaymentAmount: providedTotalRepaymentAmount = null
+}) => {
+    const today = toDateDdMmYyyy(new Date());
+    const acceptedAt = new Date().toLocaleString('en-IN', {
+        weekday: 'short',
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        timeZoneName: 'short'
+    });
+
+    const requestedTenureDays = Math.max(1, Number(tenureDays || DEFAULT_TENURE_DAYS));
+    const sanctionDate = new Date();
+    const repaymentDateValue = getDateAfterDays(sanctionDate, requestedTenureDays);
+    const repaymentDate = toDateDdMmYyyy(repaymentDateValue);
+    const safeName = String(customerName || 'Customer').trim() || 'Customer';
+    const safeAddress = String(customerAddress || '--').trim() || '--';
+    const safeMobile = String(mobile || '--').trim() || '--';
+    const safeEmail = String(email || '--').trim().toLowerCase() || '--';
+    const safePan = String(panNumber || '--').trim().toUpperCase() || '--';
+    const resolvedDailyInterestRate = interestPerDay == null
+        ? inferInterestPerDayRate({ totalInterestCharge: providedTotalInterestCharge, sanctionedAmount, tenureDays: requestedTenureDays })
+        : normalizeInterestPerDayRate(interestPerDay);
+    const resolvedProcessingFeeRate = processingFeeRate == null
+        ? inferProcessingFeeRate({ processingFee, sanctionedAmount })
+        : normalizeProcessingFeeRate(processingFeeRate);
+    const resolvedPenalInterestRate = normalizeInterestPerDayRate(penalInterestRate);
+    const totalInterestCharge = providedTotalInterestCharge == null
+        ? Math.round(
+            Number(sanctionedAmount || 0) * resolvedDailyInterestRate * requestedTenureDays
+        )
+        : Math.round(Number(providedTotalInterestCharge || 0));
+    const totalRepaymentAmount = providedTotalRepaymentAmount == null
+        ? Math.round(Number(sanctionedAmount || 0) + totalInterestCharge)
+        : Math.round(Number(providedTotalRepaymentAmount || 0));
+    const totalFees = Math.round(Number(processingFee || 0) + Number(gstAmount || 0));
+    const aprPercent = ((Math.max(0, Number(totalInterestCharge || 0) + Number(processingFee || 0)) / Math.max(1, Number(sanctionedAmount || 0))) * (365 / Math.max(1, requestedTenureDays)) * 100);
+    const principalAmountText = Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN');
+    const processingFeeAmountText = Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const gstAmountText = Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const finalDisbursementText = Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN');
+    const totalRepaymentAmountText = Math.round(Number(totalRepaymentAmount || 0)).toLocaleString('en-IN');
+    const totalInterestChargeText = Math.round(Number(totalInterestCharge || 0)).toLocaleString('en-IN');
+    const repaymentDateSplit = String(repaymentDate || '').split('-');
+    const borrowerNameWords = normalizeWordList(safeName);
+    const borrowerNameReplacementWords = borrowerNameWords.length > 1
+        ? [borrowerNameWords[0], `${borrowerNameWords.slice(1).join(' ')},`]
+        : [borrowerNameWords[0] || 'Customer', `${borrowerNameWords[0] || 'Customer'},`];
+    const addressWords = normalizeWordList(safeAddress);
+    const amountWords = formatSignedAmountWords(sanctionedAmount);
+
+    let html = getSanctionLetterTemplateHtml();
+
+    html = replaceWordSpanSequence(
+        html,
+        ['Sachin', 'Chhibber,'],
+        borrowerNameReplacementWords,
+        'color:#333333'
+    );
+    html = replaceWordSpanSequence(
+        html,
+        ['858', 'FF,', 'GH-14,', 'Paschim', 'Vihar,', 'Sunder', 'Vihar,', 'WEST', 'DELHI,', 'Delhi,', '110087,', 'India'],
+        addressWords,
+        'color:#333333'
+    );
+    html = replaceWordSpanSequence(
+        html,
+        ['Forty Nine', 'Thousand Rupees Only) subject to the following terms and conditions:'],
+        [
+            amountWords.slice(0, 2).join(' '),
+            `${amountWords.slice(2).join(' ')} subject to the following terms and conditions:`
+        ],
+        'color:#333333'
+    );
+    html = replaceAllText(
+        html,
+        '01-05-</span><span style="font-size:7.5pt;color:#333333">2026',
+        `${repaymentDateSplit[0] || '01'}-${repaymentDateSplit[1] || '05'}-</span><span style="font-size:7.5pt;color:#333333">${repaymentDateSplit[2] || '2026'}`
+    );
+    html = replaceWordSpanSequence(html, ['+919818961861'], [safeMobile], 'font-size:8.0pt;color:#333333');
+    html = replaceWordSpanSequence(html, ['+919818961861'], [safeMobile], 'font-size:7.5pt;color:#333333');
+    html = replaceWordSpanSequence(html, ['AIBPC7557R'], [safePan], 'font-size:8.0pt;color:#333333');
+    html = replaceWordSpanSequence(html, ['AIBPC7557R'], [safePan], 'font-size:7.5pt;color:#333333');
+    html = replaceWordSpanSequence(html, ['L26040132044'], [String(loanId || '--').trim() || '--'], 'font-size:7.5pt;color:#333333');
+    html = replaceWordSpanSequence(html, ['L26040132044'], [String(loanId || '--').trim() || '--'], 'font-size:8.0pt;color:#333333');
+    html = replaceWordSpanSequence(html, ['49000'], [principalAmountText], 'font-size:8.0pt;color:#333333');
+    html = replaceWordSpanSequence(html, ['49000'], [principalAmountText], 'font-size:7.5pt;color:#333333');
+    html = replaceWordSpanSequence(html, ['4900.00'], [processingFeeAmountText], 'font-size:8.0pt;color:#333333');
+    html = replaceWordSpanSequence(html, ['4900.00'], [processingFeeAmountText], 'font-size:7.5pt;color:#333333');
+    html = replaceWordSpanSequence(html, ['882.00'], [gstAmountText], 'font-size:8.0pt;color:#333333');
+    html = replaceWordSpanSequence(html, ['882.00'], [gstAmountText], 'font-size:7.5pt;color:#333333');
+    html = replaceWordSpanSequence(html, ['43218'], [finalDisbursementText], 'font-size:8.0pt;color:#333333');
+    html = replaceWordSpanSequence(html, ['43218'], [finalDisbursementText], 'font-size:7.5pt;color:#333333');
+    html = replaceWordSpanSequence(html, ['62720'], [totalRepaymentAmountText], 'font-size:8.0pt;color:#333333');
+    html = replaceWordSpanSequence(html, ['62720'], [totalRepaymentAmountText], 'font-size:7.5pt;color:#333333');
+    html = replaceWordSpanSequence(html, ['495.36%'], [aprPercent.toFixed(2) + '%'], 'font-size:8.0pt;color:#333333');
+    html = replaceWordSpanSequence(html, ['495.36%'], [aprPercent.toFixed(2) + '%'], 'font-size:7.5pt;color:#333333');
+
+    html = replaceAllText(html, 'of Rs. 49000 (', `of Rs. ${principalAmountText} (`);
+    html = replaceAllText(html, 'Rs. 49000 (', `Rs. ${principalAmountText} (`);
+    html = replaceAllText(html, '04-04-2026', today);
+    html = replaceAllText(html, 'INR 4900.00', `INR ${processingFeeAmountText}`);
+    html = replaceAllText(html, 'Rs. 882.00', `Rs. ${gstAmountText}`);
+    html = replaceAllText(html, 'Rs. 43218', `Rs. ${finalDisbursementText}`);
+    html = replaceAllText(html, 'Rs. 62720', `Rs. ${totalRepaymentAmountText}`);
+    html = replaceAllText(html, 'care@finncube.com, grievance@finncube.com', 'care@finncube.com, grievance@finncube.com');
+    html = replaceAllText(html, 'care@finncube.com', 'care@finncube.com');
+    html = replaceAllText(html, 'grievance@finncube.com', 'grievance@finncube.com');
+
+    const text = [
+        'Sanction Letter',
+        `Date: ${today}`,
+        `Borrower: ${safeName}`,
+        `Loan ID: ${loanId || '--'}`,
+        `Loan Amount: Rs. ${principalAmountText} (${convertNumberToIndianWords(Math.round(Number(sanctionedAmount || 0)))} Rupees Only)`,
+        `Interest Rate: ${(resolvedDailyInterestRate * 100).toFixed(2)}% per day`,
+        `Processing Fee: INR ${processingFeeAmountText}`,
+        `GST: INR ${gstAmountText}`,
+        `Net Disbursed Amount: Rs. ${finalDisbursementText}`,
+        `Total Repayment Amount: Rs. ${totalRepaymentAmountText}`,
+        `Repayment Date: ${repaymentDate}`,
+        `Support Email: ${safeEmail}`
+    ].join('\n');
+
+    return {
+        html,
+        text,
+        customerName: safeName,
+        customerAddress: safeAddress,
+        dateOfBirth,
+        mobile: safeMobile,
+        email: safeEmail,
+        panNumber: safePan,
+        aadhaarLast4,
+        bankName,
+        ifscCode,
+        accountLast4,
+        sanctionedAmount,
+        processingFee,
+        gstAmount,
+        finalDisbursement,
+        today,
+        totalFees,
+        repaymentDate,
+        tenureDays: requestedTenureDays,
+        baseTenureDays: requestedTenureDays,
+        interestPerDay: resolvedDailyInterestRate,
+        penalInterestRate: resolvedPenalInterestRate,
+        baseInterestCharge: Math.round(Number(sanctionedAmount || 0) * resolvedDailyInterestRate * requestedTenureDays),
+        overdueInterestCharge: 0,
+        totalInterestCharge,
+        totalRepaymentAmount
+    };
+};
 const DEFAULT_TENURE_DAYS = 30;
 const DEFAULT_DAILY_INTEREST_RATE = 0.01;
 const DEFAULT_PENAL_INTEREST_RATE = 0.01;
@@ -3891,6 +4106,29 @@ const buildSanctionLetterContent = ({
     totalRepaymentAmount: providedTotalRepaymentAmount = null,
     salaryCycleDueDay = 7
 }) => {
+    return buildSanctionLetterTemplateHtml({
+        loanId,
+        customerName,
+        customerAddress,
+        dateOfBirth,
+        mobile,
+        email,
+        panNumber,
+        aadhaarLast4,
+        bankName,
+        ifscCode,
+        accountLast4,
+        sanctionedAmount,
+        processingFee,
+        gstAmount,
+        finalDisbursement,
+        tenureDays,
+        interestPerDay,
+        processingFeeRate,
+        penalInterestRate,
+        totalInterestCharge: providedTotalInterestCharge,
+        totalRepaymentAmount: providedTotalRepaymentAmount
+    });
     const today = toDateDdMmYyyy(new Date());
     const acceptedAt = new Date().toLocaleString('en-IN', {
         weekday: 'short',

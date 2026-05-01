@@ -255,6 +255,9 @@ function registerLoanRoutes(app, deps) {
   const buildSanctionLetterHtmlDocument = (html, loanId) => {
     const body = String(html || '').trim()
     const safeLoanId = String(loanId || '').trim() || 'sanction-letter'
+    if (/^<!doctype/i.test(body) || /^<html[\s>]/i.test(body)) {
+      return body
+    }
     return `<!doctype html>
 <html lang="en">
 <head>
@@ -1927,7 +1930,7 @@ function registerLoanRoutes(app, deps) {
       }
 
       const sanctionLetterHtml = buildSanctionLetterHtmlDocument(
-        String(row.sanction_letter_html || '').trim() || buildSanctionLetterContent({
+        buildSanctionLetterContent({
           loanId: row.loan_id,
           customerName: row.customer_name,
           customerAddress: row.customer_address,
@@ -2021,7 +2024,7 @@ function registerLoanRoutes(app, deps) {
         return res.status(404).json({ success: false, message: 'Sanction letter not found for this loan' })
       }
 
-      const html = String(row.sanction_letter_html || '').trim() || buildSanctionLetterContent({
+      const html = buildSanctionLetterContent({
         loanId: row.loan_id,
         customerName: row.customer_name,
         customerAddress: row.customer_address,
@@ -2090,7 +2093,7 @@ function registerLoanRoutes(app, deps) {
     }
   })
 
-  app.get('/FINCUB/:shortCode', async (req, res) => {
+  app.get('/api/loan-journey/sanction-letter-short/:shortCode', async (req, res) => {
     const shortCode = String(req.params?.shortCode || '').trim()
     if (!shortCode) {
       return res.status(400).json({ success: false, message: 'shortCode is required' })
@@ -2108,7 +2111,7 @@ function registerLoanRoutes(app, deps) {
     }
   })
 
-  app.get('/FINCUB/:shortCode/download', async (req, res) => {
+  app.get('/api/loan-journey/sanction-letter-short/:shortCode/download', async (req, res) => {
     const shortCode = String(req.params?.shortCode || '').trim()
     if (!shortCode) {
       return res.status(400).json({ success: false, message: 'shortCode is required' })

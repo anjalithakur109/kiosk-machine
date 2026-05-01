@@ -418,20 +418,27 @@ function buildSanctionLetterDocHtml({
             <p style="margin:0 0 8px;">The Lender may exercise a right of set-off against amounts payable by or due to the Borrower in accordance with the Agreement and applicable law.</p>
             <div style="font-weight:700;margin:10px 0 8px;">Contact Information</div>
             <p style="margin:0 0 8px;">For any queries, you may write to us at ${supportEmailHtml}, ${grievanceEmailHtml}</p>
+        </div>
+    `;
+
+    const pageFour = `
+        <div style="line-height:1.55;">
             <div style="font-weight:700;margin:10px 0 8px;">LOAN AGREEMENT</div>
             <p style="margin:0 0 8px;">THIS LOAN AGREEMENT is made at the date and place set out in Schedule A hereto BY AND BETWEEN:</p>
-            <p style="margin:0 0 8px;">The entity listed in Schedule A ...</p>
+            <p style="margin:0 0 8px;">The entity listed in Schedule A hereto, together with its successors and permitted assigns, as the Lender;</p>
             <p style="margin:0 0 8px;">AND</p>
-            <p style="margin:0 0 8px;">The Person(s) listed in Schedule A hereto...</p>
-            <div style="font-weight:700;margin:10px 0 8px;">Schedule A</div>
+            <p style="margin:0 0 10px;">The Person(s) listed in Schedule A hereto, together with their heirs, legal representatives, successors and permitted assigns, as the Borrower.</p>
+            <div style="font-weight:700;margin:0 0 8px;">Agreement Particulars</div>
+            <div style="font-weight:700;margin:0 0 8px;">Schedule A</div>
             <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;font-size:10.5pt;">
                 <tr>
-                    <td style="padding:7px 8px;border:1px solid #808080;background:#f5f5f5;font-weight:700;">S.No.</td>
-                    <td style="padding:7px 8px;border:1px solid #808080;background:#f5f5f5;font-weight:700;">Particular</td>
-                    <td style="padding:7px 8px;border:1px solid #808080;background:#f5f5f5;font-weight:700;">Details</td>
+                    <td style="padding:7px 8px;border:1px solid #808080;background:#f5f5f5;font-weight:700;width:6%;">S.No.</td>
+                    <td style="padding:7px 8px;border:1px solid #808080;background:#f5f5f5;font-weight:700;width:40%;">Particular</td>
+                    <td style="padding:7px 8px;border:1px solid #808080;background:#f5f5f5;font-weight:700;width:54%;">Details</td>
                 </tr>
                 ${renderTableRows(docKfsRows)}
             </table>
+            <p style="margin:12px 0 0;">The above particulars shall be read together with the KFS, the Sanction Letter and the Loan Cum Commercial Terms.</p>
         </div>
     `;
 
@@ -439,7 +446,8 @@ function buildSanctionLetterDocHtml({
         <div style="margin:0;background:#ffffff;color:#111;">
             ${pageShell(pageOne, true)}
             ${pageShell(pageTwo, true)}
-            ${pageShell(pageThree, false)}
+            ${pageShell(pageThree, true)}
+            ${pageShell(pageFour, false)}
         </div>
     `;
 }

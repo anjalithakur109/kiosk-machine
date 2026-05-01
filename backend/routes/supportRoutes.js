@@ -28,7 +28,7 @@ function buildDemoDisbursalUserPayload() {
     pan_number: DEMO_DISBURSAL_PAN,
     email: 'demo.disbursal@finncube.test',
     dob: '1995-01-15',
-    aadhaar_last4: '1234',
+    aadhaar_last4: null,
     pan_address: 'Demo Address, Bengaluru, Karnataka, 560001',
     cibil_score: 760,
     current_offer: {
@@ -51,11 +51,7 @@ function buildDemoDisbursalUserPayload() {
       creditScore: 760,
       applicantName: 'Demo Disbursal User'
     },
-    aadhaar_verification: {
-      requestId: 'DEMO-AADHAAR-REQ',
-      maskedUid: 'XXXXXXXX1234',
-      aadhaarLast4: '1234'
-    },
+    aadhaar_verification: null,
     saved_bank_suggestion: {
       accountNumber: '123456789012',
       accountLast4: '9012',
@@ -81,7 +77,7 @@ function buildDemoDisbursalUserPayload() {
     cams_profile: {
       mobileNumber: DEMO_DISBURSAL_MOBILE,
       panNumber: DEMO_DISBURSAL_PAN,
-      aadhaarLast4: '1234',
+      aadhaarLast4: null,
       fullName: 'Demo Disbursal User',
       bankName: 'HDFC Bank',
       accountType: 'SAVINGS',

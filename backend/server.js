@@ -4963,6 +4963,78 @@ function buildSimplePdfBuffer(pageDefinitions) {
     return Buffer.from(pdf, 'utf8');
 }
 
+function decodeHtmlEntities(value) {
+    return String(value || '')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;/gi, "'")
+        .replace(/&#(\d+);/g, (_match, code) => {
+            const parsed = Number(code);
+            return Number.isFinite(parsed) ? String.fromCharCode(parsed) : '';
+        });
+}
+
+function extractSanctionLetterPlainText(htmlDocument) {
+    const normalized = String(htmlDocument || '')
+        .replace(/<\s*br\s*\/?\s*>/gi, '\n')
+        .replace(/<\/\s*(p|div|tr|table|li|h[1-6])\s*>/gi, '\n')
+        .replace(/<\s*(td|th)\b[^>]*>/gi, ' ')
+        .replace(/<\s*\/\s*(td|th)\s*>/gi, ' ')
+        .replace(/<\s*style\b[\s\S]*?<\/\s*style\s*>/gi, ' ')
+        .replace(/<\s*script\b[\s\S]*?<\/\s*script\s*>/gi, ' ')
+        .replace(/<[^>]+>/g, ' ');
+
+    return decodeHtmlEntities(normalized)
+        .replace(/\r/g, '\n')
+        .replace(/[ \t]+/g, ' ')
+        .replace(/\n\s+\n/g, '\n\n')
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean);
+}
+
+function buildSanctionLetterFallbackPdfBuffer(htmlDocument) {
+    const plainLines = extractSanctionLetterPlainText(htmlDocument);
+    const wrappedLines = [];
+    plainLines.forEach((line) => {
+        wrappedLines.push(...wrapPdfLine(line, 88));
+    });
+
+    const pageHeight = 842;
+    const topMargin = 48;
+    const bottomMargin = 48;
+    const lineHeight = 13;
+    const linesPerPage = Math.max(1, Math.floor((pageHeight - topMargin - bottomMargin) / lineHeight) - 2);
+    const pageDefinitions = [];
+
+    const pages = wrappedLines.length ? wrappedLines : ['Sanction Letter'];
+    for (let i = 0; i < pages.length; i += linesPerPage) {
+        const pageLines = pages.slice(i, i + linesPerPage);
+        const contentLines = [];
+        let y = pageHeight - topMargin;
+
+        contentLines.push('BT');
+        contentLines.push('/F2 14 Tf');
+        contentLines.push(`50 ${y} Td`);
+        contentLines.push(`(${sanitizePdfText('Sanction Letter')}) Tj`);
+        contentLines.push('/F1 10 Tf');
+        contentLines.push('0 -22 Td');
+
+        pageLines.forEach((line) => {
+            contentLines.push(`(${sanitizePdfText(line)}) Tj`);
+            contentLines.push('0 -13 Td');
+        });
+
+        contentLines.push('ET');
+        pageDefinitions.push(contentLines.join('\n'));
+    }
+
+    return buildSimplePdfBuffer(pageDefinitions);
+}
+
 function postJsonRequest(targetUrl, payload, timeoutMs = 15000) {
     return new Promise((resolve, reject) => {
         let parsedUrl;
@@ -5103,7 +5175,16 @@ async function createSanctionLetterPdf(letterData, loanId, sanctionLetterHtml = 
     }
 
     try {
-        const pdfBuffer = await renderPdfBufferFromElectron(htmlDocument);
+        let pdfBuffer;
+        try {
+            pdfBuffer = await renderPdfBufferFromElectron(htmlDocument);
+        } catch (rendererError) {
+            console.warn('[SANCTION_PDF_RENDERER] Falling back to text PDF', {
+                loanId: safeLoanId,
+                error: rendererError.message
+            });
+            pdfBuffer = buildSanctionLetterFallbackPdfBuffer(htmlDocument);
+        }
         await fs.promises.writeFile(pdfPath, pdfBuffer);
         try {
             await persistSanctionLetterDocumentRecord({

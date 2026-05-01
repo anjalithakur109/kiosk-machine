@@ -4310,11 +4310,7 @@ const buildSanctionLetterContent = ({
             <table role="presentation" cellpadding="0" cellspacing="0" width="100%">
                 <tr>
                     <td valign="top" style="width:42%;padding-right:16px;">
-                        <div style="display:inline-block;padding:14px 18px 12px;border-radius:22px;background:linear-gradient(180deg,#fff9f1 0%,#fff1f2 100%);border:1px solid #fde68a;text-align:center;">
-                            <div style="font-size:11px;font-weight:700;letter-spacing:0.24em;color:#d97706;text-transform:uppercase;">Verified</div>
-                            <div style="margin-top:6px;font-size:28px;line-height:1;font-weight:900;letter-spacing:0.08em;color:#f59e9e;">AADHAAR</div>
-                            <div style="margin-top:4px;font-size:11px;color:#b45309;">KYC linked customer record</div>
-                        </div>
+                        ${SANCTION_LETTER_HEADER_LOGO_DATA_URI ? `<img src="${SANCTION_LETTER_HEADER_LOGO_DATA_URI}" alt="Finncube" style="max-width:190px;height:auto;display:block;" />` : ''}
                     </td>
                     <td valign="top" style="width:58%;text-align:left;">
                         <div style="font-size:15px;line-height:1.5;color:#111827;font-weight:800;text-transform:uppercase;">Pawansut Holdings Limited</div>

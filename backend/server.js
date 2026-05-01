@@ -317,7 +317,9 @@ function buildSanctionLetterDocHtml({
                 <div style="margin:0 0 8px;"><strong>Level 1</strong><br />Grievance Redressal Officer (GRO)</div>
                 <div style="margin:0 0 8px;">Borrowers can refer to Grievance Redressal Policy at https://www.finncube.com/</div>
                 <div style="margin:0 0 8px;">Grievance Redressal Officer (GRO)<br />${grievanceOfficerNameHtml}<br />Address: ${grievanceOfficerAddressHtml}</div>
-                <div style="margin:0;">Contact No: ${grievanceOfficerPhoneHtml}<br />Email: ${supportEmailHtml}<br />LSP</div>
+                <div style="margin:0 0 8px;">Contact No: ${grievanceOfficerPhoneHtml}<br />Email: ${supportEmailHtml}<br />LSP</div>
+                <div style="margin:0 0 8px;">The GRO may be reached at the number provided above anytime between 9:00 AM to 6:00 PM from Monday to Friday except public holidays or write to the GRO. The GRO shall endeavor to resolve the grievance within a period of (14) fourteen days from the date of receipt of a grievance.</div>
+                <div style="margin:0;">If the Borrower does not receive a response from the GRO within 14 (fourteen) days of making a representation, or if the Borrower is not satisfied with the response received from the GRO, the Borrower may approach the Nodal Officer anytime between 9:00 AM to 6:00 PM from Monday to Friday except public holidays or write to the Nodal Officer.</div>
             </div>
             <div style="font-size:16pt;font-weight:700;margin:0 0 10px;">TERMS &amp; CONDITIONS OF RECOVERY MECHANISM</div>
             <p style="margin:0 0 8px;">The Lender undertakes the recovery practices considering the following terms.</p>

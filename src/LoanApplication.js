@@ -4777,14 +4777,6 @@ function LoanApplication() {
                                         <label>Verified e-Aadhaar Details</label>
                                         <div className="digilocker-result-card">
                                             <div><strong>Name:</strong> {getLocalizedName(aadhaarFetchState.details.name || 'customer', language) || aadhaarFetchState.details.name || '--'}</div>
-                                            <div><strong>Request ID:</strong> {verificationData.aadhaarRequestId || '--'}</div>
-                                            <div><strong>Masked Aadhaar:</strong> {aadhaarFetchState.details.maskedUid || `XXXX XXXX ${aadhaarFetchState.details.aadhaarLast4 || '--'}`}</div>
-                                            <div><strong>DOB:</strong> {aadhaarFetchState.details.dob || '--'}</div>
-                                            <div><strong>Gender:</strong> {aadhaarFetchState.details.gender || '--'}</div>
-                                            <div><strong>Address:</strong> {aadhaarFetchState.details.address || '--'}</div>
-                                            <div><strong>District / State:</strong> {[aadhaarFetchState.details.district, aadhaarFetchState.details.state].filter(Boolean).join(', ') || '--'}</div>
-                                            <div><strong>PIN Code:</strong> {aadhaarFetchState.details.pincode || '--'}</div>
-                                            <div><strong>DSC Valid:</strong> {aadhaarFetchState.details.validAadhaarDsc || '--'}</div>
                                         </div>
                                     </div>
                                 )}

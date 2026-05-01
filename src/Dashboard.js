@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
 import { clearUserSession, fetchUserDataWithAuth } from './authSession';
 import {
+    isKioskBridgeAvailable,
     getKioskRuntimeConfig,
     generateSanctionLetterPdfInKioskWrapper,
     launchPayuInKioskWrapper,
@@ -401,8 +402,10 @@ function Dashboard() {
                 ? `${journeyProgressMeta.totalSteps} में से ${completedJourneySteps} स्टेप पूरे`
                 : `${completedJourneySteps} of ${journeyProgressMeta.totalSteps} steps completed`)
     };
-    const handleSanctionPdfDownload = async () => {
+    const handleSanctionPdfDownload = async (event) => {
         if (!latestSanctionLetter?.downloadUrl) return;
+        if (!isKioskBridgeAvailable()) return;
+        event.preventDefault();
         if (sanctionDownloadBusy) return;
         setSanctionDownloadBusy(true);
         try {
@@ -1214,16 +1217,16 @@ function Dashboard() {
                                             </a>
                                         )}
                                         {latestSanctionLetter.downloadUrl && (
-                                            <button
-                                                type="button"
+                                            <a
+                                                href={latestSanctionLetter.downloadUrl}
                                                 className="hero-ghost-btn"
                                                 onClick={handleSanctionPdfDownload}
-                                                disabled={sanctionDownloadBusy}
+                                                aria-busy={sanctionDownloadBusy ? 'true' : 'false'}
                                             >
                                                 {sanctionDownloadBusy
                                                     ? (isHindi ? 'बन रहा है…' : 'Preparing…')
                                                     : (isHindi ? 'PDF डाउनलोड' : 'Download PDF')}
-                                            </button>
+                                            </a>
                                         )}
                                     </div>
                                 </div>

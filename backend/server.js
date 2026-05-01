@@ -5521,6 +5521,83 @@ async function backfillSanctionLetterLinksTable() {
     }
 }
 
+async function backfillSanctionLetterHtmlTable() {
+    try {
+        const rows = await db.query(
+            `SELECT loan_id, user_id, customer_name, customer_address, date_of_birth, email, mobile_number,
+                    pan_number, aadhaar_last4, sanctioned_amount, processing_fee, gst_amount, final_disbursement,
+                    tenure_days, total_interest_charge, total_repayment_amount, repayment_date, bank_name,
+                    account_last4, ifsc_code
+             FROM loan_journeys
+             WHERE loan_id IS NOT NULL
+             ORDER BY created_at ASC, id ASC`
+        );
+
+        let refreshedCount = 0;
+        for (const row of rows) {
+            const sanctionLetter = buildSanctionLetterContent({
+                loanId: row.loan_id,
+                customerName: row.customer_name,
+                customerAddress: row.customer_address,
+                dateOfBirth: row.date_of_birth,
+                email: row.email,
+                mobile: row.mobile_number,
+                panNumber: row.pan_number,
+                aadhaarLast4: row.aadhaar_last4,
+                sanctionedAmount: row.sanctioned_amount,
+                processingFee: row.processing_fee,
+                gstAmount: row.gst_amount,
+                finalDisbursement: row.final_disbursement,
+                tenureDays: row.tenure_days,
+                totalInterestCharge: row.total_interest_charge,
+                totalRepaymentAmount: row.total_repayment_amount,
+                repaymentDate: row.repayment_date,
+                bankName: row.bank_name,
+                accountLast4: row.account_last4,
+                ifscCode: row.ifsc_code
+            });
+
+            const sanctionLetterHtml = String(sanctionLetter?.html || '').trim();
+            if (!sanctionLetterHtml) {
+                continue;
+            }
+
+            await db.execute(
+                `UPDATE loan_journeys
+                 SET sanction_letter_html = ?, updated_at = NOW()
+                 WHERE loan_id = ?`,
+                [sanctionLetterHtml, row.loan_id]
+            );
+
+            await db.execute(
+                `INSERT INTO sanction_letter_documents
+                 (loan_id, user_id, document_status, sanction_letter_html, generated_source, generated_at, updated_at)
+                 VALUES (?, ?, 'AVAILABLE', ?, 'REGENERATED_TEMPLATE', NOW(), NOW())
+                 ON DUPLICATE KEY UPDATE
+                   user_id = VALUES(user_id),
+                   document_status = 'AVAILABLE',
+                   sanction_letter_html = VALUES(sanction_letter_html),
+                   generated_source = VALUES(generated_source),
+                   generated_at = NOW(),
+                   updated_at = NOW()`,
+                [
+                    row.loan_id,
+                    Number.isFinite(Number(row.user_id)) ? Number(row.user_id) : null,
+                    sanctionLetterHtml
+                ]
+            );
+
+            refreshedCount += 1;
+        }
+
+        if (refreshedCount > 0) {
+            console.log(`[DB_SCHEMA] Regenerated sanction_letter_html for ${refreshedCount} loan journeys`);
+        }
+    } catch (error) {
+        console.warn('[DB_SCHEMA] Failed to regenerate sanction_letter_html table', error.message);
+    }
+}
+
 async function ensureLoanApplicationProgressTable() {
     const sql = `
         CREATE TABLE IF NOT EXISTS loan_application_progress (
@@ -10016,6 +10093,7 @@ ensureSanctionLetterDocumentsTable().catch((err) => {
     console.error('Sanction Letter Documents Table Init Error:', err.message);
 });
 ensureSanctionLetterLinksTable()
+    .then(() => backfillSanctionLetterHtmlTable())
     .then(() => backfillSanctionLetterLinksTable())
     .catch((err) => {
         console.error('Sanction Letter Links Table Init Error:', err.message);

@@ -1225,7 +1225,7 @@ function registerLoanRoutes(app, deps) {
 
       if (!eAadhaarRow) {
         const payload = await fetchEAadhaarFromSignzy(aadhaarRequestId)
-        const parsed = parseEAadhaarResult(payload?.result || {})
+        const parsed = parseEAadhaarResult(payload || {})
         await upsertEAadhaarVerification({
           requestId: aadhaarRequestId,
           userId,

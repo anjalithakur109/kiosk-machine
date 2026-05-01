@@ -1926,6 +1926,31 @@ function LoanApplication() {
                 const savedAadhaar = d.user.aadhaar_verification || null;
                 const camsProfile = d.user.cams_profile || null;
                 const aaStatus = d.user.aa_status || null;
+                const normalizedAadhaarState = savedAadhaar?.requestId
+                    ? {
+                        loading: false,
+                        fetched: true,
+                        details: {
+                            requestId: savedAadhaar.requestId || '',
+                            name: savedAadhaar.name || '',
+                            maskedUid: savedAadhaar.maskedUid || '',
+                            aadhaarLast4: savedAadhaar.aadhaarLast4 || '',
+                            dob: savedAadhaar.dob || '',
+                            gender: savedAadhaar.gender || '',
+                            address: savedAadhaar.address || '',
+                            district: savedAadhaar.district || '',
+                            city: savedAadhaar.city || '',
+                            state: savedAadhaar.state || '',
+                            pincode: savedAadhaar.pincode || '',
+                            country: savedAadhaar.country || '',
+                            photoUrl: savedAadhaar.photoUrl || '',
+                            aadhaarPdfUrl: savedAadhaar.aadhaarPdfUrl || '',
+                            aadhaarJpegUrl: savedAadhaar.aadhaarJpegUrl || '',
+                            x509SubjectName: savedAadhaar.x509SubjectName || '',
+                            validAadhaarDsc: savedAadhaar.validAadhaarDsc || ''
+                        }
+                    }
+                    : DEFAULT_AADHAAR_FETCH_STATE;
                 const nextFetchedData = {
                     name: d.user.full_name || storedUser.full_name || 'User',
                     pan: d.user.pan_number || storedUser.pan_number || '--',
@@ -1942,6 +1967,7 @@ function LoanApplication() {
                     currentOffer: d.user.current_offer || null
                 };
                 setFetchedData(nextFetchedData);
+                setAadhaarFetchState(normalizedAadhaarState);
                 setVerificationData((prev) => ({
                     ...prev,
                     officialEmail: prev.officialEmail || d.user.email || storedUser.email || '',

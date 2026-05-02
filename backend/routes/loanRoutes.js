@@ -285,6 +285,46 @@ function registerLoanRoutes(app, deps) {
 </html>`
   }
 
+  const loadSanctionLetterSource = async (loanId) => {
+    const normalizedLoanId = String(loanId || '').trim()
+    if (!normalizedLoanId) return null
+
+    const journeyRows = await db.query(
+      `SELECT loan_id, customer_name, customer_address, date_of_birth, email, mobile_number, pan_number, aadhaar_last4,
+              sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days,
+              total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code, sanction_letter_html
+       FROM loan_journeys
+       WHERE loan_id = ?
+       LIMIT 1`,
+      [normalizedLoanId]
+    )
+    if (journeyRows[0]) {
+      return {
+        source: 'loan_journeys',
+        row: journeyRows[0]
+      }
+    }
+
+    const documentRows = await db.query(
+      `SELECT loan_id, user_id, sanction_letter_html, created_at AS sanction_letter_sent_at
+       FROM sanction_letter_documents
+       WHERE loan_id = ?
+       ORDER BY updated_at DESC, id DESC
+       LIMIT 1`,
+      [normalizedLoanId]
+    )
+    if (!documentRows[0]) return null
+
+    return {
+      source: 'sanction_letter_documents',
+      row: {
+        loan_id: documentRows[0].loan_id,
+        sanction_letter_html: documentRows[0].sanction_letter_html || '',
+        sanction_letter_sent_at: documentRows[0].sanction_letter_sent_at || null
+      }
+    }
+  }
+
   async function persistAadhaarEsignState(loanId, updates = {}) {
     const fields = []
     const values = []
@@ -1915,42 +1955,38 @@ function registerLoanRoutes(app, deps) {
 
     let generatedPdf = null
     try {
-      const rows = await db.query(
-        `SELECT loan_id, customer_name, customer_address, date_of_birth, email, mobile_number, pan_number, aadhaar_last4,
-                sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days,
-                total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code, sanction_letter_html
-         FROM loan_journeys
-         WHERE loan_id = ?
-         LIMIT 1`,
-        [loanId]
-      )
-      const row = rows[0]
+      const source = await loadSanctionLetterSource(loanId)
+      const row = source?.row || null
       if (!row) {
         return res.status(404).json({ success: false, message: 'Sanction letter not found for this loan' })
       }
 
+      const sanctionLetterContent = row.customer_name
+        ? buildSanctionLetterContent({
+            loanId: row.loan_id,
+            customerName: row.customer_name,
+            customerAddress: row.customer_address,
+            dateOfBirth: row.date_of_birth,
+            email: row.email,
+            mobile: row.mobile_number,
+            panNumber: row.pan_number,
+            aadhaarLast4: row.aadhaar_last4,
+            sanctionedAmount: row.sanctioned_amount,
+            processingFee: row.processing_fee,
+            gstAmount: row.gst_amount,
+            finalDisbursement: row.final_disbursement,
+            tenureDays: row.tenure_days,
+            totalInterestCharge: row.total_interest_charge,
+            totalRepaymentAmount: row.total_repayment_amount,
+            repaymentDate: row.repayment_date,
+            bankName: row.bank_name,
+            accountLast4: row.account_last4,
+            ifscCode: row.ifsc_code
+          })
+        : { html: String(row.sanction_letter_html || '').trim() }
+
       const sanctionLetterHtml = buildSanctionLetterHtmlDocument(
-        buildSanctionLetterContent({
-          loanId: row.loan_id,
-          customerName: row.customer_name,
-          customerAddress: row.customer_address,
-          dateOfBirth: row.date_of_birth,
-          email: row.email,
-          mobile: row.mobile_number,
-          panNumber: row.pan_number,
-          aadhaarLast4: row.aadhaar_last4,
-          sanctionedAmount: row.sanctioned_amount,
-          processingFee: row.processing_fee,
-          gstAmount: row.gst_amount,
-          finalDisbursement: row.final_disbursement,
-          tenureDays: row.tenure_days,
-          totalInterestCharge: row.total_interest_charge,
-          totalRepaymentAmount: row.total_repayment_amount,
-          repaymentDate: row.repayment_date,
-          bankName: row.bank_name,
-          accountLast4: row.account_last4,
-          ifscCode: row.ifsc_code
-        }).html,
+        sanctionLetterContent.html,
         loanId
       )
 
@@ -2010,41 +2046,35 @@ function registerLoanRoutes(app, deps) {
     }
 
     try {
-      const rows = await db.query(
-        `SELECT loan_id, customer_name, customer_address, date_of_birth, email, mobile_number, pan_number, aadhaar_last4,
-                sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days,
-                total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code, sanction_letter_html
-         FROM loan_journeys
-         WHERE loan_id = ?
-         LIMIT 1`,
-        [loanId]
-      )
-      const row = rows[0]
+      const source = await loadSanctionLetterSource(loanId)
+      const row = source?.row || null
       if (!row) {
         return res.status(404).json({ success: false, message: 'Sanction letter not found for this loan' })
       }
 
-      const html = buildSanctionLetterContent({
-        loanId: row.loan_id,
-        customerName: row.customer_name,
-        customerAddress: row.customer_address,
-        dateOfBirth: row.date_of_birth,
-        email: row.email,
-        mobile: row.mobile_number,
-        panNumber: row.pan_number,
-        aadhaarLast4: row.aadhaar_last4,
-        sanctionedAmount: row.sanctioned_amount,
-        processingFee: row.processing_fee,
-        gstAmount: row.gst_amount,
-        finalDisbursement: row.final_disbursement,
-        tenureDays: row.tenure_days,
-        totalInterestCharge: row.total_interest_charge,
-        totalRepaymentAmount: row.total_repayment_amount,
-        repaymentDate: row.repayment_date,
-        bankName: row.bank_name,
-        accountLast4: row.account_last4,
-        ifscCode: row.ifsc_code
-      }).html
+      const html = row.customer_name
+        ? buildSanctionLetterContent({
+            loanId: row.loan_id,
+            customerName: row.customer_name,
+            customerAddress: row.customer_address,
+            dateOfBirth: row.date_of_birth,
+            email: row.email,
+            mobile: row.mobile_number,
+            panNumber: row.pan_number,
+            aadhaarLast4: row.aadhaar_last4,
+            sanctionedAmount: row.sanctioned_amount,
+            processingFee: row.processing_fee,
+            gstAmount: row.gst_amount,
+            finalDisbursement: row.final_disbursement,
+            tenureDays: row.tenure_days,
+            totalInterestCharge: row.total_interest_charge,
+            totalRepaymentAmount: row.total_repayment_amount,
+            repaymentDate: row.repayment_date,
+            bankName: row.bank_name,
+            accountLast4: row.account_last4,
+            ifscCode: row.ifsc_code
+          }).html
+        : String(row.sanction_letter_html || '').trim()
 
       return res.type('html').send(buildSanctionLetterHtmlDocument(html, loanId))
     } catch (error) {

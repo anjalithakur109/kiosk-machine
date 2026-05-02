@@ -724,6 +724,18 @@ function registerSupportRoutes(app, deps) {
             )
           }
         }
+        if (!sanctionLetterRows.length) {
+          sanctionLetterRows = await db.query(
+            `SELECT loan_id, sanction_letter_html, created_at AS sanction_letter_sent_at
+             FROM sanction_letter_documents
+             WHERE user_id = ?
+               AND sanction_letter_html IS NOT NULL
+               AND TRIM(sanction_letter_html) <> ''
+             ORDER BY updated_at DESC, id DESC
+             LIMIT 1`,
+            [user.id]
+          )
+        }
 
         let aadhaarLast4 = null
         let panAddress = null

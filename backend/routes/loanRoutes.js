@@ -285,6 +285,26 @@ function registerLoanRoutes(app, deps) {
 </html>`
   }
 
+  const hasMeaningfulSanctionLetterHtml = (html) => {
+    const body = String(html || '').trim()
+    if (!body) return false
+
+    const extractedBody = /^<!doctype/i.test(body) || /^<html[\s>]/i.test(body)
+      ? (body.match(/<body[^>]*>([\s\S]*?)<\/body>/i)?.[1] || '')
+      : body
+
+    const textOnly = extractedBody
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<!--[\s\S]*?-->/g, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+
+    return textOnly.length > 0
+  }
+
   const loadSanctionLetterSource = async (loanId) => {
     const normalizedLoanId = String(loanId || '').trim()
     if (!normalizedLoanId) return null
@@ -298,7 +318,7 @@ function registerLoanRoutes(app, deps) {
        LIMIT 1`,
       [normalizedLoanId]
     )
-    if (journeyRows[0]) {
+    if (journeyRows[0] && hasMeaningfulSanctionLetterHtml(journeyRows[0].sanction_letter_html)) {
       return {
         source: 'loan_journeys',
         row: journeyRows[0]
@@ -313,16 +333,25 @@ function registerLoanRoutes(app, deps) {
        LIMIT 1`,
       [normalizedLoanId]
     )
-    if (!documentRows[0]) return null
-
-    return {
-      source: 'sanction_letter_documents',
-      row: {
-        loan_id: documentRows[0].loan_id,
-        sanction_letter_html: documentRows[0].sanction_letter_html || '',
-        sanction_letter_sent_at: documentRows[0].sanction_letter_sent_at || null
+    if (documentRows[0] && hasMeaningfulSanctionLetterHtml(documentRows[0].sanction_letter_html)) {
+      return {
+        source: 'sanction_letter_documents',
+        row: {
+          loan_id: documentRows[0].loan_id,
+          sanction_letter_html: documentRows[0].sanction_letter_html || '',
+          sanction_letter_sent_at: documentRows[0].sanction_letter_sent_at || null
+        }
       }
     }
+
+    if (journeyRows[0]) {
+      return {
+        source: 'loan_journeys',
+        row: journeyRows[0]
+      }
+    }
+
+    return null
   }
 
   async function persistAadhaarEsignState(loanId, updates = {}) {

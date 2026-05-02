@@ -16,6 +16,26 @@ function parseJsonObjectSafely(value) {
   }
 }
 
+function hasMeaningfulSanctionLetterHtml(html) {
+  const body = String(html || '').trim()
+  if (!body) return false
+
+  const extractedBody = /^<!doctype/i.test(body) || /^<html[\s>]/i.test(body)
+    ? (body.match(/<body[^>]*>([\s\S]*?)<\/body>/i)?.[1] || '')
+    : body
+
+  const textOnly = extractedBody
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+  return textOnly.length > 0
+}
+
 const DEMO_DISBURSAL_MOBILE = '9000000001'
 const DEMO_DISBURSAL_PAN = 'ABCDE1234F'
 const DEMO_DISBURSAL_AMOUNT = 50000
@@ -700,10 +720,12 @@ function registerSupportRoutes(app, deps) {
            FROM loan_journeys
            WHERE user_id = ? OR mobile_number = ?
            ORDER BY created_at DESC, id DESC
-           LIMIT 1`,
+           LIMIT 10`,
           [user.id, mobile]
         )
-        if (!sanctionLetterRows.length) {
+        let latestSanctionLetter = sanctionLetterRows.find((row) => hasMeaningfulSanctionLetterHtml(row?.sanction_letter_html)) || null
+
+        if (!latestSanctionLetter) {
           const ledgerLoanRows = await db.query(
             `SELECT loan_id
              FROM loan_ledger_entries
@@ -715,16 +737,34 @@ function registerSupportRoutes(app, deps) {
           )
           const ledgerLoanId = String(ledgerLoanRows[0]?.loan_id || '').trim()
           if (ledgerLoanId) {
-            sanctionLetterRows = await db.query(
+            const ledgerJourneyRows = await db.query(
               `SELECT loan_id, sanction_letter_html, sanction_letter_sent_at, created_at
                FROM loan_journeys
                WHERE loan_id = ?
                LIMIT 1`,
               [ledgerLoanId]
             )
+            latestSanctionLetter = ledgerJourneyRows.find((row) => hasMeaningfulSanctionLetterHtml(row?.sanction_letter_html)) || null
+            if (!latestSanctionLetter) {
+              const ledgerDocumentRows = await db.query(
+                `SELECT loan_id, user_id, sanction_letter_html, created_at AS sanction_letter_sent_at
+                 FROM sanction_letter_documents
+                 WHERE loan_id = ?
+                 ORDER BY updated_at DESC, id DESC
+                 LIMIT 1`,
+                [ledgerLoanId]
+              )
+              latestSanctionLetter = ledgerDocumentRows.find((row) => hasMeaningfulSanctionLetterHtml(row?.sanction_letter_html)) || null
+              if (latestSanctionLetter) {
+                sanctionLetterRows = ledgerDocumentRows
+              }
+            } else {
+              sanctionLetterRows = ledgerJourneyRows
+            }
           }
         }
-        if (!sanctionLetterRows.length) {
+
+        if (!latestSanctionLetter) {
           sanctionLetterRows = await db.query(
             `SELECT loan_id, sanction_letter_html, created_at AS sanction_letter_sent_at
              FROM sanction_letter_documents
@@ -732,9 +772,10 @@ function registerSupportRoutes(app, deps) {
                AND sanction_letter_html IS NOT NULL
                AND TRIM(sanction_letter_html) <> ''
              ORDER BY updated_at DESC, id DESC
-             LIMIT 1`,
+             LIMIT 10`,
             [user.id]
           )
+          latestSanctionLetter = sanctionLetterRows.find((row) => hasMeaningfulSanctionLetterHtml(row?.sanction_letter_html)) || null
         }
 
         let aadhaarLast4 = null
@@ -811,9 +852,43 @@ function registerSupportRoutes(app, deps) {
         const resolvedAadhaarLast4 = aadhaarLast4 || latestCamsProfile?.aadhaarLast4 || null
         const latestCreditReport = creditBureauRows[0] || null
         const parsedCreditSummary = parseJsonObjectSafely(latestCreditReport?.parsed_summary) || {}
-        const latestSanctionLetter = sanctionLetterRows[0] || null
         const latestSanctionLetterLoanId = String(latestSanctionLetter?.loan_id || '').trim()
         const latestSanctionLetterHtml = String(latestSanctionLetter?.sanction_letter_html || '').trim()
+        let resolvedSanctionLetter = latestSanctionLetter
+        let resolvedSanctionLetterHtml = latestSanctionLetterHtml
+
+        if (latestSanctionLetterLoanId && !hasMeaningfulSanctionLetterHtml(latestSanctionLetterHtml)) {
+          const journeySanctionLetterRows = await db.query(
+            `SELECT loan_id, customer_name, customer_address, date_of_birth, email, mobile_number, pan_number, aadhaar_last4,
+                    sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days,
+                    total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code, sanction_letter_html,
+                    sanction_letter_sent_at, created_at
+             FROM loan_journeys
+             WHERE loan_id = ?
+             LIMIT 1`,
+            [latestSanctionLetterLoanId]
+          )
+
+          if (journeySanctionLetterRows[0] && hasMeaningfulSanctionLetterHtml(journeySanctionLetterRows[0].sanction_letter_html)) {
+            resolvedSanctionLetter = journeySanctionLetterRows[0]
+            resolvedSanctionLetterHtml = String(journeySanctionLetterRows[0].sanction_letter_html || '').trim()
+          } else {
+            const documentSanctionLetterRows = await db.query(
+              `SELECT loan_id, user_id, sanction_letter_html, created_at AS sanction_letter_sent_at
+               FROM sanction_letter_documents
+               WHERE loan_id = ?
+               ORDER BY updated_at DESC, id DESC
+               LIMIT 1`,
+              [latestSanctionLetterLoanId]
+            )
+
+            if (documentSanctionLetterRows[0] && hasMeaningfulSanctionLetterHtml(documentSanctionLetterRows[0].sanction_letter_html)) {
+              resolvedSanctionLetter = documentSanctionLetterRows[0]
+              resolvedSanctionLetterHtml = String(documentSanctionLetterRows[0].sanction_letter_html || '').trim()
+            }
+          }
+        }
+
         const resolvedCibilScore = eligibilityRows[0]?.cibil_score
           ?? latestCreditReport?.credit_score
           ?? parsedCreditSummary?.creditScore
@@ -941,11 +1016,11 @@ function registerSupportRoutes(app, deps) {
             credit_report: latestCreditReport,
             aadhaar_verification: aadhaarVerificationRows[0] ? mapEAadhaarRowToResponse(aadhaarVerificationRows[0]) : null,
             saved_bank_suggestion: savedBankSuggestion,
-            latest_sanction_letter: latestSanctionLetter
+            latest_sanction_letter: resolvedSanctionLetter
               ? {
                   loanId: latestSanctionLetterLoanId || null,
-                  html: latestSanctionLetterHtml || null,
-                  sentAt: latestSanctionLetter.sanction_letter_sent_at || null,
+                  html: resolvedSanctionLetterHtml || null,
+                  sentAt: resolvedSanctionLetter.sanction_letter_sent_at || null,
                   viewUrl: latestSanctionLetterLoanId && typeof buildSanctionLetterViewUrl === 'function'
                     ? buildSanctionLetterViewUrl(latestSanctionLetterLoanId)
                     : null,

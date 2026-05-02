@@ -4907,6 +4907,26 @@ async function renderPdfBufferFromElectron(htmlDocument) {
     return Buffer.from(String(payload.pdfBase64), 'base64');
 }
 
+function hasMeaningfulSanctionLetterHtml(html) {
+    const body = String(html || '').trim();
+    if (!body) return false;
+
+    const extractedBody = /^<!doctype/i.test(body) || /^<html[\s>]/i.test(body)
+        ? (body.match(/<body[^>]*>([\s\S]*?)<\/body>/i)?.[1] || '')
+        : body;
+
+    const textOnly = extractedBody
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<!--[\s\S]*?-->/g, ' ')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    return textOnly.length > 0;
+}
+
 async function persistSanctionLetterDocumentRecord({
     loanId,
     userId = null,
@@ -4932,7 +4952,7 @@ async function persistSanctionLetterDocumentRecord({
     const pdfSha256 = crypto.createHash('sha256').update(pdfBuffer).digest('hex');
     const pdfSizeBytes = pdfBuffer.length;
     const relativePath = path.relative(uploadDir, storedPdfPath).split(path.sep).join('/');
-    const sanitizedHtml = String(html || '').trim() || null;
+    const sanitizedHtml = hasMeaningfulSanctionLetterHtml(html) ? String(html || '').trim() : null;
     const normalizedSource = String(generatedSource || 'PDF_GENERATION').trim().toUpperCase() || 'PDF_GENERATION';
 
     await db.execute(
@@ -4943,7 +4963,7 @@ async function persistSanctionLetterDocumentRecord({
          ON DUPLICATE KEY UPDATE
             user_id = VALUES(user_id),
             document_status = 'AVAILABLE',
-            sanction_letter_html = VALUES(sanction_letter_html),
+            sanction_letter_html = COALESCE(VALUES(sanction_letter_html), sanction_letter_html),
             pdf_relative_path = VALUES(pdf_relative_path),
             pdf_sha256 = VALUES(pdf_sha256),
             pdf_size_bytes = VALUES(pdf_size_bytes),

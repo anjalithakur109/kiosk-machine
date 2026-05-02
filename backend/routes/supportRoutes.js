@@ -780,7 +780,7 @@ function registerSupportRoutes(app, deps) {
             latestSanctionLetter = ledgerJourneyRows.find((row) => hasMeaningfulSanctionLetterHtml(row?.sanction_letter_html)) || null
             if (!latestSanctionLetter) {
               const ledgerDocumentRows = await db.query(
-                `SELECT loan_id, user_id, sanction_letter_html, created_at AS sanction_letter_sent_at
+                `SELECT loan_id, user_id, sanction_letter_html, generated_at AS sanction_letter_sent_at
                  FROM sanction_letter_documents
                  WHERE loan_id = ?
                  ORDER BY updated_at DESC, id DESC
@@ -799,7 +799,7 @@ function registerSupportRoutes(app, deps) {
 
         if (!latestSanctionLetter) {
           sanctionLetterRows = await db.query(
-            `SELECT loan_id, sanction_letter_html, created_at AS sanction_letter_sent_at
+            `SELECT loan_id, sanction_letter_html, generated_at AS sanction_letter_sent_at
              FROM sanction_letter_documents
              WHERE user_id = ?
                AND sanction_letter_html IS NOT NULL
@@ -913,7 +913,7 @@ function registerSupportRoutes(app, deps) {
             resolvedSanctionLetterHtml = String(journeySanctionLetter.sanction_letter_html || '').trim()
           } else {
             const documentSanctionLetterRows = await db.query(
-              `SELECT loan_id, user_id, sanction_letter_html, created_at AS sanction_letter_sent_at
+              `SELECT loan_id, user_id, sanction_letter_html, generated_at AS sanction_letter_sent_at
                FROM sanction_letter_documents
                WHERE loan_id = ?
                ORDER BY updated_at DESC, id DESC

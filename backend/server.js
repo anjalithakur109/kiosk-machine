@@ -5920,6 +5920,9 @@ async function ensureMoneyoneSessionsTable() {
             INDEX idx_moneyone_sessions_mobile (mobile_number),
             INDEX idx_moneyone_sessions_mobile_status_updated (mobile_number, status, updated_at, id),
             INDEX idx_moneyone_sessions_mobile_updated (mobile_number, updated_at, id),
+            INDEX idx_moneyone_sessions_consent_id_updated (consent_id, updated_at, id),
+            INDEX idx_moneyone_sessions_consent_handle_updated (consent_handle, updated_at, id),
+            INDEX idx_moneyone_sessions_session_id_updated (session_id, updated_at, id),
             INDEX idx_moneyone_sessions_consent_handle (consent_handle),
             INDEX idx_moneyone_sessions_consent_id (consent_id),
             INDEX idx_moneyone_sessions_session_id (session_id),
@@ -5929,6 +5932,9 @@ async function ensureMoneyoneSessionsTable() {
     await db.execute(sql);
     await ensureIndexOnCurrentDatabase('moneyone_sessions', 'idx_moneyone_sessions_mobile_status_updated', '`mobile_number`, `status`, `updated_at`, `id`');
     await ensureIndexOnCurrentDatabase('moneyone_sessions', 'idx_moneyone_sessions_mobile_updated', '`mobile_number`, `updated_at`, `id`');
+    await ensureIndexOnCurrentDatabase('moneyone_sessions', 'idx_moneyone_sessions_consent_id_updated', '`consent_id`, `updated_at`, `id`');
+    await ensureIndexOnCurrentDatabase('moneyone_sessions', 'idx_moneyone_sessions_consent_handle_updated', '`consent_handle`, `updated_at`, `id`');
+    await ensureIndexOnCurrentDatabase('moneyone_sessions', 'idx_moneyone_sessions_session_id_updated', '`session_id`, `updated_at`, `id`');
 }
 
 async function ensureGeneralWebhookLogsTable() {
@@ -6371,6 +6377,11 @@ async function findMoneyoneSessionForWebhook(details = {}) {
     const clientTxnId = String(details.clienttxnid || details.clientTxnId || '').trim() || null;
     const mobileNumber = String(details.mobileNumber || '').trim() || null;
     const reusableStatuses = ['PENDING', 'CONSENT_CREATED', 'CONSENT_APPROVED', 'ACTIVE', 'DATA_PUSH_RECEIVED'];
+    const selectMoneyoneSessionSql = `SELECT id, loan_id, user_id, mobile_number, email, consent_handle, consent_id, session_id,
+                                             fi_request_id, vua, account_id, product_id, fetch_type, status, last_event_type,
+                                             last_event_status, redirect_url, source, request_payload, response_payload,
+                                             analysis_payload, created_at, updated_at
+                                      FROM moneyone_sessions`;
 
     const compareMoneyoneSessions = (left, right) => {
         if (!left) return right || null;
@@ -6384,8 +6395,7 @@ async function findMoneyoneSessionForWebhook(details = {}) {
     const lookupQueries = [
         consentId
             ? {
-                sql: `SELECT *
-                      FROM moneyone_sessions
+                sql: `${selectMoneyoneSessionSql} FORCE INDEX (idx_moneyone_sessions_consent_id_updated)
                       WHERE consent_id = ?
                       ORDER BY updated_at DESC, id DESC
                       LIMIT 1`,
@@ -6394,31 +6404,25 @@ async function findMoneyoneSessionForWebhook(details = {}) {
             : null,
         consentHandle
             ? {
-                sql: `SELECT *
-                      FROM moneyone_sessions
+                sql: `${selectMoneyoneSessionSql} FORCE INDEX (idx_moneyone_sessions_consent_handle_updated)
                       WHERE consent_handle = ?
-                         OR session_id = ?
-                         OR JSON_UNQUOTE(JSON_EXTRACT(response_payload, '$.consentHandle')) LIKE ?
                       ORDER BY updated_at DESC, id DESC
                       LIMIT 1`,
-                params: [consentHandle, consentHandle, `%${consentHandle}%`]
+                params: [consentHandle]
             }
             : null,
         sessionId
             ? {
-                sql: `SELECT *
-                      FROM moneyone_sessions
+                sql: `${selectMoneyoneSessionSql} FORCE INDEX (idx_moneyone_sessions_session_id_updated)
                       WHERE session_id = ?
-                         OR consent_handle = ?
                       ORDER BY updated_at DESC, id DESC
                       LIMIT 1`,
-                params: [sessionId, sessionId]
+                params: [sessionId]
             }
             : null,
         clientTxnId
             ? {
-                sql: `SELECT *
-                      FROM moneyone_sessions
+                sql: `${selectMoneyoneSessionSql}
                       WHERE JSON_UNQUOTE(JSON_EXTRACT(response_payload, '$.clienttxnid')) = ?
                          OR JSON_UNQUOTE(JSON_EXTRACT(request_payload, '$.clienttxnid')) = ?
                       ORDER BY updated_at DESC, id DESC
@@ -6428,8 +6432,7 @@ async function findMoneyoneSessionForWebhook(details = {}) {
             : null,
         mobileNumber
             ? {
-                sql: `SELECT *
-                      FROM moneyone_sessions FORCE INDEX (idx_moneyone_sessions_mobile_updated)
+                sql: `${selectMoneyoneSessionSql} FORCE INDEX (idx_moneyone_sessions_mobile_updated)
                       WHERE mobile_number = ?
                       ORDER BY updated_at DESC, id DESC
                       LIMIT 1`,

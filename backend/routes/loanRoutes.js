@@ -326,7 +326,7 @@ function registerLoanRoutes(app, deps) {
     }
 
     const documentRows = await db.query(
-      `SELECT loan_id, user_id, sanction_letter_html, created_at AS sanction_letter_sent_at
+      `SELECT loan_id, user_id, sanction_letter_html, generated_at AS sanction_letter_sent_at
        FROM sanction_letter_documents
        WHERE loan_id = ?
        ORDER BY updated_at DESC, id DESC

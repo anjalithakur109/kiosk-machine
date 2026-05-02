@@ -10307,6 +10307,7 @@ registerEligibilityRoutes(app, {
     getRecentCamsSalarySignal,
     deriveCrifUnderwritingSignals,
     buildFinncubeUnderwritingSnapshot,
+    buildSanctionLetterContent,
     findActiveBrePass,
     applyBrePassToUnderwritingSnapshot,
     applyBrePassToDecision,

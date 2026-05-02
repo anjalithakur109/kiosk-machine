@@ -363,6 +363,7 @@ function registerSupportRoutes(app, deps) {
     getRecentCamsSalarySignal,
     deriveCrifUnderwritingSignals,
     buildFinncubeUnderwritingSnapshot,
+    buildSanctionLetterContent,
     findActiveBrePass,
     applyBrePassToUnderwritingSnapshot,
     applyBrePassToDecision,
@@ -448,6 +449,38 @@ function registerSupportRoutes(app, deps) {
       )
     } catch (error) {
       console.error('Journey step event log error:', error.message)
+    }
+  }
+
+  const buildRenderedSanctionLetterHtml = (row) => {
+    if (!row || typeof buildSanctionLetterContent !== 'function') return null
+    if (!String(row.customer_name || '').trim()) return null
+
+    try {
+      const rendered = buildSanctionLetterContent({
+        loanId: row.loan_id,
+        customerName: row.customer_name,
+        customerAddress: row.customer_address,
+        dateOfBirth: row.date_of_birth,
+        email: row.email,
+        mobile: row.mobile_number,
+        panNumber: row.pan_number,
+        aadhaarLast4: row.aadhaar_last4,
+        sanctionedAmount: row.sanctioned_amount,
+        processingFee: row.processing_fee,
+        gstAmount: row.gst_amount,
+        finalDisbursement: row.final_disbursement,
+        tenureDays: row.tenure_days,
+        totalInterestCharge: row.total_interest_charge,
+        totalRepaymentAmount: row.total_repayment_amount,
+        repaymentDate: row.repayment_date,
+        bankName: row.bank_name,
+        accountLast4: row.account_last4,
+        ifscCode: row.ifsc_code
+      })
+      return String(rendered?.html || '').trim() || null
+    } catch (_error) {
+      return null
     }
   }
 
@@ -857,7 +890,7 @@ function registerSupportRoutes(app, deps) {
         let resolvedSanctionLetter = latestSanctionLetter
         let resolvedSanctionLetterHtml = latestSanctionLetterHtml
 
-        if (latestSanctionLetterLoanId && !hasMeaningfulSanctionLetterHtml(latestSanctionLetterHtml)) {
+        if (latestSanctionLetterLoanId) {
           const journeySanctionLetterRows = await db.query(
             `SELECT loan_id, customer_name, customer_address, date_of_birth, email, mobile_number, pan_number, aadhaar_last4,
                     sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days,
@@ -869,9 +902,15 @@ function registerSupportRoutes(app, deps) {
             [latestSanctionLetterLoanId]
           )
 
-          if (journeySanctionLetterRows[0] && hasMeaningfulSanctionLetterHtml(journeySanctionLetterRows[0].sanction_letter_html)) {
-            resolvedSanctionLetter = journeySanctionLetterRows[0]
-            resolvedSanctionLetterHtml = String(journeySanctionLetterRows[0].sanction_letter_html || '').trim()
+          const journeySanctionLetter = journeySanctionLetterRows[0] || null
+          const journeyRenderedHtml = buildRenderedSanctionLetterHtml(journeySanctionLetter)
+
+          if (journeyRenderedHtml) {
+            resolvedSanctionLetter = journeySanctionLetter
+            resolvedSanctionLetterHtml = journeyRenderedHtml
+          } else if (journeySanctionLetter && hasMeaningfulSanctionLetterHtml(journeySanctionLetter.sanction_letter_html)) {
+            resolvedSanctionLetter = journeySanctionLetter
+            resolvedSanctionLetterHtml = String(journeySanctionLetter.sanction_letter_html || '').trim()
           } else {
             const documentSanctionLetterRows = await db.query(
               `SELECT loan_id, user_id, sanction_letter_html, created_at AS sanction_letter_sent_at

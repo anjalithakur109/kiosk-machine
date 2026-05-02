@@ -440,6 +440,29 @@ function Dashboard() {
             setSanctionDownloadBusy(false);
         }
     };
+
+    const handleSanctionHtmlPreview = (event) => {
+        if (!latestSanctionLetter?.html) {
+            return;
+        }
+
+        event.preventDefault();
+
+        const previewHtml = String(latestSanctionLetter.html || '').trim();
+        if (!previewHtml) return;
+
+        const previewBlob = new Blob([previewHtml], { type: 'text/html;charset=utf-8' });
+        const previewUrl = URL.createObjectURL(previewBlob);
+        const previewWindow = window.open(previewUrl, '_blank', 'noopener,noreferrer');
+
+        if (!previewWindow) {
+            window.location.assign(previewUrl);
+            setTimeout(() => URL.revokeObjectURL(previewUrl), 60000);
+            return;
+        }
+
+        setTimeout(() => URL.revokeObjectURL(previewUrl), 60000);
+    };
     const sidebarItems = [
         { key: 'dashboard', label: isHindi ? 'डैशबोर्ड' : 'Dashboard', icon: 'home' },
         { key: 'loans', label: isHindi ? 'मेरे लोन' : 'My Loans', icon: 'loans' },
@@ -1211,8 +1234,14 @@ function Dashboard() {
                                         </p>
                                     </div>
                                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
-                                        {latestSanctionLetter.viewUrl && (
-                                            <a className="primary-btn" href={latestSanctionLetter.viewUrl} target="_blank" rel="noreferrer">
+                                        {(latestSanctionLetter.viewUrl || latestSanctionLetter.html) && (
+                                            <a
+                                                className="primary-btn"
+                                                href={latestSanctionLetter.viewUrl || '#'}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                                onClick={handleSanctionHtmlPreview}
+                                            >
                                                 {isHindi ? 'HTML प्रिव्यू' : 'View HTML'}
                                             </a>
                                         )}
@@ -1232,8 +1261,8 @@ function Dashboard() {
                                 </div>
                                 <iframe
                                     title="Sanction Letter Preview"
-                                    src={latestSanctionLetter.viewUrl || undefined}
-                                    srcDoc={latestSanctionLetter.viewUrl ? undefined : latestSanctionLetter.html}
+                                    src={latestSanctionLetter.html ? undefined : latestSanctionLetter.viewUrl || undefined}
+                                    srcDoc={latestSanctionLetter.html || undefined}
                                     style={{
                                         width: '100%',
                                         minHeight: '1200px',

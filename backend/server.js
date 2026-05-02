@@ -3775,9 +3775,12 @@ const renderHtmlList = (items = []) => `
 `;
 const SANCTION_LETTER_TEMPLATE_PATH = path.join(__dirname, 'templates', 'loan_sanction_letter_fixed.html');
 let SANCTION_LETTER_TEMPLATE_CACHE = null;
+let SANCTION_LETTER_TEMPLATE_CACHE_MTIME_MS = 0;
 const getSanctionLetterTemplateHtml = () => {
-    if (!SANCTION_LETTER_TEMPLATE_CACHE) {
+    const templateStat = fs.statSync(SANCTION_LETTER_TEMPLATE_PATH);
+    if (!SANCTION_LETTER_TEMPLATE_CACHE || SANCTION_LETTER_TEMPLATE_CACHE_MTIME_MS !== templateStat.mtimeMs) {
         SANCTION_LETTER_TEMPLATE_CACHE = fs.readFileSync(SANCTION_LETTER_TEMPLATE_PATH, 'utf8');
+        SANCTION_LETTER_TEMPLATE_CACHE_MTIME_MS = templateStat.mtimeMs;
     }
     return SANCTION_LETTER_TEMPLATE_CACHE;
 };

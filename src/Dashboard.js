@@ -370,6 +370,10 @@ function Dashboard() {
             : creditScoreMetaBase.label
     };
     const latestSanctionLetter = user.latestSanctionLetter || null;
+    const latestSanctionLetterHtml = String(latestSanctionLetter?.html || '').trim();
+    const latestSanctionLetterHasAcceptanceBlock = latestSanctionLetterHtml.includes('Borrower Acceptance');
+    const sanctionLetterPreviewHtml = latestSanctionLetterHasAcceptanceBlock ? latestSanctionLetterHtml : '';
+    const sanctionLetterPreviewUrl = latestSanctionLetter?.viewUrl || null;
     const hasCurrentOffer = Number(user.currentOfferAmount || 0) > 0 && user.currentOfferEligible;
     const displayedOfferAmount = hasCurrentOffer ? Number(user.currentOfferAmount || 0) : 0;
     const displayedJourneyEntryAmount = Number(user.marketingLimit || user.loanTarget || 100000) || 100000;
@@ -410,8 +414,8 @@ function Dashboard() {
         setSanctionDownloadBusy(true);
         try {
             const kioskPdfResult = await generateSanctionLetterPdfInKioskWrapper({
-                viewUrl: latestSanctionLetter.viewUrl,
-                html: latestSanctionLetter.html,
+                viewUrl: sanctionLetterPreviewUrl,
+                html: sanctionLetterPreviewHtml || undefined,
                 fileName: `loan-sanction-letter-${latestSanctionLetter.loanId || 'loan'}.pdf`
             });
 
@@ -442,26 +446,30 @@ function Dashboard() {
     };
 
     const handleSanctionHtmlPreview = (event) => {
-        if (!latestSanctionLetter?.html) {
+        if (!latestSanctionLetter?.html && !sanctionLetterPreviewUrl) {
             return;
         }
 
         event.preventDefault();
 
-        const previewHtml = String(latestSanctionLetter.html || '').trim();
-        if (!previewHtml) return;
+        if (sanctionLetterPreviewHtml) {
+            const previewBlob = new Blob([sanctionLetterPreviewHtml], { type: 'text/html;charset=utf-8' });
+            const previewUrl = URL.createObjectURL(previewBlob);
+            const previewWindow = window.open(previewUrl, '_blank', 'noopener,noreferrer');
 
-        const previewBlob = new Blob([previewHtml], { type: 'text/html;charset=utf-8' });
-        const previewUrl = URL.createObjectURL(previewBlob);
-        const previewWindow = window.open(previewUrl, '_blank', 'noopener,noreferrer');
+            if (!previewWindow) {
+                window.location.assign(previewUrl);
+                setTimeout(() => URL.revokeObjectURL(previewUrl), 60000);
+                return;
+            }
 
-        if (!previewWindow) {
-            window.location.assign(previewUrl);
             setTimeout(() => URL.revokeObjectURL(previewUrl), 60000);
             return;
         }
 
-        setTimeout(() => URL.revokeObjectURL(previewUrl), 60000);
+        if (sanctionLetterPreviewUrl) {
+            window.open(sanctionLetterPreviewUrl, '_blank', 'noopener,noreferrer');
+        }
     };
     const sidebarItems = [
         { key: 'dashboard', label: isHindi ? 'डैशबोर्ड' : 'Dashboard', icon: 'home' },
@@ -1265,8 +1273,8 @@ function Dashboard() {
                                 </div>
                                 <iframe
                                     title="Sanction Letter Preview"
-                                    src={latestSanctionLetter.html ? undefined : latestSanctionLetter.viewUrl || undefined}
-                                    srcDoc={latestSanctionLetter.html || undefined}
+                                    src={sanctionLetterPreviewHtml ? undefined : sanctionLetterPreviewUrl || undefined}
+                                    srcDoc={sanctionLetterPreviewHtml || undefined}
                                     style={{
                                         width: '100%',
                                         minHeight: '1200px',

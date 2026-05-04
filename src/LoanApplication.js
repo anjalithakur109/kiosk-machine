@@ -1411,6 +1411,10 @@ function LoanApplication() {
         : String(fetchedData?.camsProfile?.accountLast4 || '').trim();
     const displayMobileNumber = String(fetchedData?.mobile || '').trim();
     const displayPanNumber = String(fetchedData?.pan || '').trim().toUpperCase();
+    const isAadhaarVerified = Boolean(
+        aadhaarFetchState.fetched
+        && aadhaarFetchState.details?.aadhaarLast4
+    );
 
     const validateEnteredAccountAgainstCams = () => {
         if (!expectedAccountLast4) return true;
@@ -1927,6 +1931,7 @@ function LoanApplication() {
                 const camsProfile = d.user.cams_profile || null;
                 const aaStatus = d.user.aa_status || null;
                 const normalizedAadhaarState = savedAadhaar?.requestId
+                    && savedAadhaar?.aadhaarLast4
                     ? {
                         loading: false,
                         fetched: true,
@@ -2483,7 +2488,7 @@ function LoanApplication() {
     });
 
     useEffect(() => {
-        if (step !== 4 || !verificationData.aadhaarRequestId || aadhaarFetchState.fetched) return;
+        if (step !== 4 || !verificationData.aadhaarRequestId || isAadhaarVerified) return;
         if (digilockerTerminalRequestRef.current === verificationData.aadhaarRequestId) return;
         if (
             digilockerPollingRequestRef.current === verificationData.aadhaarRequestId &&
@@ -2510,7 +2515,7 @@ function LoanApplication() {
             }
             digilockerPollingRequestRef.current = '';
         };
-    }, [step, verificationData.aadhaarRequestId, aadhaarFetchState.fetched, pollDigilockerStatus]);
+    }, [step, verificationData.aadhaarRequestId, isAadhaarVerified, pollDigilockerStatus]);
 
     const pollMoneyoneSession = useEffectEvent(async (consentHandle) => {
         if (!consentHandle) return null;
@@ -3492,7 +3497,7 @@ function LoanApplication() {
         }
     };
     const handleCreateDigilockerUrl = async () => {
-        if (aadhaarFetchState.fetched && aadhaarFetchState.details?.aadhaarLast4) {
+        if (isAadhaarVerified) {
             showPopup("e-Aadhaar is already verified for this journey.", "info");
             return;
         }
@@ -3596,7 +3601,7 @@ function LoanApplication() {
             showPopup("Please enter a valid email address.", "error");
             return;
         }
-        if (!aadhaarFetchState.fetched || !aadhaarFetchState.details?.aadhaarLast4) {
+        if (!isAadhaarVerified) {
             showPopup("Please fetch verified e-Aadhaar details before continuing.", "error");
             return;
         }
@@ -4819,12 +4824,12 @@ function LoanApplication() {
                                                 <h4>Aadhaar verification</h4>
                                                 <p>Click the button below to continue e-Aadhaar verification in a separate verification window.</p>
                                             </div>
-                                            <div className={`digilocker-status-circle ${aadhaarFetchState.fetched ? 'success' : digilockerState.polling ? 'pending' : 'idle'}`}>
-                                                {aadhaarFetchState.fetched ? '✓' : ''}
+                                            <div className={`digilocker-status-circle ${isAadhaarVerified ? 'success' : digilockerState.polling ? 'pending' : 'idle'}`}>
+                                                {isAadhaarVerified ? '✓' : ''}
                                             </div>
                                         </div>
                                         <div className="digilocker-status-text">
-                                            {aadhaarFetchState.fetched ? 'e-Aadhaar check done' : digilockerState.polling ? 'Waiting for e-Aadhaar approval' : 'Not started'}
+                                            {isAadhaarVerified ? 'e-Aadhaar check done' : digilockerState.polling ? 'Waiting for e-Aadhaar approval' : 'Not started'}
                                         </div>
 
                                         <div className="digilocker-actions">
@@ -4832,9 +4837,9 @@ function LoanApplication() {
                                                 type="button"
                                                 className="action-btn digilocker-primary-btn"
                                                 onClick={handleCreateDigilockerUrl}
-                                                disabled={digilockerState.creating || aadhaarFetchState.fetched}
+                                                disabled={digilockerState.creating || isAadhaarVerified}
                                             >
-                                                {aadhaarFetchState.fetched
+                                                {isAadhaarVerified
                                                     ? 'e-Aadhaar Already Verified'
                                                     : digilockerState.creating
                                                         ? 'Starting verification...'
@@ -4850,7 +4855,7 @@ function LoanApplication() {
                                     </div>
                                 </div>
 
-                                {aadhaarFetchState.fetched && aadhaarFetchState.details && (
+                                {isAadhaarVerified && aadhaarFetchState.details && (
                                     <div className="form-group slide-down">
                                         <label>Verified e-Aadhaar Details</label>
                                         <div className="digilocker-result-card">

@@ -3792,6 +3792,7 @@ function LoanApplication() {
     const totalInterestCharge = loanJourney?.totalInterestCharge ?? baseInterestCharge;
     const totalRepaymentAmount = loanJourney?.totalRepaymentAmount ?? Math.round(sanctionedAmount + totalInterestCharge);
     const repaymentDate = loanJourney?.repaymentDate || selectedRepaymentDateLabel;
+    const storedSanctionLetterHtml = String(loanJourney?.sanctionLetterHtml || '').trim();
     const refreshedSanctionPreviewHtml = buildSanctionLetterPreviewHtml({
         loanId: loanJourney?.loanId,
         customerName: resolvedCustomerName,
@@ -3815,8 +3816,8 @@ function LoanApplication() {
         tenureDays,
         hasProcessorFeeDiscount
     });
-    const sanctionPreviewHtml = String(loanJourney?.sanctionLetterHtml || '').includes('Borrower Acceptance')
-        ? loanJourney.sanctionLetterHtml
+    const sanctionPreviewHtml = storedSanctionLetterHtml.includes('Borrower Acceptance')
+        ? storedSanctionLetterHtml
         : refreshedSanctionPreviewHtml;
     const getJourneyPosition = () => {
         if (step === 1) return 1;

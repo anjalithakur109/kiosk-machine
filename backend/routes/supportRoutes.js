@@ -743,7 +743,8 @@ function registerSupportRoutes(app, deps) {
           `SELECT request_id, name, masked_uid, aadhaar_last4, dob, gender, address, district, city, state, pincode, country,
                   photo_url, aadhaar_pdf_url, aadhaar_jpeg_url, x509_subject_name, valid_aadhaar_dsc, updated_at
            FROM e_aadhaar_verifications
-           WHERE user_id = ? OR mobile_number = ? OR email = ?
+           WHERE (user_id = ? OR mobile_number = ? OR email = ?)
+             AND aadhaar_last4 IS NOT NULL
            ORDER BY updated_at DESC, id DESC
            LIMIT 1`,
           [user.id, mobile, user.email || '']

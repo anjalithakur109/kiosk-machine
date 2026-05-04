@@ -240,6 +240,12 @@ const buildSanctionLetterPreviewHtml = ({
                 <div style="margin-top:18px;padding:16px 18px;border-radius:14px;background:#fff7ed;border:1px solid #fed7aa;font-size:13px;line-height:1.8;color:#7c2d12;">
                     Interest applies until the due date as per approved pricing. If repayment is delayed beyond the due date, additional penal charges may apply as per lender terms.
                 </div>
+                <div style="margin-top:18px;padding:16px 18px;border-radius:14px;background:#fff7ed;border:1px solid #fed7aa;font-size:13px;line-height:1.8;color:#7c2d12;">
+                    <div style="font-size:12px;font-weight:800;letter-spacing:0.12em;text-transform:uppercase;color:#9a3412;margin-bottom:8px;">Borrower Acceptance</div>
+                    <div><strong>Accepted by:</strong> ${escapeSanctionHtml(customerName || 'Customer')}</div>
+                    <div>I accept the sanction letter and commercial terms.</div>
+                    <div><strong>Accepted on:</strong> ${escapeSanctionHtml(formatSanctionDateText(sanctionDate))}</div>
+                </div>
             </div>
         </div>
     </div>
@@ -3786,7 +3792,7 @@ function LoanApplication() {
     const totalInterestCharge = loanJourney?.totalInterestCharge ?? baseInterestCharge;
     const totalRepaymentAmount = loanJourney?.totalRepaymentAmount ?? Math.round(sanctionedAmount + totalInterestCharge);
     const repaymentDate = loanJourney?.repaymentDate || selectedRepaymentDateLabel;
-    const sanctionPreviewHtml = loanJourney?.sanctionLetterHtml || buildSanctionLetterPreviewHtml({
+    const refreshedSanctionPreviewHtml = buildSanctionLetterPreviewHtml({
         loanId: loanJourney?.loanId,
         customerName: resolvedCustomerName,
         customerAddress: loanJourney?.customerAddress,
@@ -3809,6 +3815,9 @@ function LoanApplication() {
         tenureDays,
         hasProcessorFeeDiscount
     });
+    const sanctionPreviewHtml = String(loanJourney?.sanctionLetterHtml || '').includes('Borrower Acceptance')
+        ? loanJourney.sanctionLetterHtml
+        : refreshedSanctionPreviewHtml;
     const getJourneyPosition = () => {
         if (step === 1) return 1;
         if (step === 2) return 2;

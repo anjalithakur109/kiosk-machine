@@ -1304,6 +1304,16 @@ function registerLoanRoutes(app, deps) {
       }
       const persistedEmail = resolvedEmail || ''
 
+      const userAadhaarRows = await db.query(
+        `SELECT aadhaar_last4, aadhaar_request_id
+         FROM users
+         WHERE ${Number.isFinite(userId) ? 'id = ?' : 'mobile_number = ?'}
+         LIMIT 1`,
+        [Number.isFinite(userId) ? userId : mobile]
+      )
+      const storedUserAadhaarLast4 = String(userAadhaarRows[0]?.aadhaar_last4 || '').trim()
+      const storedUserAadhaarRequestId = String(userAadhaarRows[0]?.aadhaar_request_id || '').trim()
+
       const findLatestCompleteEAadhaarRow = async () => {
         const conditions = ['aadhaar_last4 IS NOT NULL']
         const params = []
@@ -1346,6 +1356,29 @@ function registerLoanRoutes(app, deps) {
          LIMIT 1`,
         [aadhaarRequestId]
       ))[0]
+
+      if (!eAadhaarRow?.aadhaar_last4 && storedUserAadhaarLast4) {
+        eAadhaarRow = {
+          request_id: resolvedAadhaarRequestId || storedUserAadhaarRequestId || null,
+          name: customerName,
+          masked_uid: null,
+          aadhaar_last4: storedUserAadhaarLast4,
+          dob: dateOfBirth || null,
+          gender: null,
+          address: customerAddress || null,
+          district: null,
+          city: null,
+          state: null,
+          pincode: null,
+          country: null,
+          photo_url: null,
+          aadhaar_pdf_url: null,
+          aadhaar_jpeg_url: null,
+          x509_subject_name: null,
+          valid_aadhaar_dsc: null
+        }
+        resolvedAadhaarRequestId = resolvedAadhaarRequestId || storedUserAadhaarRequestId || null
+      }
 
       if (!eAadhaarRow?.aadhaar_last4) {
         const savedCompleteAadhaarRow = await findLatestCompleteEAadhaarRow()

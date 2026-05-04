@@ -5209,7 +5209,7 @@ async function ensureLoanJourneysTable() {
             loan_id VARCHAR(32) NOT NULL UNIQUE,
             user_id INT NULL,
             mobile_number VARCHAR(15) NULL,
-            email VARCHAR(255) NOT NULL,
+            email VARCHAR(255) NULL,
             customer_name VARCHAR(255) NULL,
             customer_address TEXT NULL,
             date_of_birth VARCHAR(50) NULL,
@@ -5251,6 +5251,7 @@ async function ensureLoanJourneysTable() {
     await ensureTableColumn('loan_journeys', 'customer_name', 'VARCHAR(255) NULL');
     await ensureTableColumn('loan_journeys', 'customer_address', 'TEXT NULL');
     await ensureTableColumn('loan_journeys', 'date_of_birth', 'VARCHAR(50) NULL');
+    await ensureTableColumn('loan_journeys', 'email', 'VARCHAR(255) NULL');
     await ensureTableColumn('loan_journeys', 'aadhaar_request_id', 'VARCHAR(100) NULL');
     await ensureTableColumn('loan_journeys', 'tenure_days', 'INT NOT NULL DEFAULT 30');
     await ensureTableColumn('loan_journeys', 'total_interest_charge', 'DECIMAL(15, 2) NOT NULL DEFAULT 0');

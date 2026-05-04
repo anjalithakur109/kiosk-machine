@@ -277,7 +277,7 @@ CREATE TABLE IF NOT EXISTS loan_journeys (
     loan_id VARCHAR(32) NOT NULL UNIQUE,
     user_id INT NULL,
     mobile_number VARCHAR(15) NULL,
-    email VARCHAR(255) NOT NULL,
+    email VARCHAR(255) NULL,
     customer_name VARCHAR(255) NULL,
     customer_address TEXT NULL,
     date_of_birth VARCHAR(50) NULL,

@@ -1402,10 +1402,11 @@ function LoanApplication() {
         : String(fetchedData?.camsProfile?.accountLast4 || '').trim();
     const displayMobileNumber = String(fetchedData?.mobile || '').trim();
     const displayPanNumber = String(fetchedData?.pan || '').trim().toUpperCase();
-    const isAadhaarVerified = Boolean(
-        aadhaarFetchState.fetched
-        && aadhaarFetchState.details?.aadhaarLast4
+    const hasStoredAadhaarVerification = Boolean(
+        String(fetchedData?.aadhaarLast4 || '').trim()
+        || String(aadhaarFetchState.details?.aadhaarLast4 || '').trim()
     );
+    const isAadhaarVerified = Boolean(hasStoredAadhaarVerification);
 
     const validateEnteredAccountAgainstCams = () => {
         if (!expectedAccountLast4) return true;

@@ -3912,7 +3912,7 @@ const buildSanctionLetterTemplateHtml = ({
         : Math.round(Number(providedTotalRepaymentAmount || 0));
     const totalFees = Math.round(Number(processingFee || 0) + Number(gstAmount || 0));
     const aprPercent = ((Math.max(0, Number(totalInterestCharge || 0) + Number(processingFee || 0)) / Math.max(1, Number(sanctionedAmount || 0))) * (365 / Math.max(1, requestedTenureDays)) * 100);
-    const principalAmountText = Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN');
+    const principalAmountText = Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN');
     const processingFeeAmountText = Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const gstAmountText = Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const finalDisbursementText = Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN');
@@ -3924,7 +3924,7 @@ const buildSanctionLetterTemplateHtml = ({
         ? [borrowerNameWords[0], `${borrowerNameWords.slice(1).join(' ')},`]
         : [borrowerNameWords[0] || 'Customer', `${borrowerNameWords[0] || 'Customer'},`];
     const addressWords = normalizeWordList(safeAddress);
-    const amountWords = formatSignedAmountWords(sanctionedAmount);
+    const amountWords = formatSignedAmountWords(finalDisbursement);
     const supportEmailHtml = escapeHtml(String(process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'care@example.com').trim());
     const grievanceEmailHtml = escapeHtml(String(process.env.GRIEVANCE_EMAIL || process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'grievance@example.com').trim());
     const signatoryNameHtml = escapeHtml('Rahul Sharma');
@@ -4011,7 +4011,7 @@ const buildSanctionLetterTemplateHtml = ({
         `Date: ${today}`,
         `Borrower: ${safeName}`,
         `Loan ID: ${loanId || '--'}`,
-        `Loan Amount: Rs. ${principalAmountText} (${convertNumberToIndianWords(Math.round(Number(sanctionedAmount || 0)))} Rupees Only)`,
+        `Loan Amount: Rs. ${principalAmountText} (${convertNumberToIndianWords(Math.round(Number(finalDisbursement || 0)))} Rupees Only)`,
         `Interest Rate: ${(resolvedDailyInterestRate * 100).toFixed(2)}% per day`,
         `Processing Fee: INR ${processingFeeAmountText}`,
         `GST: INR ${gstAmountText}`,
@@ -4200,7 +4200,7 @@ const buildSanctionLetterContent = ({
     const aprBaseAmount = Math.max(1, Number(sanctionedAmount || 0));
     const aprChargeAmount = Math.max(0, Number(totalInterestCharge || 0) + Number(processingFee || 0));
     const aprPercent = (aprChargeAmount / aprBaseAmount) * (365 / Math.max(1, requestedTenureDays)) * 100;
-    const principalAmountText = Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN');
+    const principalAmountText = Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN');
     const processingFeeAmountText = Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const gstAmountText = Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const totalFeesText = totalFees.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -4215,7 +4215,7 @@ const buildSanctionLetterContent = ({
     const borrowerMobileHtml = escapeHtml(String(mobile || '--').trim() || '--');
     const borrowerPanHtml = escapeHtml(String(panNumber || '--').trim().toUpperCase() || '--');
     const loanIdHtml = escapeHtml(String(loanId || '--').trim() || '--');
-    const amountWordsHtml = escapeHtml(`${convertNumberToIndianWords(Math.round(Number(sanctionedAmount || 0)))} Rupees Only`);
+    const amountWordsHtml = escapeHtml(`${convertNumberToIndianWords(Math.round(Number(finalDisbursement || 0)))} Rupees Only`);
     const docKfsRows = [
         ['(a)', 'Name of the Lender', escapeHtml('Pawansut Holding Limited')],
         ['(b)', 'Name of the Borrower', borrowerNameHtml],
@@ -4431,9 +4431,9 @@ const buildSanctionLetterContent = ({
                         </div>
                         <p style="margin:0 0 14px;font-size:14px;">Dear <strong>${greetingName}</strong>,</p>
                         <p style="margin:0 0 14px;font-size:14px;color:#334155;"><strong>Sub: Short Term Personal Loan from ${lenderName}.</strong></p>
-                        <p style="margin:0 0 18px;font-size:14px;color:#334155;line-height:1.7;">With reference to your application dated ${sanctionDateText} for a Short Term Personal Loan, we have the pleasure of sanctioning you an amount of Rs. ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')} (${escapeHtml(amountWords)}) subject to the following terms and conditions:</p>
+                        <p style="margin:0 0 18px;font-size:14px;color:#334155;line-height:1.7;">With reference to your application dated ${sanctionDateText} for a Short Term Personal Loan, we have the pleasure of sanctioning you an amount of Rs. ${Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN')} (${escapeHtml(amountWords)}) subject to the following terms and conditions:</p>
                         <ol style="margin:0 0 18px 18px;padding:0;font-size:14px;color:#334155;line-height:1.8;">
-                            <li>Loan Amount: Rs. ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')}</li>
+                            <li>Loan Amount: Rs. ${Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN')}</li>
                             <li>Interest Rate: ${roiPerDayText} per day</li>
                         </ol>
                         <p style="margin:0 0 12px;font-size:14px;color:#334155;">As of effective date, the schedule of interest and charges is as follows:</p>
@@ -4456,7 +4456,7 @@ const buildSanctionLetterContent = ({
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(d)</td><td style="padding:8px;border:1px solid #e2e8f0;">Name of the Digital Lending Application (DLA)</td><td style="padding:8px;border:1px solid #e2e8f0;">${brandName}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(e)</td><td style="padding:8px;border:1px solid #e2e8f0;">Digitally Signed by</td><td style="padding:8px;border:1px solid #e2e8f0;">Name: ${safeName}<br />Date: ${escapeHtml(acceptedAt)}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(f)</td><td style="padding:8px;border:1px solid #e2e8f0;">Loan ID</td><td style="padding:8px;border:1px solid #e2e8f0;">${safeLoanId}</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(g)</td><td style="padding:8px;border:1px solid #e2e8f0;">Sanction Loan Amount</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(g)</td><td style="padding:8px;border:1px solid #e2e8f0;">Sanction Loan Amount</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN')}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(h)</td><td style="padding:8px;border:1px solid #e2e8f0;">ROI (% per day)</td><td style="padding:8px;border:1px solid #e2e8f0;">${roiPerDayText}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(i)</td><td style="padding:8px;border:1px solid #e2e8f0;">Total Interest charge during the entire tenure</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Math.round(Number(totalInterestCharge || 0)).toLocaleString('en-IN')}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(j)</td><td style="padding:8px;border:1px solid #e2e8f0;">Processing Fee</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td></tr>
@@ -4574,7 +4574,7 @@ const buildSanctionLetterContent = ({
                     <div style="margin-top:8px;font-size:24px;font-weight:800;color:#7c2d12;">${safeName}</div>
                     <div style="margin-top:10px;font-size:13px;color:#7c2d12;">Loan ID: ${safeLoanId}</div>
                     <div style="margin-top:4px;font-size:13px;color:#7c2d12;">PAN: ${safePan}</div>
-                    <div style="margin-top:4px;font-size:13px;color:#7c2d12;">Loan Amount: ${toCurrency(sanctionedAmount)}</div>
+                    <div style="margin-top:4px;font-size:13px;color:#7c2d12;">Loan Amount: ${toCurrency(finalDisbursement)}</div>
                     <div style="margin-top:4px;font-size:13px;color:#7c2d12;">Date: ${escapeHtml(acceptedAt)}</div>
                 </div>
                 </div>
@@ -4588,7 +4588,7 @@ const buildSanctionLetterContent = ({
         `Subject: Short Term Personal Loan from Pawansut Holding Limited`,
         `Borrower: ${customerName || 'Customer'}`,
         `Loan ID: ${loanId}`,
-        `Loan Amount: Rs. ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')} (${amountWords})`,
+        `Loan Amount: Rs. ${Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN')} (${amountWords})`,
         `Interest Rate: ${roiPerDayText} per day`,
         `Processing Fee: INR ${Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${processingFeePercentText})`,
         `GST on Processing Fee: INR ${Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
@@ -4599,7 +4599,7 @@ const buildSanctionLetterContent = ({
         `Name of Lender: Pawansut Holding Limited`,
         `Name of Borrower: ${customerName || 'Customer'}`,
         `LSP / DLA: Finncube`,
-        `Sanction Loan Amount: Rs. ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')}`,
+        `Sanction Loan Amount: Rs. ${Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN')}`,
         `ROI (% per day): ${roiPerDayText}`,
         `Total Interest Charge: Rs. ${Math.round(Number(totalInterestCharge || 0)).toLocaleString('en-IN')}`,
         `Processing Fee: Rs. ${Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,

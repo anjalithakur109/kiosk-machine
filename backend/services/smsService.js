@@ -59,7 +59,8 @@ function createSmsService({
 
   function buildSmsProviderConfig() {
     const method = String(env.SMS_PROVIDER_METHOD || 'POST').trim().toUpperCase()
-    const apiUrl = String(env.SMS_PROVIDER_URL || '').trim()
+    const rawApiUrl = String(env.SMS_PROVIDER_URL || '').trim()
+    const apiUrl = rawApiUrl.replace(/\/api\/send_sms\/?$/i, '/api/verify')
     const apiId = String(env.SMS_API_ID || '').trim()
     const apiPassword = String(env.SMS_API_PASSWORD || '').trim()
     const smsType = String(env.SMS_TYPE || 'Transactional').trim()

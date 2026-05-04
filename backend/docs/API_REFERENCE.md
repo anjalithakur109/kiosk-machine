@@ -542,7 +542,7 @@ curl --location "https://api.us1-mta1.sendclean.net/v1.0/messages/sendMail" \
 
 ### SMS Provider
 - Purpose: Send mobile OTP SMS.
-- URL env: `SMS_PROVIDER_URL` (default in code: `https://bulksmsplans.com/api/send_sms`)
+- URL env: `SMS_PROVIDER_URL` (default in code: `https://bulksmsplans.com/api/verify`)
 - Method env: `SMS_PROVIDER_METHOD` (`POST`/`GET`)
 - Common fields:
   - `api_id`

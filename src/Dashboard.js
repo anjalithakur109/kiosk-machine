@@ -949,6 +949,20 @@ function Dashboard() {
                                                 </a>
                                             )}
                                         </div>
+                                        <div style={{ marginTop: '18px' }}>
+                                            <iframe
+                                                title="Sanction Letter Preview"
+                                                src={sanctionLetterPreviewHtml ? undefined : sanctionLetterPreviewUrl || undefined}
+                                                srcDoc={sanctionLetterPreviewHtml || undefined}
+                                                style={{
+                                                    width: '100%',
+                                                    minHeight: '900px',
+                                                    border: '1px solid #e2e8f0',
+                                                    borderRadius: '18px',
+                                                    background: '#fff'
+                                                }}
+                                            />
+                                        </div>
                                     </div>
                                 )}
 

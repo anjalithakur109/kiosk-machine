@@ -1451,7 +1451,7 @@ function registerLoanRoutes(app, deps) {
         [
           loanId,
           Number.isFinite(userId) ? userId : null,
-          sanctionLetter.html
+          toDbNull(sanctionLetter?.html)
         ]
       )
       await persistSanctionLetterLinks({

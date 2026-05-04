@@ -899,6 +899,59 @@ function Dashboard() {
                                     </section>
                                 </div>
 
+                                {latestSanctionLetter && (
+                                    <div className="dashboard-panel dashboard-panel-insights">
+                                        <div className="panel-header">
+                                            <div>
+                                                <p className="panel-kicker">Sanction Letter</p>
+                                                <h3 className="section-title">Latest Acceptance Letter</h3>
+                                            </div>
+                                            <span className="panel-chip panel-chip-success">
+                                                {latestSanctionLetter.loanId || 'Available'}
+                                            </span>
+                                        </div>
+                                        <div className="insight-list">
+                                            <div className="insight-item">
+                                                <span className="insight-icon insight-icon-success">📄</span>
+                                                <div>
+                                                    <h4>Borrower acceptance</h4>
+                                                    <p>
+                                                        {latestSanctionLetter.html && latestSanctionLetter.html.includes('Borrower Acceptance')
+                                                            ? 'The updated sanction letter with borrower acceptance is available.'
+                                                            : 'The latest sanction letter is available from the live backend view.'}
+                                                    </p>
+                                                </div>
+                                            </div>
+                                            <div className="insight-item">
+                                                <span className="insight-icon">⌛</span>
+                                                <div>
+                                                    <h4>Sent at</h4>
+                                                    <p>{latestSanctionLetter.sentAt ? new Date(latestSanctionLetter.sentAt).toLocaleString('en-IN') : 'Just updated'}</p>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', marginTop: '18px' }}>
+                                            <button
+                                                type="button"
+                                                className="primary-btn"
+                                                onClick={() => setActiveTab('sanction-letter')}
+                                            >
+                                                Open Sanction Letter
+                                            </button>
+                                            {latestSanctionLetter.viewUrl && (
+                                                <a
+                                                    className="hero-ghost-btn"
+                                                    href={latestSanctionLetter.viewUrl}
+                                                    target="_blank"
+                                                    rel="noreferrer"
+                                                >
+                                                    View Letter
+                                                </a>
+                                            )}
+                                        </div>
+                                    </div>
+                                )}
+
                                 <div className="dashboard-panel dashboard-panel-insights">
                                     <div className="panel-header">
                                         <div>

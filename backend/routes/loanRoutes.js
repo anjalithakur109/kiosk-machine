@@ -733,10 +733,14 @@ function registerLoanRoutes(app, deps) {
       `SELECT lj.loan_id, lj.repayment_date,
               COALESCE(lj.total_repayment_amount, lj.sanctioned_amount, 0) AS stored_total_repayment_amount,
               COALESCE(lj.sanctioned_amount, 0) AS sanctioned_amount,
-              COALESCE(lj.total_interest_charge, 0) AS total_interest_charge
+              COALESCE(lj.total_interest_charge, 0) AS total_interest_charge,
+              COALESCE(lj.payment_status, '') AS payment_status,
+              lj.closed_at
        FROM loan_journeys lj
        WHERE (${conditions.join(' OR ')})
          AND lj.stage IN ('EMAIL_AADHAAR_VERIFIED', 'SUMMARY_CONFIRMED', 'DISBURSEMENT_READY', 'DISBURSED')
+         AND lj.closed_at IS NULL
+         AND UPPER(COALESCE(lj.payment_status, '')) NOT IN ('PAID', 'OVERPAID', 'CLOSED')
        ORDER BY lj.created_at DESC, lj.id DESC
       LIMIT 1`,
       params

@@ -328,7 +328,7 @@ function registerLoanRoutes(app, deps) {
     if (!normalizedLoanId) return null
 
     const journeyRows = await db.query(
-      `SELECT loan_id, customer_name, customer_address, date_of_birth, email, mobile_number, pan_number, aadhaar_last4,
+      `SELECT loan_id, user_id, customer_name, customer_address, date_of_birth, email, mobile_number, pan_number, aadhaar_last4,
               sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days,
               total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code, sanction_letter_html
        FROM loan_journeys
@@ -356,6 +356,7 @@ function registerLoanRoutes(app, deps) {
         source: 'sanction_letter_documents',
         row: {
           loan_id: documentRows[0].loan_id,
+          user_id: documentRows[0].user_id ?? null,
           sanction_letter_html: documentRows[0].sanction_letter_html || '',
           sanction_letter_sent_at: documentRows[0].sanction_letter_sent_at || null
         }
@@ -395,6 +396,46 @@ function registerLoanRoutes(app, deps) {
 
     values.push(loanId)
     await db.execute(`UPDATE loan_journeys SET ${fields.join(', ')} WHERE loan_id = ?`, values)
+  }
+
+  const persistRenderedSanctionLetterHtml = async ({ row, html, generatedSource = 'REGENERATED_TEMPLATE' } = {}) => {
+    const loanId = String(row?.loan_id || '').trim()
+    const sanitizedHtml = String(html || '').trim()
+    if (!loanId || !sanitizedHtml) return null
+
+    const normalizedUserId = Number.isFinite(Number(row?.user_id)) ? Number(row.user_id) : null
+
+    await db.execute(
+      `UPDATE loan_journeys
+       SET sanction_letter_html = ?, updated_at = NOW()
+       WHERE loan_id = ?`,
+      [sanitizedHtml, loanId]
+    )
+
+    await db.execute(
+      `INSERT INTO sanction_letter_documents
+       (loan_id, user_id, document_status, sanction_letter_html, generated_source, generated_at, updated_at)
+       VALUES (?, ?, 'AVAILABLE', ?, ?, NOW(), NOW())
+       ON DUPLICATE KEY UPDATE
+         user_id = VALUES(user_id),
+         document_status = 'AVAILABLE',
+         sanction_letter_html = VALUES(sanction_letter_html),
+         generated_source = VALUES(generated_source),
+         generated_at = NOW(),
+         updated_at = NOW()`,
+      [
+        loanId,
+        normalizedUserId,
+        sanitizedHtml,
+        String(generatedSource || 'REGENERATED_TEMPLATE').trim() || 'REGENERATED_TEMPLATE'
+      ]
+    )
+
+    return {
+      loanId,
+      userId: normalizedUserId,
+      generatedSource: String(generatedSource || 'REGENERATED_TEMPLATE').trim() || 'REGENERATED_TEMPLATE'
+    }
   }
 
   const logPayuWebhookEvent = async (req, payload = {}, status = 'RECEIVED') => {
@@ -2201,6 +2242,14 @@ function registerLoanRoutes(app, deps) {
         loanId
       )
 
+      if (row.customer_name && hasMeaningfulSanctionLetterHtml(sanctionLetterContent.html)) {
+        await persistRenderedSanctionLetterHtml({
+          row,
+          html: sanctionLetterContent.html,
+          generatedSource: 'VIEW_REFRESH'
+        })
+      }
+
       generatedPdf = await createSanctionLetterPdf({
         loanId: row.loan_id,
         customerName: row.customer_name,
@@ -2286,6 +2335,14 @@ function registerLoanRoutes(app, deps) {
             ifscCode: row.ifsc_code
           }).html
         : String(row.sanction_letter_html || '').trim()
+
+      if (row.customer_name && hasMeaningfulSanctionLetterHtml(html)) {
+        await persistRenderedSanctionLetterHtml({
+          row,
+          html,
+          generatedSource: 'VIEW_REFRESH'
+        })
+      }
 
       return res.type('html').send(buildSanctionLetterHtmlDocument(html, loanId))
     } catch (error) {

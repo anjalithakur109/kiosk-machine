@@ -738,7 +738,7 @@ function registerLoanRoutes(app, deps) {
               lj.closed_at
        FROM loan_journeys lj
        WHERE (${conditions.join(' OR ')})
-         AND lj.stage IN ('EMAIL_AADHAAR_VERIFIED', 'SUMMARY_CONFIRMED', 'DISBURSEMENT_READY', 'DISBURSED')
+         AND lj.stage = 'DISBURSED'
          AND lj.closed_at IS NULL
          AND UPPER(COALESCE(lj.payment_status, '')) NOT IN ('PAID', 'OVERPAID', 'CLOSED')
        ORDER BY lj.created_at DESC, lj.id DESC
@@ -875,7 +875,7 @@ function registerLoanRoutes(app, deps) {
           JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.disbursedAmount')) AS collection_disbursed_amount,
           JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.interestAmount')) AS collection_interest_amount,
           JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.penaltyAmount')) AS collection_penalty_amount
-         FROM loan_journeys lj
+       FROM loan_journeys lj
          LEFT JOIN (
            SELECT l1.loan_id, l1.id, l1.status, l1.amount, l1.metadata_json, l1.created_at, l1.updated_at
            FROM loan_ledger_entries l1
@@ -888,6 +888,7 @@ function registerLoanRoutes(app, deps) {
            WHERE l1.entry_type = 'COLLECTION_SNAPSHOT'
          ) cc ON cc.loan_id = lj.loan_id
          WHERE ${conditions.join(' OR ')}
+           AND lj.stage = 'DISBURSED'
          ORDER BY lj.created_at DESC, lj.id DESC`,
         params
       )

@@ -344,10 +344,10 @@ function createLoanLedgerService({
         : 'PAID'
 
     const loanTotalRepaymentAmount = expectedRepaymentAmount
+    const isDisbursedLoan = String(loan.stage || '').trim().toUpperCase() === 'DISBURSED'
     const shouldMaintainCollectionCase = Boolean(ledgerSnapshot?.latestCollection)
-      || ['DISBURSEMENT_READY', 'DISBURSED', 'SUMMARY_CONFIRMED'].includes(String(loan.stage || '').trim().toUpperCase())
+      || isDisbursedLoan
       || totalPaid > 0
-      || dueAmount > 0
 
     await db.execute(
       `UPDATE loan_journeys
@@ -367,11 +367,13 @@ function createLoanLedgerService({
     )
 
     if (shouldMaintainCollectionCase) {
-      const collectionStatus = ledgerSnapshot?.latestCollection?.status || (
-        dueAmount > 0
-          ? 'OPEN'
-          : (paymentStatus === 'OVERPAID' ? 'CLOSED' : 'RESOLVED')
-      )
+      const collectionStatus = isDisbursedLoan
+        ? (ledgerSnapshot?.latestCollection?.status || (
+            dueAmount > 0
+              ? 'OPEN'
+              : (paymentStatus === 'OVERPAID' ? 'CLOSED' : 'RESOLVED')
+          ))
+        : 'WAITING_ON_CUSTOMER'
       const principalOutstanding = Math.max(0, dueAmount - Math.max(0, totalInterestCharge + lateInterestAccrued - totalPaid))
       const interestOutstanding = Math.max(0, Math.min(totalInterestCharge + lateInterestAccrued, dueAmount))
       const chargesOutstanding = lateInterestAccrued
@@ -408,25 +410,34 @@ function createLoanLedgerService({
            WHERE loan_id = ?`,
           [
             collectionStatus,
-            bucketCode,
-            daysPastDue,
-            dueAmount,
-            principalOutstanding,
-            interestOutstanding,
-            chargesOutstanding,
+            isDisbursedLoan ? bucketCode : 'LEAD',
+            isDisbursedLoan ? daysPastDue : 0,
+            isDisbursedLoan ? dueAmount : 0,
+            isDisbursedLoan ? principalOutstanding : 0,
+            isDisbursedLoan ? interestOutstanding : 0,
+            isDisbursedLoan ? chargesOutstanding : 0,
             collectionCustomerName,
             collectionMobileNumber,
             collectionPanNumber,
             collectionAadhaarLast4,
-            disbursedAmount,
+            isDisbursedLoan ? disbursedAmount : 0,
             sanctionedAmount,
-            totalInterestCharge,
-            lateInterestAccrued,
+            isDisbursedLoan ? totalInterestCharge : 0,
+            isDisbursedLoan ? lateInterestAccrued : 0,
             collectionDueDate,
             normalizedLoanId
           ]
         )
       } else {
+        if (!isDisbursedLoan && totalPaid <= 0) {
+          return {
+            paymentStatus,
+            dueAmount: 0,
+            overpaidAmount,
+            totalRepaymentAmount: loanTotalRepaymentAmount,
+            skippedCollectionCase: true
+          }
+        }
         await db.execute(
           `INSERT INTO collection_cases
            (user_id, loan_id, status, bucket_code, days_past_due, total_outstanding, principal_outstanding, interest_outstanding, charges_outstanding, customer_name, mobile_number, pan_number, aadhaar_last4, disbursed_at, due_date, sanctioned_amount, disbursed_amount, interest_amount, penalty_amount, updated_at)

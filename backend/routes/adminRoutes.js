@@ -1199,7 +1199,7 @@ function registerAdminRoutes(app, deps) {
            ) latest ON latest.loan_id = l1.loan_id AND latest.latest_id = l1.id
            WHERE l1.entry_type = 'COLLECTION_SNAPSHOT'
          ) cc ON cc.loan_id = lj.loan_id
-         WHERE lj.stage IN ('EMAIL_AADHAAR_VERIFIED', 'SUMMARY_CONFIRMED', 'DISBURSEMENT_READY', 'DISBURSED')
+         WHERE lj.stage = 'DISBURSED'
          ORDER BY COALESCE(lj.updated_at, lj.created_at) DESC, lj.id DESC`
       )
 

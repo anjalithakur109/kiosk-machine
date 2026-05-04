@@ -243,11 +243,16 @@ function buildSanctionLetterDocHtml({
             <div style="font-size:11pt;line-height:1.45;">
                 ${contentHtml}
             </div>
-            <div style="margin-top:14px;text-align:center;">
-                <div style="display:inline-flex;align-items:flex-end;gap:14px;justify-content:center;margin:10px 0 8px;">
-                    <div style="font-size:11pt;line-height:1.35;text-align:left;">
-                        <div><strong>Digitally Signed by:</strong> Name: ${signatoryNameHtml}</div>
-                        <div><strong>Date:</strong> ${escapeHtml(acceptedAt)}</div>
+            <div style="margin-top:16px;text-align:center;border-top:1px solid #d1d5db;padding-top:12px;">
+                <div style="display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:flex-end;margin:8px 0 10px;">
+                    <div style="min-width:240px;font-size:11pt;line-height:1.35;text-align:left;">
+                        <div><strong>Borrower Acceptance:</strong> ${borrowerNameHtml}</div>
+                        <div>I accept the sanction letter and commercial terms.</div>
+                        <div><strong>Accepted on:</strong> ${escapeHtml(acceptedAt)}</div>
+                    </div>
+                    <div style="min-width:220px;font-size:11pt;line-height:1.35;text-align:left;">
+                        <div><strong>Digitally Signed by:</strong> ${signatoryNameHtml}</div>
+                        <div><strong>Role:</strong> ${signatoryRoleHtml}</div>
                     </div>
                 </div>
                 <div style="font-size:11pt;line-height:1.35;">Kind Regards</div>

@@ -4964,14 +4964,14 @@ function LoanApplication() {
                                 Aadhaar OTP eSign will be initiated here. You can continue the journey even if the eSign window is not available right now.
                             </p>
 
-                            <button
-                                className="action-btn"
-                                style={{ width: '100%', marginTop: '30px' }}
-                                onClick={handleConfirmAndVerifyAccount}
-                                disabled={loading}
-                            >
-                                {loading ? 'Starting Aadhaar OTP eSign...' : 'Sign Sanction Letter with Aadhaar OTP →'}
-                            </button>
+                                <button
+                                    className="action-btn"
+                                    style={{ width: '100%', marginTop: '30px' }}
+                                    onClick={handleConfirmAndVerifyAccount}
+                                    disabled={loading}
+                                >
+                                {loading ? 'Starting Aadhaar OTP eSign...' : 'Accept & Sign Sanction Letter →'}
+                                </button>
                             {renderDashboardSaveButton()}
                         </div>
                     </div>

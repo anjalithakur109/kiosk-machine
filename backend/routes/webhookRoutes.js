@@ -36,6 +36,7 @@ function registerWebhookRoutes(app, deps) {
     WEBHOOK_SECRET,
     insertGeneralWebhookLog,
     insertCamsWebhookEventLog,
+    insertAccountAggregatorLog,
     syncMoneyoneSessionFromCamsWebhook,
     ingestCamsPushData,
     ingestCamsProcessedData,
@@ -749,6 +750,39 @@ function registerWebhookRoutes(app, deps) {
       headersJson
     })
 
+    const accountAggregatorLogId = await insertAccountAggregatorLog(req, {
+      generalWebhookLogId: rawCallbackLogId,
+      source: 'cams-consent-callback',
+      provider: 'finduit',
+      consentHandle,
+      consentId,
+      sessionId,
+      status: status || (consentId ? 'CONSENT_APPROVED' : 'CONSENT_CALLBACK_RECEIVED'),
+      redirectTarget,
+      userId,
+      mobileNumber,
+      debugEvent,
+      currentUrl,
+      requestPayload: {
+        query,
+        body,
+        debugEvent,
+        consentHandle,
+        consentId,
+        sessionId,
+        status,
+        redirectTarget,
+        userId,
+        mobileNumber,
+        currentUrl
+      },
+      responsePayload: {
+        acknowledged: true,
+        generalWebhookLogId: rawCallbackLogId
+      },
+      headersJson
+    })
+
     console.log('[CAMS Popup Debug]', JSON.stringify({
       at: new Date().toISOString(),
       debugEvent,
@@ -762,6 +796,14 @@ function registerWebhookRoutes(app, deps) {
       query,
       body
     }))
+    if (accountAggregatorLogId) {
+      console.log('[ACCOUNT_AGGREGATOR_SAVED]', {
+        accountAggregatorLogId,
+        consentHandle,
+        consentId,
+        sessionId
+      })
+    }
     logAaEvent?.('AA_POPUP_DEBUG', {
       route: req.originalUrl || req.url,
       debugEvent,

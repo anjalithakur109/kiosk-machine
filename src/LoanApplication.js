@@ -73,6 +73,8 @@ const DEFAULT_MONEYONE_STATE = {
     connecting: false,
     polling: false,
     fetchingData: false,
+    accountFetchComplete: false,
+    accountFetchBlocked: false,
     consentWindowOpen: false,
     consentStartedAt: '',
     lastStatusCheckAt: '',
@@ -360,8 +362,9 @@ const buildAaCrifFallbackPopupMessage = (currentOffer) => {
 
 const AA_CRIF_LOADER_MESSAGE = 'No salary found in the provided account. Checking your eligibility from the CRIF report...';
 const AA_CRIF_LOADER_MIN_MS = 3000;
-const TEAM_CONTACT_LOGOUT_MESSAGE = 'Thank you for choosing us. Our team will get in touch soon. You will be logged out in 10 seconds.';
-const TEAM_CONTACT_LOGOUT_DELAY_MS = 10000;
+const AA_OFFER_REFRESH_ATTEMPTS = 4;
+const AA_OFFER_REFRESH_INTERVAL_MS = 2000;
+const AA_NEXT_STAGE_MESSAGE = 'AA verification is complete. Moving you to loan details.';
 
 const buildMoneyoneAccountFromCamsProfile = (camsProfile) => {
     if (!camsProfile?.accountNumberMasked) return null;
@@ -379,12 +382,9 @@ const buildMoneyoneAccountFromCamsProfile = (camsProfile) => {
     };
 };
 
-const scheduleTeamContactLogout = ({ clearUserSession, navigate }) => {
-    window.setTimeout(() => {
-        clearUserSession();
-        navigate('/login', { replace: true });
-    }, TEAM_CONTACT_LOGOUT_DELAY_MS);
-};
+const waitForMs = (ms) => new Promise((resolve) => {
+    window.setTimeout(resolve, ms);
+});
 
 const formatElapsedAaTime = (seconds) => {
     if (!Number.isFinite(seconds) || seconds <= 0) {
@@ -1164,7 +1164,9 @@ function LoanApplication() {
                     consentWindowOpen: false,
                     consentStartedAt: resetStaleAaSession ? '' : hydratedMoneyOneState.consentStartedAt,
                     lastStatusCheckAt: resetStaleAaSession ? '' : hydratedMoneyOneState.lastStatusCheckAt,
-                    nextStatusCheckAt: resetStaleAaSession ? '' : hydratedMoneyOneState.nextStatusCheckAt
+                    nextStatusCheckAt: resetStaleAaSession ? '' : hydratedMoneyOneState.nextStatusCheckAt,
+                    accountFetchComplete: resetStaleAaSession ? false : Boolean(hydratedMoneyOneState.accountFetchComplete),
+                    accountFetchBlocked: resetStaleAaSession ? false : Boolean(hydratedMoneyOneState.accountFetchBlocked)
                 });
                 lastAutoSavedSnapshotRef.current = JSON.stringify(savedState);
             } catch (error) {
@@ -1349,7 +1351,7 @@ function LoanApplication() {
 
     useEffect(() => {
         const camsAccount = buildMoneyoneAccountFromCamsProfile(fetchedData?.camsProfile);
-        if (!camsAccount || !hasVerifiedAaData) return;
+        if (!camsAccount || !hasVerifiedAaData || moneyOneState.accountFetchBlocked) return;
 
         setMoneyOneState((prev) => ({
             ...prev,
@@ -1359,7 +1361,7 @@ function LoanApplication() {
             selectedAccount: prev.selectedAccount || camsAccount
         }));
 
-    }, [fetchedData?.camsProfile, hasVerifiedAaData]);
+    }, [fetchedData?.camsProfile, hasVerifiedAaData, moneyOneState.accountFetchBlocked]);
 
     const toggleFieldVisibility = (fieldName) => {
         setShowSensitiveFields((prev) => ({
@@ -2609,6 +2611,8 @@ function LoanApplication() {
             status: '',
             polling: false,
             consentWindowOpen: false,
+            accountFetchComplete: false,
+            accountFetchBlocked: false,
             consentStartedAt: prev.consentStartedAt || new Date().toISOString(),
             lastStatusCheckAt: '',
             nextStatusCheckAt: '',
@@ -2755,8 +2759,23 @@ function LoanApplication() {
             });
             const data = await response.json();
             if (!response.ok || !data.success) {
-                showPopup(data.message || "Unable to fetch linked accounts.", "error");
-                setMoneyOneState((prev) => ({ ...prev, fetchingData: false }));
+                showPopup(data.message || "We could not fetch the salary details with the given information. Please try again.", "error");
+                setMoneyOneState((prev) => ({
+                    ...prev,
+                    fetchingData: false,
+                    accountFetchComplete: true,
+                    accountFetchBlocked: true,
+                    consentHandle: '',
+                    consentId: '',
+                    redirectUrl: '',
+                    status: 'FAILED',
+                    polling: false,
+                    consentWindowOpen: false,
+                    accounts: [],
+                    selectedLinkRefNumber: '',
+                    selectedAccount: null,
+                    session: null
+                }));
                 return;
             }
 
@@ -2764,20 +2783,57 @@ function LoanApplication() {
             setMoneyOneState((prev) => ({
                 ...prev,
                 fetchingData: false,
-                accounts
+                accounts,
+                accountFetchComplete: true,
+                accountFetchBlocked: false
             }));
             refreshAaStatus();
 
             if (!accounts.length) {
-                showPopup("No accounts were returned for this consent.", "info");
+                showPopup("We could not fetch the salary details with the given information. Please try again.", "error");
+                console.warn('No accounts were returned for this consent.', {
+                    userId: storedUser.id || null,
+                    mobile: storedUser.mobile_number || fetchedData?.mobile || '',
+                    consentId,
+                    step
+                });
+                setMoneyOneState((prev) => ({
+                    ...prev,
+                    consentHandle: '',
+                    consentId: '',
+                    redirectUrl: '',
+                    status: 'FAILED',
+                    polling: false,
+                    consentWindowOpen: false,
+                    accountFetchBlocked: true,
+                    accounts: [],
+                    selectedLinkRefNumber: '',
+                    selectedAccount: null,
+                    session: null
+                }));
                 return;
             }
 
             showPopup("Linked accounts fetched successfully.", "success");
         } catch (error) {
             console.error('Account fetch failed:', error);
-            showPopup("Unable to fetch linked accounts right now. Please try again.", "error");
-            setMoneyOneState((prev) => ({ ...prev, fetchingData: false }));
+            showPopup("We could not fetch the salary details with the given information. Please try again.", "error");
+            setMoneyOneState((prev) => ({
+                ...prev,
+                fetchingData: false,
+                accountFetchComplete: true,
+                accountFetchBlocked: true,
+                consentHandle: '',
+                consentId: '',
+                redirectUrl: '',
+                status: 'FAILED',
+                polling: false,
+                consentWindowOpen: false,
+                accounts: [],
+                selectedLinkRefNumber: '',
+                selectedAccount: null,
+                session: null
+            }));
         }
     };
     const handleMoneyoneFetchAccountsEvent = useEffectEvent(() => {
@@ -2814,7 +2870,7 @@ function LoanApplication() {
             moneyOneAutoFetchRef.current = '';
             return;
         }
-        if (hasVerifiedAaData || moneyOneState.fetchingData || moneyOneState.accounts.length > 0) {
+        if (hasVerifiedAaData || moneyOneState.fetchingData || moneyOneState.accounts.length > 0 || moneyOneState.accountFetchComplete) {
             return;
         }
         if (moneyOneAutoFetchRef.current === moneyOneState.consentId) {
@@ -2829,6 +2885,7 @@ function LoanApplication() {
         moneyOneState.fetchingData,
         moneyOneState.accounts.length,
         hasVerifiedAaData,
+        moneyOneState.accountFetchComplete,
         handleMoneyoneFetchAccountsEvent
     ]);
 
@@ -3048,6 +3105,10 @@ function LoanApplication() {
             setBankDetailsError("Please enter a valid salaried account number of up to 20 digits and an 11-digit IFSC code.");
             return;
         }
+        if (moneyOneState.accountFetchBlocked || (moneyOneState.accountFetchComplete && !moneyOneState.accounts.length)) {
+            showPopup("We could not fetch the salary details with the given information. Please try again.", "error");
+            return;
+        }
         if (!validateEnteredAccountAgainstCams()) {
             return;
         }
@@ -3107,22 +3168,36 @@ function LoanApplication() {
 
             showPopup(AA_CRIF_LOADER_MESSAGE, "loading");
             await new Promise((resolve) => window.setTimeout(resolve, AA_CRIF_LOADER_MIN_MS));
-            const latestData = await refreshUserData({ withLoading: false });
-            const refreshedOfferAmount = Number(latestData?.currentOffer?.offeredAmount || 0);
-            const refreshedEligible = Boolean(latestData?.currentOffer?.isEligible && refreshedOfferAmount > 0);
-            const aaCrifFallbackMessage = buildAaCrifFallbackPopupMessage(latestData?.currentOffer);
+            let latestData = null;
+            let refreshedOfferAmount = 0;
+            let refreshedEligible = false;
 
-            if (!refreshedEligible || refreshedOfferAmount <= 0) {
-                showPopup(TEAM_CONTACT_LOGOUT_MESSAGE, "info");
-                scheduleTeamContactLogout({ clearUserSession, navigate });
-                return;
+            for (let attempt = 0; attempt < AA_OFFER_REFRESH_ATTEMPTS; attempt += 1) {
+                latestData = await refreshUserData({ withLoading: false });
+                refreshedOfferAmount = Number(latestData?.currentOffer?.offeredAmount || 0);
+                refreshedEligible = Boolean(latestData?.currentOffer?.isEligible && refreshedOfferAmount > 0);
+
+                if (refreshedEligible) {
+                    break;
+                }
+
+                if (attempt < AA_OFFER_REFRESH_ATTEMPTS - 1) {
+                    await waitForMs(AA_OFFER_REFRESH_INTERVAL_MS);
+                }
             }
 
+            const aaCrifFallbackMessage = buildAaCrifFallbackPopupMessage(latestData?.currentOffer);
+            const nextStageAmount = refreshedEligible && refreshedOfferAmount > 0
+                ? refreshedOfferAmount
+                : approvedLimitAmount || requestedAmount || FIXED_LOAN_LIMIT_UPTO_AMOUNT;
+
             setSelectedOffer(null);
-            setSelectedAmount(refreshedOfferAmount);
+            setSelectedAmount(nextStageAmount);
             showPopup(
-                aaCrifFallbackMessage || data.message || "Bank account verified successfully. Your latest offer is ready.",
-                "success"
+                refreshedEligible
+                    ? (aaCrifFallbackMessage || data.message || "Bank account verified successfully. Your latest offer is ready.")
+                    : AA_NEXT_STAGE_MESSAGE,
+                refreshedEligible ? "success" : "info"
             );
             setStep(3);
         } catch (error) {
@@ -4224,16 +4299,19 @@ function LoanApplication() {
                                         moneyOneState.connecting ||
                                         moneyOneState.polling ||
                                         moneyOneState.fetchingData ||
-                                        (hasPendingConsentSession && hasReusableConsentLink && !aaVerifiedToday && !moneyOneState.accounts.length)
+                                        (hasPendingConsentSession && hasReusableConsentLink && !aaVerifiedToday && !moneyOneState.accountFetchComplete && !moneyOneState.accounts.length)
                                     );
                                     const hasBackendPendingAaState = ['PENDING', 'CONSENT_ACTIVE', 'DATA_PENDING'].includes(aaPhase)
                                         || String(fetchedData?.aaStatus?.status || '').trim().toUpperCase() === SIMPLE_AA_STATUS.PENDING;
                                     const isAutoTracking = !aaVerifiedToday && (
-                                        moneyOneState.connecting ||
-                                        moneyOneState.polling ||
-                                        moneyOneState.fetchingData ||
-                                        Boolean(moneyOneState.consentId) ||
-                                        hasBackendPendingAaState
+                                        !moneyOneState.accountFetchBlocked && (
+                                            moneyOneState.connecting ||
+                                            moneyOneState.polling ||
+                                            moneyOneState.fetchingData ||
+                                            (!moneyOneState.accountFetchComplete && Boolean(moneyOneState.consentId)) ||
+                                            Boolean(moneyOneState.consentId) ||
+                                            hasBackendPendingAaState
+                                        )
                                     );
                                     const showAaWaitingLoader = !aaVerifiedToday
                                         && !moneyOneState.consentWindowOpen

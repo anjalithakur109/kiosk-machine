@@ -2454,6 +2454,39 @@ const insertGeneralWebhookLog = async (req, details = {}) => {
     }
 };
 
+const insertAccountAggregatorLog = async (req, details = {}) => {
+    try {
+        const result = await executeWebhookDb(
+            `INSERT INTO account_aggregator
+             (general_webhook_log_id, source, provider, consent_handle, consent_id, session_id, status, redirect_target, user_id, mobile_number, debug_event, current_url, request_payload, response_payload, headers_json, ip_address, user_agent)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+                details.generalWebhookLogId || null,
+                details.source || null,
+                details.provider || null,
+                details.consentHandle || null,
+                details.consentId || null,
+                details.sessionId || null,
+                details.status || null,
+                details.redirectTarget || null,
+                details.userId || null,
+                details.mobileNumber || null,
+                details.debugEvent || null,
+                details.currentUrl || null,
+                JSON.stringify(details.requestPayload || {}),
+                JSON.stringify(details.responsePayload || {}),
+                JSON.stringify(details.headersJson || {}),
+                details.ipAddress || (req ? getClientIp(req) : null),
+                String(details.userAgent || req?.headers?.['user-agent'] || '').slice(0, 500)
+            ]
+        );
+        return result.insertId || null;
+    } catch (error) {
+        console.error('Account Aggregator Log Error:', error.message);
+        return null;
+    }
+};
+
 const PAYU_WEBHOOK_SENSITIVE_KEYS = new Set([
     'card_number',
     'cardnumber',
@@ -5958,6 +5991,41 @@ async function ensureGeneralWebhookLogsTable() {
             INDEX idx_general_webhook_reference_id (reference_id),
             INDEX idx_general_webhook_status (status),
             INDEX idx_general_webhook_created_at (created_at)
+        )
+    `;
+    await executeWebhookDb(sql);
+}
+
+async function ensureAccountAggregatorTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS account_aggregator (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            general_webhook_log_id INT NULL,
+            source VARCHAR(120) NULL,
+            provider VARCHAR(80) NULL,
+            consent_handle VARCHAR(160) NULL,
+            consent_id VARCHAR(160) NULL,
+            session_id VARCHAR(160) NULL,
+            status VARCHAR(80) NULL,
+            redirect_target TEXT NULL,
+            user_id INT NULL,
+            mobile_number VARCHAR(20) NULL,
+            debug_event VARCHAR(120) NULL,
+            current_url TEXT NULL,
+            request_payload JSON NULL,
+            response_payload JSON NULL,
+            headers_json JSON NULL,
+            ip_address VARCHAR(100) NULL,
+            user_agent VARCHAR(500) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_account_aggregator_general_log (general_webhook_log_id),
+            INDEX idx_account_aggregator_consent_handle (consent_handle),
+            INDEX idx_account_aggregator_consent_id (consent_id),
+            INDEX idx_account_aggregator_session_id (session_id),
+            INDEX idx_account_aggregator_status (status),
+            INDEX idx_account_aggregator_mobile (mobile_number),
+            INDEX idx_account_aggregator_created_at (created_at)
         )
     `;
     await executeWebhookDb(sql);
@@ -9966,6 +10034,9 @@ ensureMoneyoneSessionsTable().catch((err) => {
 ensureGeneralWebhookLogsTable().catch((err) => {
     console.error('General Webhook Logs Table Init Error:', err.message);
 });
+ensureAccountAggregatorTable().catch((err) => {
+    console.error('Account Aggregator Table Init Error:', err.message);
+});
 ensurePayuWebhookEventsTable().catch((err) => {
     console.error('PayU Webhook Events Table Init Error:', err.message);
 });
@@ -10401,6 +10472,7 @@ registerWebhookRoutes(app, {
     WEBHOOK_SECRET,
     insertGeneralWebhookLog,
     insertCamsWebhookEventLog,
+    insertAccountAggregatorLog,
     syncMoneyoneSessionFromCamsWebhook,
     ingestCamsPushData,
     ingestCamsProcessedData,

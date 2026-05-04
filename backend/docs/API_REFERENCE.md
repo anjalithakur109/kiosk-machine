@@ -10,6 +10,7 @@ Source of truth: `backend/server.js`
 ## Notes
 - All examples below use local URL (`http://localhost:5001`).
 - `admin` and `kiosk/setup` routes are currently intercepted by disable middleware in this build (`410 Gone`).
+- CAMS consent callback data is also persisted into the `account_aggregator` table through `/api/webhooks/cams-consent-callback`.
 - "Minimal response" means the smallest success/error shape you can expect.
 
 ---

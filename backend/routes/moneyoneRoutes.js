@@ -744,6 +744,15 @@ function registerMoneyoneRoutes(app, deps) {
             source: items.length ? 'finduit-api' : (storedItems.length ? 'webhook-store' : 'finduit-api')
           }
         }
+        if (!resolvedItems.length) {
+          console.warn('[MONEYONE_FI_DATA_EMPTY] No accounts were returned for this consent.', {
+            userId,
+            mobile,
+            consentId,
+            sessionId,
+            source: responseData.raw.source
+          })
+        }
         payload = {
           provider: 'finduit',
           status: resolvedItems.length ? 'SUCCESS' : extractFinduitStatus(periodicData || consentData) || 'SUCCESS',

@@ -7281,6 +7281,11 @@ async function findLatestDigilockerSession({ userId, mobile, email }) {
 }
 
 async function upsertEAadhaarVerification({ requestId, userId, mobile, email, parsed, payload }) {
+    const toDbNull = (value) => {
+        if (value === undefined || value === null) return null;
+        const text = String(value).trim();
+        return text ? text : null;
+    };
     await db.execute(
         `INSERT INTO e_aadhaar_verifications
          (request_id, user_id, mobile_number, email, name, masked_uid, aadhaar_last4, dob, gender, address, district, city, state, pincode, country, photo_url, aadhaar_pdf_url, aadhaar_jpeg_url, x509_subject_name, valid_aadhaar_dsc, response_payload)
@@ -7307,26 +7312,26 @@ async function upsertEAadhaarVerification({ requestId, userId, mobile, email, pa
             valid_aadhaar_dsc = VALUES(valid_aadhaar_dsc),
             response_payload = VALUES(response_payload)`,
         [
-            requestId,
+            toDbNull(requestId),
             Number.isFinite(userId) ? userId : null,
-            mobile || null,
-            email || null,
-            parsed.name,
-            parsed.maskedUid,
-            parsed.aadhaarLast4,
-            parsed.dob,
-            parsed.gender,
-            parsed.address,
-            parsed.district,
-            parsed.city,
-            parsed.state,
-            parsed.pincode,
-            parsed.country,
-            parsed.photoUrl,
-            parsed.aadhaarPdfUrl,
-            parsed.aadhaarJpegUrl,
-            parsed.x509SubjectName,
-            parsed.validAadhaarDsc,
+            toDbNull(mobile),
+            toDbNull(email),
+            toDbNull(parsed?.name),
+            toDbNull(parsed?.maskedUid),
+            toDbNull(parsed?.aadhaarLast4),
+            toDbNull(parsed?.dob),
+            toDbNull(parsed?.gender),
+            toDbNull(parsed?.address),
+            toDbNull(parsed?.district),
+            toDbNull(parsed?.city),
+            toDbNull(parsed?.state),
+            toDbNull(parsed?.pincode),
+            toDbNull(parsed?.country),
+            toDbNull(parsed?.photoUrl),
+            toDbNull(parsed?.aadhaarPdfUrl),
+            toDbNull(parsed?.aadhaarJpegUrl),
+            toDbNull(parsed?.x509SubjectName),
+            toDbNull(parsed?.validAadhaarDsc),
             JSON.stringify(payload || {})
         ]
     );

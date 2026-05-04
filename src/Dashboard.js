@@ -480,12 +480,16 @@ function Dashboard() {
             setShowCongrats(false);
             return;
         }
+        if (!hasCurrentOffer) {
+            setShowCongrats(false);
+            return;
+        }
         if (!dashboardCongratsDismissedKey) {
             setShowCongrats(true);
             return;
         }
         setShowCongrats(!sessionStorage.getItem(dashboardCongratsDismissedKey));
-    }, [dashboardCongratsDismissedKey, hasJourneyCompletionFlag, activeLoanCount]);
+    }, [dashboardCongratsDismissedKey, hasJourneyCompletionFlag, activeLoanCount, hasCurrentOffer]);
 
     useEffect(() => {
         const fetchRepayments = async () => {
@@ -1554,13 +1558,13 @@ function Dashboard() {
                         <p style={{ fontSize: '1.2rem', margin: '10px 0' }}>We have something special for you.</p>
                         <div style={{ padding: '20px', background: '#f3f4f6', borderRadius: '20px', border: '1px dashed #9ca3af', margin: '20px 0' }}>
                             <span style={{ color: '#6b7280', fontSize: '0.9rem', textTransform: 'uppercase', letterSpacing: '1px' }}>
-                                Current Eligible Offer
+                                Approved Offer
                             </span>
                             <span className="congrats-amount">
                                 {`Up to ₹${displayedCongratsAmount.toLocaleString('en-IN')}`}
                             </span>
                             <p style={{ color: '#374151', fontWeight: '700', margin: 0 }}>
-                                ✓ Instant Disbursement Available
+                                ✓ Pending disbursement after journey completion
                             </p>
                         </div>
                         <button className="celebrate-btn" onClick={dismissCongratsPopup}>

@@ -68,6 +68,24 @@ function registerLoanRoutes(app, deps) {
     defaultPenalInterestRate: DEFAULT_PENAL_INTEREST_RATE,
     appendLoanLedgerEntry
   })
+  const hasUsefulEAadhaarData = (parsed = {}) => Boolean(
+    parsed.name ||
+    parsed.maskedUid ||
+    parsed.aadhaarLast4 ||
+    parsed.dob ||
+    parsed.gender ||
+    parsed.address ||
+    parsed.district ||
+    parsed.city ||
+    parsed.state ||
+    parsed.pincode ||
+    parsed.country ||
+    parsed.photoUrl ||
+    parsed.aadhaarPdfUrl ||
+    parsed.aadhaarJpegUrl ||
+    parsed.x509SubjectName ||
+    parsed.validAadhaarDsc
+  )
 
   const PAN_BLACKLIST_REJECTION_MESSAGE = 'Thank you. We are unable to continue with this application at the moment.'
 
@@ -1295,40 +1313,46 @@ function registerLoanRoutes(app, deps) {
         [aadhaarRequestId]
       ))[0]
 
-      if (!eAadhaarRow) {
+      if (!eAadhaarRow || !eAadhaarRow.aadhaar_last4) {
         const payload = await fetchEAadhaarFromSignzy(aadhaarRequestId)
         const parsed = parseEAadhaarResult(payload || {})
-        await upsertEAadhaarVerification({
-          requestId: aadhaarRequestId,
-          userId,
-          mobile,
-          email: persistedEmail,
-          parsed,
-          payload
-        })
-        eAadhaarRow = {
-          request_id: aadhaarRequestId,
-          name: parsed.name,
-          masked_uid: parsed.maskedUid,
-          aadhaar_last4: parsed.aadhaarLast4,
-          dob: parsed.dob,
-          gender: parsed.gender,
-          address: parsed.address,
-          district: parsed.district,
-          city: parsed.city,
-          state: parsed.state,
-          pincode: parsed.pincode,
-          country: parsed.country,
-          photo_url: parsed.photoUrl,
-          aadhaar_pdf_url: parsed.aadhaarPdfUrl,
-          aadhaar_jpeg_url: parsed.aadhaarJpegUrl,
-          x509_subject_name: parsed.x509SubjectName,
-          valid_aadhaar_dsc: parsed.validAadhaarDsc
+        if (hasUsefulEAadhaarData(parsed) || parsed.aadhaarLast4) {
+          await upsertEAadhaarVerification({
+            requestId: aadhaarRequestId,
+            userId,
+            mobile,
+            email: persistedEmail,
+            parsed,
+            payload
+          })
+          eAadhaarRow = {
+            request_id: aadhaarRequestId,
+            name: parsed.name,
+            masked_uid: parsed.maskedUid,
+            aadhaar_last4: parsed.aadhaarLast4,
+            dob: parsed.dob,
+            gender: parsed.gender,
+            address: parsed.address,
+            district: parsed.district,
+            city: parsed.city,
+            state: parsed.state,
+            pincode: parsed.pincode,
+            country: parsed.country,
+            photo_url: parsed.photoUrl,
+            aadhaar_pdf_url: parsed.aadhaarPdfUrl,
+            aadhaar_jpeg_url: parsed.aadhaarJpegUrl,
+            x509_subject_name: parsed.x509SubjectName,
+            valid_aadhaar_dsc: parsed.validAadhaarDsc
+          }
         }
       }
 
       if (!eAadhaarRow?.aadhaar_last4) {
-        return res.status(400).json({ success: false, message: 'Could not resolve Aadhaar details from Digilocker requestId' })
+        return res.status(400).json({
+          success: false,
+          message: 'Digilocker verification is incomplete. Please complete Aadhaar verification and try again.',
+          error: 'AADHAAR_DETAILS_NOT_RESOLVED'
+        })
       }
 
       const resolvedCustomerName = String(eAadhaarRow.name || customerName || 'Customer').trim()

@@ -1073,6 +1073,16 @@ function registerAdminRoutes(app, deps) {
          LIMIT 10`,
         [clientId]
       )
+      const normalizedApplications = (() => {
+        const history = Array.isArray(applications) ? applications : []
+        const latestLead = history.find((row) => String(row.application_status || '').toUpperCase() !== 'DISBURSED') || null
+        const latestDisbursed = history.find((row) => String(row.application_status || '').toUpperCase() === 'DISBURSED') || null
+        const deduped = [latestLead, latestDisbursed].filter(Boolean)
+        return {
+          current: deduped,
+          history
+        }
+      })()
       const docs = await db.query(
         `SELECT d.id, d.document_type, d.file_path, d.uploaded_at
          FROM documents d
@@ -1087,7 +1097,8 @@ function registerAdminRoutes(app, deps) {
         details: {
           user,
           pan: panDetails[0] || null,
-          applications,
+          applications: normalizedApplications.current,
+          application_history: normalizedApplications.history,
           documents: docs
         }
       })

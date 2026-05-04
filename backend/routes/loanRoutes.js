@@ -1394,6 +1394,9 @@ function registerLoanRoutes(app, deps) {
         interestPerDay,
         processingFeeRate
       })
+      const normalizedTenureDays = Number.isFinite(Number(sanctionLetter?.tenureDays))
+        ? Number(sanctionLetter.tenureDays)
+        : Math.max(1, Number(tenureDays || DEFAULT_TENURE_DAYS))
 
       await db.execute(
         `INSERT INTO loan_journeys
@@ -1414,7 +1417,7 @@ function registerLoanRoutes(app, deps) {
           Number.isFinite(processingFee) ? processingFee : null,
           Number.isFinite(gstAmount) ? gstAmount : null,
           Number.isFinite(finalDisbursement) ? finalDisbursement : null,
-          Number.isFinite(sanctionLetter?.tenureDays) ? sanctionLetter.tenureDays : null,
+          normalizedTenureDays,
           Number.isFinite(sanctionLetter?.totalInterestCharge) ? sanctionLetter.totalInterestCharge : null,
           Number.isFinite(sanctionLetter?.totalRepaymentAmount) ? sanctionLetter.totalRepaymentAmount : null,
           toDbNull(sanctionLetter?.repaymentDate),

@@ -647,7 +647,7 @@ async function fetchAndStoreCrifCreditReport(params) {
 
   const cached = await getLatestCreditBureauCheck(userId, panNumber, {
     db,
-    cacheHours: Number.isFinite(crifConfig.cacheHours) ? crifConfig.cacheHours : 168
+    cacheHours: Number.isFinite(crifConfig.cacheHours) ? crifConfig.cacheHours : 15 * 24
   })
   if (cached) {
     const cachedSummary = (() => {

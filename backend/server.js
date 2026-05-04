@@ -815,7 +815,9 @@ const CRIF_ADDRESS_TYPE = String(process.env.CRIF_ADDRESS_TYPE || 'D05').trim();
 const CRIF_ID_TYPE = String(process.env.CRIF_ID_TYPE || 'ID07').trim();
 const CRIF_CREDIT_PURPOSE_TYPE = String(process.env.CRIF_CREDIT_PURPOSE_TYPE || 'CP04').trim();
 const CRIF_LOAN_TYPE = String(process.env.CRIF_LOAN_TYPE || 'A01').trim();
-const CRIF_CACHE_HOURS = Number(process.env.CRIF_CACHE_HOURS || 168);
+const FIFTEEN_DAY_CACHE_HOURS = 15 * 24;
+const DIGITAP_PAN_CACHE_HOURS = Number(process.env.DIGITAP_PAN_CACHE_HOURS || FIFTEEN_DAY_CACHE_HOURS);
+const CRIF_CACHE_HOURS = Number(process.env.CRIF_CACHE_HOURS || FIFTEEN_DAY_CACHE_HOURS);
 const CRIF_ALLOW_ADDRESS_FALLBACK = String(process.env.CRIF_ALLOW_ADDRESS_FALLBACK || 'true').trim().toLowerCase() !== 'false';
 const CRIF_FALLBACK_ADDRESS_TEXT = String(process.env.CRIF_FALLBACK_ADDRESS_TEXT || 'GURGAON').trim();
 const CRIF_FALLBACK_CITY = String(process.env.CRIF_FALLBACK_CITY || 'GURGAON').trim();
@@ -8769,6 +8771,9 @@ async function verifyPanWithSignzyPanFetchV3(pan, mobile) {
 async function getSavedPanVerification(pan, userId = null, mobile = null) {
     if (!pan) return null;
 
+    const cacheHours = Number.isFinite(DIGITAP_PAN_CACHE_HOURS) ? DIGITAP_PAN_CACHE_HOURS : 15 * 24;
+    const cutoff = new Date(Date.now() - (cacheHours * 60 * 60 * 1000));
+
     const rows = await db.query(
         `SELECT *
          FROM pan_details
@@ -8778,9 +8783,10 @@ async function getSavedPanVerification(pan, userId = null, mobile = null) {
                OR (? IS NOT NULL AND mobile_number = ?)
                OR (? IS NULL AND ? IS NULL)
            )
+           AND verified_at >= ?
          ORDER BY verified_at DESC, id DESC
          LIMIT 1`,
-        [pan, userId, userId, mobile, mobile, userId, mobile]
+        [pan, userId, userId, mobile, mobile, userId, mobile, cutoff]
     );
 
     if (!rows.length) return null;
@@ -10651,6 +10657,7 @@ registerAuthRoutes(app, {
     noteBrePassUsage,
     evaluateOfferFromCreditReport,
     PRE_APPROVED_LOAN_AMOUNT,
+    DIGITAP_PAN_CACHE_HOURS,
     insertOfferDecisionAuditLog,
     getFriendlyDecisionReason,
     issueUserAccessToken: userAccessTokenService.issueToken

@@ -68,7 +68,8 @@ function registerAuthRoutes(app, deps) {
     insertOfferDecisionAuditLog,
     getFriendlyDecisionReason,
     issueUserAccessToken,
-    PRE_APPROVED_LOAN_AMOUNT
+    PRE_APPROVED_LOAN_AMOUNT,
+    DIGITAP_PAN_CACHE_HOURS
   } = deps
   let otpUsageCountSupported = null
   const TROUBLE_LOGIN_ALLOWED_EMAIL_SUFFIXES = ['.com', '.in', '.ai', '.online', '.co.in']
@@ -379,14 +380,17 @@ function registerAuthRoutes(app, deps) {
     }
 
     const normalizedMobile = normalizeMobileForComparison(mobile)
+    const cacheHours = Number.isFinite(DIGITAP_PAN_CACHE_HOURS) ? DIGITAP_PAN_CACHE_HOURS : 15 * 24
+    const cutoff = new Date(Date.now() - (cacheHours * 60 * 60 * 1000))
     const mobileUserRows = await db.query(
       `SELECT *
        FROM pan_details
-       WHERE mobile_number = ?
-          OR (? IS NOT NULL AND user_id = ?)
+       WHERE (mobile_number = ?
+          OR (? IS NOT NULL AND user_id = ?))
+          AND verified_at >= ?
        ORDER BY verified_at DESC, id DESC
        LIMIT 1`,
-      [normalizedMobile || mobile, Number.isFinite(userId) ? userId : null, Number.isFinite(userId) ? userId : null]
+      [normalizedMobile || mobile, Number.isFinite(userId) ? userId : null, Number.isFinite(userId) ? userId : null, cutoff]
     )
     const mobileRow = mobileUserRows[0] || null
     if (mobileRow) {

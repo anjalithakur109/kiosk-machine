@@ -775,6 +775,45 @@ function registerLoanRoutes(app, deps) {
     }
   }
 
+  const findReusableLeadJourney = async ({ userId = null, mobile = '', panNumber = '' } = {}) => {
+    const conditions = []
+    const params = []
+
+    if (Number.isFinite(userId)) {
+      conditions.push('lj.user_id = ?')
+      params.push(userId)
+    }
+    if (mobile) {
+      conditions.push('lj.mobile_number = ?')
+      params.push(mobile)
+    }
+    if (panNumber) {
+      conditions.push('lj.pan_number = ?')
+      params.push(panNumber)
+    }
+
+    if (!conditions.length) return null
+
+    const rows = await db.query(
+      `SELECT lj.loan_id, lj.stage, lj.payment_status, lj.closed_at,
+              lj.customer_name, lj.customer_address, lj.date_of_birth, lj.email,
+              lj.mobile_number, lj.pan_number, lj.aadhaar_request_id, lj.aadhaar_last4,
+              lj.sanctioned_amount, lj.processing_fee, lj.gst_amount, lj.final_disbursement,
+              lj.tenure_days, lj.total_interest_charge, lj.total_repayment_amount,
+              lj.repayment_date, lj.bank_name, lj.account_last4, lj.ifsc_code, lj.sanction_letter_html
+       FROM loan_journeys lj
+       WHERE (${conditions.join(' OR ')})
+         AND lj.stage IN ('EMAIL_AADHAAR_VERIFIED', 'SUMMARY_CONFIRMED', 'DISBURSEMENT_READY')
+         AND lj.closed_at IS NULL
+         AND UPPER(COALESCE(lj.payment_status, '')) NOT IN ('PAID', 'OVERPAID', 'CLOSED')
+       ORDER BY lj.created_at DESC, lj.id DESC
+       LIMIT 1`,
+      params
+    )
+
+    return rows[0] || null
+  }
+
   app.get('/api/repayments', async (req, res) => {
     const userId = req.query?.userId ? Number(req.query.userId) : null
     const mobile = String(req.query?.mobile || '').trim()
@@ -1229,9 +1268,39 @@ function registerLoanRoutes(app, deps) {
       }
 
       const resolvedKioskId = await resolveKioskId(kioskId)
+      const existingApplicationRows = await db.query(
+        `SELECT id
+         FROM loan_applications
+         WHERE user_id = ? AND COALESCE(application_status, 'PENDING') <> 'DISBURSED'
+         ORDER BY applied_at DESC, id DESC
+         LIMIT 1`,
+        [normalizedUserId]
+      )
+      const existingApplication = existingApplicationRows[0] || null
+      if (existingApplication?.id) {
+        await db.execute(
+          `UPDATE loan_applications
+           SET initiated_at_kiosk_id = ?,
+               loan_amount = ?,
+               interest_rate = ?,
+               tenure_months = ?,
+               bank_name = ?,
+               application_status = 'PENDING',
+               updated_at = CURRENT_TIMESTAMP
+           WHERE id = ?`,
+          [resolvedKioskId, amount, interest, tenure, bankName, existingApplication.id]
+        )
+        return res.status(200).json({
+          success: true,
+          message: 'Loan application updated',
+          applicationId: existingApplication.id,
+          reused: true
+        })
+      }
+
       const sql = `INSERT INTO loan_applications (user_id, initiated_at_kiosk_id, loan_amount, interest_rate, tenure_months, bank_name) VALUES (?, ?, ?, ?, ?, ?)`
       const result = await db.execute(sql, [normalizedUserId, resolvedKioskId, amount, interest, tenure, bankName])
-      return res.status(201).json({ success: true, message: 'Loan application submitted', applicationId: result.insertId })
+      return res.status(201).json({ success: true, message: 'Loan application submitted', applicationId: result.insertId, reused: false })
     } catch (error) {
       return res.status(500).json({ success: false, error: error.message })
     }
@@ -1265,7 +1334,6 @@ function registerLoanRoutes(app, deps) {
       return undefined
     }
 
-    const loanId = createLoanReferenceId()
     const accountLast4 = accountNumber.length >= 4 ? accountNumber.slice(-4) : ''
 
     try {
@@ -1288,6 +1356,13 @@ function registerLoanRoutes(app, deps) {
           }
         })
       }
+
+      const reusableJourney = await findReusableLeadJourney({
+        userId,
+        mobile,
+        panNumber
+      })
+      const loanId = reusableJourney?.loan_id || createLoanReferenceId()
 
       let resolvedEmail = requestEmail
 
@@ -1411,35 +1486,90 @@ function registerLoanRoutes(app, deps) {
         ? Number(sanctionLetter.totalRepaymentAmount)
         : Math.round(Number(sanctionedAmount || 0) + normalizedTotalInterestCharge)
 
-      await db.execute(
-        `INSERT INTO loan_journeys
-         (loan_id, user_id, mobile_number, email, customer_name, customer_address, date_of_birth, pan_number, aadhaar_request_id, aadhaar_last4, stage, sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days, total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code, sanction_letter_html)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'EMAIL_AADHAAR_VERIFIED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          toDbNull(loanId),
-          Number.isFinite(userId) ? userId : null,
-          toDbNull(mobile),
-          toDbNull(persistedEmail),
-          toDbNull(resolvedCustomerName),
-          toDbNull(resolvedCustomerAddress),
-          toDbNull(resolvedDateOfBirth),
-          toDbNull(panNumber),
-          toDbNull(resolvedAadhaarRequestId),
-          toDbNull(aadhaarLast4),
-          Number.isFinite(sanctionedAmount) ? sanctionedAmount : null,
-          Number.isFinite(processingFee) ? processingFee : null,
-          Number.isFinite(gstAmount) ? gstAmount : null,
-          Number.isFinite(finalDisbursement) ? finalDisbursement : null,
-          normalizedTenureDays,
-          normalizedTotalInterestCharge,
-          normalizedTotalRepaymentAmount,
-          toDbNull(sanctionLetter?.repaymentDate),
-          toDbNull(bankName),
-          toDbNull(accountLast4),
-          toDbNull(ifscCode),
-          toDbNull(sanctionLetter?.html)
-        ]
-      )
+      const loanJourneyValues = [
+        toDbNull(loanId),
+        Number.isFinite(userId) ? userId : null,
+        toDbNull(mobile),
+        toDbNull(persistedEmail),
+        toDbNull(resolvedCustomerName),
+        toDbNull(resolvedCustomerAddress),
+        toDbNull(resolvedDateOfBirth),
+        toDbNull(panNumber),
+        toDbNull(resolvedAadhaarRequestId),
+        toDbNull(aadhaarLast4),
+        Number.isFinite(sanctionedAmount) ? sanctionedAmount : null,
+        Number.isFinite(processingFee) ? processingFee : null,
+        Number.isFinite(gstAmount) ? gstAmount : null,
+        Number.isFinite(finalDisbursement) ? finalDisbursement : null,
+        normalizedTenureDays,
+        normalizedTotalInterestCharge,
+        normalizedTotalRepaymentAmount,
+        toDbNull(sanctionLetter?.repaymentDate),
+        toDbNull(bankName),
+        toDbNull(accountLast4),
+        toDbNull(ifscCode),
+        toDbNull(sanctionLetter?.html)
+      ]
+
+      if (reusableJourney?.loan_id) {
+        await db.execute(
+          `UPDATE loan_journeys
+           SET user_id = ?,
+               mobile_number = COALESCE(?, mobile_number),
+               email = COALESCE(?, email),
+               customer_name = COALESCE(?, customer_name),
+               customer_address = COALESCE(?, customer_address),
+               date_of_birth = COALESCE(?, date_of_birth),
+               pan_number = COALESCE(?, pan_number),
+               aadhaar_request_id = COALESCE(?, aadhaar_request_id),
+               aadhaar_last4 = COALESCE(?, aadhaar_last4),
+               sanctioned_amount = COALESCE(?, sanctioned_amount),
+               processing_fee = COALESCE(?, processing_fee),
+               gst_amount = COALESCE(?, gst_amount),
+               final_disbursement = COALESCE(?, final_disbursement),
+               tenure_days = COALESCE(?, tenure_days),
+               total_interest_charge = COALESCE(?, total_interest_charge),
+               total_repayment_amount = COALESCE(?, total_repayment_amount),
+               repayment_date = COALESCE(?, repayment_date),
+               bank_name = COALESCE(?, bank_name),
+               account_last4 = COALESCE(?, account_last4),
+               ifsc_code = COALESCE(?, ifsc_code),
+               sanction_letter_html = COALESCE(?, sanction_letter_html),
+               updated_at = CURRENT_TIMESTAMP
+           WHERE loan_id = ?`,
+          [
+            Number.isFinite(userId) ? userId : null,
+            toDbNull(mobile),
+            toDbNull(persistedEmail),
+            toDbNull(resolvedCustomerName),
+            toDbNull(resolvedCustomerAddress),
+            toDbNull(resolvedDateOfBirth),
+            toDbNull(panNumber),
+            toDbNull(resolvedAadhaarRequestId),
+            toDbNull(aadhaarLast4),
+            Number.isFinite(sanctionedAmount) ? sanctionedAmount : null,
+            Number.isFinite(processingFee) ? processingFee : null,
+            Number.isFinite(gstAmount) ? gstAmount : null,
+            Number.isFinite(finalDisbursement) ? finalDisbursement : null,
+            normalizedTenureDays,
+            normalizedTotalInterestCharge,
+            normalizedTotalRepaymentAmount,
+            toDbNull(sanctionLetter?.repaymentDate),
+            toDbNull(bankName),
+            toDbNull(accountLast4),
+            toDbNull(ifscCode),
+            toDbNull(sanctionLetter?.html),
+            loanId
+          ]
+        )
+      } else {
+        await db.execute(
+          `INSERT INTO loan_journeys
+           (loan_id, user_id, mobile_number, email, customer_name, customer_address, date_of_birth, pan_number, aadhaar_request_id, aadhaar_last4, stage, sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days, total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code, sanction_letter_html)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'EMAIL_AADHAAR_VERIFIED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          loanJourneyValues
+        )
+      }
       await refreshLoanOperationalState(loanId)
       await db.execute(
         `INSERT INTO sanction_letter_documents

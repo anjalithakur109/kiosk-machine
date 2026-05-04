@@ -3925,6 +3925,10 @@ const buildSanctionLetterTemplateHtml = ({
         : [borrowerNameWords[0] || 'Customer', `${borrowerNameWords[0] || 'Customer'},`];
     const addressWords = normalizeWordList(safeAddress);
     const amountWords = formatSignedAmountWords(sanctionedAmount);
+    const supportEmailHtml = escapeHtml(String(process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'care@example.com').trim());
+    const grievanceEmailHtml = escapeHtml(String(process.env.GRIEVANCE_EMAIL || process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'grievance@example.com').trim());
+    const signatoryNameHtml = escapeHtml('Rahul Sharma');
+    const signatoryRoleHtml = escapeHtml('Authorized Signatory');
 
     let html = getSanctionLetterTemplateHtml();
 
@@ -3980,9 +3984,27 @@ const buildSanctionLetterTemplateHtml = ({
     html = replaceAllText(html, 'Rs. 882.00', `Rs. ${gstAmountText}`);
     html = replaceAllText(html, 'Rs. 43218', `Rs. ${finalDisbursementText}`);
     html = replaceAllText(html, 'Rs. 62720', `Rs. ${totalRepaymentAmountText}`);
-    html = replaceAllText(html, 'care@finncube.com, grievance@finncube.com', 'care@finncube.com, grievance@finncube.com');
-    html = replaceAllText(html, 'care@finncube.com', 'care@finncube.com');
-    html = replaceAllText(html, 'grievance@finncube.com', 'grievance@finncube.com');
+    html = replaceAllText(html, 'care@finncube.com, grievance@finncube.com', `${supportEmailHtml}, ${grievanceEmailHtml}`);
+    html = replaceAllText(html, 'care@finncube.com', supportEmailHtml);
+    html = replaceAllText(html, 'grievance@finncube.com', grievanceEmailHtml);
+    html = replaceAllText(
+        html,
+        'https://plain-apac-prod-public.komododecks.com/202605/02/Egelr2OuGx5aSyWjg2ut/image.png',
+        SANCTION_LETTER_SIGNATURE_DATA_URI || 'https://plain-apac-prod-public.komododecks.com/202605/02/Egelr2OuGx5aSyWjg2ut/image.png'
+    );
+    html = replaceAllText(
+        html,
+        '<p class="p" style="text-align:center;margin-top:0.65pt"><span style="color:#1A237D">LOAN</span><span style="color:#1A237D"> </span><span style="color:#1A237D">AGREEMENT</span></p>',
+        `
+<div style="margin:12px 7.05pt 0;padding:10px 12px;border:1px solid #dbe1ef;border-radius:8px;background:#f8fbff;page-break-inside:avoid;">
+    <div style="font-size:7.5pt;color:#1A237D;font-weight:bold;margin-bottom:4px;">Borrower Acceptance</div>
+    <div style="font-size:7.5pt;color:#333333;margin-bottom:3px;">Borrower Acceptance: ${borrowerNameWords.join(' ') || 'Customer'}</div>
+    <div style="font-size:7.5pt;color:#333333;margin-bottom:3px;">Accepted on: ${escapeHtml(acceptedAt)}</div>
+    <div style="font-size:7.5pt;color:#333333;margin-bottom:3px;">Digitally Signed by: ${signatoryNameHtml}</div>
+    <div style="font-size:7.5pt;color:#333333;">Role: ${signatoryRoleHtml}</div>
+</div>
+<p class="p" style="text-align:center;margin-top:0.65pt"><span style="color:#1A237D">LOAN</span><span style="color:#1A237D"> </span><span style="color:#1A237D">AGREEMENT</span></p>`
+    );
 
     const text = [
         'Sanction Letter',
@@ -4223,7 +4245,7 @@ const buildSanctionLetterContent = ({
         ['(z)', 'Costs and charges', 'Cheque/electronic Instrument bounce / non-registration of NACH – NA<br />Payment gateway charges for repayment –NA<br />Stamp Duty -NA']
     ];
 
-    return buildSanctionLetterDocHtml({
+    return buildSanctionLetterTemplateHtml({
         borrowerNameHtml,
         borrowerAddressHtml,
         borrowerMobileHtml,
@@ -4643,42 +4665,7 @@ const buildSanctionLetterContent = ({
 
     */
     return {
-        html: buildSanctionLetterDocHtml({
-            borrowerNameHtml: docBorrowerNameHtml,
-            borrowerAddressHtml: docBorrowerAddressHtml,
-            borrowerMobileHtml: docBorrowerMobileHtml,
-            borrowerPanHtml: docBorrowerPanHtml,
-            lenderNameHtml: docLenderNameHtml,
-            brandNameHtml: docBrandNameHtml,
-            supportEmailHtml: docSupportEmailHtml,
-            grievanceEmailHtml: docGrievanceEmailHtml,
-            grievanceOfficerNameHtml: docGrievanceOfficerNameHtml,
-            grievanceOfficerAddressHtml: docGrievanceOfficerAddressHtml,
-            grievanceOfficerPhoneHtml: docGrievanceOfficerPhoneHtml,
-            signatoryNameHtml: docSignatoryNameHtml,
-            signatoryRoleHtml: docSignatoryRoleHtml,
-            loanIdHtml: docLoanIdHtml,
-            sanctionDateText: docSanctionDateText,
-            amountWordsHtml: escapeHtml(docAmountWords),
-            principalAmountText: docPrincipalAmountText,
-            processingFeeAmountText: docProcessingFeeAmountText,
-            gstAmountText: docGstAmountText,
-            totalFeesText: docTotalFeesText,
-            netDisbursedAmountText: docNetDisbursedAmountText,
-            totalRepaymentAmountText: docTotalRepaymentAmountText,
-            totalInterestChargeText: docTotalInterestChargeText,
-            repaymentDateText: docRepaymentDateText,
-            requestedTenureDays,
-            aprText: docAprText,
-            docKfsRows,
-            legalDefinitions,
-            borrowerRepresentations,
-            repaymentClauses,
-            eventOfDefaultClauses,
-            lenderRightsClauses,
-            miscellaneousClauses,
-            acceptedAt
-        }),
+        html,
         text,
         customerName,
         customerAddress,

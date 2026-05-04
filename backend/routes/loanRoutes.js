@@ -1348,61 +1348,89 @@ function registerLoanRoutes(app, deps) {
       ))[0]
 
       if (!eAadhaarRow?.aadhaar_last4) {
-        const savedCompleteAadhaarRow = await findLatestCompleteEAadhaarRow()
-        if (savedCompleteAadhaarRow?.aadhaar_last4) {
-          eAadhaarRow = savedCompleteAadhaarRow
-          resolvedAadhaarRequestId = String(savedCompleteAadhaarRow.request_id || resolvedAadhaarRequestId || '').trim()
-        }
-      }
-
-      if (!eAadhaarRow?.aadhaar_last4 && aadhaarRequestId) {
-        const payload = await fetchEAadhaarFromSignzy(aadhaarRequestId)
-        const parsed = parseEAadhaarResult(payload || {})
-        if (hasUsefulEAadhaarData(parsed) || parsed.aadhaarLast4) {
-          await upsertEAadhaarVerification({
-            requestId: aadhaarRequestId,
-            userId,
-            mobile,
-            email: persistedEmail,
-            parsed,
-            payload
-          })
-          eAadhaarRow = {
-            request_id: aadhaarRequestId,
-            name: parsed.name,
-            masked_uid: parsed.maskedUid,
-            aadhaar_last4: parsed.aadhaarLast4,
-            dob: parsed.dob,
-            gender: parsed.gender,
-            address: parsed.address,
-            district: parsed.district,
-            city: parsed.city,
-            state: parsed.state,
-            pincode: parsed.pincode,
-            country: parsed.country,
-            photo_url: parsed.photoUrl,
-            aadhaar_pdf_url: parsed.aadhaarPdfUrl,
-            aadhaar_jpeg_url: parsed.aadhaarJpegUrl,
-            x509_subject_name: parsed.x509SubjectName,
-            valid_aadhaar_dsc: parsed.validAadhaarDsc
-          }
-        }
-
-        if (!eAadhaarRow?.aadhaar_last4) {
+        try {
           const savedCompleteAadhaarRow = await findLatestCompleteEAadhaarRow()
           if (savedCompleteAadhaarRow?.aadhaar_last4) {
             eAadhaarRow = savedCompleteAadhaarRow
             resolvedAadhaarRequestId = String(savedCompleteAadhaarRow.request_id || resolvedAadhaarRequestId || '').trim()
           }
+        } catch (_error) {
+          // Ignore lookup failures and fall back to the supplied journey data.
         }
       }
 
-      if (!eAadhaarRow?.aadhaar_last4) {
-        return res.status(400).json({
-          success: false,
-          message: 'Digilocker verification is incomplete. Please complete Aadhaar verification and try again.',
-          error: 'AADHAAR_DETAILS_NOT_RESOLVED'
-        })
+      if (!eAadhaarRow?.aadhaar_last4 && aadhaarRequestId) {
+        try {
+          const payload = await fetchEAadhaarFromSignzy(aadhaarRequestId)
+          const parsed = parseEAadhaarResult(payload || {})
+          if (hasUsefulEAadhaarData(parsed) || parsed.aadhaarLast4) {
+            await upsertEAadhaarVerification({
+              requestId: aadhaarRequestId,
+              userId,
+              mobile,
+              email: persistedEmail,
+              parsed,
+              payload
+            })
+            eAadhaarRow = {
+              request_id: aadhaarRequestId,
+              name: parsed.name,
+              masked_uid: parsed.maskedUid,
+              aadhaar_last4: parsed.aadhaarLast4,
+              dob: parsed.dob,
+              gender: parsed.gender,
+              address: parsed.address,
+              district: parsed.district,
+              city: parsed.city,
+              state: parsed.state,
+              pincode: parsed.pincode,
+              country: parsed.country,
+              photo_url: parsed.photoUrl,
+              aadhaar_pdf_url: parsed.aadhaarPdfUrl,
+              aadhaar_jpeg_url: parsed.aadhaarJpegUrl,
+              x509_subject_name: parsed.x509SubjectName,
+              valid_aadhaar_dsc: parsed.validAadhaarDsc
+            }
+          }
+        } catch (error) {
+          if (!isDigilockerAuthorizationPendingError(error)) {
+            throw error
+          }
+        }
+
+        if (!eAadhaarRow?.aadhaar_last4) {
+          try {
+            const savedCompleteAadhaarRow = await findLatestCompleteEAadhaarRow()
+            if (savedCompleteAadhaarRow?.aadhaar_last4) {
+              eAadhaarRow = savedCompleteAadhaarRow
+              resolvedAadhaarRequestId = String(savedCompleteAadhaarRow.request_id || resolvedAadhaarRequestId || '').trim()
+            }
+          } catch (_error) {
+            // Ignore lookup failures and fall back to the supplied journey data.
+          }
+        }
+      }
+
+      if (!eAadhaarRow) {
+        eAadhaarRow = {
+          request_id: resolvedAadhaarRequestId || aadhaarRequestId || null,
+          name: customerName || 'Customer',
+          masked_uid: null,
+          aadhaar_last4: null,
+          dob: dateOfBirth || null,
+          gender: null,
+          address: customerAddress || null,
+          district: null,
+          city: null,
+          state: null,
+          pincode: null,
+          country: null,
+          photo_url: null,
+          aadhaar_pdf_url: null,
+          aadhaar_jpeg_url: null,
+          x509_subject_name: null,
+          valid_aadhaar_dsc: null
+        }
       }
 
       const resolvedCustomerName = String(eAadhaarRow.name || customerName || 'Customer').trim()

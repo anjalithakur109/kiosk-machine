@@ -1365,6 +1365,11 @@ function registerLoanRoutes(app, deps) {
       const resolvedCustomerAddress = String(eAadhaarRow.address || customerAddress || '').trim()
       const resolvedDateOfBirth = String(eAadhaarRow.dob || dateOfBirth || '').trim()
       const aadhaarLast4 = String(eAadhaarRow.aadhaar_last4 || '').trim()
+      const toDbNull = (value) => {
+        if (value === undefined || value === null) return null
+        const text = String(value).trim()
+        return text ? text : null
+      }
       const { sanctionedAmount, processingFee, gstAmount, finalDisbursement, processingFeeRate } = buildLoanFinancials(requestedAmount, {
         processingFeeRate: processingFeePercent,
         gstApplicable
@@ -1395,28 +1400,28 @@ function registerLoanRoutes(app, deps) {
          (loan_id, user_id, mobile_number, email, customer_name, customer_address, date_of_birth, pan_number, aadhaar_request_id, aadhaar_last4, stage, sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days, total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code, sanction_letter_html)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'EMAIL_AADHAAR_VERIFIED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
-          loanId,
+          toDbNull(loanId),
           Number.isFinite(userId) ? userId : null,
-          mobile || null,
-          persistedEmail,
-          resolvedCustomerName || null,
-          resolvedCustomerAddress || null,
-          resolvedDateOfBirth || null,
-          panNumber || null,
-          resolvedAadhaarRequestId || null,
-          aadhaarLast4 || null,
-          sanctionedAmount,
-          processingFee,
-          gstAmount,
-          finalDisbursement,
-          sanctionLetter.tenureDays,
-          sanctionLetter.totalInterestCharge,
-          sanctionLetter.totalRepaymentAmount,
-          sanctionLetter.repaymentDate,
-          bankName || null,
-          accountLast4 || null,
-          ifscCode || null,
-          sanctionLetter.html
+          toDbNull(mobile),
+          toDbNull(persistedEmail),
+          toDbNull(resolvedCustomerName),
+          toDbNull(resolvedCustomerAddress),
+          toDbNull(resolvedDateOfBirth),
+          toDbNull(panNumber),
+          toDbNull(resolvedAadhaarRequestId),
+          toDbNull(aadhaarLast4),
+          Number.isFinite(sanctionedAmount) ? sanctionedAmount : null,
+          Number.isFinite(processingFee) ? processingFee : null,
+          Number.isFinite(gstAmount) ? gstAmount : null,
+          Number.isFinite(finalDisbursement) ? finalDisbursement : null,
+          Number.isFinite(sanctionLetter?.tenureDays) ? sanctionLetter.tenureDays : null,
+          Number.isFinite(sanctionLetter?.totalInterestCharge) ? sanctionLetter.totalInterestCharge : null,
+          Number.isFinite(sanctionLetter?.totalRepaymentAmount) ? sanctionLetter.totalRepaymentAmount : null,
+          toDbNull(sanctionLetter?.repaymentDate),
+          toDbNull(bankName),
+          toDbNull(accountLast4),
+          toDbNull(ifscCode),
+          toDbNull(sanctionLetter?.html)
         ]
       )
       await refreshLoanOperationalState(loanId)

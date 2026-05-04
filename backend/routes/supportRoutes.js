@@ -750,7 +750,10 @@ function registerSupportRoutes(app, deps) {
           [user.id, mobile, user.email || '']
         )
         let sanctionLetterRows = await db.query(
-          `SELECT loan_id, sanction_letter_html, sanction_letter_sent_at, created_at
+          `SELECT loan_id, customer_name, customer_address, date_of_birth, email, mobile_number, pan_number, aadhaar_last4,
+                  sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days,
+                  total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code,
+                  sanction_letter_html, sanction_letter_sent_at, created_at
            FROM loan_journeys
            WHERE user_id = ? OR mobile_number = ?
            ORDER BY created_at DESC, id DESC
@@ -758,6 +761,15 @@ function registerSupportRoutes(app, deps) {
           [user.id, mobile]
         )
         let latestSanctionLetter = sanctionLetterRows.find((row) => hasMeaningfulSanctionLetterHtml(row?.sanction_letter_html)) || null
+        let latestSanctionLetterHtml = String(latestSanctionLetter?.sanction_letter_html || '').trim()
+
+        if (!latestSanctionLetter && sanctionLetterRows[0]) {
+          const renderedSanctionLetterHtml = buildRenderedSanctionLetterHtml(sanctionLetterRows[0])
+          if (renderedSanctionLetterHtml) {
+            latestSanctionLetter = sanctionLetterRows[0]
+            latestSanctionLetterHtml = renderedSanctionLetterHtml
+          }
+        }
 
         if (!latestSanctionLetter) {
           const ledgerLoanRows = await db.query(
@@ -887,7 +899,6 @@ function registerSupportRoutes(app, deps) {
         const latestCreditReport = creditBureauRows[0] || null
         const parsedCreditSummary = parseJsonObjectSafely(latestCreditReport?.parsed_summary) || {}
         const latestSanctionLetterLoanId = String(latestSanctionLetter?.loan_id || '').trim()
-        const latestSanctionLetterHtml = String(latestSanctionLetter?.sanction_letter_html || '').trim()
         let resolvedSanctionLetter = latestSanctionLetter
         let resolvedSanctionLetterHtml = latestSanctionLetterHtml
 
@@ -925,6 +936,12 @@ function registerSupportRoutes(app, deps) {
             if (documentSanctionLetterRows[0] && hasMeaningfulSanctionLetterHtml(documentSanctionLetterRows[0].sanction_letter_html)) {
               resolvedSanctionLetter = documentSanctionLetterRows[0]
               resolvedSanctionLetterHtml = String(documentSanctionLetterRows[0].sanction_letter_html || '').trim()
+            } else if (documentSanctionLetterRows[0]) {
+              const renderedDocumentHtml = buildRenderedSanctionLetterHtml(documentSanctionLetterRows[0])
+              if (renderedDocumentHtml) {
+                resolvedSanctionLetter = documentSanctionLetterRows[0]
+                resolvedSanctionLetterHtml = renderedDocumentHtml
+              }
             }
           }
         }

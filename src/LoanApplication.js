@@ -339,15 +339,6 @@ const isWithinLast24Hours = (value) => {
     return (Date.now() - parsed.getTime()) <= 24 * 60 * 60 * 1000;
 };
 
-const isMissingTempSelfieErrorMessage = (message) => {
-    const normalized = String(message || '').trim().toLowerCase();
-    if (!normalized) return false;
-
-    return normalized.includes('temporary selfie file was not found')
-        || normalized.includes('please capture your selfie again')
-        || (normalized.includes('face match failed') && normalized.includes('enoent'));
-};
-
 const buildAaCrifFallbackPopupMessage = (currentOffer) => {
     const baseMessage = String(currentOffer?.manualSalaryAccountMessage || '').trim();
     if (!baseMessage) return '';
@@ -3279,20 +3270,6 @@ function LoanApplication() {
         setLivePhoto(null);
     };
 
-    const redirectToSelfieRecapture = (message) => {
-        const fallbackMessage = "Previous selfie expired, please capture again.";
-        setVerificationData((prev) => ({
-            ...prev,
-            selfieTempUrl: '',
-            faceMatchDone: false,
-            faceMatchSimilarity: null
-        }));
-        setSelfieRecaptureBanner(message || fallbackMessage);
-        setLivePhoto(null);
-        setStep(5);
-        showPopup(message || fallbackMessage, "error");
-    };
-
     const submitFinalVerification = async (selfieUrlOverride = '') => {
         const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
         if (isDemoDisbursalUser) {
@@ -3324,51 +3301,11 @@ function LoanApplication() {
         let resolvedAadhaarRequestId = String(
             verificationData?.aadhaarRequestId || loanJourney?.aadhaarRequestId || ''
         ).trim();
-        if (!verificationData.faceMatchDone || selfieUrlOverride) {
-            try {
-                const faceMatchResponse = await fetch(`${baseUrl}/api/face-match/selfie-vs-aadhaar`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        userId: storedUser.id || null,
-                        mobile: storedUser.mobile_number || fetchedData?.mobile || '',
-                        email,
-                        aadhaarRequestId: verificationData?.aadhaarRequestId || loanJourney?.aadhaarRequestId || '',
-                        selfieUrl
-                    })
-                });
-                const faceMatchPayload = await faceMatchResponse.json().catch(() => ({}));
-                if (faceMatchResponse.ok && faceMatchPayload?.matched) {
-                    resolvedAadhaarRequestId = String(
-                        faceMatchPayload?.aadhaarRequestId || resolvedAadhaarRequestId
-                    ).trim();
-                    setVerificationData((prev) => ({
-                        ...prev,
-                        aadhaarRequestId: resolvedAadhaarRequestId || prev.aadhaarRequestId,
-                        faceMatchDone: true,
-                        faceMatchSimilarity: faceMatchPayload?.similarity ?? null,
-                        selfieTempUrl: faceMatchPayload?.selfieUrl || selfieUrl
-                    }));
-                } else {
-                    const faceMatchMessage = faceMatchPayload?.message || "Selfie match could not be completed right now.";
-                    if (isMissingTempSelfieErrorMessage(faceMatchMessage)) {
-                        redirectToSelfieRecapture(faceMatchMessage);
-                        return false;
-                    }
-                    showPopup(`Selfie match skipped: ${faceMatchMessage}`, "warning");
-                    setVerificationData((prev) => ({
-                        ...prev,
-                        selfieTempUrl: prev.selfieTempUrl || selfieUrl
-                    }));
-                }
-            } catch (error) {
-                showPopup(`Selfie match skipped: ${error.message || 'verification unavailable'}`, "warning");
-                setVerificationData((prev) => ({
-                    ...prev,
-                    selfieTempUrl: prev.selfieTempUrl || selfieUrl
-                }));
-            }
-        }
+        // Face match is advisory only. Keep the selfie for the journey and continue.
+        setVerificationData((prev) => ({
+            ...prev,
+            selfieTempUrl: prev.selfieTempUrl || selfieUrl
+        }));
         const selectedOfferAmount = Number(String(selectedOffer?.amount || '').replace(/[^\d.-]/g, '')) || 0;
         const requestedJourneyAmount = Number(selectedOfferAmount || selectedAmount || approvedLimitAmount || requestedAmount || 0);
         const requestAmount = approvedLimitAmount > 0

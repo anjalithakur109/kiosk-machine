@@ -127,15 +127,6 @@ function createSmsService({
     return new URLSearchParams(payload).toString()
   }
 
-  function isTimeoutError(error) {
-    const code = String(error?.code || '').trim().toUpperCase()
-    const message = String(error?.message || '').toLowerCase()
-    return code === 'ETIMEDOUT'
-      || code === 'ESOCKETTIMEDOUT'
-      || message.includes('timed out')
-      || message.includes('timeout')
-  }
-
   function isSmsSuccess(response = {}) {
     if (!response || response.statusCode < 200 || response.statusCode >= 300) {
       return false
@@ -158,40 +149,23 @@ function createSmsService({
       payload.template_id = templateIdOverride
     }
 
-    const fallbackUrl = providerConfig.method === 'GET'
-      ? `${providerConfig.apiUrl}?${toFormUrlEncoded(payload)}`
-      : providerConfig.apiUrl
-
     if (providerConfig.method === 'GET') {
-      const url = fallbackUrl
-      try {
-        return await sendSmsRequest(url)
-      } catch (error) {
-        if (!isTimeoutError(error)) throw error
-        return sendSmsViaCurl(url, 'GET')
-      }
+      const formBody = toFormUrlEncoded(payload)
+      const url = `${providerConfig.apiUrl}?${formBody}`
+      return sendSmsRequest(url)
     }
 
     const requestBody = providerConfig.contentType === 'application/json'
       ? JSON.stringify(payload)
       : toFormUrlEncoded(payload)
 
-    try {
-      return await sendHttpRequest(providerConfig.apiUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': providerConfig.contentType,
-          'Content-Length': Buffer.byteLength(requestBody)
-        }
-      }, requestBody)
-    } catch (error) {
-      if (!isTimeoutError(error)) throw error
-      return sendSmsViaCurl(providerConfig.apiUrl, 'POST', toFormUrlEncoded(payload))
-        .catch((curlError) => {
-          const curlMessage = String(curlError?.message || curlError || '').trim()
-          throw new Error(curlMessage || error.message || 'SMS provider request timed out')
-        })
-    }
+    return sendHttpRequest(providerConfig.apiUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': providerConfig.contentType,
+        'Content-Length': Buffer.byteLength(requestBody)
+      }
+    }, requestBody)
   }
 
   function logOtpEvent(channel, event, context = {}) {

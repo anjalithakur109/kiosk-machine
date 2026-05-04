@@ -1304,6 +1304,40 @@ function registerLoanRoutes(app, deps) {
       }
       const persistedEmail = resolvedEmail || ''
 
+      const findLatestCompleteEAadhaarRow = async () => {
+        const conditions = ['aadhaar_last4 IS NOT NULL']
+        const params = []
+
+        if (aadhaarRequestId) {
+          conditions.push('request_id = ?')
+          params.push(aadhaarRequestId)
+        }
+        if (Number.isFinite(userId)) {
+          conditions.push('user_id = ?')
+          params.push(userId)
+        }
+        if (mobile) {
+          conditions.push('mobile_number = ?')
+          params.push(mobile)
+        }
+        if (persistedEmail) {
+          conditions.push('email = ?')
+          params.push(persistedEmail)
+        }
+
+        const rows = await db.query(
+          `SELECT request_id, name, masked_uid, aadhaar_last4, dob, gender, address, district, city, state, pincode, country,
+                  photo_url, aadhaar_pdf_url, aadhaar_jpeg_url, x509_subject_name, valid_aadhaar_dsc, response_payload
+           FROM e_aadhaar_verifications
+           WHERE ${conditions.join(' OR ')}
+           ORDER BY updated_at DESC, id DESC
+           LIMIT 1`,
+          params
+        )
+        return rows[0] || null
+      }
+
+      let resolvedAadhaarRequestId = aadhaarRequestId
       let eAadhaarRow = (await db.query(
         `SELECT request_id, name, masked_uid, aadhaar_last4, dob, gender, address, district, city, state, pincode, country,
                 photo_url, aadhaar_pdf_url, aadhaar_jpeg_url, x509_subject_name, valid_aadhaar_dsc, response_payload
@@ -1313,7 +1347,15 @@ function registerLoanRoutes(app, deps) {
         [aadhaarRequestId]
       ))[0]
 
-      if (!eAadhaarRow || !eAadhaarRow.aadhaar_last4) {
+      if (!eAadhaarRow?.aadhaar_last4) {
+        const savedCompleteAadhaarRow = await findLatestCompleteEAadhaarRow()
+        if (savedCompleteAadhaarRow?.aadhaar_last4) {
+          eAadhaarRow = savedCompleteAadhaarRow
+          resolvedAadhaarRequestId = String(savedCompleteAadhaarRow.request_id || resolvedAadhaarRequestId || '').trim()
+        }
+      }
+
+      if (!eAadhaarRow?.aadhaar_last4 && aadhaarRequestId) {
         const payload = await fetchEAadhaarFromSignzy(aadhaarRequestId)
         const parsed = parseEAadhaarResult(payload || {})
         if (hasUsefulEAadhaarData(parsed) || parsed.aadhaarLast4) {
@@ -1343,6 +1385,14 @@ function registerLoanRoutes(app, deps) {
             aadhaar_jpeg_url: parsed.aadhaarJpegUrl,
             x509_subject_name: parsed.x509SubjectName,
             valid_aadhaar_dsc: parsed.validAadhaarDsc
+          }
+        }
+
+        if (!eAadhaarRow?.aadhaar_last4) {
+          const savedCompleteAadhaarRow = await findLatestCompleteEAadhaarRow()
+          if (savedCompleteAadhaarRow?.aadhaar_last4) {
+            eAadhaarRow = savedCompleteAadhaarRow
+            resolvedAadhaarRequestId = String(savedCompleteAadhaarRow.request_id || resolvedAadhaarRequestId || '').trim()
           }
         }
       }
@@ -1397,7 +1447,7 @@ function registerLoanRoutes(app, deps) {
           resolvedCustomerAddress || null,
           resolvedDateOfBirth || null,
           panNumber || null,
-          aadhaarRequestId || null,
+          resolvedAadhaarRequestId || null,
           aadhaarLast4 || null,
           sanctionedAmount,
           processingFee,
@@ -1448,7 +1498,7 @@ function registerLoanRoutes(app, deps) {
         eventStatus: 'SUCCESS',
         eventMessage: 'Loan journey created successfully',
         requestPayload: {
-          aadhaarRequestId,
+          aadhaarRequestId: resolvedAadhaarRequestId,
           requestedAmount,
           tenureDays
         }
@@ -1466,7 +1516,7 @@ function registerLoanRoutes(app, deps) {
           email: persistedEmail,
           mobile,
           panNumber,
-          aadhaarRequestId,
+          aadhaarRequestId: resolvedAadhaarRequestId,
           aadhaarLast4,
           bankName,
           ifscCode,

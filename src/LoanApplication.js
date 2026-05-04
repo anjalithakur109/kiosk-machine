@@ -3816,7 +3816,12 @@ function LoanApplication() {
         tenureDays,
         hasProcessorFeeDiscount
     });
-    const sanctionPreviewHtml = storedSanctionLetterHtml.includes('Borrower Acceptance')
+    const storedSanctionLetterLooksCurrent = Boolean(
+        storedSanctionLetterHtml
+        && resolvedCustomerName
+        && storedSanctionLetterHtml.includes(resolvedCustomerName)
+    );
+    const sanctionPreviewHtml = storedSanctionLetterLooksCurrent
         ? storedSanctionLetterHtml
         : refreshedSanctionPreviewHtml;
     const getJourneyPosition = () => {

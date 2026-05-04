@@ -389,7 +389,9 @@ function registerSupportRoutes(app, deps) {
       4: 'SELFIE_CAPTURE',
       5: 'DIGILOCKER_AADHAAR',
       6: 'LOAN_SUMMARY',
-      7: 'DISBURSAL'
+      7: 'PENNY_DROP',
+      8: 'DISBURSEMENT_READY',
+      9: 'DISBURSED'
     }
 
     if (journeyState?.aadhaarFetchState?.fetched) return 'DIGILOCKER_AADHAAR'

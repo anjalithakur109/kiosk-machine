@@ -2195,6 +2195,12 @@ function registerLoanRoutes(app, deps) {
     const loanId = String(req.params?.loanId || '').trim()
     const token = String(req.query?.token || '').trim()
 
+    res.set({
+      'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+      Pragma: 'no-cache',
+      Expires: '0'
+    })
+
     if (!loanId) {
       return res.status(400).json({ success: false, message: 'loanId is required' })
     }
@@ -2294,6 +2300,12 @@ function registerLoanRoutes(app, deps) {
   app.get('/api/loan-journey/sanction-letter/:loanId/view', async (req, res) => {
     const loanId = String(req.params?.loanId || '').trim()
     const token = String(req.query?.token || '').trim()
+
+    res.set({
+      'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+      Pragma: 'no-cache',
+      Expires: '0'
+    })
 
     if (!loanId) {
       return res.status(400).json({ success: false, message: 'loanId is required' })

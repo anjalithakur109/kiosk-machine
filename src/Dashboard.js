@@ -371,8 +371,13 @@ function Dashboard() {
     };
     const latestSanctionLetter = user.latestSanctionLetter || null;
     const latestSanctionLetterHtml = String(latestSanctionLetter?.html || '').trim();
-    const latestSanctionLetterHasAcceptanceBlock = latestSanctionLetterHtml.includes('Borrower Acceptance');
-    const sanctionLetterPreviewHtml = latestSanctionLetterHasAcceptanceBlock ? latestSanctionLetterHtml : '';
+    const currentCustomerName = String(user.name || '').trim();
+    const latestSanctionLetterLooksCurrent = Boolean(
+        latestSanctionLetterHtml
+        && currentCustomerName
+        && latestSanctionLetterHtml.includes(currentCustomerName)
+    );
+    const sanctionLetterPreviewHtml = latestSanctionLetterLooksCurrent ? latestSanctionLetterHtml : '';
     const sanctionLetterPreviewUrl = latestSanctionLetter?.viewUrl || null;
     const hasCurrentOffer = Number(user.currentOfferAmount || 0) > 0 && user.currentOfferEligible;
     const displayedOfferAmount = hasCurrentOffer ? Number(user.currentOfferAmount || 0) : 0;

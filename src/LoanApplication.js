@@ -1403,8 +1403,8 @@ function LoanApplication() {
     const displayMobileNumber = String(fetchedData?.mobile || '').trim();
     const displayPanNumber = String(fetchedData?.pan || '').trim().toUpperCase();
     const hasStoredAadhaarVerification = Boolean(
-        String(fetchedData?.aadhaarLast4 || '').trim()
-        || String(aadhaarFetchState.details?.aadhaarLast4 || '').trim()
+        fetchedData?.aadhaarVerification
+        || aadhaarFetchState.details
     );
     const isAadhaarVerified = Boolean(hasStoredAadhaarVerification);
 
@@ -1923,7 +1923,6 @@ function LoanApplication() {
                 const camsProfile = d.user.cams_profile || null;
                 const aaStatus = d.user.aa_status || null;
                 const normalizedAadhaarState = savedAadhaar?.requestId
-                    && savedAadhaar?.aadhaarLast4
                     ? {
                         loading: false,
                         fetched: true,
@@ -1957,6 +1956,7 @@ function LoanApplication() {
                     panAddress: d.user.pan_address || '',
                     creditReport: d.user.credit_report || null,
                     aadhaarLast4: d.user.aadhaar_last4 || '',
+                    aadhaarVerification: d.user.aadhaar_verification || null,
                     camsProfile,
                     aaStatus,
                     marketingLimit: Number(d.user.marketing_limit || d.user.loan_target || 0),
@@ -1990,7 +1990,7 @@ function LoanApplication() {
                         };
                     });
                 }
-                if (savedAadhaar?.aadhaarLast4) {
+                if (savedAadhaar) {
                     setAadhaarFetchState({
                         loading: false,
                         fetched: true,

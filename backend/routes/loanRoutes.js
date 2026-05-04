@@ -1441,9 +1441,9 @@ function registerLoanRoutes(app, deps) {
         valid_aadhaar_dsc: null
       }
 
-      const resolvedCustomerName = String(eAadhaarRow.name || customerName || 'Customer').trim()
-      const resolvedCustomerAddress = String(eAadhaarRow.address || customerAddress || '').trim()
-      const resolvedDateOfBirth = String(eAadhaarRow.dob || dateOfBirth || '').trim()
+      const resolvedCustomerName = String(customerName || eAadhaarRow.name || 'Customer').trim()
+      const resolvedCustomerAddress = String(customerAddress || eAadhaarRow.address || '').trim()
+      const resolvedDateOfBirth = String(dateOfBirth || eAadhaarRow.dob || '').trim()
       const aadhaarLast4 = String(eAadhaarRow.aadhaar_last4 || '').trim()
       const toDbNull = (value) => {
         if (value === undefined || value === null) return null

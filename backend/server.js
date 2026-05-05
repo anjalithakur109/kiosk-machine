@@ -10583,6 +10583,7 @@ registerLoanRoutes(app, {
     insertGeneralWebhookLog,
     insertPayuWebhookEvent,
     insertEsignLog,
+    SIGNZY_ONBOARDING_CALLBACK_SECRET,
     appendLoanLedgerEntry
 });
 

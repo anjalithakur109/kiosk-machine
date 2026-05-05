@@ -1382,6 +1382,8 @@ function LoanApplication() {
     const digilockerPollingRequestRef = useRef('');
     const borrowerSignatureCanvasRef = useRef(null);
     const borrowerSignatureStrokeRef = useRef({ drawing: false, lastX: 0, lastY: 0 });
+    // Persists drawn strokes as a data URL so re-renders (e.g. consent checkbox toggle) don't wipe the canvas
+    const borrowerSignatureDataRef = useRef('');
     const digilockerPollingStartedAtRef = useRef(0);
     const digilockerStatusRequestRef = useRef({ inFlight: false, requestId: '' });
     const digilockerTerminalRequestRef = useRef('');
@@ -1585,6 +1587,18 @@ function LoanApplication() {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
+        // Restore previously drawn strokes if they exist
+        const savedDataUrl = borrowerSignatureDataRef.current;
+        if (savedDataUrl) {
+            const img = new Image();
+            img.onload = () => {
+                ctx.setTransform(1, 0, 0, 1, 0, 0);
+                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            };
+            img.src = savedDataUrl;
+            borrowerSignatureStrokeRef.current = { drawing: false, lastX: 0, lastY: 0 };
+            return;
+        }
         ctx.strokeStyle = '#cbd5e1';
         ctx.lineWidth = 2;
         ctx.setLineDash([8, 8]);
@@ -1661,8 +1675,14 @@ function LoanApplication() {
     }, [getBorrowerSignaturePoint]);
     const endBorrowerSignatureStroke = useCallback(() => {
         borrowerSignatureStrokeRef.current.drawing = false;
+        // Snapshot the canvas after each stroke so it survives React re-renders
+        const canvas = borrowerSignatureCanvasRef.current;
+        if (canvas) {
+            borrowerSignatureDataRef.current = canvas.toDataURL('image/png');
+        }
     }, []);
     const clearBorrowerSignature = () => {
+        borrowerSignatureDataRef.current = ''; // clear saved strokes before redrawing
         setBorrowerSignaturePresent(false);
         setBorrowerSignaturePreviewDataUrl('');
         setBorrowerSignaturePreviewSignedAtText('');
@@ -3668,6 +3688,27 @@ function LoanApplication() {
             const signatureDataUrl = captureBorrowerSignatureDataUrl();
             if (!signatureDataUrl) {
                 showPopup('Please draw your signature in the box before continuing.', 'error');
+                return;
+            }
+
+            // Demo flow: skip the API call since the demo loanId doesn't exist in the DB
+            if (isDemoDisbursalUser) {
+                const demoSignedAtText = new Date().toLocaleString('en-IN', {
+                    weekday: 'short', day: '2-digit', month: 'short', year: 'numeric',
+                    hour: '2-digit', minute: '2-digit', second: '2-digit', timeZoneName: 'short'
+                });
+                setBorrowerSignaturePreviewDataUrl(signatureDataUrl);
+                setBorrowerSignaturePreviewSignedAtText(demoSignedAtText);
+                setBorrowerSignatureSubmitted(true);
+                if (borrowerSignatureStorageKey) {
+                    try {
+                        localStorage.setItem(
+                            borrowerSignatureStorageKey,
+                            JSON.stringify({ dataUrl: signatureDataUrl, signedAtText: demoSignedAtText })
+                        );
+                    } catch (_error) {}
+                }
+                setPennyDropStatus({ started: false, completed: false, message: '' });
                 return;
             }
 

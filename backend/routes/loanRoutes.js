@@ -355,9 +355,10 @@ function registerLoanRoutes(app, deps) {
       return {
         source: 'sanction_letter_documents',
         row: {
+          ...(journeyRows[0] || {}),
           loan_id: documentRows[0].loan_id,
-          user_id: documentRows[0].user_id ?? null,
-          sanction_letter_html: documentRows[0].sanction_letter_html || '',
+          user_id: documentRows[0].user_id ?? journeyRows[0]?.user_id ?? null,
+          sanction_letter_html: documentRows[0].sanction_letter_html || journeyRows[0]?.sanction_letter_html || '',
           sanction_letter_sent_at: documentRows[0].sanction_letter_sent_at || null
         }
       }

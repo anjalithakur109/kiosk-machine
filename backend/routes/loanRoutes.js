@@ -1806,6 +1806,7 @@ function registerLoanRoutes(app, deps) {
         toDbNull(bankName),
         toDbNull(accountLast4),
         toDbNull(ifscCode),
+        toDbNull(productCode),
         toDbNull(sanctionLetter?.html)
       ]
 

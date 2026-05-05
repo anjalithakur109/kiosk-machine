@@ -1684,29 +1684,6 @@ function LoanApplication() {
             setShowSanctionPreview(false);
         }
     }, [step]);
-    useEffect(() => {
-        if (step !== 6 || !borrowerSignatureSubmitted || !borrowerSignaturePreviewDataUrl) return undefined;
-        const canvas = borrowerSignatureCanvasRef.current;
-        if (!canvas) return undefined;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return undefined;
-        const image = new Image();
-        image.onload = () => {
-            const displayWidth = canvas.offsetWidth || 600;
-            const displayHeight = canvas.offsetHeight || 180;
-            const ratio = Math.max(1, Math.floor(window.devicePixelRatio || 1));
-            canvas.width = Math.round(displayWidth * ratio);
-            canvas.height = Math.round(displayHeight * ratio);
-            ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-            ctx.fillStyle = '#ffffff';
-            ctx.fillRect(0, 0, displayWidth, displayHeight);
-            ctx.drawImage(image, 0, 0, displayWidth, displayHeight);
-        };
-        image.src = borrowerSignaturePreviewDataUrl;
-        return () => {
-            image.onload = null;
-        };
-    }, [step, borrowerSignatureSubmitted, borrowerSignaturePreviewDataUrl]);
     const persistMoneyoneJourneyCallback = useEffectEvent(async ({
         debugEvent = '',
         skipDedupe = false,
@@ -4934,56 +4911,78 @@ function LoanApplication() {
                                         Clear
                                     </button>
                                 </div>
-                                <canvas
-                                    ref={borrowerSignatureCanvasRef}
-                                    width={900}
-                                    height={220}
-                                    draggable={false}
-                                    style={{
-                                        width: '100%',
-                                        height: '220px',
-                                        border: '1px solid #cbd5e1',
-                                        borderRadius: '14px',
-                                        touchAction: 'none',
-                                        userSelect: 'none',
-                                        WebkitUserSelect: 'none',
-                                        WebkitTouchCallout: 'none',
-                                        pointerEvents: borrowerSignatureSubmitted ? 'none' : 'auto',
-                                        background: '#fff',
-                                        display: 'block'
-                                    }}
-                                    onPointerDown={(event) => {
-                                        if (typeof event.preventDefault === 'function') event.preventDefault();
-                                        event.currentTarget.setPointerCapture?.(event.pointerId);
-                                        startBorrowerSignatureStroke(event);
-                                    }}
-                                    onPointerMove={(event) => {
-                                        if (typeof event.preventDefault === 'function') event.preventDefault();
-                                        continueBorrowerSignatureStroke(event);
-                                    }}
-                                    onPointerUp={(event) => {
-                                        if (typeof event.preventDefault === 'function') event.preventDefault();
-                                        endBorrowerSignatureStroke(event);
-                                    }}
-                                    onPointerLeave={() => endBorrowerSignatureStroke()}
-                                    onPointerCancel={() => endBorrowerSignatureStroke()}
-                                    onTouchStart={(event) => {
-                                        if (typeof event.preventDefault === 'function') event.preventDefault();
-                                        startBorrowerSignatureStroke(event);
-                                    }}
-                                    onTouchMove={(event) => {
-                                        if (typeof event.preventDefault === 'function') event.preventDefault();
-                                        continueBorrowerSignatureStroke(event);
-                                    }}
-                                    onTouchEnd={(event) => {
-                                        if (typeof event.preventDefault === 'function') event.preventDefault();
-                                        endBorrowerSignatureStroke(event);
-                                    }}
-                                    onTouchCancel={() => endBorrowerSignatureStroke()}
-                                />
-                                <div style={{ marginTop: '8px', color: borrowerSignaturePresent ? '#16a34a' : '#94a3b8', fontSize: '0.9rem', fontWeight: 600 }}>
-                                    {borrowerSignaturePresent ? 'Signature captured' : 'Signature pending'}
-                                </div>
+                                {!borrowerSignatureSubmitted ? (
+                                    <>
+                                        <canvas
+                                            ref={borrowerSignatureCanvasRef}
+                                            width={900}
+                                            height={220}
+                                            draggable={false}
+                                            style={{
+                                                width: '100%',
+                                                height: '220px',
+                                                border: '1px solid #cbd5e1',
+                                                borderRadius: '14px',
+                                                touchAction: 'none',
+                                                userSelect: 'none',
+                                                WebkitUserSelect: 'none',
+                                                WebkitTouchCallout: 'none',
+                                                pointerEvents: 'auto',
+                                                background: '#fff',
+                                                display: 'block'
+                                            }}
+                                            onPointerDown={(event) => {
+                                                if (typeof event.preventDefault === 'function') event.preventDefault();
+                                                event.currentTarget.setPointerCapture?.(event.pointerId);
+                                                startBorrowerSignatureStroke(event);
+                                            }}
+                                            onPointerMove={(event) => {
+                                                if (typeof event.preventDefault === 'function') event.preventDefault();
+                                                continueBorrowerSignatureStroke(event);
+                                            }}
+                                            onPointerUp={(event) => {
+                                                if (typeof event.preventDefault === 'function') event.preventDefault();
+                                                endBorrowerSignatureStroke(event);
+                                            }}
+                                            onPointerLeave={() => endBorrowerSignatureStroke()}
+                                            onPointerCancel={() => endBorrowerSignatureStroke()}
+                                            onTouchStart={(event) => {
+                                                if (typeof event.preventDefault === 'function') event.preventDefault();
+                                                startBorrowerSignatureStroke(event);
+                                            }}
+                                            onTouchMove={(event) => {
+                                                if (typeof event.preventDefault === 'function') event.preventDefault();
+                                                continueBorrowerSignatureStroke(event);
+                                            }}
+                                            onTouchEnd={(event) => {
+                                                if (typeof event.preventDefault === 'function') event.preventDefault();
+                                                endBorrowerSignatureStroke(event);
+                                            }}
+                                            onTouchCancel={() => endBorrowerSignatureStroke()}
+                                        />
+                                        <div style={{ marginTop: '8px', color: borrowerSignaturePresent ? '#16a34a' : '#94a3b8', fontSize: '0.9rem', fontWeight: 600 }}>
+                                            {borrowerSignaturePresent ? 'Signature captured' : 'Signature pending'}
+                                        </div>
+                                    </>
+                                ) : (
+                                    <>
+                                        <div style={{ width: '100%', minHeight: '220px', border: '1px solid #cbd5e1', borderRadius: '14px', background: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px' }}>
+                                            <img
+                                                src={borrowerSignaturePreviewDataUrl}
+                                                alt="Borrower signature preview"
+                                                style={{ maxWidth: '100%', maxHeight: '180px', objectFit: 'contain', display: 'block' }}
+                                            />
+                                        </div>
+                                        <div style={{ marginTop: '8px', color: '#16a34a', fontSize: '0.9rem', fontWeight: 600 }}>
+                                            Signature saved
+                                        </div>
+                                        {borrowerSignaturePreviewSignedAtText ? (
+                                            <div style={{ marginTop: '4px', color: '#64748b', fontSize: '0.85rem', fontWeight: 500 }}>
+                                                Saved on: {borrowerSignaturePreviewSignedAtText}
+                                            </div>
+                                        ) : null}
+                                    </>
+                                )}
                             </div>
 
                             <div className="form-group" style={{ marginTop: '16px' }}>

@@ -244,7 +244,7 @@ const buildSanctionLetterPreviewHtml = ({
                 </div>
                 <div style="margin-top:18px;padding:16px 18px;border-radius:14px;background:#fff7ed;border:1px solid #fed7aa;font-size:13px;line-height:1.8;color:#7c2d12;">
                     <div style="font-size:12px;font-weight:800;letter-spacing:0.12em;text-transform:uppercase;color:#9a3412;margin-bottom:8px;">Borrower Acceptance</div>
-                    ${String(borrowerSignatureDataUri || '').trim() ? `<div style="margin:0 0 8px;"><img src="${escapeSanctionHtml(String(borrowerSignatureDataUri || '').trim())}" alt="Borrower signature" style="max-width:150px;max-height:64px;object-fit:contain;display:block;" /></div>` : ''}
+                    ${String(borrowerSignatureDataUri || '').trim() ? `<div style="margin:0 0 12px;"><img src="${escapeSanctionHtml(String(borrowerSignatureDataUri || '').trim())}" alt="Borrower signature" style="max-width:260px;max-height:100px;width:auto;height:auto;object-fit:contain;display:block;" /></div>` : ''}
                     <div><strong>Accepted by:</strong> ${escapeSanctionHtml(customerName || 'Customer')}</div>
                     <div>I accept the sanction letter and commercial terms.</div>
                     <div><strong>Accepted on:</strong> ${escapeSanctionHtml(borrowerSignatureSignedAtText || formatSanctionDateText(sanctionDate))}</div>
@@ -1668,6 +1668,14 @@ function LoanApplication() {
         };
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
+        // On the very first stroke, wipe out the placeholder hint text and dashed border
+        // so they are never baked into the captured signature image.
+        if (!borrowerSignatureDataRef.current) {
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
         ctx.strokeStyle = '#0f172a';
         ctx.lineWidth = Math.max(2, canvas.width / 220);
         ctx.lineJoin = 'round';

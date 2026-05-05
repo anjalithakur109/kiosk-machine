@@ -189,6 +189,8 @@ function buildSanctionLetterDocHtml({
     borrowerAddressHtml,
     borrowerMobileHtml,
     borrowerPanHtml,
+    borrowerSignatureDataUri = null,
+    borrowerSignatureSignedAtText = null,
     lenderNameHtml,
     brandNameHtml,
     supportEmailHtml,
@@ -223,6 +225,8 @@ function buildSanctionLetterDocHtml({
     const hasHeaderLogo = Boolean(SANCTION_LETTER_HEADER_LOGO_DATA_URI);
     const hasFooterBanner = Boolean(SANCTION_LETTER_FOOTER_BANNER_DATA_URI);
     const hasSignature = Boolean(SANCTION_LETTER_SIGNATURE_DATA_URI);
+    const safeBorrowerSignatureDataUri = escapeHtml(String(borrowerSignatureDataUri || '').trim());
+    const hasBorrowerSignature = Boolean(String(borrowerSignatureDataUri || '').trim());
     const renderList = (items) => `
         <ul style="margin:0;padding-left:18px;font-size:11pt;line-height:1.45;color:#111;">
             ${items.map((item) => `<li style="margin:0 0 6px;">${escapeHtml(item)}</li>`).join('')}
@@ -246,9 +250,10 @@ function buildSanctionLetterDocHtml({
             <div style="margin-top:16px;text-align:center;border-top:1px solid #d1d5db;padding-top:12px;">
                 <div style="display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:flex-end;margin:8px 0 10px;">
                     <div style="min-width:240px;font-size:11pt;line-height:1.35;text-align:left;">
+                        ${hasBorrowerSignature ? `<div style="margin:0 0 8px;"><img src="${safeBorrowerSignatureDataUri}" alt="Borrower signature" style="max-width:140px;max-height:60px;object-fit:contain;display:block;" /></div>` : ''}
                         <div><strong>Borrower Acceptance:</strong> ${borrowerNameHtml}</div>
                         <div>I accept the sanction letter and commercial terms.</div>
-                        <div><strong>Accepted on:</strong> ${escapeHtml(acceptedAt)}</div>
+                        <div><strong>Accepted on:</strong> ${escapeHtml(borrowerSignatureSignedAtText || acceptedAt)}</div>
                     </div>
                     <div style="min-width:220px;font-size:11pt;line-height:1.35;text-align:right;margin-left:auto;">
                         <div style="margin-bottom:6px;">Kind Regards</div>
@@ -1420,7 +1425,7 @@ async function attemptSanctionEmailForLoan(loanId) {
         `SELECT loan_id, email, mobile_number, customer_name, customer_address, date_of_birth, pan_number, aadhaar_last4,
                 sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days,
                 total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4,
-                ifsc_code, sanction_letter_html
+                ifsc_code, sanction_letter_html, borrower_signature_data, borrower_signature_signed_at
          FROM loan_journeys
          WHERE loan_id = ?
          LIMIT 1`,
@@ -1481,6 +1486,8 @@ async function attemptSanctionEmailForLoan(loanId) {
         customerName: row.customer_name,
         customerAddress: row.customer_address,
         dateOfBirth: row.date_of_birth,
+        borrowerSignatureDataUri: row.borrower_signature_data || null,
+        borrowerSignatureSignedAt: row.borrower_signature_signed_at || null,
         mobile: row.mobile_number,
         email: normalizedEmail,
         panNumber: row.pan_number,
@@ -3896,6 +3903,8 @@ const buildSanctionLetterTemplateHtml = ({
     customerAddress,
     dateOfBirth,
     disbursedAt = null,
+    borrowerSignatureDataUri = null,
+    borrowerSignatureSignedAt = null,
     mobile,
     email,
     panNumber,
@@ -4006,11 +4015,25 @@ const buildSanctionLetterTemplateHtml = ({
     const resolvedGrievanceEmailHtml = grievanceEmailHtml || escapeHtml(String(process.env.GRIEVANCE_EMAIL || process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'grievance@example.com').trim());
     const resolvedSignatoryNameHtml = signatoryNameHtml || escapeHtml('Rahul Sharma');
     const resolvedSignatoryRoleHtml = signatoryRoleHtml || escapeHtml('Authorized Signatory');
+    const borrowerSignatureSignedAtText = borrowerSignatureSignedAt
+        ? new Date(borrowerSignatureSignedAt).toLocaleString('en-IN', {
+            weekday: 'short',
+            day: '2-digit',
+            month: 'short',
+            year: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            timeZoneName: 'short'
+        })
+        : null;
     const html = buildSanctionLetterDocHtml({
         borrowerNameHtml,
         borrowerAddressHtml,
         borrowerMobileHtml,
         borrowerPanHtml,
+        borrowerSignatureDataUri: String(borrowerSignatureDataUri || '').trim() || null,
+        borrowerSignatureSignedAtText,
         lenderNameHtml: escapeHtml('Pawansut Holding Limited'),
         brandNameHtml: escapeHtml('Finncube Credit Services Pvt Ltd'),
         supportEmailHtml: resolvedSupportEmailHtml,
@@ -4191,6 +4214,8 @@ const buildSanctionLetterContent = ({
     customerAddress,
     dateOfBirth,
     disbursedAt = null,
+    borrowerSignatureDataUri = null,
+    borrowerSignatureSignedAt = null,
     mobile,
     email,
     panNumber,
@@ -4308,6 +4333,8 @@ const buildSanctionLetterContent = ({
         borrowerMobileHtml,
         borrowerPanHtml,
         disbursedAt,
+        borrowerSignatureDataUri,
+        borrowerSignatureSignedAt,
         lenderNameHtml: escapeHtml('Pawansut Holding Limited'),
         brandNameHtml: escapeHtml('Finncube Credit Services Pvt Ltd'),
         supportEmailHtml,
@@ -4329,6 +4356,8 @@ const buildSanctionLetterContent = ({
         totalRepaymentAmountText,
         totalInterestChargeText,
         repaymentDateText: escapeHtml(repaymentDateText),
+        borrowerSignatureDataUri: String(borrowerSignatureDataUri || '').trim() || null,
+        borrowerSignatureSignedAt: borrowerSignatureSignedAt || null,
         requestedTenureDays,
         aprText: `${aprPercent.toFixed(2)}%`,
         docKfsRows,
@@ -5281,6 +5310,10 @@ async function ensureLoanJourneysTable() {
             ifsc_code VARCHAR(11) NULL,
             sanction_letter_html LONGTEXT NULL,
             sanction_letter_sent_at DATETIME NULL,
+            borrower_signature_data LONGTEXT NULL,
+            borrower_signature_signed_at DATETIME NULL,
+            borrower_signature_ip_address VARCHAR(64) NULL,
+            borrower_signature_user_agent VARCHAR(512) NULL,
             aadhaar_esign_request_id VARCHAR(100) NULL,
             aadhaar_esign_url TEXT NULL,
             aadhaar_esign_status VARCHAR(32) NULL,
@@ -5314,6 +5347,10 @@ async function ensureLoanJourneysTable() {
     await ensureTableColumn('loan_journeys', 'aadhaar_esign_signed_pdf_url', 'TEXT NULL');
     await ensureTableColumn('loan_journeys', 'aadhaar_esign_completed_at', 'DATETIME NULL');
     await ensureTableColumn('loan_journeys', 'aadhaar_esign_callback_payload', 'JSON NULL');
+    await ensureTableColumn('loan_journeys', 'borrower_signature_data', 'LONGTEXT NULL');
+    await ensureTableColumn('loan_journeys', 'borrower_signature_signed_at', 'DATETIME NULL');
+    await ensureTableColumn('loan_journeys', 'borrower_signature_ip_address', 'VARCHAR(64) NULL');
+    await ensureTableColumn('loan_journeys', 'borrower_signature_user_agent', 'VARCHAR(512) NULL');
 
     await db.execute(
         `DELETE lj
@@ -5435,7 +5472,7 @@ async function backfillSanctionLetterHtmlTable() {
             `SELECT loan_id, user_id, customer_name, customer_address, date_of_birth, email, mobile_number,
                     pan_number, aadhaar_last4, sanctioned_amount, processing_fee, gst_amount, final_disbursement,
                     tenure_days, total_interest_charge, total_repayment_amount, repayment_date, bank_name,
-                    account_last4, ifsc_code
+                    account_last4, ifsc_code, borrower_signature_data, borrower_signature_signed_at
              FROM loan_journeys
              WHERE loan_id IS NOT NULL
              ORDER BY created_at ASC, id ASC`
@@ -5488,6 +5525,8 @@ async function backfillSanctionLetterHtmlTable() {
                 customerName: row.customer_name,
                 customerAddress: row.customer_address,
                 dateOfBirth: row.date_of_birth,
+                borrowerSignatureDataUri: row.borrower_signature_data || null,
+                borrowerSignatureSignedAt: row.borrower_signature_signed_at || null,
                 email: row.email,
                 mobile: row.mobile_number,
                 panNumber: row.pan_number,

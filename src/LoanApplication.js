@@ -1305,7 +1305,6 @@ function LoanApplication() {
             stopDigilockerPolling({ closePopup: true, clearSession: true });
             stopMoneyonePolling();
             stopAaStatusPolling();
-            stopAadhaarEsignPolling();
             const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
             if (autoSaveTimeoutRef.current) {
                 window.clearTimeout(autoSaveTimeoutRef.current);
@@ -1370,12 +1369,6 @@ function LoanApplication() {
     const [popup, setPopup] = useState({ show: false, message: '', type: 'info' });
     const [moneyOneModal, setMoneyOneModal] = useState({ open: false, url: '' });
     const [digilockerModal, setDigilockerModal] = useState({ open: false, url: '' });
-    const [, setAadhaarEsignState] = useState({
-        requestId: '',
-        url: '',
-        status: 'IDLE',
-        signedPdfUrl: ''
-    });
     const [cameraReady, setCameraReady] = useState(false);
     const [aaTrackerNow, setAaTrackerNow] = useState(Date.now());
     const videoRef = useRef(null);
@@ -1383,10 +1376,9 @@ function LoanApplication() {
     const digilockerPollRef = useRef(null);
     const digilockerPopupRef = useRef(null);
     const digilockerPopupCloseTimerRef = useRef(null);
-    const aadhaarEsignPopupRef = useRef(null);
-    const aadhaarEsignPollRef = useRef(null);
-    const aadhaarEsignStatusRequestRef = useRef({ inFlight: false, loanId: '' });
     const digilockerPollingRequestRef = useRef('');
+    const borrowerSignatureCanvasRef = useRef(null);
+    const borrowerSignatureStrokeRef = useRef({ drawing: false, lastX: 0, lastY: 0 });
     const digilockerPollingStartedAtRef = useRef(0);
     const digilockerStatusRequestRef = useRef({ inFlight: false, requestId: '' });
     const digilockerTerminalRequestRef = useRef('');
@@ -1399,6 +1391,7 @@ function LoanApplication() {
     const aaStatusPollRef = useRef(null);
     const aaStatusRequestRef = useRef(false);
     const aaVerifiedSyncRef = useRef('');
+    const [borrowerSignaturePresent, setBorrowerSignaturePresent] = useState(false);
     const profileStepFetchRef = useRef(false);
     const bankStepSyncRef = useRef(false);
     const accountFieldRef = useRef(null);
@@ -1497,57 +1490,6 @@ function LoanApplication() {
         popupWindow.focus();
         return { ok: true };
     };
-    const closeAadhaarEsignPopupWindow = () => {
-        if (aadhaarEsignPopupRef.current && !aadhaarEsignPopupRef.current.closed) {
-            aadhaarEsignPopupRef.current.close();
-        }
-        aadhaarEsignPopupRef.current = null;
-    };
-    const primeAadhaarEsignPopup = () => {
-        const popupWidth = 640;
-        const popupHeight = 980;
-        const left = Math.max(0, Math.round((window.screen.width - popupWidth) / 2));
-        const top = Math.max(0, Math.round((window.screen.height - popupHeight) / 2));
-        const popupFeatures = `popup=yes,width=${popupWidth},height=${popupHeight},left=${left},top=${top},resizable=yes,scrollbars=yes`;
-
-        let popupWindow = aadhaarEsignPopupRef.current;
-        if (!popupWindow || popupWindow.closed) {
-            popupWindow = window.open('', 'AADHAAR_ESIGN_POPUP', popupFeatures);
-            aadhaarEsignPopupRef.current = popupWindow;
-        } else {
-            popupWindow.focus();
-        }
-
-        if (!popupWindow) {
-            return null;
-        }
-
-        try {
-            popupWindow.document.title = 'Aadhaar OTP eSign';
-            popupWindow.document.body.innerHTML = '<div style="font-family:Inter,sans-serif;padding:24px;text-align:center;color:#0f172a;">Preparing Aadhaar OTP eSign...</div>';
-        } catch (_error) {
-            // Ignore same-origin initialization errors before navigation.
-        }
-
-        return popupWindow;
-    };
-    const openAadhaarEsignPopup = (url) => {
-        const popupWindow = primeAadhaarEsignPopup();
-        if (!popupWindow) {
-            return { ok: false, reason: 'popup-blocked' };
-        }
-
-        try {
-            popupWindow.document.title = 'Aadhaar OTP eSign';
-            popupWindow.document.body.innerHTML = '<div style="font-family:Inter,sans-serif;padding:24px;text-align:center;color:#0f172a;">Redirecting to Aadhaar OTP eSign...</div>';
-        } catch (_error) {
-            // Ignore same-origin initialization errors before navigation.
-        }
-
-        popupWindow.location.replace(url);
-        popupWindow.focus();
-        return { ok: true };
-    };
     const scrollFieldIntoKeyboardView = useEffectEvent((target) => {
         const node = target?.current || target;
         if (!node || typeof node.scrollIntoView !== 'function') return;
@@ -1627,84 +1569,100 @@ function LoanApplication() {
             aaStatusPollRef.current = null;
         }
     });
-    const stopAadhaarEsignPolling = useEffectEvent(() => {
-        if (aadhaarEsignPollRef.current) {
-            window.clearInterval(aadhaarEsignPollRef.current);
-            aadhaarEsignPollRef.current = null;
-        }
-        aadhaarEsignStatusRequestRef.current = { inFlight: false, loanId: '' };
+    const drawBorrowerSignatureCanvas = useEffectEvent(() => {
+        const canvas = borrowerSignatureCanvasRef.current;
+        if (!canvas) return;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([8, 8]);
+        ctx.strokeRect(8, 8, canvas.width - 16, canvas.height - 16);
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '600 18px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('Sign inside this box', canvas.width / 2, canvas.height / 2);
+        setBorrowerSignaturePresent(false);
+        borrowerSignatureStrokeRef.current = { drawing: false, lastX: 0, lastY: 0 };
     });
-    useEffect(() => () => {
-        stopAadhaarEsignPolling();
-        closeAadhaarEsignPopupWindow();
-    }, [stopAadhaarEsignPolling]);
-    const pollAadhaarEsignStatus = useEffectEvent(async (loanId, { silent = false } = {}) => {
-        const normalizedLoanId = String(loanId || '').trim();
-        if (!normalizedLoanId) return false;
-        if (
-            aadhaarEsignStatusRequestRef.current.inFlight &&
-            aadhaarEsignStatusRequestRef.current.loanId === normalizedLoanId
-        ) {
-            return false;
-        }
-
-        aadhaarEsignStatusRequestRef.current = {
-            inFlight: true,
-            loanId: normalizedLoanId
+    const resizeBorrowerSignatureCanvas = useEffectEvent(() => {
+        const canvas = borrowerSignatureCanvasRef.current;
+        if (!canvas) return;
+        const displayWidth = canvas.offsetWidth || 600;
+        const displayHeight = canvas.offsetHeight || 180;
+        const ratio = Math.max(1, Math.floor(window.devicePixelRatio || 1));
+        canvas.width = Math.round(displayWidth * ratio);
+        canvas.height = Math.round(displayHeight * ratio);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+        drawBorrowerSignatureCanvas();
+    });
+    const getBorrowerSignaturePoint = (event) => {
+        const canvas = borrowerSignatureCanvasRef.current;
+        if (!canvas) return null;
+        const rect = canvas.getBoundingClientRect();
+        if (!rect.width || !rect.height) return null;
+        const scaleX = canvas.width / rect.width;
+        const scaleY = canvas.height / rect.height;
+        return {
+            x: (event.clientX - rect.left) * scaleX,
+            y: (event.clientY - rect.top) * scaleY
         };
-
-        try {
-            const baseUrl = getApiBaseUrl();
-            const response = await fetch(`${baseUrl}/api/loan-journey/aadhaar-esign/status`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ loanId: normalizedLoanId })
-            });
-            const data = await response.json().catch(() => ({}));
-
-            if (!response.ok) {
-                if (!silent) {
-                    showPopup(data?.message || 'Unable to check Aadhaar eSign status right now.', 'error');
-                }
-                return false;
-            }
-
-            if (data?.status === 'COMPLETED' && data?.signedPdfUrl) {
-                stopAadhaarEsignPolling();
-                closeAadhaarEsignPopupWindow();
-                setAadhaarEsignState((prev) => ({
-                    ...prev,
-                    status: 'COMPLETED',
-                    signedPdfUrl: data.signedPdfUrl || prev.signedPdfUrl,
-                    requestId: data.requestId || prev.requestId,
-                    url: prev.url
-                }));
-                setShowSanctionPreview(false);
-                showPopup('Aadhaar OTP eSign completed successfully.', 'success');
-                setPennyDropStatus({ started: false, completed: false, message: '' });
-                setStep(7);
-                return true;
-            }
-
-            setAadhaarEsignState((prev) => ({
-                ...prev,
-                status: data?.status || prev.status || 'PENDING',
-                requestId: data?.requestId || prev.requestId,
-                url: data?.esignUrl || prev.url
-            }));
-            return false;
-        } catch (error) {
-            console.error('Aadhaar eSign status polling failed:', error);
-            if (!silent) {
-                showPopup('Unable to check Aadhaar eSign status right now.', 'error');
-            }
-            return false;
-        } finally {
-            if (aadhaarEsignStatusRequestRef.current.loanId === normalizedLoanId) {
-                aadhaarEsignStatusRequestRef.current = { inFlight: false, loanId: '' };
-            }
-        }
-    });
+    };
+    const startBorrowerSignatureStroke = (event) => {
+        const canvas = borrowerSignatureCanvasRef.current;
+        const point = getBorrowerSignaturePoint(event);
+        if (!canvas || !point) return;
+        borrowerSignatureStrokeRef.current = {
+            drawing: true,
+            lastX: point.x,
+            lastY: point.y
+        };
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = Math.max(2, canvas.width / 220);
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(point.x, point.y);
+        setBorrowerSignaturePresent(true);
+    };
+    const continueBorrowerSignatureStroke = (event) => {
+        const canvas = borrowerSignatureCanvasRef.current;
+        if (!canvas || !borrowerSignatureStrokeRef.current.drawing) return;
+        const point = getBorrowerSignaturePoint(event);
+        if (!point) return;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.lineTo(point.x, point.y);
+        ctx.stroke();
+        borrowerSignatureStrokeRef.current.lastX = point.x;
+        borrowerSignatureStrokeRef.current.lastY = point.y;
+    };
+    const endBorrowerSignatureStroke = () => {
+        borrowerSignatureStrokeRef.current.drawing = false;
+    };
+    const clearBorrowerSignature = () => {
+        drawBorrowerSignatureCanvas();
+    };
+    const captureBorrowerSignatureDataUrl = () => {
+        const canvas = borrowerSignatureCanvasRef.current;
+        if (!canvas || !borrowerSignaturePresent) return '';
+        return canvas.toDataURL('image/png');
+    };
+    useEffect(() => {
+        if (step !== 6) return undefined;
+        const timer = window.setTimeout(() => resizeBorrowerSignatureCanvas(), 0);
+        return () => window.clearTimeout(timer);
+    }, [step, resizeBorrowerSignatureCanvas]);
     const persistMoneyoneJourneyCallback = useEffectEvent(async ({
         debugEvent = '',
         skipDedupe = false,
@@ -3668,54 +3626,36 @@ function LoanApplication() {
             showPopup("Please provide the consent to continue.", "error");
             return;
         }
-        if (isDemoDisbursalUser) {
-            setShowSanctionPreview(false);
-            showPopup("Demo sanction letter confirmed successfully.", "success");
-            setPennyDropStatus({ started: false, completed: false, message: '' });
-            setStep(7);
-            return;
-        }
         setLoading(true);
         try {
-            stopAadhaarEsignPolling();
-            closeAadhaarEsignPopupWindow();
+            const signatureDataUrl = captureBorrowerSignatureDataUrl();
+            if (!signatureDataUrl) {
+                showPopup('Please draw your signature in the box before continuing.', 'error');
+                return;
+            }
 
             const baseUrl = getApiBaseUrl();
-            const response = await fetch(`${baseUrl}/api/loan-journey/aadhaar-esign/start`, {
+            const response = await fetch(`${baseUrl}/api/loan-journey/borrower-signature`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ loanId: loanJourney.loanId })
+                body: JSON.stringify({
+                    loanId: loanJourney.loanId,
+                    signatureDataUrl
+                })
             });
             const data = await response.json().catch(() => ({}));
-
-            if (response.ok && data?.success && data?.esignUrl) {
-                setAadhaarEsignState({
-                    requestId: data.requestId || '',
-                    url: data.esignUrl || '',
-                    status: data.status || 'PENDING',
-                    signedPdfUrl: ''
-                });
-                const opened = openAadhaarEsignPopup(data.esignUrl);
-                if (opened.ok) {
-                    aadhaarEsignPollRef.current = window.setInterval(() => {
-                        pollAadhaarEsignStatus(loanJourney.loanId, { silent: true });
-                    }, 4000);
-                    pollAadhaarEsignStatus(loanJourney.loanId, { silent: true });
-                }
+            if (!response.ok || !data?.success) {
+                throw new Error(data?.message || 'Failed to save borrower signature');
             }
 
             setShowSanctionPreview(false);
             setPennyDropStatus({ started: false, completed: false, message: '' });
             setStep(7);
-            showPopup(
-                'Aadhaar OTP eSign has been initiated. You can continue the journey now and we will complete it in the background when available.',
-                'info'
-            );
+            showPopup(isDemoDisbursalUser ? 'Demo borrower signature saved successfully.' : 'Borrower signature saved successfully.', 'info');
         } catch (error) {
-            console.error('Aadhaar eSign start failed:', error);
+            console.error('Borrower signature save failed:', error);
             setShowSanctionPreview(false);
             setPennyDropStatus({ started: false, completed: false, message: '' });
-            setStep(7);
         } finally {
             setLoading(false);
         }
@@ -4939,6 +4879,54 @@ function LoanApplication() {
                                 />
                             </div>
 
+                            <div style={{ marginTop: '18px', padding: '18px', borderRadius: '18px', border: '1px solid #e2e8f0', background: '#fff' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', marginBottom: '12px' }}>
+                                    <div>
+                                        <div style={{ fontWeight: 800, color: '#0f172a', marginBottom: '4px' }}>Borrower Signature</div>
+                                        <div style={{ color: '#64748b', fontSize: '0.95rem' }}>Draw your signature in the box below. It will be saved and printed in the sanction letter.</div>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        className="secondary-btn"
+                                        onClick={clearBorrowerSignature}
+                                    >
+                                        Clear
+                                    </button>
+                                </div>
+                                <canvas
+                                    ref={borrowerSignatureCanvasRef}
+                                    width={900}
+                                    height={220}
+                                    style={{
+                                        width: '100%',
+                                        height: '220px',
+                                        border: '1px solid #cbd5e1',
+                                        borderRadius: '14px',
+                                        touchAction: 'none',
+                                        background: '#fff',
+                                        display: 'block'
+                                    }}
+                                    onPointerDown={(event) => {
+                                        event.preventDefault();
+                                        event.currentTarget.setPointerCapture?.(event.pointerId);
+                                        startBorrowerSignatureStroke(event);
+                                    }}
+                                    onPointerMove={(event) => {
+                                        event.preventDefault();
+                                        continueBorrowerSignatureStroke(event);
+                                    }}
+                                    onPointerUp={(event) => {
+                                        event.preventDefault();
+                                        endBorrowerSignatureStroke(event);
+                                    }}
+                                    onPointerLeave={() => endBorrowerSignatureStroke()}
+                                    onPointerCancel={() => endBorrowerSignatureStroke()}
+                                />
+                                <div style={{ marginTop: '8px', color: borrowerSignaturePresent ? '#16a34a' : '#94a3b8', fontSize: '0.9rem', fontWeight: 600 }}>
+                                    {borrowerSignaturePresent ? 'Signature captured' : 'Signature pending'}
+                                </div>
+                            </div>
+
                             <div className="form-group" style={{ marginTop: '16px' }}>
                                 <label style={{ display: 'block', fontWeight: 700, marginBottom: '8px' }}>
                                     Consent <span style={{ color: '#ef4444' }}>*</span>
@@ -4989,17 +4977,17 @@ function LoanApplication() {
                             </div>
 
                             <p className="final-submission-note">
-                                Aadhaar OTP eSign will be initiated here. You can continue the journey even if the eSign window is not available right now.
+                                The sanction letter acceptance will be recorded here. You can continue the journey after confirming the letter.
                             </p>
 
-                                <button
-                                    className="action-btn"
-                                    style={{ width: '100%', marginTop: '30px' }}
-                                    onClick={handleConfirmAndVerifyAccount}
-                                    disabled={loading}
-                                >
-                                {loading ? 'Starting Aadhaar OTP eSign...' : 'Accept & Sign Sanction Letter →'}
-                                </button>
+                            <button
+                                className="action-btn"
+                                style={{ width: '100%', marginTop: '30px' }}
+                                onClick={handleConfirmAndVerifyAccount}
+                                disabled={loading || !borrowerSignaturePresent}
+                            >
+                                {loading ? 'Recording Sanction Acceptance...' : 'Accept & Sign Sanction Letter →'}
+                            </button>
                             {renderDashboardSaveButton()}
                         </div>
                     </div>

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useEffectEvent } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useEffectEvent } from 'react';
 import './LoanApplication.css';
 import './LoginPage.css';
 import { useNavigate, useLocation } from 'react-router-dom';
@@ -1610,7 +1610,7 @@ function LoanApplication() {
         ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
         drawBorrowerSignatureCanvas();
     });
-    const getBorrowerSignaturePoint = (event) => {
+    const getBorrowerSignaturePoint = useCallback((event) => {
         const canvas = borrowerSignatureCanvasRef.current;
         if (!canvas) return null;
         const rect = canvas.getBoundingClientRect();
@@ -1622,8 +1622,8 @@ function LoanApplication() {
             x: (source.clientX - rect.left) * scaleX,
             y: (source.clientY - rect.top) * scaleY
         };
-    };
-    const startBorrowerSignatureStroke = (event) => {
+    }, []);
+    const startBorrowerSignatureStroke = useCallback((event) => {
         const canvas = borrowerSignatureCanvasRef.current;
         const point = getBorrowerSignaturePoint(event);
         if (!canvas || !point) return;
@@ -1646,8 +1646,8 @@ function LoanApplication() {
         ctx.beginPath();
         ctx.moveTo(point.x, point.y);
         setBorrowerSignaturePresent(true);
-    };
-    const continueBorrowerSignatureStroke = (event) => {
+    }, [getBorrowerSignaturePoint]);
+    const continueBorrowerSignatureStroke = useCallback((event) => {
         const canvas = borrowerSignatureCanvasRef.current;
         if (!canvas || !borrowerSignatureStrokeRef.current.drawing) return;
         const point = getBorrowerSignaturePoint(event);
@@ -1658,10 +1658,10 @@ function LoanApplication() {
         ctx.stroke();
         borrowerSignatureStrokeRef.current.lastX = point.x;
         borrowerSignatureStrokeRef.current.lastY = point.y;
-    };
-    const endBorrowerSignatureStroke = () => {
+    }, [getBorrowerSignaturePoint]);
+    const endBorrowerSignatureStroke = useCallback(() => {
         borrowerSignatureStrokeRef.current.drawing = false;
-    };
+    }, []);
     const clearBorrowerSignature = () => {
         setBorrowerSignaturePreviewDataUrl('');
         setBorrowerSignaturePreviewSignedAtText('');

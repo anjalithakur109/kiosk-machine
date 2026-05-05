@@ -1626,6 +1626,7 @@ function LoanApplication() {
         const canvas = borrowerSignatureCanvasRef.current;
         const point = getBorrowerSignaturePoint(event);
         if (!canvas || !point) return;
+        if (point.x < 0 || point.y < 0 || point.x > canvas.width || point.y > canvas.height) return;
         setBorrowerSignaturePreviewDataUrl('');
         setBorrowerSignaturePreviewSignedAtText('');
         borrowerSignatureStrokeRef.current = {
@@ -1689,33 +1690,34 @@ function LoanApplication() {
             endBorrowerSignatureStroke(event);
         };
 
-        canvas.addEventListener('pointerdown', handleStart);
-        canvas.addEventListener('pointermove', handleMove);
-        canvas.addEventListener('pointerup', handleEnd);
-        canvas.addEventListener('pointercancel', handleEnd);
-        canvas.addEventListener('mousedown', handleStart);
-        canvas.addEventListener('mousemove', handleMove);
-        canvas.addEventListener('mouseup', handleEnd);
-        canvas.addEventListener('mouseleave', handleEnd);
-        canvas.addEventListener('touchstart', handleStart, { passive: false });
-        canvas.addEventListener('touchmove', handleMove, { passive: false });
-        canvas.addEventListener('touchend', handleEnd, { passive: false });
-        canvas.addEventListener('touchcancel', handleEnd, { passive: false });
+        const eventTarget = document;
+        eventTarget.addEventListener('pointerdown', handleStart);
+        eventTarget.addEventListener('pointermove', handleMove);
+        eventTarget.addEventListener('pointerup', handleEnd);
+        eventTarget.addEventListener('pointercancel', handleEnd);
+        eventTarget.addEventListener('mousedown', handleStart);
+        eventTarget.addEventListener('mousemove', handleMove);
+        eventTarget.addEventListener('mouseup', handleEnd);
+        eventTarget.addEventListener('mouseleave', handleEnd);
+        eventTarget.addEventListener('touchstart', handleStart, { passive: false });
+        eventTarget.addEventListener('touchmove', handleMove, { passive: false });
+        eventTarget.addEventListener('touchend', handleEnd, { passive: false });
+        eventTarget.addEventListener('touchcancel', handleEnd, { passive: false });
 
         return () => {
             window.clearTimeout(timer);
-            canvas.removeEventListener('pointerdown', handleStart);
-            canvas.removeEventListener('pointermove', handleMove);
-            canvas.removeEventListener('pointerup', handleEnd);
-            canvas.removeEventListener('pointercancel', handleEnd);
-            canvas.removeEventListener('mousedown', handleStart);
-            canvas.removeEventListener('mousemove', handleMove);
-            canvas.removeEventListener('mouseup', handleEnd);
-            canvas.removeEventListener('mouseleave', handleEnd);
-            canvas.removeEventListener('touchstart', handleStart);
-            canvas.removeEventListener('touchmove', handleMove);
-            canvas.removeEventListener('touchend', handleEnd);
-            canvas.removeEventListener('touchcancel', handleEnd);
+            eventTarget.removeEventListener('pointerdown', handleStart);
+            eventTarget.removeEventListener('pointermove', handleMove);
+            eventTarget.removeEventListener('pointerup', handleEnd);
+            eventTarget.removeEventListener('pointercancel', handleEnd);
+            eventTarget.removeEventListener('mousedown', handleStart);
+            eventTarget.removeEventListener('mousemove', handleMove);
+            eventTarget.removeEventListener('mouseup', handleEnd);
+            eventTarget.removeEventListener('mouseleave', handleEnd);
+            eventTarget.removeEventListener('touchstart', handleStart);
+            eventTarget.removeEventListener('touchmove', handleMove);
+            eventTarget.removeEventListener('touchend', handleEnd);
+            eventTarget.removeEventListener('touchcancel', handleEnd);
         };
     }, [step, resizeBorrowerSignatureCanvas]);
     const persistMoneyoneJourneyCallback = useEffectEvent(async ({

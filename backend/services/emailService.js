@@ -186,27 +186,6 @@ function createEmailService({
       ? `${text}\n\nSigned sanction letter: ${signedPdfUrl}`
       : text
 
-    const attachments = []
-    if (signedPdf?.signedPdfUrl) {
-      attachments.push({
-        filename: `loan-sanction-letter-${loanId}-signed.pdf`,
-        href: signedPdf.signedPdfUrl,
-        contentType: 'application/pdf'
-      })
-    } else if (generatedPdf?.pdfPath) {
-      attachments.push({
-        filename: path.basename(generatedPdf.pdfPath),
-        path: generatedPdf.pdfPath,
-        contentType: 'application/pdf'
-      })
-    } else {
-      attachments.push({
-        filename: `loan-sanction-letter-${loanId}.html`,
-        content: html,
-        contentType: 'text/html; charset=utf-8'
-      })
-    }
-
     const sendViaSendClean = async () => {
       if (!apiUrl || !ownerId || !token || !smtpUserName || !fromEmail) {
         throw new Error('Email delivery is configured as SMTP preferred, SendClean API fallback. SendClean fallback credentials are not configured.')
@@ -280,8 +259,7 @@ function createEmailService({
             to: normalizedEmail,
             subject: `Loan Sanction Letter - ${loanId}`,
             text: textWithSignedLink,
-            html: htmlWithSignedLink,
-            attachments
+            html: htmlWithSignedLink
           })
           console.log('[SANCTION_EMAIL] Sent via SMTP fallback', {
             loanId,

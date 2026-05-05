@@ -1679,6 +1679,34 @@ function LoanApplication() {
         const timer = window.setTimeout(() => resizeBorrowerSignatureCanvas(), 0);
         return () => window.clearTimeout(timer);
     }, [step, resizeBorrowerSignatureCanvas]);
+    useEffect(() => {
+        if (step === 6) {
+            setShowSanctionPreview(false);
+        }
+    }, [step]);
+    useEffect(() => {
+        if (step !== 6 || !borrowerSignatureSubmitted || !borrowerSignaturePreviewDataUrl) return undefined;
+        const canvas = borrowerSignatureCanvasRef.current;
+        if (!canvas) return undefined;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return undefined;
+        const image = new Image();
+        image.onload = () => {
+            const displayWidth = canvas.offsetWidth || 600;
+            const displayHeight = canvas.offsetHeight || 180;
+            const ratio = Math.max(1, Math.floor(window.devicePixelRatio || 1));
+            canvas.width = Math.round(displayWidth * ratio);
+            canvas.height = Math.round(displayHeight * ratio);
+            ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, displayWidth, displayHeight);
+            ctx.drawImage(image, 0, 0, displayWidth, displayHeight);
+        };
+        image.src = borrowerSignaturePreviewDataUrl;
+        return () => {
+            image.onload = null;
+        };
+    }, [step, borrowerSignatureSubmitted, borrowerSignaturePreviewDataUrl]);
     const persistMoneyoneJourneyCallback = useEffectEvent(async ({
         debugEvent = '',
         skipDedupe = false,
@@ -3266,7 +3294,6 @@ function LoanApplication() {
                 principal: demoPrincipal,
                 tenureDays
             }));
-            setShowSanctionPreview(true);
             setStep(6);
             return true;
         }
@@ -3325,7 +3352,6 @@ function LoanApplication() {
             return false;
         }
         setLoanJourney(journeyData.loan);
-        setShowSanctionPreview(true);
         setStep(6);
         return true;
     };
@@ -3666,7 +3692,6 @@ function LoanApplication() {
             setBorrowerSignaturePreviewDataUrl(signatureDataUrl);
             setBorrowerSignaturePreviewSignedAtText(data?.acceptedAtText || '');
             setBorrowerSignatureSubmitted(true);
-            setShowSanctionPreview(true);
             setPennyDropStatus({ started: false, completed: false, message: '' });
             showPopup(isDemoDisbursalUser ? 'Demo borrower signature saved successfully.' : 'Borrower signature saved successfully.', 'info');
         } catch (error) {
@@ -4923,6 +4948,7 @@ function LoanApplication() {
                                         userSelect: 'none',
                                         WebkitUserSelect: 'none',
                                         WebkitTouchCallout: 'none',
+                                        pointerEvents: borrowerSignatureSubmitted ? 'none' : 'auto',
                                         background: '#fff',
                                         display: 'block'
                                     }}
@@ -5015,6 +5041,7 @@ function LoanApplication() {
                                         Submit the signature first to update the sanction preview.
                                     </p>
                                     <button
+                                        type="button"
                                         className="action-btn"
                                         style={{ width: '100%', marginTop: '30px' }}
                                         onClick={handleBorrowerSignatureSubmit}
@@ -5055,6 +5082,7 @@ function LoanApplication() {
                                     </p>
 
                                     <button
+                                        type="button"
                                         className="action-btn"
                                         style={{ width: '100%', marginTop: '30px' }}
                                         onClick={continueToPennyDrop}

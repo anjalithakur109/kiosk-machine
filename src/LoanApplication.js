@@ -234,6 +234,7 @@ const buildSanctionLetterPreviewHtml = ({
                         <tr><td style="padding:12px 16px;border-bottom:1px solid #e5e7eb;background:#f8fafc;color:#64748b;width:45%;">Loan Amount</td><td style="padding:12px 16px;border-bottom:1px solid #e5e7eb;text-align:right;font-weight:700;color:#111827;">${formatSanctionAmount(sanctionedAmount)}</td></tr>
                         <tr><td style="padding:12px 16px;border-bottom:1px solid #e5e7eb;background:#f8fafc;color:#64748b;">Processing Fee ${hasProcessorFeeDiscount ? '(20% OFF)' : ''}</td><td style="padding:12px 16px;border-bottom:1px solid #e5e7eb;text-align:right;color:#111827;">${formatSanctionAmount(processingFee)}</td></tr>
                         <tr><td style="padding:12px 16px;border-bottom:1px solid #e5e7eb;background:#f8fafc;color:#64748b;">GST on Processing Fee</td><td style="padding:12px 16px;border-bottom:1px solid #e5e7eb;text-align:right;color:#111827;">${formatSanctionAmount(gstAmount)}</td></tr>
+                        <tr><td style="padding:12px 16px;border-bottom:1px solid #e5e7eb;background:#f8fafc;color:#64748b;">Total Fees</td><td style="padding:12px 16px;border-bottom:1px solid #e5e7eb;text-align:right;color:#111827;">${formatSanctionAmount(totalFees)}</td></tr>
                         <tr><td style="padding:12px 16px;border-bottom:1px solid #e5e7eb;background:#f8fafc;color:#64748b;">Net Disbursed Amount</td><td style="padding:12px 16px;border-bottom:1px solid #e5e7eb;text-align:right;color:#065f46;font-weight:700;">${formatSanctionAmount(finalDisbursement)}</td></tr>
                         <tr><td style="padding:12px 16px;border-bottom:1px solid #e5e7eb;background:#f8fafc;color:#64748b;">Interest Till Due Date</td><td style="padding:12px 16px;border-bottom:1px solid #e5e7eb;text-align:right;color:#111827;">${formatSanctionAmount(totalInterestCharge)}</td></tr>
                         <tr><td style="padding:12px 16px;border-bottom:1px solid #e5e7eb;background:#f8fafc;color:#64748b;">Total Repayment Amount</td><td style="padding:12px 16px;border-bottom:1px solid #e5e7eb;text-align:right;color:#9a3412;font-weight:800;">${formatSanctionAmount(totalRepaymentAmount)}</td></tr>
@@ -4075,14 +4076,11 @@ function LoanApplication() {
     const sanctionedAmount = breakdown?.principal ?? loanJourney?.sanctionedAmount ?? requestedAmount;
     const processingFee = breakdown?.processingFee ?? loanJourney?.processingFee ?? 0;
     const gstAmount = breakdown?.gst ?? loanJourney?.gstAmount ?? 0;
+    const totalFees = processingFee + gstAmount;
     const finalDisbursement = breakdown?.finalDisbursement ?? loanJourney?.finalDisbursement ?? 0;
     const baseInterestCharge = Math.round(sanctionedAmount * interestPerDayRate * tenureDays);
-    const totalInterestCharge = Number.isFinite(Number(loanJourney?.totalInterestCharge)) && Number(loanJourney.totalInterestCharge) > 0
-        ? Number(loanJourney.totalInterestCharge)
-        : baseInterestCharge;
-    const totalRepaymentAmount = Number.isFinite(Number(loanJourney?.totalRepaymentAmount)) && Number(loanJourney.totalRepaymentAmount) > 0
-        ? Number(loanJourney.totalRepaymentAmount)
-        : Math.round(sanctionedAmount + totalInterestCharge);
+    const totalInterestCharge = baseInterestCharge;
+    const totalRepaymentAmount = Math.round(sanctionedAmount + totalInterestCharge);
     const repaymentDate = loanJourney?.repaymentDate || selectedRepaymentDateLabel;
     const savedBorrowerSignatureDataUrl = borrowerSignaturePreviewDataUrl || loanJourney?.borrowerSignatureData || '';
     const savedBorrowerSignatureSignedAtText = borrowerSignaturePreviewSignedAtText || loanJourney?.borrowerSignatureSignedAtText || '';

@@ -4022,12 +4022,10 @@ const buildSanctionLetterTemplateHtml = ({
         : Math.round(
             Number(sanctionedAmount || 0) * resolvedDailyInterestRate * requestedTenureDays
         );
-    const totalRepaymentAmount = Number.isFinite(Number(providedTotalRepaymentAmount)) && Number(providedTotalRepaymentAmount) > 0
-        ? Math.round(Number(providedTotalRepaymentAmount))
-        : Math.round(Number(sanctionedAmount || 0) + totalInterestCharge);
+    const totalRepaymentAmount = Math.round(Number(sanctionedAmount || 0) + totalInterestCharge);
     const totalFees = Math.round(Number(processingFee || 0) + Number(gstAmount || 0));
     const aprPercent = ((Math.max(0, Number(totalInterestCharge || 0) + Number(processingFee || 0)) / Math.max(1, Number(sanctionedAmount || 0))) * (365 / Math.max(1, requestedTenureDays)) * 100);
-    const principalAmountText = Math.round(displayedDisbursedAmount).toLocaleString('en-IN');
+    const principalAmountText = Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN');
     const resolvedFinalDisbursement = Math.round(displayedDisbursedAmount);
     const processingFeeAmountText = Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const gstAmountText = Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -4041,7 +4039,7 @@ const buildSanctionLetterTemplateHtml = ({
         ? [borrowerNameWords[0], `${borrowerNameWords.slice(1).join(' ')},`]
         : [borrowerNameWords[0] || 'Customer', `${borrowerNameWords[0] || 'Customer'},`];
     const addressWords = normalizeWordList(safeAddress);
-    const amountWords = formatSignedAmountWords(finalDisbursement);
+    const amountWords = formatSignedAmountWords(sanctionedAmount);
     const resolvedSupportEmailHtml = supportEmailHtml || escapeHtml(String(process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'care@example.com').trim());
     const resolvedGrievanceEmailHtml = grievanceEmailHtml || escapeHtml(String(process.env.GRIEVANCE_EMAIL || process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'grievance@example.com').trim());
     const resolvedSignatoryNameHtml = signatoryNameHtml || escapeHtml('Rahul Sharma');
@@ -4358,10 +4356,7 @@ const buildSanctionLetterContent = ({
         && !shouldRecalculateInterestFromResolvedTenure
         ? Math.round(Number(providedTotalInterestCharge))
         : Math.round(resolvedSanctionedAmount * resolvedDailyInterestRate * requestedTenureDays);
-    const totalRepaymentAmount = Number.isFinite(Number(providedTotalRepaymentAmount)) && Number(providedTotalRepaymentAmount) > 0
-        && !shouldRecalculateInterestFromResolvedTenure
-        ? Math.round(Number(providedTotalRepaymentAmount))
-        : Math.round(resolvedSanctionedAmount + totalInterestCharge);
+    const totalRepaymentAmount = Math.round(resolvedSanctionedAmount + totalInterestCharge);
     const repaymentDateText = String(repaymentDate || '').trim()
         ? formatRepaymentDateText({
             repaymentDate,
@@ -4384,7 +4379,7 @@ const buildSanctionLetterContent = ({
             ? Number(finalDisbursement)
             : resolvedSanctionedAmount
     );
-    const principalAmountText = Math.round(displayDisbursedAmount).toLocaleString('en-IN');
+    const principalAmountText = Math.round(resolvedSanctionedAmount).toLocaleString('en-IN');
     const processingFeeAmountText = Number(resolvedProcessingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const gstAmountText = Number(displayedGstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const totalFeesText = totalFees.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -4398,7 +4393,7 @@ const buildSanctionLetterContent = ({
     const borrowerMobileHtml = escapeHtml(String(mobile || '--').trim() || '--');
     const borrowerPanHtml = escapeHtml(String(panNumber || '--').trim().toUpperCase() || '--');
     const loanIdHtml = escapeHtml(String(loanId || '--').trim() || '--');
-    const amountWordsHtml = escapeHtml(`${convertNumberToIndianWords(Math.round(displayDisbursedAmount))} Rupees Only`);
+    const amountWordsHtml = escapeHtml(`${convertNumberToIndianWords(Math.round(resolvedSanctionedAmount))} Rupees Only`);
     const resolvedFinalDisbursement = Math.round(displayDisbursedAmount);
     const docKfsRows = [
         ['(a)', 'Name of the Lender', escapeHtml('Pawansut Holding Limited')],

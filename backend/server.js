@@ -4517,12 +4517,12 @@ const buildSanctionLetterContent = ({
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(f)</td><td style="padding:8px;border:1px solid #e2e8f0;">Loan ID</td><td style="padding:8px;border:1px solid #e2e8f0;">${safeLoanId}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(g)</td><td style="padding:8px;border:1px solid #e2e8f0;">Sanction Loan Amount</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN')}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(h)</td><td style="padding:8px;border:1px solid #e2e8f0;">ROI (% per day)</td><td style="padding:8px;border:1px solid #e2e8f0;">${roiPerDayText}</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(i)</td><td style="padding:8px;border:1px solid #e2e8f0;">Total Interest charge during the entire tenure</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Math.round(Number(totalInterestCharge || 0)).toLocaleString('en-IN')}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(i)</td><td style="padding:8px;border:1px solid #e2e8f0;">Total Interest charge during the entire tenure</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${totalInterestChargeText}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(j)</td><td style="padding:8px;border:1px solid #e2e8f0;">Processing Fee</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(k)</td><td style="padding:8px;border:1px solid #e2e8f0;">GST</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(l)</td><td style="padding:8px;border:1px solid #e2e8f0;">PF + GST</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Number(totalFees || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(m)</td><td style="padding:8px;border:1px solid #e2e8f0;">Net Disbursed Amount</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN')}</td></tr>
-                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(n)</td><td style="padding:8px;border:1px solid #e2e8f0;">Total Repayment Amount</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Math.round(Number(totalRepaymentAmount || 0)).toLocaleString('en-IN')}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(l)</td><td style="padding:8px;border:1px solid #e2e8f0;">PF + GST</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${totalFeesText}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(m)</td><td style="padding:8px;border:1px solid #e2e8f0;">Net Disbursed Amount</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${netDisbursedAmountText}</td></tr>
+                            <tr><td style="padding:8px;border:1px solid #e2e8f0;">(n)</td><td style="padding:8px;border:1px solid #e2e8f0;">Total Repayment Amount</td><td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${totalRepaymentAmountText}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(o)</td><td style="padding:8px;border:1px solid #e2e8f0;">Repayment Date</td><td style="padding:8px;border:1px solid #e2e8f0;">${escapeHtml(repaymentDate)}</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(p)</td><td style="padding:8px;border:1px solid #e2e8f0;">Tenure of the Loan (in Days)</td><td style="padding:8px;border:1px solid #e2e8f0;">${requestedTenureDays} Days</td></tr>
                             <tr><td style="padding:8px;border:1px solid #e2e8f0;">(q)</td><td style="padding:8px;border:1px solid #e2e8f0;">Repayment Frequency</td><td style="padding:8px;border:1px solid #e2e8f0;">One Time Only</td></tr>
@@ -4562,11 +4562,11 @@ const buildSanctionLetterContent = ({
                                 </tr>
                                 <tr>
                                     <td style="padding:8px;border:1px solid #e2e8f0;">1</td>
-                                    <td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')}</td>
-                                    <td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Math.round(Number(totalInterestCharge || 0)).toLocaleString('en-IN')}</td>
-                                    <td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Math.round(Number(totalFees || 0)).toLocaleString('en-IN')}</td>
+                                    <td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${principalAmountText}</td>
+                                    <td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${totalInterestChargeText}</td>
+                                    <td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${totalFeesText}</td>
                                     <td style="padding:8px;border:1px solid #e2e8f0;">${escapeHtml(repaymentDate)}</td>
-                                    <td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${Math.round(Number(totalRepaymentAmount || 0)).toLocaleString('en-IN')}</td>
+                                    <td style="padding:8px;border:1px solid #e2e8f0;">Rs. ${totalRepaymentAmountText}</td>
                                 </tr>
                             </table>
                         </div>
@@ -4660,12 +4660,12 @@ const buildSanctionLetterContent = ({
         `LSP / DLA: Finncube Credit Services Pvt Ltd`,
         `Sanction Loan Amount: Rs. ${Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN')}`,
         `ROI (% per day): ${roiPerDayText}`,
-        `Total Interest Charge: Rs. ${Math.round(Number(totalInterestCharge || 0)).toLocaleString('en-IN')}`,
+        `Total Interest Charge: Rs. ${totalInterestChargeText}`,
         `Processing Fee: Rs. ${Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
         `GST: Rs. ${Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
-        `PF + GST: Rs. ${Number(totalFees || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
-        `Net Disbursed Amount: Rs. ${Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN')}`,
-        `Total Repayment Amount: Rs. ${Math.round(Number(totalRepaymentAmount || 0)).toLocaleString('en-IN')}`,
+        `PF + GST: Rs. ${totalFeesText}`,
+        `Net Disbursed Amount: Rs. ${netDisbursedAmountText}`,
+        `Total Repayment Amount: Rs. ${totalRepaymentAmountText}`,
         `Repayment Date: ${repaymentDate}`,
         `Tenure: ${requestedTenureDays} Days`,
         `APR: ${aprPercent.toFixed(2)}%`,
@@ -4678,9 +4678,9 @@ const buildSanctionLetterContent = ({
         '',
         'D. Repayment Schedule',
         `Principal: Rs. ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')}`,
-        `Interest: Rs. ${Math.round(Number(totalInterestCharge || 0)).toLocaleString('en-IN')}`,
-        `PF + GST: Rs. ${Math.round(Number(totalFees || 0)).toLocaleString('en-IN')}`,
-        `Repayable: Rs. ${Math.round(Number(totalRepaymentAmount || 0)).toLocaleString('en-IN')}`,
+        `Interest: Rs. ${totalInterestChargeText}`,
+        `PF + GST: Rs. ${totalFeesText}`,
+        `Repayable: Rs. ${totalRepaymentAmountText}`,
         '',
         'Loan Cum Commercial Terms',
         'Borrower accepts the terms and conditions of this agreement and the Key Fact Statement.',

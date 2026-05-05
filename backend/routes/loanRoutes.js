@@ -2784,9 +2784,6 @@ function registerLoanRoutes(app, deps) {
         [loan.user_id || null, loan.mobile_number || null]
       )
       const resolvedProductId = productId || String(loan.product_code || auditProductRows[0]?.product_code || '').trim()
-      if (!resolvedProductId) {
-        return res.status(400).json({ success: false, message: 'productId is required and could not be resolved for this loan' })
-      }
       if (!String(loan.product_code || '').trim()) {
         try {
           await db.execute(
@@ -2807,6 +2804,22 @@ function registerLoanRoutes(app, deps) {
       const normalizedLoanEmail = String(loan.email || '').trim().toLowerCase()
       if (normalizedLoanEmail && !EMAIL_REGEX.test(normalizedLoanEmail)) {
         return res.status(400).json({ success: false, message: 'Loan email is invalid' })
+      }
+
+      if (!resolvedProductId) {
+        return res.json({
+          success: true,
+          message: 'No productId available for this loan; skipping voucher generation and continuing disbursal',
+          voucherOrder: {
+            loan_id: loanId,
+            reference_id: referenceId,
+            product_id: null,
+            amount,
+            status: 'SKIPPED',
+            disabled: true,
+            reason: 'productId missing'
+          }
+        })
       }
 
       if (!HUBBLE_VOUCHER_ENABLED) {

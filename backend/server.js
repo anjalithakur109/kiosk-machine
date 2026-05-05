@@ -3987,6 +3987,7 @@ const buildSanctionLetterTemplateHtml = ({
     const totalFees = Math.round(Number(processingFee || 0) + Number(gstAmount || 0));
     const aprPercent = ((Math.max(0, Number(totalInterestCharge || 0) + Number(processingFee || 0)) / Math.max(1, Number(sanctionedAmount || 0))) * (365 / Math.max(1, requestedTenureDays)) * 100);
     const principalAmountText = Math.round(displayedDisbursedAmount).toLocaleString('en-IN');
+    const resolvedFinalDisbursement = Math.round(displayedDisbursedAmount);
     const processingFeeAmountText = Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const gstAmountText = Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const totalFeesText = totalFees.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -4022,6 +4023,7 @@ const buildSanctionLetterTemplateHtml = ({
         loanIdHtml,
         sanctionDateText: escapeHtml(today),
         amountWordsHtml,
+        finalDisbursement: resolvedFinalDisbursement,
         principalAmountText,
         processingFeeAmountText,
         gstAmountText,
@@ -4270,6 +4272,7 @@ const buildSanctionLetterContent = ({
     const borrowerPanHtml = escapeHtml(String(panNumber || '--').trim().toUpperCase() || '--');
     const loanIdHtml = escapeHtml(String(loanId || '--').trim() || '--');
     const amountWordsHtml = escapeHtml(`${convertNumberToIndianWords(Math.round(displayDisbursedAmount))} Rupees Only`);
+    const resolvedFinalDisbursement = Math.round(displayDisbursedAmount);
     const docKfsRows = [
         ['(a)', 'Name of the Lender', escapeHtml('Pawansut Holding Limited')],
         ['(b)', 'Name of the Borrower', borrowerNameHtml],
@@ -4317,6 +4320,7 @@ const buildSanctionLetterContent = ({
         loanIdHtml,
         sanctionDateText: escapeHtml(today),
         amountWordsHtml,
+        finalDisbursement: resolvedFinalDisbursement,
         principalAmountText,
         processingFeeAmountText,
         gstAmountText,

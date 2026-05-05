@@ -2773,9 +2773,36 @@ function registerLoanRoutes(app, deps) {
       }
 
       const loan = loanRows[0]
-      const resolvedProductId = productId || String(loan.product_code || '').trim()
+      const auditProductRows = await db.query(
+        `SELECT product_code
+         FROM offer_decision_audit_logs
+         WHERE product_code IS NOT NULL
+           AND product_code <> ''
+           AND (user_id = ? OR mobile_number = ?)
+         ORDER BY created_at DESC, id DESC
+         LIMIT 1`,
+        [loan.user_id || null, loan.mobile_number || null]
+      )
+      const resolvedProductId = productId || String(loan.product_code || auditProductRows[0]?.product_code || '').trim()
       if (!resolvedProductId) {
         return res.status(400).json({ success: false, message: 'productId is required and could not be resolved for this loan' })
+      }
+      if (!String(loan.product_code || '').trim()) {
+        try {
+          await db.execute(
+            `UPDATE loan_journeys
+             SET product_code = COALESCE(product_code, ?),
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE loan_id = ?`,
+            [resolvedProductId, loanId]
+          )
+        } catch (backfillError) {
+          console.warn('[HUBBLE_VOUCHER] Failed to backfill resolved product code', {
+            loanId,
+            productId: resolvedProductId,
+            error: backfillError.message
+          })
+        }
       }
       const normalizedLoanEmail = String(loan.email || '').trim().toLowerCase()
       if (normalizedLoanEmail && !EMAIL_REGEX.test(normalizedLoanEmail)) {

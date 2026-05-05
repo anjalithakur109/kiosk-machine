@@ -1594,7 +1594,6 @@ function LoanApplication() {
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText('Sign inside this box', canvas.width / 2, canvas.height / 2);
-        setBorrowerSignaturePresent(false);
         borrowerSignatureStrokeRef.current = { drawing: false, lastX: 0, lastY: 0 };
     });
     const resizeBorrowerSignatureCanvas = useEffectEvent(() => {
@@ -1663,6 +1662,7 @@ function LoanApplication() {
         borrowerSignatureStrokeRef.current.drawing = false;
     }, []);
     const clearBorrowerSignature = () => {
+        setBorrowerSignaturePresent(false);
         setBorrowerSignaturePreviewDataUrl('');
         setBorrowerSignaturePreviewSignedAtText('');
         setBorrowerSignatureSubmitted(false);

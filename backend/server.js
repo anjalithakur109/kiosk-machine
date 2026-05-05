@@ -250,7 +250,7 @@ function buildSanctionLetterDocHtml({
             <div style="margin-top:16px;text-align:center;border-top:1px solid #d1d5db;padding-top:12px;">
                 <div style="display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:flex-end;margin:8px 0 10px;">
                     <div style="min-width:240px;font-size:11pt;line-height:1.35;text-align:left;">
-                        ${hasBorrowerSignature ? `<div style="margin:0 0 8px;"><img src="${safeBorrowerSignatureDataUri}" alt="Borrower signature" style="max-width:140px;max-height:60px;object-fit:contain;display:block;" /></div>` : ''}
+                        ${hasBorrowerSignature ? `<div style="margin:0 0 10px;"><img src="${safeBorrowerSignatureDataUri}" alt="Borrower signature" style="max-width:220px;max-height:90px;width:auto;height:auto;object-fit:contain;display:block;" /></div>` : ''}
                         <div><strong>Borrower Acceptance:</strong> ${borrowerNameHtml}</div>
                         <div>I accept the sanction letter and commercial terms.</div>
                         <div><strong>Accepted on:</strong> ${escapeHtml(borrowerSignatureSignedAtText || acceptedAt)}</div>

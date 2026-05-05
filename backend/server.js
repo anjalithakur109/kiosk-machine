@@ -4315,7 +4315,7 @@ const buildSanctionLetterContent = ({
         signatoryNameHtml: escapeHtml('Rahul Sharma'),
         signatoryRoleHtml: escapeHtml('Authorized Signatory'),
         loanIdHtml,
-        sanctionDateText: escapeHtml(toDateDdMmYyyy(sanctionDate)),
+        sanctionDateText: escapeHtml(today),
         amountWordsHtml,
         principalAmountText,
         processingFeeAmountText,

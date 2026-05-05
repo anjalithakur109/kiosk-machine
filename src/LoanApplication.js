@@ -3974,8 +3974,12 @@ function LoanApplication() {
                 )}
                 {/* Custom Popup Modal */}
                 {popup.show && (
-                    <div className="popup-overlay" style={{ zIndex: 12070, pointerEvents: 'auto' }}>
-                        <div className={`popup-box ${popup.type}`} style={{ zIndex: 12071, pointerEvents: 'auto', position: 'relative' }}>
+                    <div className="popup-overlay" style={{ zIndex: 12070, pointerEvents: 'auto' }} onClick={closePopup}>
+                        <div
+                            className={`popup-box ${popup.type}`}
+                            style={{ zIndex: 12071, pointerEvents: 'auto', position: 'relative' }}
+                            onClick={(event) => event.stopPropagation()}
+                        >
                             {popup.type === 'loading' ? (
                                 <div className="popup-loading-wrap">
                                     <div className="spinner popup-spinner"></div>

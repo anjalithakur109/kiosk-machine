@@ -1893,8 +1893,12 @@ function registerLoanRoutes(app, deps) {
   app.post('/api/loan-journey/send-sanction-email', async (req, res) => {
     const requestedLoanId = String(req.body?.loanId || '').trim()
     const mobileNumber = String(req.body?.mobileNumber || req.body?.mobile || '').trim()
+    const recipientEmailOverride = String(req.body?.recipientEmail || '').trim().toLowerCase()
     if (!requestedLoanId && !mobileNumber) {
       return res.status(400).json({ success: false, message: 'loanId or mobileNumber is required' })
+    }
+    if (recipientEmailOverride && !EMAIL_REGEX.test(recipientEmailOverride)) {
+      return res.status(400).json({ success: false, message: 'recipientEmail is invalid' })
     }
 
     try {
@@ -1914,9 +1918,19 @@ function registerLoanRoutes(app, deps) {
         return res.status(404).json({ success: false, message: 'No loan journey found for the provided mobile number' })
       }
 
-      console.log('[SANCTION_EMAIL] Send requested', { loanId, mobileNumber: mobileNumber || null })
-      const row = await attemptSanctionEmailForLoan(loanId)
-      console.log('[SANCTION_EMAIL] Processed successfully', { loanId, email: row.email || null, emailSent: Boolean(row.email_sent) })
+      console.log('[SANCTION_EMAIL] Send requested', {
+        loanId,
+        mobileNumber: mobileNumber || null,
+        recipientEmailOverride: recipientEmailOverride || null
+      })
+      const row = await attemptSanctionEmailForLoan(loanId, {
+        recipientEmailOverride: recipientEmailOverride || null
+      })
+      console.log('[SANCTION_EMAIL] Processed successfully', {
+        loanId,
+        email: row.sent_email || row.email || null,
+        emailSent: Boolean(row.email_sent)
+      })
 
       const sms = { attempted: false, sent: false, message: '' }
       const linkRecord = await persistSanctionLetterLinks({
@@ -1968,7 +1982,8 @@ function registerLoanRoutes(app, deps) {
           ? 'Sanction letter sent to client email and SMS link prepared'
           : 'Sanction letter prepared successfully; no email address was provided, so email delivery was skipped',
         sms,
-        loanId
+        loanId,
+        sentEmail: row.sent_email || null
       })
     } catch (error) {
       const existing = await db.query(

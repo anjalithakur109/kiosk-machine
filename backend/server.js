@@ -1420,7 +1420,7 @@ function getSanctionRetryDelayMinutes(nextAttemptCount) {
     return Math.min(240, SANCTION_EMAIL_RETRY_BASE_MINUTES * multiplier);
 }
 
-async function attemptSanctionEmailForLoan(loanId) {
+async function attemptSanctionEmailForLoan(loanId, { recipientEmailOverride = null } = {}) {
     const rows = await db.query(
         `SELECT loan_id, email, mobile_number, customer_name, customer_address, date_of_birth, pan_number, aadhaar_last4,
                 sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days,
@@ -1476,7 +1476,7 @@ async function attemptSanctionEmailForLoan(loanId) {
         || (resolvedFinalDisbursement + resolvedTotalInterestCharge)
         || 0
     );
-    const normalizedEmail = String(row.email || '').trim().toLowerCase();
+    const normalizedEmail = String(recipientEmailOverride || row.email || '').trim().toLowerCase();
     if (normalizedEmail && !EMAIL_REGEX.test(normalizedEmail)) {
         throw new Error('Loan journey email is invalid');
     }
@@ -1519,7 +1519,8 @@ async function attemptSanctionEmailForLoan(loanId) {
 
     return {
         ...row,
-        email_sent: Boolean(normalizedEmail)
+        email_sent: Boolean(normalizedEmail),
+        sent_email: normalizedEmail || null
     };
 }
 

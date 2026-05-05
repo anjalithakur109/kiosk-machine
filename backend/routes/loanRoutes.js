@@ -2750,8 +2750,8 @@ function registerLoanRoutes(app, deps) {
       ? req.body.recipientDetails
       : null
 
-    if (!loanId || !productId) {
-      return res.status(400).json({ success: false, message: 'loanId and productId are required' })
+    if (!loanId) {
+      return res.status(400).json({ success: false, message: 'loanId is required' })
     }
     if (!amount || amount <= 0) {
       return res.status(400).json({ success: false, message: 'Valid amount is required' })
@@ -2773,6 +2773,10 @@ function registerLoanRoutes(app, deps) {
       }
 
       const loan = loanRows[0]
+      const resolvedProductId = productId || String(loan.product_code || '').trim()
+      if (!resolvedProductId) {
+        return res.status(400).json({ success: false, message: 'productId is required and could not be resolved for this loan' })
+      }
       const normalizedLoanEmail = String(loan.email || '').trim().toLowerCase()
       if (normalizedLoanEmail && !EMAIL_REGEX.test(normalizedLoanEmail)) {
         return res.status(400).json({ success: false, message: 'Loan email is invalid' })
@@ -2785,7 +2789,7 @@ function registerLoanRoutes(app, deps) {
           voucherOrder: {
             loan_id: loanId,
             reference_id: referenceId,
-            product_id: productId,
+            product_id: resolvedProductId,
             amount,
             status: 'DISABLED',
             disabled: true
@@ -2809,11 +2813,11 @@ function registerLoanRoutes(app, deps) {
       }
       let productTitle = null
       try {
-        const productResponse = await fetchHubbleProductById(productId)
+        const productResponse = await fetchHubbleProductById(resolvedProductId)
         productTitle = String(productResponse?.payload?.title || '').trim() || null
       } catch (productError) {
         console.warn('[HUBBLE_VOUCHER] Product lookup failed, continuing with productId only', {
-          productId,
+          productId: resolvedProductId,
           error: productError.message
         })
       }
@@ -2824,7 +2828,7 @@ function registerLoanRoutes(app, deps) {
 
       const voucherOrder = await placeHubbleVoucherOrder({
         loan,
-        productId,
+        productId: resolvedProductId,
         productTitle,
         amount,
         denominationDetails,

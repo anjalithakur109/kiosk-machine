@@ -1504,6 +1504,7 @@ async function attemptSanctionEmailForLoan(loanId, { recipientEmailOverride = nu
         processingFee: resolvedProcessingFee,
         gstAmount: resolvedGstAmount,
         finalDisbursement: resolvedFinalDisbursement,
+        repaymentDate: row.repayment_date || null,
         tenureDays: row.tenure_days || DEFAULT_TENURE_DAYS,
         totalInterestCharge: resolvedTotalInterestCharge,
         totalRepaymentAmount: resolvedTotalRepaymentAmount
@@ -3986,8 +3987,16 @@ const buildSanctionLetterTemplateHtml = ({
     const sanctionDate = resolvedDisbursedAt && !Number.isNaN(resolvedDisbursedAt.getTime())
         ? resolvedDisbursedAt
         : new Date();
-    const repaymentDateValue = getDateAfterDays(sanctionDate, requestedTenureDays);
-    const repaymentDate = toDateDdMmYyyy(repaymentDateValue);
+    const repaymentDate = String(repaymentDateText || '').trim()
+        ? formatRepaymentDateText({
+            repaymentDate: repaymentDateText,
+            baseDate: sanctionDate,
+            tenureDays: requestedTenureDays
+        })
+        : formatRepaymentDateText({
+            baseDate: sanctionDate,
+            tenureDays: requestedTenureDays
+        });
     const displayedDisbursedAmount = Math.max(
         0,
         Number.isFinite(Number(finalDisbursement)) && Number(finalDisbursement) > 0
@@ -4025,7 +4034,6 @@ const buildSanctionLetterTemplateHtml = ({
     const finalDisbursementText = Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN');
     const totalRepaymentAmountText = Math.round(Number(totalRepaymentAmount || 0)).toLocaleString('en-IN');
     const totalInterestChargeText = Math.round(Number(totalInterestCharge || 0)).toLocaleString('en-IN');
-    const repaymentDateSplit = String(repaymentDate || '').split('-');
     const borrowerNameWords = normalizeWordList(safeName);
     const borrowerNameReplacementWords = borrowerNameWords.length > 1
         ? [borrowerNameWords[0], `${borrowerNameWords.slice(1).join(' ')},`]
@@ -4186,8 +4194,12 @@ const inferInterestPerDayRate = ({ interestPerDay, totalInterestCharge, sanction
     const principal = toFiniteNumber(sanctionedAmount, 0);
     const resolvedTenureDays = Math.max(1, toFiniteNumber(tenureDays, DEFAULT_TENURE_DAYS));
     if (principal <= 0) return DEFAULT_DAILY_INTEREST_RATE;
-    const inferred = Number(totalInterestCharge || 0) / (principal * resolvedTenureDays);
-    return Number.isFinite(inferred) && inferred >= 0 ? inferred : DEFAULT_DAILY_INTEREST_RATE;
+    const normalizedTotalInterestCharge = Number(totalInterestCharge);
+    if (!Number.isFinite(normalizedTotalInterestCharge) || normalizedTotalInterestCharge <= 0) {
+        return DEFAULT_DAILY_INTEREST_RATE;
+    }
+    const inferred = normalizedTotalInterestCharge / (principal * resolvedTenureDays);
+    return Number.isFinite(inferred) && inferred > 0 ? inferred : DEFAULT_DAILY_INTEREST_RATE;
 };
 
 const buildLoanFinancials = (requestedAmount, options = {}) => {
@@ -4229,6 +4241,38 @@ const getDateAfterDays = (baseDate = new Date(), days = 0) => {
     anchor.setDate(anchor.getDate() + Math.max(0, Math.round(Number(days || 0))));
     return anchor;
 };
+const parseFlexibleDate = (value) => {
+    if (value instanceof Date) {
+        return Number.isNaN(value.getTime()) ? null : new Date(value);
+    }
+
+    const text = String(value || '').trim();
+    if (!text) return null;
+
+    const isoMatch = text.match(/^(\d{4})[-/](\d{2})[-/](\d{2})$/);
+    if (isoMatch) {
+        const [, year, month, day] = isoMatch;
+        const parsed = new Date(Number(year), Number(month) - 1, Number(day));
+        return Number.isNaN(parsed.getTime()) ? null : parsed;
+    }
+
+    const dmyMatch = text.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
+    if (dmyMatch) {
+        const [, day, month, year] = dmyMatch;
+        const parsed = new Date(Number(year), Number(month) - 1, Number(day));
+        return Number.isNaN(parsed.getTime()) ? null : parsed;
+    }
+
+    const direct = new Date(text);
+    return Number.isNaN(direct.getTime()) ? null : direct;
+};
+const formatRepaymentDateText = ({ repaymentDate = null, baseDate = new Date(), tenureDays = 30 } = {}) => {
+    const parsedRepaymentDate = parseFlexibleDate(repaymentDate);
+    if (parsedRepaymentDate) {
+        return toDateDdMmYyyy(parsedRepaymentDate);
+    }
+    return toDateDdMmYyyy(getDateAfterDays(baseDate, tenureDays));
+};
 const buildSanctionLetterContent = ({
     loanId,
     customerName,
@@ -4248,6 +4292,7 @@ const buildSanctionLetterContent = ({
     processingFee,
     gstAmount,
     finalDisbursement,
+    repaymentDate = null,
     tenureDays = DEFAULT_TENURE_DAYS,
     interestPerDay = null,
     processingFeeRate = null,
@@ -4290,6 +4335,16 @@ const buildSanctionLetterContent = ({
     const totalRepaymentAmount = Number.isFinite(Number(providedTotalRepaymentAmount)) && Number(providedTotalRepaymentAmount) > 0
         ? Math.round(Number(providedTotalRepaymentAmount))
         : Math.round(resolvedSanctionedAmount + totalInterestCharge);
+    const repaymentDateText = String(repaymentDate || '').trim()
+        ? formatRepaymentDateText({
+            repaymentDate,
+            baseDate: disbursedDate && !Number.isNaN(disbursedDate.getTime()) ? disbursedDate : new Date(),
+            tenureDays: requestedTenureDays
+        })
+        : formatRepaymentDateText({
+            baseDate: disbursedDate && !Number.isNaN(disbursedDate.getTime()) ? disbursedDate : new Date(),
+            tenureDays: requestedTenureDays
+        });
     const displayedGstAmount = Math.round(resolvedProcessingFee * GST_ON_FEE_RATE);
     const totalFees = Math.round(resolvedProcessingFee + displayedGstAmount);
     const totalFeesDisplayText = `Rs. ${Number(resolvedProcessingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} + Rs. ${Number(displayedGstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -4309,7 +4364,6 @@ const buildSanctionLetterContent = ({
     const netDisbursedAmountText = Math.round(displayDisbursedAmount).toLocaleString('en-IN');
     const totalRepaymentAmountText = Math.round(Number(totalRepaymentAmount || 0)).toLocaleString('en-IN');
     const totalInterestChargeText = Math.round(Number(totalInterestCharge || 0)).toLocaleString('en-IN');
-    const repaymentDateText = toDateDdMmYyyy(getDateAfterDays(disbursedDate && !Number.isNaN(disbursedDate.getTime()) ? disbursedDate : new Date(), requestedTenureDays));
     const supportEmailHtml = escapeHtml(String(process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'care@example.com').trim());
     const grievanceEmailHtml = escapeHtml(String(process.env.GRIEVANCE_EMAIL || process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'grievance@example.com').trim());
     const borrowerNameHtml = escapeHtml(String(customerName || 'Customer').trim() || 'Customer');
@@ -4716,7 +4770,7 @@ const buildSanctionLetterContent = ({
         `PF + GST: Rs. ${totalFeesText}`,
         `Net Disbursed Amount: Rs. ${netDisbursedAmountText}`,
         `Total Repayment Amount: Rs. ${totalRepaymentAmountText}`,
-        `Repayment Date: ${repaymentDate}`,
+        `Repayment Date: ${repaymentDateText}`,
         `Tenure: ${requestedTenureDays} Days`,
         `APR: ${aprPercent.toFixed(2)}%`,
         '',

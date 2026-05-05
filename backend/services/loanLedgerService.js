@@ -32,13 +32,27 @@ function createLoanLedgerService({
   }
 
   const safeDateFromRepaymentDate = (value) => {
+    if (value instanceof Date) {
+      return Number.isNaN(value.getTime()) ? null : new Date(value)
+    }
+
     const text = String(value || '').trim()
     if (!text) return null
-    const [day, month, year] = text.split(/[/-]/).map((item) => Number(item))
-    if (day && month && year) {
-      const parsed = new Date(year, month - 1, day)
+
+    const isoMatch = text.match(/^(\d{4})[-/](\d{2})[-/](\d{2})$/)
+    if (isoMatch) {
+      const [, year, month, day] = isoMatch
+      const parsed = new Date(Number(year), Number(month) - 1, Number(day))
       return Number.isNaN(parsed.getTime()) ? null : parsed
     }
+
+    const dmyMatch = text.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/)
+    if (dmyMatch) {
+      const [, day, month, year] = dmyMatch
+      const parsed = new Date(Number(year), Number(month) - 1, Number(day))
+      return Number.isNaN(parsed.getTime()) ? null : parsed
+    }
+
     const direct = new Date(text)
     if (!Number.isNaN(direct.getTime())) return direct
     return null

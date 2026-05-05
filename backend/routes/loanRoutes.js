@@ -1929,7 +1929,8 @@ function registerLoanRoutes(app, deps) {
       console.log('[SANCTION_EMAIL] Processed successfully', {
         loanId,
         email: row.sent_email || row.email || null,
-        emailSent: Boolean(row.email_sent)
+        emailSent: Boolean(row.email_sent),
+        emailDeliveryStatus: row.email_delivery_status || null
       })
 
       const sms = { attempted: false, sent: false, message: '' }
@@ -1980,10 +1981,12 @@ function registerLoanRoutes(app, deps) {
         success: true,
         message: row.email_sent
           ? 'Sanction letter sent to client email and SMS link prepared'
-          : 'Sanction letter prepared successfully; no email address was provided, so email delivery was skipped',
+          : 'Sanction letter prepared successfully; journey can continue',
         sms,
         loanId,
-        sentEmail: row.sent_email || null
+        sentEmail: row.sent_email || null,
+        emailDeliveryStatus: row.email_delivery_status || null,
+        emailDeliveryError: row.email_delivery_error || null
       })
     } catch (error) {
       const existing = await db.query(

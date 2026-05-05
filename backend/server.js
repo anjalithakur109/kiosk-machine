@@ -1504,8 +1504,21 @@ async function attemptSanctionEmailForLoan(loanId, { recipientEmailOverride = nu
         totalRepaymentAmount: resolvedTotalRepaymentAmount
     });
 
+    let emailDeliveryStatus = 'SKIPPED';
+    let emailDeliveryError = null;
     if (normalizedEmail) {
-        await sendSanctionEmail(normalizedEmail, row.loan_id, letterContent);
+        try {
+            await sendSanctionEmail(normalizedEmail, row.loan_id, letterContent);
+            emailDeliveryStatus = 'SENT';
+        } catch (error) {
+            emailDeliveryStatus = 'FAILED';
+            emailDeliveryError = error.message;
+            console.error('[SANCTION_EMAIL] Email delivery failed, continuing journey', {
+                loanId: row.loan_id,
+                email: normalizedEmail,
+                error: error.message
+            });
+        }
     } else {
         console.warn('[SANCTION_EMAIL] No email on file; skipping email delivery', { loanId: row.loan_id });
     }
@@ -1519,8 +1532,10 @@ async function attemptSanctionEmailForLoan(loanId, { recipientEmailOverride = nu
 
     return {
         ...row,
-        email_sent: Boolean(normalizedEmail),
-        sent_email: normalizedEmail || null
+        email_sent: Boolean(normalizedEmail && emailDeliveryStatus === 'SENT'),
+        sent_email: normalizedEmail || null,
+        email_delivery_status: emailDeliveryStatus,
+        email_delivery_error: emailDeliveryError
     };
 }
 

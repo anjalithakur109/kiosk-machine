@@ -1666,6 +1666,12 @@ function LoanApplication() {
         setBorrowerSignaturePreviewDataUrl('');
         setBorrowerSignaturePreviewSignedAtText('');
         setBorrowerSignatureSubmitted(false);
+        if (borrowerSignatureStorageKey) {
+            try {
+                localStorage.removeItem(borrowerSignatureStorageKey);
+            } catch (_error) {
+            }
+        }
         setShowSanctionPreview(false);
         drawBorrowerSignatureCanvas();
     };
@@ -1684,6 +1690,18 @@ function LoanApplication() {
             setShowSanctionPreview(false);
         }
     }, [step]);
+    useEffect(() => {
+        if (step !== 6 || borrowerSignaturePreviewDataUrl || !borrowerSignatureStorageKey) return;
+        try {
+            const storedSignature = JSON.parse(localStorage.getItem(borrowerSignatureStorageKey) || 'null');
+            if (storedSignature?.dataUrl) {
+                setBorrowerSignaturePreviewDataUrl(storedSignature.dataUrl);
+                setBorrowerSignaturePreviewSignedAtText(storedSignature.signedAtText || '');
+                setBorrowerSignatureSubmitted(true);
+            }
+        } catch (_error) {
+        }
+    }, [step, borrowerSignatureStorageKey, borrowerSignaturePreviewDataUrl]);
     const persistMoneyoneJourneyCallback = useEffectEvent(async ({
         debugEvent = '',
         skipDedupe = false,
@@ -3669,8 +3687,19 @@ function LoanApplication() {
             setBorrowerSignaturePreviewDataUrl(signatureDataUrl);
             setBorrowerSignaturePreviewSignedAtText(data?.acceptedAtText || '');
             setBorrowerSignatureSubmitted(true);
+            if (borrowerSignatureStorageKey) {
+                try {
+                    localStorage.setItem(
+                        borrowerSignatureStorageKey,
+                        JSON.stringify({
+                            dataUrl: signatureDataUrl,
+                            signedAtText: data?.acceptedAtText || ''
+                        })
+                    );
+                } catch (_error) {
+                }
+            }
             setPennyDropStatus({ started: false, completed: false, message: '' });
-            showPopup(isDemoDisbursalUser ? 'Demo borrower signature saved successfully.' : 'Borrower signature saved successfully.', 'info');
         } catch (error) {
             console.error('Borrower signature save failed:', error);
             setPennyDropStatus({ started: false, completed: false, message: '' });
@@ -3769,6 +3798,7 @@ function LoanApplication() {
     const repaymentDate = loanJourney?.repaymentDate || selectedRepaymentDateLabel;
     const savedBorrowerSignatureDataUrl = borrowerSignaturePreviewDataUrl || loanJourney?.borrowerSignatureData || '';
     const savedBorrowerSignatureSignedAtText = borrowerSignaturePreviewSignedAtText || loanJourney?.borrowerSignatureSignedAtText || '';
+    const borrowerSignatureStorageKey = loanJourney?.loanId ? `borrower_signature_${loanJourney.loanId}` : '';
     const storedSanctionLetterHtml = String(loanJourney?.sanctionLetterHtml || '').trim();
     const storedSanctionLetterLoanId = String(loanJourney?.loanId || '').trim();
     const storedSanctionLetterAmountDigits = String(Math.round(Number(finalDisbursement || sanctionedAmount || 0))).trim();

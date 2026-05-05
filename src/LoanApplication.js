@@ -917,10 +917,15 @@ function LoanApplication() {
     const [isProgressHydrated, setIsProgressHydrated] = useState(false);
     const autoSaveTimeoutRef = useRef(null);
     const lastAutoSavedSnapshotRef = useRef('');
+    const storedUserSnapshotCurrentOfferAmount = Number(
+        storedUserSnapshot.current_offer?.offeredAmount
+        || storedUserSnapshot.current_offer?.amount
+        || 0
+    );
     const fallbackOfferAmount = Number(
-        fetchedData?.marketingLimit
-        || fetchedData?.loanTarget
-        || FIXED_LOAN_LIMIT_UPTO_AMOUNT
+        fetchedData?.currentOffer?.offeredAmount
+        || fetchedData?.currentOffer?.amount
+        || storedUserSnapshotCurrentOfferAmount
         || 0
     );
     const currentOfferAmountSource = fetchedData?.currentOffer?.offeredAmount ?? fetchedData?.currentOffer?.amount ?? 0;
@@ -1395,7 +1400,7 @@ function LoanApplication() {
     });
     const offerDetailsPreviewAmount = approvedLimitAmount > 0
         ? approvedLimitAmount
-        : FIXED_LOAN_LIMIT_UPTO_AMOUNT;
+        : 0;
 
     useEffect(() => {
         const camsAccount = buildMoneyoneAccountFromCamsProfile(fetchedData?.camsProfile);
@@ -2154,8 +2159,8 @@ function LoanApplication() {
                     aadhaarLast4: '',
                     camsProfile: null,
                     aaStatus: null,
-                    marketingLimit: FIXED_LOAN_LIMIT_UPTO_AMOUNT,
-                    loanTarget: FIXED_LOAN_LIMIT_UPTO_AMOUNT,
+                    marketingLimit: storedUserSnapshotCurrentOfferAmount || 0,
+                    loanTarget: storedUserSnapshotCurrentOfferAmount || 0,
                     currentOffer: null
                 };
                 setVerificationData((prev) => ({
@@ -2179,8 +2184,8 @@ function LoanApplication() {
                 aadhaarLast4: '',
                 camsProfile: null,
                 aaStatus: null,
-                marketingLimit: FIXED_LOAN_LIMIT_UPTO_AMOUNT,
-                loanTarget: FIXED_LOAN_LIMIT_UPTO_AMOUNT,
+                marketingLimit: storedUserSnapshotCurrentOfferAmount || 0,
+                loanTarget: storedUserSnapshotCurrentOfferAmount || 0,
                 currentOffer: null
             };
             setFetchedData(fallbackData);
@@ -3339,7 +3344,7 @@ function LoanApplication() {
             const aaCrifFallbackMessage = buildAaCrifFallbackPopupMessage(latestData?.currentOffer);
             const nextStageAmount = refreshedEligible && refreshedOfferAmount > 0
                 ? refreshedOfferAmount
-                : approvedLimitAmount || requestedAmount || FIXED_LOAN_LIMIT_UPTO_AMOUNT;
+                : approvedLimitAmount || requestedAmount || 0;
 
             setSelectedOffer(null);
             setSelectedAmount(nextStageAmount);

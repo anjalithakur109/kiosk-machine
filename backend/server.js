@@ -3954,81 +3954,42 @@ const buildSanctionLetterTemplateHtml = ({
     const resolvedGrievanceEmailHtml = grievanceEmailHtml || escapeHtml(String(process.env.GRIEVANCE_EMAIL || process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'grievance@example.com').trim());
     const resolvedSignatoryNameHtml = signatoryNameHtml || escapeHtml('Rahul Sharma');
     const resolvedSignatoryRoleHtml = signatoryRoleHtml || escapeHtml('Authorized Signatory');
-    let html = getSanctionLetterTemplateHtml();
-
-    html = replaceWordSpanSequence(
-        html,
-        ['Sachin', 'Chhibber,'],
-        borrowerNameReplacementWords,
-        'color:#333333'
-    );
-    html = replaceWordSpanSequence(
-        html,
-        ['858', 'FF,', 'GH-14,', 'Paschim', 'Vihar,', 'Sunder', 'Vihar,', 'WEST', 'DELHI,', 'Delhi,', '110087,', 'India'],
-        addressWords,
-        'color:#333333'
-    );
-    html = replaceWordSpanSequence(
-        html,
-        ['Forty Nine', 'Thousand Rupees Only) subject to the following terms and conditions:'],
-        [
-            amountWords.slice(0, 2).join(' '),
-            `${amountWords.slice(2).join(' ')} subject to the following terms and conditions:`
-        ],
-        'color:#333333'
-    );
-    html = replaceAllText(
-        html,
-        '01-05-</span><span style="font-size:7.5pt;color:#333333">2026',
-        `${repaymentDateSplit[0] || '01'}-${repaymentDateSplit[1] || '05'}-</span><span style="font-size:7.5pt;color:#333333">${repaymentDateSplit[2] || '2026'}`
-    );
-    html = replaceWordSpanSequence(html, ['+919818961861'], [safeMobile], 'font-size:8.0pt;color:#333333');
-    html = replaceWordSpanSequence(html, ['+919818961861'], [safeMobile], 'font-size:7.5pt;color:#333333');
-    html = replaceWordSpanSequence(html, ['AIBPC7557R'], [safePan], 'font-size:8.0pt;color:#333333');
-    html = replaceWordSpanSequence(html, ['AIBPC7557R'], [safePan], 'font-size:7.5pt;color:#333333');
-    html = replaceWordSpanSequence(html, ['L26040132044'], [String(loanId || '--').trim() || '--'], 'font-size:7.5pt;color:#333333');
-    html = replaceWordSpanSequence(html, ['L26040132044'], [String(loanId || '--').trim() || '--'], 'font-size:8.0pt;color:#333333');
-    html = replaceWordSpanSequence(html, ['49000'], [principalAmountText], 'font-size:8.0pt;color:#333333');
-    html = replaceWordSpanSequence(html, ['49000'], [principalAmountText], 'font-size:7.5pt;color:#333333');
-    html = replaceWordSpanSequence(html, ['4900.00'], [processingFeeAmountText], 'font-size:8.0pt;color:#333333');
-    html = replaceWordSpanSequence(html, ['4900.00'], [processingFeeAmountText], 'font-size:7.5pt;color:#333333');
-    html = replaceWordSpanSequence(html, ['882.00'], [gstAmountText], 'font-size:8.0pt;color:#333333');
-    html = replaceWordSpanSequence(html, ['882.00'], [gstAmountText], 'font-size:7.5pt;color:#333333');
-    html = replaceWordSpanSequence(html, ['43218'], [finalDisbursementText], 'font-size:8.0pt;color:#333333');
-    html = replaceWordSpanSequence(html, ['43218'], [finalDisbursementText], 'font-size:7.5pt;color:#333333');
-    html = replaceWordSpanSequence(html, ['62720'], [totalRepaymentAmountText], 'font-size:8.0pt;color:#333333');
-    html = replaceWordSpanSequence(html, ['62720'], [totalRepaymentAmountText], 'font-size:7.5pt;color:#333333');
-    html = replaceWordSpanSequence(html, ['495.36%'], [aprPercent.toFixed(2) + '%'], 'font-size:8.0pt;color:#333333');
-    html = replaceWordSpanSequence(html, ['495.36%'], [aprPercent.toFixed(2) + '%'], 'font-size:7.5pt;color:#333333');
-
-    html = replaceAllText(html, 'of Rs. 49000 (', `of Rs. ${principalAmountText} (`);
-    html = replaceAllText(html, 'Rs. 49000 (', `Rs. ${principalAmountText} (`);
-    html = replaceAllText(html, '04-04-2026', today);
-    html = replaceAllText(html, 'INR 4900.00', `INR ${processingFeeAmountText}`);
-    html = replaceAllText(html, 'Rs. 882.00', `Rs. ${gstAmountText}`);
-    html = replaceAllText(html, 'Rs. 43218', `Rs. ${finalDisbursementText}`);
-    html = replaceAllText(html, 'Rs. 62720', `Rs. ${totalRepaymentAmountText}`);
-    html = replaceAllText(html, 'care@finncube.com, grievance@finncube.com', `${supportEmailHtml}, ${grievanceEmailHtml}`);
-    html = replaceAllText(html, 'care@finncube.com', supportEmailHtml);
-    html = replaceAllText(html, 'grievance@finncube.com', grievanceEmailHtml);
-    html = replaceAllText(
-        html,
-        'https://plain-apac-prod-public.komododecks.com/202605/02/Egelr2OuGx5aSyWjg2ut/image.png',
-        SANCTION_LETTER_SIGNATURE_DATA_URI || 'https://plain-apac-prod-public.komododecks.com/202605/02/Egelr2OuGx5aSyWjg2ut/image.png'
-    );
-    html = replaceAllText(
-        html,
-        '<p class="p" style="text-align:center;margin-top:0.65pt"><span style="color:#1A237D">LOAN</span><span style="color:#1A237D"> </span><span style="color:#1A237D">AGREEMENT</span></p>',
-        `
-<div style="margin:12px 7.05pt 0;padding:10px 12px;border:1px solid #dbe1ef;border-radius:8px;background:#f8fbff;page-break-inside:avoid;">
-    <div style="font-size:7.5pt;color:#1A237D;font-weight:bold;margin-bottom:4px;">Borrower Acceptance</div>
-    <div style="font-size:7.5pt;color:#333333;margin-bottom:3px;">Borrower Acceptance: ${borrowerNameWords.join(' ') || 'Customer'}</div>
-    <div style="font-size:7.5pt;color:#333333;margin-bottom:3px;">Accepted on: ${escapeHtml(acceptedAt)}</div>
-    <div style="font-size:7.5pt;color:#333333;margin-bottom:3px;">Digitally Signed by: ${signatoryNameHtml}</div>
-    <div style="font-size:7.5pt;color:#333333;">Role: ${signatoryRoleHtml}</div>
-</div>
-<p class="p" style="text-align:center;margin-top:0.65pt"><span style="color:#1A237D">LOAN</span><span style="color:#1A237D"> </span><span style="color:#1A237D">AGREEMENT</span></p>`
-    );
+    const html = buildSanctionLetterDocHtml({
+        borrowerNameHtml,
+        borrowerAddressHtml,
+        borrowerMobileHtml,
+        borrowerPanHtml,
+        lenderNameHtml: escapeHtml('Pawansut Holding Limited'),
+        brandNameHtml: escapeHtml('Finncube'),
+        supportEmailHtml: resolvedSupportEmailHtml,
+        grievanceEmailHtml: resolvedGrievanceEmailHtml,
+        grievanceOfficerNameHtml: escapeHtml('Vivek Tomar'),
+        grievanceOfficerAddressHtml: escapeHtml('3rd Floor, L-5, Sant Nagar, East of Kailash, New Delhi-110065'),
+        grievanceOfficerPhoneHtml: escapeHtml('7428901149'),
+        signatoryNameHtml: resolvedSignatoryNameHtml,
+        signatoryRoleHtml: resolvedSignatoryRoleHtml,
+        loanIdHtml,
+        sanctionDateText: escapeHtml(today),
+        amountWordsHtml,
+        principalAmountText,
+        processingFeeAmountText,
+        gstAmountText,
+        totalFeesText,
+        netDisbursedAmountText,
+        totalRepaymentAmountText,
+        totalInterestChargeText,
+        repaymentDateText: escapeHtml(repaymentDateText),
+        requestedTenureDays,
+        aprText: `${aprPercent.toFixed(2)}%`,
+        docKfsRows,
+        legalDefinitions,
+        borrowerRepresentations,
+        repaymentClauses,
+        eventOfDefaultClauses,
+        lenderRightsClauses,
+        miscellaneousClauses,
+        acceptedAt
+    });
 
     const text = [
         'Sanction Letter',

@@ -2782,7 +2782,7 @@ function registerLoanRoutes(app, deps) {
 
     try {
       const loanRows = await db.query(
-        `SELECT loan_id, user_id, mobile_number
+        `SELECT loan_id, user_id, mobile_number, stage, disbursed_at
          FROM loan_journeys
          WHERE loan_id = ?
          LIMIT 1`,
@@ -2793,6 +2793,14 @@ function registerLoanRoutes(app, deps) {
       }
 
       const loan = loanRows[0]
+      const currentStage = String(loan.stage || '').trim().toUpperCase()
+      if (!['SUMMARY_CONFIRMED', 'DISBURSEMENT_READY'].includes(currentStage)) {
+        return res.status(409).json({
+          success: false,
+          message: 'Loan is not ready for disbursement yet. Complete the journey first.'
+        })
+      }
+
       const voucherOrder = await getVoucherOrderByLoanId(loanId)
       if (HUBBLE_VOUCHER_ENABLED && !voucherOrder) {
         return res.status(409).json({

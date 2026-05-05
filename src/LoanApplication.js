@@ -768,6 +768,22 @@ const fetchPersistedLoanApplicationState = async (mobile) => {
     return data.progress?.journeyState || null;
 };
 
+const sanitizeHydratedLoanJourney = (loanJourney, { resumeDisbursement = false } = {}) => {
+    if (!loanJourney || typeof loanJourney !== 'object') return null;
+
+    if (resumeDisbursement) {
+        return null;
+    }
+
+    return {
+        ...loanJourney,
+        bankName: '',
+        ifscCode: '',
+        accountLast4: '',
+        finalDisbursement: null
+    };
+};
+
 const clearLoanApplicationProgress = async (identity) => {
     const payload = {};
     const mobile = typeof identity === 'object' && identity !== null
@@ -1117,7 +1133,9 @@ function LoanApplication() {
                     return;
                 }
 
-                setStep(savedState.step || 1);
+                const savedStep = Number(savedState.step || 1);
+                const resumeDisbursement = savedStep >= 8;
+                setStep(resumeDisbursement ? 1 : savedStep || 1);
                 setFetchedData(savedState.fetchedData || null);
                 setVerificationData(savedState.verificationData || DEFAULT_VERIFICATION_DATA);
                 setAadhaarFetchState(savedState.aadhaarFetchState
@@ -1151,11 +1169,13 @@ function LoanApplication() {
                 setSelectedOffer(hydratedSelectedOffer);
                 setSelectedAmount(cappedHydratedAmount || requestedAmount);
                 setSelectedTenure(clampLoanTenureDays(savedState.selectedTenure || 30));
-                setLoanJourney(savedState.loanJourney || null);
-                setBankDetails({
-                    ...(savedState.bankDetails || DEFAULT_BANK_DETAILS),
-                    accountNumber: ''
-                });
+                setLoanJourney(sanitizeHydratedLoanJourney(savedState.loanJourney || null, { resumeDisbursement }));
+                setBankDetails(resumeDisbursement
+                    ? DEFAULT_BANK_DETAILS
+                    : {
+                        ...(savedState.bankDetails || DEFAULT_BANK_DETAILS),
+                        accountNumber: ''
+                    });
                 setSavedBankSuggestion(savedState.savedBankSuggestion || null);
                 const hydratedMoneyOneState = {
                     ...DEFAULT_MONEYONE_STATE,
@@ -3759,6 +3779,7 @@ function LoanApplication() {
                 } catch (_error) {
                 }
             }
+            clearPersistedLoanApplicationState();
             showPopup('Loan marked as disbursed successfully.', 'success');
             setStep(9);
         } catch (error) {

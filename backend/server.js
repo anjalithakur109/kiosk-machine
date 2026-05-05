@@ -1465,17 +1465,22 @@ async function attemptSanctionEmailForLoan(loanId, { recipientEmailOverride = nu
         || Math.round(resolvedProcessingFee * GST_ON_FEE_RATE)
         || 0
     );
-    const resolvedTotalInterestCharge = Number(
-        row.total_interest_charge
-        || latestCollection?.metadata?.totalInterestCharge
-        || 0
-    );
-    const resolvedTotalRepaymentAmount = Number(
-        row.total_repayment_amount
-        || latestCollection?.metadata?.totalRepaymentAmount
-        || (resolvedFinalDisbursement + resolvedTotalInterestCharge)
-        || 0
-    );
+    const resolvedTotalInterestCharge = Number.isFinite(Number(row.total_interest_charge)) && Number(row.total_interest_charge) > 0
+        ? Number(row.total_interest_charge)
+        : (
+            Number.isFinite(Number(latestCollection?.metadata?.totalInterestCharge))
+            && Number(latestCollection?.metadata?.totalInterestCharge) > 0
+                ? Number(latestCollection.metadata.totalInterestCharge)
+                : 0
+        );
+    const resolvedTotalRepaymentAmount = Number.isFinite(Number(row.total_repayment_amount)) && Number(row.total_repayment_amount) > 0
+        ? Number(row.total_repayment_amount)
+        : (
+            Number.isFinite(Number(latestCollection?.metadata?.totalRepaymentAmount))
+            && Number(latestCollection?.metadata?.totalRepaymentAmount) > 0
+                ? Number(latestCollection.metadata.totalRepaymentAmount)
+                : (resolvedFinalDisbursement + resolvedTotalInterestCharge)
+        );
     const normalizedEmail = String(recipientEmailOverride || row.email || '').trim().toLowerCase();
     if (normalizedEmail && !EMAIL_REGEX.test(normalizedEmail)) {
         throw new Error('Loan journey email is invalid');
@@ -4001,14 +4006,14 @@ const buildSanctionLetterTemplateHtml = ({
         ? inferProcessingFeeRate({ processingFee, sanctionedAmount })
         : normalizeProcessingFeeRate(processingFeeRate);
     const resolvedPenalInterestRate = normalizeInterestPerDayRate(penalInterestRate);
-    const totalInterestCharge = providedTotalInterestCharge == null
-        ? Math.round(
+    const totalInterestCharge = Number.isFinite(Number(providedTotalInterestCharge)) && Number(providedTotalInterestCharge) > 0
+        ? Math.round(Number(providedTotalInterestCharge))
+        : Math.round(
             Number(sanctionedAmount || 0) * resolvedDailyInterestRate * requestedTenureDays
-        )
-        : Math.round(Number(providedTotalInterestCharge || 0));
-    const totalRepaymentAmount = providedTotalRepaymentAmount == null
-        ? Math.round(Number(sanctionedAmount || 0) + totalInterestCharge)
-        : Math.round(Number(providedTotalRepaymentAmount || 0));
+        );
+    const totalRepaymentAmount = Number.isFinite(Number(providedTotalRepaymentAmount)) && Number(providedTotalRepaymentAmount) > 0
+        ? Math.round(Number(providedTotalRepaymentAmount))
+        : Math.round(Number(sanctionedAmount || 0) + totalInterestCharge);
     const totalFees = Math.round(Number(processingFee || 0) + Number(gstAmount || 0));
     const aprPercent = ((Math.max(0, Number(totalInterestCharge || 0) + Number(processingFee || 0)) / Math.max(1, Number(sanctionedAmount || 0))) * (365 / Math.max(1, requestedTenureDays)) * 100);
     const principalAmountText = Math.round(displayedDisbursedAmount).toLocaleString('en-IN');

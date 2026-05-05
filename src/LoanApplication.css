@@ -376,6 +376,23 @@
     background: #e2e8f0;
 }
 
+.popup-overlay {
+    z-index: 12050;
+}
+
+.popup-box {
+    position: relative;
+    z-index: 12051;
+    pointer-events: auto;
+}
+
+.popup-box button {
+    position: relative;
+    z-index: 12052;
+    pointer-events: auto;
+    cursor: pointer;
+}
+
 @media (max-width: 640px) {
     .sanction-preview-window {
         max-height: 90vh;

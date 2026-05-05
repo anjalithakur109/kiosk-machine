@@ -1671,7 +1671,52 @@ function LoanApplication() {
     useEffect(() => {
         if (step !== 6) return undefined;
         const timer = window.setTimeout(() => resizeBorrowerSignatureCanvas(), 0);
-        return () => window.clearTimeout(timer);
+        const canvas = borrowerSignatureCanvasRef.current;
+        if (!canvas) {
+            return () => window.clearTimeout(timer);
+        }
+
+        const handleStart = (event) => {
+            if (typeof event.preventDefault === 'function') event.preventDefault();
+            startBorrowerSignatureStroke(event);
+        };
+        const handleMove = (event) => {
+            if (typeof event.preventDefault === 'function') event.preventDefault();
+            continueBorrowerSignatureStroke(event);
+        };
+        const handleEnd = (event) => {
+            if (typeof event.preventDefault === 'function') event.preventDefault();
+            endBorrowerSignatureStroke(event);
+        };
+
+        canvas.addEventListener('pointerdown', handleStart);
+        canvas.addEventListener('pointermove', handleMove);
+        canvas.addEventListener('pointerup', handleEnd);
+        canvas.addEventListener('pointercancel', handleEnd);
+        canvas.addEventListener('mousedown', handleStart);
+        canvas.addEventListener('mousemove', handleMove);
+        canvas.addEventListener('mouseup', handleEnd);
+        canvas.addEventListener('mouseleave', handleEnd);
+        canvas.addEventListener('touchstart', handleStart, { passive: false });
+        canvas.addEventListener('touchmove', handleMove, { passive: false });
+        canvas.addEventListener('touchend', handleEnd, { passive: false });
+        canvas.addEventListener('touchcancel', handleEnd, { passive: false });
+
+        return () => {
+            window.clearTimeout(timer);
+            canvas.removeEventListener('pointerdown', handleStart);
+            canvas.removeEventListener('pointermove', handleMove);
+            canvas.removeEventListener('pointerup', handleEnd);
+            canvas.removeEventListener('pointercancel', handleEnd);
+            canvas.removeEventListener('mousedown', handleStart);
+            canvas.removeEventListener('mousemove', handleMove);
+            canvas.removeEventListener('mouseup', handleEnd);
+            canvas.removeEventListener('mouseleave', handleEnd);
+            canvas.removeEventListener('touchstart', handleStart);
+            canvas.removeEventListener('touchmove', handleMove);
+            canvas.removeEventListener('touchend', handleEnd);
+            canvas.removeEventListener('touchcancel', handleEnd);
+        };
     }, [step, resizeBorrowerSignatureCanvas]);
     const persistMoneyoneJourneyCallback = useEffectEvent(async ({
         debugEvent = '',
@@ -4912,63 +4957,10 @@ function LoanApplication() {
                                         background: '#fff',
                                         display: 'block'
                                     }}
-                                    onPointerDown={(event) => {
-                                        event.preventDefault();
-                                        event.currentTarget.setPointerCapture?.(event.pointerId);
-                                        startBorrowerSignatureStroke(event);
-                                    }}
-                                    onPointerMove={(event) => {
-                                        event.preventDefault();
-                                        continueBorrowerSignatureStroke(event);
-                                    }}
-                                    onPointerUp={(event) => {
-                                        event.preventDefault();
-                                        endBorrowerSignatureStroke(event);
-                                    }}
-                                    onPointerLeave={() => endBorrowerSignatureStroke()}
-                                    onPointerCancel={() => endBorrowerSignatureStroke()}
-                                    onTouchStart={(event) => {
-                                        event.preventDefault();
-                                        startBorrowerSignatureStroke(event);
-                                    }}
-                                    onTouchMove={(event) => {
-                                        event.preventDefault();
-                                        continueBorrowerSignatureStroke(event);
-                                    }}
-                                    onTouchEnd={(event) => {
-                                        event.preventDefault();
-                                        endBorrowerSignatureStroke(event);
-                                    }}
-                                    onTouchCancel={() => endBorrowerSignatureStroke()}
                                 />
                                 <div style={{ marginTop: '8px', color: borrowerSignaturePresent ? '#16a34a' : '#94a3b8', fontSize: '0.9rem', fontWeight: 600 }}>
                                     {borrowerSignaturePresent ? 'Signature captured' : 'Signature pending'}
                                 </div>
-                            </div>
-
-                            <div className="sanction-preview-inline" style={{ marginTop: '18px' }}>
-                                <div>
-                                    <strong>Client-specific sanction letter</strong>
-                                    <p>Name, date of birth, loan amount, repayment date, fees, and verified account details are filled automatically.</p>
-                                </div>
-                                <button
-                                    type="button"
-                                    className="secondary-btn"
-                                    onClick={() => setShowSanctionPreview(true)}
-                                >
-                                    Sanction Letter Preview
-                                </button>
-                            </div>
-
-                            <div className="sanction-preview-embed" style={{ marginTop: '18px' }}>
-                                <div className="sanction-preview-embed-header">
-                                    <span>Visible sanction letter window</span>
-                                    <strong>{loanJourney?.loanId || 'Pending Loan ID'}</strong>
-                                </div>
-                                <div
-                                    className="sanction-preview-embed-body"
-                                    dangerouslySetInnerHTML={{ __html: sanctionPreviewHtml }}
-                                />
                             </div>
 
                             <div className="form-group" style={{ marginTop: '16px' }}>
@@ -5020,28 +5012,60 @@ function LoanApplication() {
                                 </label>
                             </div>
 
-                            <p className="final-submission-note">
-                                Submit the signature first to update the sanction preview, then continue the journey.
-                            </p>
-
                             {!hasSavedBorrowerSignature ? (
-                                <button
-                                    className="action-btn"
-                                    style={{ width: '100%', marginTop: '30px' }}
-                                    onClick={handleBorrowerSignatureSubmit}
-                                    disabled={loading || !borrowerSignaturePresent}
-                                >
-                                    {loading ? 'Submitting Signature...' : 'Submit Signature →'}
-                                </button>
+                                <>
+                                    <p className="final-submission-note">
+                                        Submit the signature first to update the sanction preview.
+                                    </p>
+                                    <button
+                                        className="action-btn"
+                                        style={{ width: '100%', marginTop: '30px' }}
+                                        onClick={handleBorrowerSignatureSubmit}
+                                        disabled={loading || !borrowerSignaturePresent}
+                                    >
+                                        {loading ? 'Submitting Signature...' : 'Submit Signature →'}
+                                    </button>
+                                </>
                             ) : (
-                                <button
-                                    className="action-btn"
-                                    style={{ width: '100%', marginTop: '30px' }}
-                                    onClick={continueToPennyDrop}
-                                    disabled={loading}
-                                >
-                                    {loading ? 'Recording Sanction Acceptance...' : 'Continue to Penny Drop →'}
-                                </button>
+                                <>
+                                    <div className="sanction-preview-inline" style={{ marginTop: '18px' }}>
+                                        <div>
+                                            <strong>Client-specific sanction letter</strong>
+                                            <p>Name, date of birth, loan amount, repayment date, fees, and verified account details are filled automatically.</p>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            className="secondary-btn"
+                                            onClick={() => setShowSanctionPreview(true)}
+                                        >
+                                            Sanction Letter Preview
+                                        </button>
+                                    </div>
+
+                                    <div className="sanction-preview-embed" style={{ marginTop: '18px' }}>
+                                        <div className="sanction-preview-embed-header">
+                                            <span>Visible sanction letter window</span>
+                                            <strong>{loanJourney?.loanId || 'Pending Loan ID'}</strong>
+                                        </div>
+                                        <div
+                                            className="sanction-preview-embed-body"
+                                            dangerouslySetInnerHTML={{ __html: sanctionPreviewHtml }}
+                                        />
+                                    </div>
+
+                                    <p className="final-submission-note">
+                                        Review the signed preview, then continue the journey.
+                                    </p>
+
+                                    <button
+                                        className="action-btn"
+                                        style={{ width: '100%', marginTop: '30px' }}
+                                        onClick={continueToPennyDrop}
+                                        disabled={loading}
+                                    >
+                                        {loading ? 'Recording Sanction Acceptance...' : 'Continue to Penny Drop →'}
+                                    </button>
+                                </>
                             )}
                             {renderDashboardSaveButton()}
                         </div>

@@ -408,6 +408,9 @@ function registerLoanRoutes(app, deps) {
     const fallbackGstAmount = Number.isFinite(Number(row.gst_amount)) && Number(row.gst_amount) > 0
       ? Number(row.gst_amount)
       : Math.round(fallbackProcessingFee * 0.18)
+    const fallbackTotalInterestCharge = Number.isFinite(Number(row.total_interest_charge)) && Number(row.total_interest_charge) > 0
+      ? Number(row.total_interest_charge)
+      : Math.round(fallbackSanctionedAmount * 0.01 * fallbackTenureDays)
     const fallbackFinalDisbursement = Number(
       row.final_disbursement
       || collectionMeta.disbursedAmount
@@ -426,12 +429,10 @@ function registerLoanRoutes(app, deps) {
       gst_amount: fallbackGstAmount,
       final_disbursement: fallbackFinalDisbursement,
       tenure_days: fallbackTenureDays,
-      total_interest_charge: Number.isFinite(Number(row.total_interest_charge)) && Number(row.total_interest_charge) > 0
-        ? Number(row.total_interest_charge)
-        : null,
+      total_interest_charge: fallbackTotalInterestCharge,
       total_repayment_amount: Number.isFinite(Number(row.total_repayment_amount)) && Number(row.total_repayment_amount) > 0
         ? Number(row.total_repayment_amount)
-        : null,
+        : Math.round(fallbackSanctionedAmount + fallbackTotalInterestCharge),
       repayment_date: row.repayment_date || collectionMeta.dueDate || null,
       disbursed_at: row.disbursed_at || latestDisbursal?.createdAt || collectionMeta.disbursedAt || null
     }

@@ -1465,13 +1465,14 @@ async function attemptSanctionEmailForLoan(loanId, { recipientEmailOverride = nu
         || Math.round(resolvedProcessingFee * GST_ON_FEE_RATE)
         || 0
     );
+    const resolvedTenureDays = Math.max(1, Number(row.tenure_days || DEFAULT_TENURE_DAYS));
     const resolvedTotalInterestCharge = Number.isFinite(Number(row.total_interest_charge)) && Number(row.total_interest_charge) > 0
         ? Number(row.total_interest_charge)
         : (
             Number.isFinite(Number(latestCollection?.metadata?.totalInterestCharge))
             && Number(latestCollection?.metadata?.totalInterestCharge) > 0
                 ? Number(latestCollection.metadata.totalInterestCharge)
-                : 0
+                : Math.round(resolvedSanctionedAmount * DEFAULT_DAILY_INTEREST_RATE * resolvedTenureDays)
         );
     const resolvedTotalRepaymentAmount = Number.isFinite(Number(row.total_repayment_amount)) && Number(row.total_repayment_amount) > 0
         ? Number(row.total_repayment_amount)
@@ -1479,7 +1480,7 @@ async function attemptSanctionEmailForLoan(loanId, { recipientEmailOverride = nu
             Number.isFinite(Number(latestCollection?.metadata?.totalRepaymentAmount))
             && Number(latestCollection?.metadata?.totalRepaymentAmount) > 0
                 ? Number(latestCollection.metadata.totalRepaymentAmount)
-                : (resolvedFinalDisbursement + resolvedTotalInterestCharge)
+                : Math.round(resolvedSanctionedAmount + resolvedTotalInterestCharge)
         );
     const normalizedEmail = String(recipientEmailOverride || row.email || '').trim().toLowerCase();
     if (normalizedEmail && !EMAIL_REGEX.test(normalizedEmail)) {
@@ -1505,7 +1506,7 @@ async function attemptSanctionEmailForLoan(loanId, { recipientEmailOverride = nu
         gstAmount: resolvedGstAmount,
         finalDisbursement: resolvedFinalDisbursement,
         repaymentDate: row.repayment_date || null,
-        tenureDays: row.tenure_days || DEFAULT_TENURE_DAYS,
+        tenureDays: resolvedTenureDays,
         totalInterestCharge: resolvedTotalInterestCharge,
         totalRepaymentAmount: resolvedTotalRepaymentAmount
     });

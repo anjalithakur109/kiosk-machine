@@ -3966,8 +3966,8 @@ function LoanApplication() {
             )}
             <div className="loan-app-container">
                 {isSavingProgress && (
-                    <div className="popup-overlay">
-                        <div className="popup-box">
+                    <div className="popup-overlay" style={{ zIndex: 12060, pointerEvents: 'auto' }}>
+                        <div className="popup-box" style={{ zIndex: 12061, pointerEvents: 'auto', position: 'relative' }}>
                             <div className="spinner" style={{ width: '44px', height: '44px', margin: '0 auto 18px', borderTopColor: '#f59e0b' }}></div>
                             <p>Saving progress till now...</p>
                         </div>
@@ -3975,8 +3975,8 @@ function LoanApplication() {
                 )}
                 {/* Custom Popup Modal */}
                 {popup.show && (
-                    <div className="popup-overlay">
-                        <div className={`popup-box ${popup.type}`}>
+                    <div className="popup-overlay" style={{ zIndex: 12070, pointerEvents: 'auto' }}>
+                        <div className={`popup-box ${popup.type}`} style={{ zIndex: 12071, pointerEvents: 'auto', position: 'relative' }}>
                             {popup.type === 'loading' ? (
                                 <div className="popup-loading-wrap">
                                     <div className="spinner popup-spinner"></div>
@@ -3987,7 +3987,7 @@ function LoanApplication() {
                                 </div>
                             )}
                             <p>{popup.message}</p>
-                            {popup.type === 'loading' ? null : <button onClick={closePopup}>OK</button>}
+                            {popup.type === 'loading' ? null : <button type="button" onClick={closePopup}>OK</button>}
                         </div>
                     </div>
                 )}

@@ -235,7 +235,7 @@ function buildSanctionLetterDocHtml({
             <td style="padding:7px 8px;border:1px solid #808080;vertical-align:top;width:55%;">${detail}</td>
         </tr>
     `).join('');
-    const pageShell = (contentHtml, pageBreakAfter = true) => `
+    const pageShell = (contentHtml, pageBreakAfter = true, showFooterBanner = false) => `
         <div style="page-break-after:${pageBreakAfter ? 'always' : 'auto'};width:210mm;margin:0 auto;background:#ffffff;box-sizing:border-box;padding:14mm 15mm 12mm;font-family:'Times New Roman', Times, serif;color:#111;">
             <div style="text-align:center;margin-bottom:12px;">
                 ${hasHeaderLogo ? `<img src="${SANCTION_LETTER_HEADER_LOGO_DATA_URI}" alt="Finncube" style="max-width:170mm;max-height:30mm;object-fit:contain;display:inline-block;" />` : ''}
@@ -250,17 +250,16 @@ function buildSanctionLetterDocHtml({
                         <div>I accept the sanction letter and commercial terms.</div>
                         <div><strong>Accepted on:</strong> ${escapeHtml(acceptedAt)}</div>
                     </div>
-                    <div style="min-width:220px;font-size:11pt;line-height:1.35;text-align:left;">
+                    <div style="min-width:220px;font-size:11pt;line-height:1.35;text-align:right;margin-left:auto;">
+                        <div style="margin-bottom:6px;">Kind Regards</div>
+                        ${hasSignature ? `<div style="margin:2px 0 4px;"><img src="${SANCTION_LETTER_SIGNATURE_DATA_URI}" alt="Signatory signature" style="width:92px;height:auto;object-fit:contain;display:inline-block;" /></div>` : ''}
                         <div><strong>Digitally Signed by:</strong> ${signatoryNameHtml}</div>
                         <div><strong>Role:</strong> ${signatoryRoleHtml}</div>
+                        <div>Finncube on behalf of ${lenderNameHtml}</div>
                     </div>
                 </div>
-                <div style="font-size:11pt;line-height:1.35;">Kind Regards</div>
-                ${hasSignature ? `<div style="margin:6px 0 4px;"><img src="${SANCTION_LETTER_SIGNATURE_DATA_URI}" alt="Signatory signature" style="width:92px;height:auto;object-fit:contain;display:inline-block;" /></div>` : ''}
-                <div style="font-size:11pt;line-height:1.35;">Authorized Signatory</div>
-                <div style="font-size:11pt;line-height:1.35;">Finncube on behalf of ${lenderNameHtml}</div>
             </div>
-            <div style="margin-top:10px;">
+            <div style="margin-top:10px;${showFooterBanner ? '' : 'display:none;'}">
                 ${hasFooterBanner ? `<img src="${SANCTION_LETTER_FOOTER_BANNER_DATA_URI}" alt="Pawansut Holdings Limited" style="width:100%;height:auto;display:block;object-fit:cover;" />` : ''}
             </div>
         </div>
@@ -449,10 +448,10 @@ function buildSanctionLetterDocHtml({
 
     return `
         <div style="margin:0;background:#ffffff;color:#111;">
-            ${pageShell(pageOne, true)}
-            ${pageShell(pageTwo, true)}
-            ${pageShell(pageThree, true)}
-            ${pageShell(pageFour, false)}
+            ${pageShell(pageOne, true, false)}
+            ${pageShell(pageTwo, true, false)}
+            ${pageShell(pageThree, true, false)}
+            ${pageShell(pageFour, false, true)}
         </div>
     `;
 }
@@ -3856,6 +3855,7 @@ const buildSanctionLetterTemplateHtml = ({
     customerName,
     customerAddress,
     dateOfBirth,
+    disbursedAt = null,
     mobile,
     email,
     panNumber,
@@ -3912,9 +3912,18 @@ const buildSanctionLetterTemplateHtml = ({
     });
 
     const requestedTenureDays = Math.max(1, Number(tenureDays || DEFAULT_TENURE_DAYS));
-    const sanctionDate = new Date();
+    const resolvedDisbursedAt = disbursedAt ? new Date(disbursedAt) : null;
+    const sanctionDate = resolvedDisbursedAt && !Number.isNaN(resolvedDisbursedAt.getTime())
+        ? resolvedDisbursedAt
+        : new Date();
     const repaymentDateValue = getDateAfterDays(sanctionDate, requestedTenureDays);
     const repaymentDate = toDateDdMmYyyy(repaymentDateValue);
+    const displayedDisbursedAmount = Math.max(
+        0,
+        Number.isFinite(Number(finalDisbursement)) && Number(finalDisbursement) > 0
+            ? Number(finalDisbursement)
+            : Number(sanctionedAmount || 0)
+    );
     const safeName = String(customerName || 'Customer').trim() || 'Customer';
     const safeAddress = String(customerAddress || '--').trim() || '--';
     const safeMobile = String(mobile || '--').trim() || '--';
@@ -3937,11 +3946,11 @@ const buildSanctionLetterTemplateHtml = ({
         : Math.round(Number(providedTotalRepaymentAmount || 0));
     const totalFees = Math.round(Number(processingFee || 0) + Number(gstAmount || 0));
     const aprPercent = ((Math.max(0, Number(totalInterestCharge || 0) + Number(processingFee || 0)) / Math.max(1, Number(sanctionedAmount || 0))) * (365 / Math.max(1, requestedTenureDays)) * 100);
-    const principalAmountText = Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN');
+    const principalAmountText = Math.round(displayedDisbursedAmount).toLocaleString('en-IN');
     const processingFeeAmountText = Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const gstAmountText = Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const totalFeesText = totalFees.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    const netDisbursedAmountText = Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN');
+    const netDisbursedAmountText = Math.round(displayedDisbursedAmount).toLocaleString('en-IN');
     const finalDisbursementText = Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN');
     const totalRepaymentAmountText = Math.round(Number(totalRepaymentAmount || 0)).toLocaleString('en-IN');
     const totalInterestChargeText = Math.round(Number(totalInterestCharge || 0)).toLocaleString('en-IN');
@@ -3962,7 +3971,7 @@ const buildSanctionLetterTemplateHtml = ({
         borrowerMobileHtml,
         borrowerPanHtml,
         lenderNameHtml: escapeHtml('Pawansut Holding Limited'),
-        brandNameHtml: escapeHtml('Finncube'),
+        brandNameHtml: escapeHtml('Finncube Credit Services Pvt Ltd'),
         supportEmailHtml: resolvedSupportEmailHtml,
         grievanceEmailHtml: resolvedGrievanceEmailHtml,
         grievanceOfficerNameHtml: escapeHtml('Vivek Tomar'),
@@ -4139,6 +4148,7 @@ const buildSanctionLetterContent = ({
     customerName,
     customerAddress,
     dateOfBirth,
+    disbursedAt = null,
     mobile,
     email,
     panNumber,
@@ -4159,7 +4169,8 @@ const buildSanctionLetterContent = ({
     salaryCycleDueDay = 7
 }) => {
     const requestedTenureDays = Math.max(1, Number(tenureDays || DEFAULT_TENURE_DAYS));
-    const today = toDateDdMmYyyy(new Date());
+    const disbursedDate = disbursedAt ? new Date(disbursedAt) : null;
+    const today = toDateDdMmYyyy(disbursedDate && !Number.isNaN(disbursedDate.getTime()) ? disbursedDate : new Date());
     const acceptedAt = new Date().toLocaleString('en-IN', {
         weekday: 'short',
         day: '2-digit',
@@ -4177,25 +4188,40 @@ const buildSanctionLetterContent = ({
         ? inferProcessingFeeRate({ processingFee, sanctionedAmount })
         : normalizeProcessingFeeRate(processingFeeRate);
     const resolvedPenalInterestRate = normalizeInterestPerDayRate(penalInterestRate);
-    const totalInterestCharge = providedTotalInterestCharge == null
-        ? Math.round(Number(sanctionedAmount || 0) * resolvedDailyInterestRate * requestedTenureDays)
-        : Math.round(Number(providedTotalInterestCharge || 0));
-    const totalRepaymentAmount = providedTotalRepaymentAmount == null
-        ? Math.round(Number(sanctionedAmount || 0) + totalInterestCharge)
-        : Math.round(Number(providedTotalRepaymentAmount || 0));
-    const displayedGstAmount = Math.round(Number(finalDisbursement || 0) * GST_ON_FEE_RATE);
-    const totalFees = Math.round(Number(processingFee || 0) + displayedGstAmount);
+    const resolvedSanctionedAmount = Math.max(
+        0,
+        Number.isFinite(Number(sanctionedAmount)) && Number(sanctionedAmount) > 0 ? Number(sanctionedAmount) : 0,
+        Number.isFinite(Number(finalDisbursement)) && Number(finalDisbursement) > 0 ? Number(finalDisbursement) : 0
+    );
+    const resolvedProcessingFee = Number.isFinite(Number(processingFee)) && Number(processingFee) > 0
+        ? Number(processingFee)
+        : Math.round(resolvedSanctionedAmount * resolvedProcessingFeeRate);
+    const totalInterestCharge = Number.isFinite(Number(providedTotalInterestCharge)) && Number(providedTotalInterestCharge) > 0
+        ? Math.round(Number(providedTotalInterestCharge))
+        : Math.round(resolvedSanctionedAmount * resolvedDailyInterestRate * requestedTenureDays);
+    const totalRepaymentAmount = Number.isFinite(Number(providedTotalRepaymentAmount)) && Number(providedTotalRepaymentAmount) > 0
+        ? Math.round(Number(providedTotalRepaymentAmount))
+        : Math.round(resolvedSanctionedAmount + totalInterestCharge);
+    const displayedGstAmount = Math.round(resolvedProcessingFee * GST_ON_FEE_RATE);
+    const totalFees = Math.round(resolvedProcessingFee + displayedGstAmount);
+    const totalFeesDisplayText = `Rs. ${Number(resolvedProcessingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} + Rs. ${Number(displayedGstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     const aprBaseAmount = Math.max(1, Number(sanctionedAmount || 0));
-    const aprChargeAmount = Math.max(0, Number(totalInterestCharge || 0) + Number(processingFee || 0));
+    const aprChargeAmount = Math.max(0, Number(totalInterestCharge || 0) + Number(resolvedProcessingFee || 0));
     const aprPercent = (aprChargeAmount / aprBaseAmount) * (365 / Math.max(1, requestedTenureDays)) * 100;
-    const principalAmountText = Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN');
-    const processingFeeAmountText = Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const displayDisbursedAmount = Math.max(
+        0,
+        Number.isFinite(Number(finalDisbursement)) && Number(finalDisbursement) > 0
+            ? Number(finalDisbursement)
+            : resolvedSanctionedAmount
+    );
+    const principalAmountText = Math.round(displayDisbursedAmount).toLocaleString('en-IN');
+    const processingFeeAmountText = Number(resolvedProcessingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const gstAmountText = Number(displayedGstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const totalFeesText = totalFees.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    const netDisbursedAmountText = Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN');
+    const netDisbursedAmountText = Math.round(displayDisbursedAmount).toLocaleString('en-IN');
     const totalRepaymentAmountText = Math.round(Number(totalRepaymentAmount || 0)).toLocaleString('en-IN');
     const totalInterestChargeText = Math.round(Number(totalInterestCharge || 0)).toLocaleString('en-IN');
-    const repaymentDateText = toDateDdMmYyyy(getDateAfterDays(new Date(), requestedTenureDays));
+    const repaymentDateText = toDateDdMmYyyy(getDateAfterDays(disbursedDate && !Number.isNaN(disbursedDate.getTime()) ? disbursedDate : new Date(), requestedTenureDays));
     const supportEmailHtml = escapeHtml(String(process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'care@example.com').trim());
     const grievanceEmailHtml = escapeHtml(String(process.env.GRIEVANCE_EMAIL || process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'grievance@example.com').trim());
     const borrowerNameHtml = escapeHtml(String(customerName || 'Customer').trim() || 'Customer');
@@ -4203,7 +4229,7 @@ const buildSanctionLetterContent = ({
     const borrowerMobileHtml = escapeHtml(String(mobile || '--').trim() || '--');
     const borrowerPanHtml = escapeHtml(String(panNumber || '--').trim().toUpperCase() || '--');
     const loanIdHtml = escapeHtml(String(loanId || '--').trim() || '--');
-    const amountWordsHtml = escapeHtml(`${convertNumberToIndianWords(Math.round(Number(finalDisbursement || 0)))} Rupees Only`);
+    const amountWordsHtml = escapeHtml(`${convertNumberToIndianWords(Math.round(displayedDisbursedAmount))} Rupees Only`);
     const docKfsRows = [
         ['(a)', 'Name of the Lender', escapeHtml('Pawansut Holding Limited')],
         ['(b)', 'Name of the Borrower', borrowerNameHtml],
@@ -4211,7 +4237,7 @@ const buildSanctionLetterContent = ({
         ['(d)', 'Mobile Number', borrowerMobileHtml],
         ['(e)', 'Pan Card No', borrowerPanHtml],
         ['(f)', 'Name of the Lending Service Provider (LSP)', escapeHtml('Pawansut Holding Limited')],
-        ['(g)', 'Name of the Digital Lending Application (DLA)', escapeHtml('Finncube')],
+        ['(g)', 'Name of the Digital Lending Application (DLA)', escapeHtml('Finncube Credit Services Pvt Ltd')],
         ['(h)', 'Name of the Loan Service Provider acting as recovery agent and authorized to approach the Borrower', escapeHtml('Pawansut Holding Limited')],
         ['(i)', 'Loan ID', loanIdHtml],
         ['(j)', 'Sanction Loan Amount', `Rs. ${principalAmountText}`],
@@ -4220,7 +4246,7 @@ const buildSanctionLetterContent = ({
         ['(m)', 'Total Interest charge during the entire Tenure of the loan', `Rs. ${totalInterestChargeText}`],
         ['(n)', 'Processing Fee', `Rs. ${processingFeeAmountText}`],
         ['(o)', 'GST', `Rs. ${gstAmountText}`],
-        ['(p)', 'Total Fees (n + o)', `Rs. ${totalFeesText}`],
+        ['(p)', 'Total Fees (n + o)', totalFeesDisplayText],
         ['(q)', 'Net Disbursed Amount', `Rs. ${netDisbursedAmountText}`],
         ['(r)', 'Total Repayment Amount', `Rs. ${totalRepaymentAmountText}`],
         ['(s)', 'Repayment Date', escapeHtml(repaymentDateText)],
@@ -4238,8 +4264,9 @@ const buildSanctionLetterContent = ({
         borrowerAddressHtml,
         borrowerMobileHtml,
         borrowerPanHtml,
+        disbursedAt,
         lenderNameHtml: escapeHtml('Pawansut Holding Limited'),
-        brandNameHtml: escapeHtml('Finncube'),
+        brandNameHtml: escapeHtml('Finncube Credit Services Pvt Ltd'),
         supportEmailHtml,
         grievanceEmailHtml,
         grievanceOfficerNameHtml: escapeHtml('Vivek Tomar'),
@@ -4248,7 +4275,7 @@ const buildSanctionLetterContent = ({
         signatoryNameHtml: escapeHtml('Rahul Sharma'),
         signatoryRoleHtml: escapeHtml('Authorized Signatory'),
         loanIdHtml,
-        sanctionDateText: escapeHtml(today),
+        sanctionDateText: escapeHtml(toDateDdMmYyyy(sanctionDate)),
         amountWordsHtml,
         principalAmountText,
         processingFeeAmountText,
@@ -4313,7 +4340,7 @@ const buildSanctionLetterContent = ({
     const lenderName = escapeHtml('Pawansut Holding Limited');
     const signatoryName = escapeHtml('Finncube');
     const signatoryRole = escapeHtml('Authorized Signatory');
-    const brandName = escapeHtml('Finncube');
+    const brandName = escapeHtml('Finncube Credit Services Pvt Ltd');
     const lenderCin = escapeHtml('L65929DL1984PLC019506');
     const lenderRegisteredOffice = [
         '415, Usha Kiran Building,',
@@ -4586,7 +4613,7 @@ const buildSanctionLetterContent = ({
         'A. Details of the Loan / KFS',
         `Name of Lender: Pawansut Holding Limited`,
         `Name of Borrower: ${customerName || 'Customer'}`,
-        `LSP / DLA: Finncube`,
+        `LSP / DLA: Finncube Credit Services Pvt Ltd`,
         `Sanction Loan Amount: Rs. ${Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN')}`,
         `ROI (% per day): ${roiPerDayText}`,
         `Total Interest Charge: Rs. ${Math.round(Number(totalInterestCharge || 0)).toLocaleString('en-IN')}`,

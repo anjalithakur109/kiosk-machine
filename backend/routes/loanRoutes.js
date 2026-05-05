@@ -330,7 +330,7 @@ function registerLoanRoutes(app, deps) {
     const journeyRows = await db.query(
       `SELECT loan_id, user_id, customer_name, customer_address, date_of_birth, email, mobile_number, pan_number, aadhaar_last4,
               sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days,
-              total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code, sanction_letter_html
+              total_interest_charge, total_repayment_amount, repayment_date, disbursed_at, bank_name, account_last4, ifsc_code, sanction_letter_html
        FROM loan_journeys
        WHERE loan_id = ?
        LIMIT 1`,
@@ -2225,6 +2225,7 @@ function registerLoanRoutes(app, deps) {
             customerName: row.customer_name,
             customerAddress: row.customer_address,
             dateOfBirth: row.date_of_birth,
+            disbursedAt: row.disbursed_at,
             email: row.email,
             mobile: row.mobile_number,
             panNumber: row.pan_number,
@@ -2330,6 +2331,7 @@ function registerLoanRoutes(app, deps) {
             customerName: row.customer_name,
             customerAddress: row.customer_address,
             dateOfBirth: row.date_of_birth,
+            disbursedAt: row.disbursed_at,
             email: row.email,
             mobile: row.mobile_number,
             panNumber: row.pan_number,

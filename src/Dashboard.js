@@ -189,7 +189,7 @@ const formatDobDisplayValue = (dob) => {
     return `${day}/${month}/${year}`;
 };
 
-const getJourneyProgressMeta = ({ user, hasCurrentOffer, loanCount, hasJourneyCompletionFlag }) => {
+const getJourneyProgressMeta = ({ user, hasCurrentOffer, loanCount, hasJourneyCompletionFlag, hasPendingJourney }) => {
     const hasMobile = Boolean(String(user?.mobile || '').trim() && String(user?.mobile || '').trim() !== '--');
     const hasPan = Boolean(String(user?.panNumber || '').trim() && String(user?.panNumber || '').trim() !== '--');
     const hasKyc = Boolean(String(user?.aadhaarLast4 || '').trim() || String(user?.aadhaarMaskedUid || '').trim());
@@ -215,6 +215,8 @@ const getJourneyProgressMeta = ({ user, hasCurrentOffer, loanCount, hasJourneyCo
 
     const nextMilestone = hasDisbursedLoan
         ? { title: 'Repayment Active', subtitle: 'Review due amount and repayment status' }
+        : hasPendingJourney
+            ? { title: 'Journey Pending', subtitle: 'Resume the application to continue disbursement' }
         : hasCurrentOffer
             ? { title: 'Loan Summary', subtitle: 'Choose amount and tenure' }
             : hasKyc
@@ -272,7 +274,9 @@ function Dashboard() {
             panAddress: storedUser.pan_address || storedUser.panAddress || storedUser.address || null,
             cibilScore: storedUser.cibil_score ?? null,
             hasDisbursedLoan: Boolean(storedUser.has_disbursed_loan),
-            latestSanctionLetter: storedUser.has_disbursed_loan ? storedUser.latest_sanction_letter || null : null
+            latestSanctionLetter: storedUser.has_disbursed_loan ? storedUser.latest_sanction_letter || null : null,
+            latestLoanJourney: storedUser.latest_loan_journey || null,
+            hasPendingLoanJourney: Boolean(storedUser.has_pending_loan_journey)
         };
     });
 
@@ -311,7 +315,9 @@ function Dashboard() {
                                 panAddress: mergedUser.pan_address || mergedUser.panAddress || mergedUser.address || null,
                                 cibilScore: mergedUser.cibil_score ?? null,
                                 hasDisbursedLoan: Boolean(mergedUser.has_disbursed_loan),
-                                latestSanctionLetter: mergedUser.latest_sanction_letter || null
+                                latestSanctionLetter: mergedUser.latest_sanction_letter || null,
+                                latestLoanJourney: mergedUser.latest_loan_journey || null,
+                                hasPendingLoanJourney: Boolean(mergedUser.has_pending_loan_journey)
                             };
                             localStorage.setItem('user', JSON.stringify(mergedUser));
 
@@ -372,6 +378,7 @@ function Dashboard() {
             : creditScoreMetaBase.label
     };
     const latestSanctionLetter = user.latestSanctionLetter || null;
+    const latestLoanJourney = user.latestLoanJourney || null;
     const latestSanctionLetterHtml = String(latestSanctionLetter?.html || '').trim();
     const currentCustomerName = String(user.name || '').trim();
     const currentSanctionLoanId = String(latestSanctionLetter?.loanId || '').trim();
@@ -401,6 +408,30 @@ function Dashboard() {
         )
     );
     const hasDisbursedLoan = Boolean(user.hasDisbursedLoan) || repaymentState.loans.length > 0;
+    const latestLoanJourneyStage = String(latestLoanJourney?.stage || '').trim().toUpperCase();
+    const latestLoanJourneyPaymentStatus = String(latestLoanJourney?.paymentStatus || '').trim().toUpperCase();
+    const hasPendingLoanJourney = Boolean(
+        user.hasPendingLoanJourney
+        || (
+            latestLoanJourney
+            && latestLoanJourneyStage
+            && latestLoanJourneyStage !== 'DISBURSED'
+            && !['PAID', 'OVERPAID', 'CLOSED'].includes(latestLoanJourneyPaymentStatus)
+        )
+    );
+    const visibleLoanCount = hasDisbursedLoan
+        ? activeLoanCount
+        : (hasPendingLoanJourney ? 1 : 0);
+    const visibleLoanLabel = hasDisbursedLoan
+        ? (activeLoanCount === 1 ? (isHindi ? '1 सक्रिय ऋण' : '1 Active Loan') : (isHindi ? `${activeLoanCount} सक्रिय ऋण` : `${activeLoanCount} Active Loans`))
+        : hasPendingLoanJourney
+            ? (isHindi ? '1 यात्रा लंबित' : '1 Journey Pending')
+            : (isHindi ? 'कोई सक्रिय ऋण नहीं' : 'No Active Loan');
+    const visibleLoanSubtitle = hasDisbursedLoan
+        ? (activeLoanCount ? (isHindi ? 'पुनर्भुगतान उपलब्ध' : 'Repayment available') : (isHindi ? 'कोई बकाया नहीं' : 'No outstanding dues'))
+        : hasPendingLoanJourney
+            ? (isHindi ? 'डिस्बर्समेंट से पहले' : 'Before disbursement')
+            : (isHindi ? 'कोई सक्रिय देनदारी नहीं' : 'No active liabilities');
     const sanctionLetterPreviewHtml = hasDisbursedLoan && latestSanctionLetterLooksCurrent ? latestSanctionLetterHtml : '';
     const sanctionLetterPreviewUrl = latestSanctionLetter?.viewUrl || null;
     const hasCurrentOffer = Number(user.currentOfferAmount || 0) > 0 && user.currentOfferEligible;
@@ -419,7 +450,8 @@ function Dashboard() {
         user,
         hasCurrentOffer,
         loanCount: repaymentState.loans.length,
-        hasJourneyCompletionFlag
+        hasJourneyCompletionFlag,
+        hasPendingJourney: hasPendingLoanJourney
     });
     const completedJourneySteps = journeyProgressMeta.isJourneyCompleted
         ? journeyProgressMeta.totalSteps
@@ -893,9 +925,9 @@ function Dashboard() {
                                     <small>{profileCompletionMeta.helperText}</small>
                                 </div>
                                 <div className="summary-pill-card">
-                                    <span className="summary-pill-label">Active Loans</span>
-                                    <strong>{activeLoanCount}</strong>
-                                    <small>{activeLoanCount ? 'Repayment available' : 'No active liabilities'}</small>
+                                    <span className="summary-pill-label">{hasDisbursedLoan ? 'Active Loans' : (hasPendingLoanJourney ? (isHindi ? 'यात्रा लंबित' : 'Journey Pending') : (isHindi ? 'सक्रिय ऋण' : 'Active Loans'))}</span>
+                                    <strong>{visibleLoanCount}</strong>
+                                    <small>{visibleLoanSubtitle}</small>
                                 </div>
                                 <div className="summary-pill-card">
                                     <span className="summary-pill-label">Next Milestone</span>
@@ -916,17 +948,27 @@ function Dashboard() {
                                     <section className="action-grid">
                                         <div className="action-card action-card-repayment" onClick={() => setActiveTab('repayment')}>
                                             <div className="icon-box" style={{ background: '#ecfdf5', color: '#10b981' }}><UiIcon name="pay" /></div>
-                                            <div className="action-info action-info-repayment">
-                                                <div className="action-info-head">
-                                                    <h4>Repayment Service</h4>
-                                                    <span className="action-status-chip">
-                                                        {activeLoanCount
-                                                            ? (isHindi ? `${activeLoanCount} सक्रिय ऋण` : `${activeLoanCount} Active Loan${activeLoanCount > 1 ? 's' : ''}`)
-                                                            : (isHindi ? 'कोई सक्रिय ऋण नहीं' : 'No Active Loan')}
+                                                <div className="action-info action-info-repayment">
+                                                    <div className="action-info-head">
+                                                        <h4>Repayment Service</h4>
+                                                        <span className="action-status-chip">
+                                                        {hasDisbursedLoan
+                                                            ? (activeLoanCount
+                                                                ? (isHindi ? `${activeLoanCount} सक्रिय ऋण` : `${activeLoanCount} Active Loan${activeLoanCount > 1 ? 's' : ''}`)
+                                                                : (isHindi ? 'कोई सक्रिय ऋण नहीं' : 'No Active Loan'))
+                                                            : hasPendingLoanJourney
+                                                                ? (isHindi ? 'यात्रा लंबित' : 'Journey Pending')
+                                                                : (isHindi ? 'कोई सक्रिय ऋण नहीं' : 'No Active Loan')}
                                                     </span>
+                                                    </div>
+                                                <p>
+                                                    {hasDisbursedLoan
+                                                        ? (isHindi ? 'पुनर्भुगतान राशि देखें और PayU होस्टेड चेकआउट पर जारी रखें।' : 'View repayment amount and continue to PayU hosted checkout.')
+                                                        : hasPendingLoanJourney
+                                                            ? (isHindi ? 'लोन जर्नी अभी पूरी नहीं हुई है। इसे पूरा करने के लिए वापस जारी रखें।' : 'Your loan journey is still pending. Continue it to complete disbursement.')
+                                                            : (isHindi ? 'कोई पुनर्भुगतान उपलब्ध नहीं है।' : 'No repayment is available yet.')}
+                                                </p>
                                                 </div>
-                                                <p>{isHindi ? 'पुनर्भुगतान राशि देखें और PayU होस्टेड चेकआउट पर जारी रखें।' : 'View repayment amount and continue to PayU hosted checkout.'}</p>
-                                            </div>
                                             <div className="action-arrow" aria-hidden="true">
                                                 →
                                             </div>
@@ -969,13 +1011,21 @@ function Dashboard() {
                                             <div>
                                                 <h4>Repayment status</h4>
                                                 <p>
-                                                    {activeLoanCount
-                                                        ? (isHindi
-                                                            ? `${activeLoanCount} सक्रिय ऋण पुनर्भुगतान के लिए उपलब्ध ${activeLoanCount > 1 ? 'हैं' : 'है'}।`
-                                                            : `${activeLoanCount} active loan${activeLoanCount > 1 ? 's are' : ' is'} available for repayment.`)
-                                                        : (isHindi
-                                                            ? 'फिलहाल कोई सक्रिय देनदारी दिखाई नहीं दे रही है।'
-                                                            : 'No active liabilities are currently visible.')}
+                                                    {hasDisbursedLoan
+                                                        ? (activeLoanCount
+                                                            ? (isHindi
+                                                                ? `${activeLoanCount} सक्रिय ऋण पुनर्भुगतान के लिए उपलब्ध ${activeLoanCount > 1 ? 'हैं' : 'है'}।`
+                                                                : `${activeLoanCount} active loan${activeLoanCount > 1 ? 's are' : ' is'} available for repayment.`)
+                                                            : (isHindi
+                                                                ? 'फिलहाल कोई सक्रिय देनदारी दिखाई नहीं दे रही है।'
+                                                                : 'No active liabilities are currently visible.'))
+                                                        : hasPendingLoanJourney
+                                                            ? (isHindi
+                                                                ? 'लोन जर्नी लंबित है। डिस्बर्समेंट से पहले यह सक्रिय लोन नहीं है।'
+                                                                : 'Your loan journey is pending. It is not an active loan until disbursement.')
+                                                            : (isHindi
+                                                                ? 'फिलहाल कोई सक्रिय देनदारी दिखाई नहीं दे रही है।'
+                                                                : 'No active liabilities are currently visible.')}
                                                 </p>
                                             </div>
                                         </div>
@@ -991,11 +1041,15 @@ function Dashboard() {
                         <div className="profile-section">
                             <div className="repayment-empty-card">
                                 <div style={{ fontSize: '4rem', marginBottom: '16px' }}>🏦</div>
-                                <h3>{isHindi ? 'कोई लोन उपलब्ध नहीं' : 'No Loans Available'}</h3>
+                                <h3>{hasPendingLoanJourney ? (isHindi ? 'लोन जर्नी लंबित' : 'Journey Pending') : (isHindi ? 'कोई लोन उपलब्ध नहीं' : 'No Loans Available')}</h3>
                                 <p>
-                                    {isHindi
-                                        ? 'आपका लोन अभी डिस्बर्स नहीं हुआ है। डिस्बर्समेंट के बाद यह सेक्शन दिखेगा।'
-                                        : 'Your loan has not been disbursed yet. This section will appear after disbursement.'}
+                                    {hasPendingLoanJourney
+                                        ? (isHindi
+                                            ? 'आपकी लोन जर्नी अभी पूरी नहीं हुई है। डिस्बर्समेंट के बाद यह सेक्शन दिखेगा।'
+                                            : 'Your loan journey is still pending. This section will appear after disbursement.')
+                                        : (isHindi
+                                            ? 'आपका लोन अभी डिस्बर्स नहीं हुआ है। डिस्बर्समेंट के बाद यह सेक्शन दिखेगा।'
+                                            : 'Your loan has not been disbursed yet. This section will appear after disbursement.')}
                                 </p>
                             </div>
                         </div>
@@ -1110,11 +1164,15 @@ function Dashboard() {
                         <div className="profile-section">
                             <div className="repayment-empty-card">
                                 <div style={{ fontSize: '4rem', marginBottom: '16px' }}>💳</div>
-                                <h3>{isHindi ? 'कोई रीपेमेंट उपलब्ध नहीं' : 'No Repayment Available'}</h3>
+                                <h3>{hasPendingLoanJourney ? (isHindi ? 'रीपेमेंट लंबित' : 'Repayment Pending') : (isHindi ? 'कोई रीपेमेंट उपलब्ध नहीं' : 'No Repayment Available')}</h3>
                                 <p>
-                                    {isHindi
-                                        ? 'डिस्बर्समेंट के बाद ही रीपेमेंट सेवा दिखेगी।'
-                                        : 'Repayment service will appear only after disbursement.'}
+                                    {hasPendingLoanJourney
+                                        ? (isHindi
+                                            ? 'रीपेमेंट तभी दिखेगा जब लोन डिस्बर्स हो जाएगा।'
+                                            : 'Repayment will appear only after the loan is disbursed.')
+                                        : (isHindi
+                                            ? 'डिस्बर्समेंट के बाद ही रीपेमेंट सेवा दिखेगी।'
+                                            : 'Repayment service will appear only after disbursement.')}
                                 </p>
                             </div>
                         </div>

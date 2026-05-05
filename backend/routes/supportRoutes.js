@@ -805,6 +805,24 @@ function registerSupportRoutes(app, deps) {
            LIMIT 1`,
           [user.id, mobile, user.email || '']
         )
+        const latestLoanJourneyRows = await db.query(
+          `SELECT loan_id, stage, payment_status, disbursed_at, closed_at, sanctioned_amount, total_repayment_amount,
+                  repayment_date, created_at, updated_at
+           FROM loan_journeys
+           WHERE (user_id = ? OR mobile_number = ?)
+           ORDER BY created_at DESC, id DESC
+           LIMIT 1`,
+          [user.id, mobile]
+        )
+        const latestLoanJourneyRow = latestLoanJourneyRows[0] || null
+        const latestLoanJourneyStage = String(latestLoanJourneyRow?.stage || '').trim().toUpperCase()
+        const latestLoanJourneyPaymentStatus = String(latestLoanJourneyRow?.payment_status || '').trim().toUpperCase()
+        const hasPendingLoanJourney = Boolean(
+          latestLoanJourneyRow
+          && latestLoanJourneyStage
+          && latestLoanJourneyStage !== 'DISBURSED'
+          && !['PAID', 'OVERPAID', 'CLOSED'].includes(latestLoanJourneyPaymentStatus)
+        )
         let sanctionLetterRows = await db.query(
           `SELECT loan_id, customer_name, customer_address, date_of_birth, email, mobile_number, pan_number, aadhaar_last4,
                   sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days,
@@ -1146,6 +1164,19 @@ function registerSupportRoutes(app, deps) {
             credit_report: latestCreditReport,
             aadhaar_verification: aadhaarVerificationRows[0] ? mapEAadhaarRowToResponse(aadhaarVerificationRows[0]) : null,
             saved_bank_suggestion: savedBankSuggestion,
+            latest_loan_journey: latestLoanJourneyRow ? {
+              loanId: latestLoanJourneyRow.loan_id || null,
+              stage: latestLoanJourneyRow.stage || null,
+              paymentStatus: latestLoanJourneyRow.payment_status || null,
+              disbursedAt: latestLoanJourneyRow.disbursed_at || null,
+              closedAt: latestLoanJourneyRow.closed_at || null,
+              sanctionedAmount: latestLoanJourneyRow.sanctioned_amount ?? null,
+              totalRepaymentAmount: latestLoanJourneyRow.total_repayment_amount ?? null,
+              repaymentDate: latestLoanJourneyRow.repayment_date || null,
+              createdAt: latestLoanJourneyRow.created_at || null,
+              updatedAt: latestLoanJourneyRow.updated_at || null
+            } : null,
+            has_pending_loan_journey: hasPendingLoanJourney,
             latest_sanction_letter: resolvedSanctionLetter
               ? {
                   loanId: latestSanctionLetterLoanId || null,

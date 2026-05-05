@@ -3929,8 +3929,52 @@ const buildSanctionLetterTemplateHtml = ({
     const grievanceEmailHtml = escapeHtml(String(process.env.GRIEVANCE_EMAIL || process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'grievance@example.com').trim());
     const signatoryNameHtml = escapeHtml('Rahul Sharma');
     const signatoryRoleHtml = escapeHtml('Authorized Signatory');
+    const summaryBlockHtml = `
+<div style="margin:0 0 16px;padding:14px 16px;border:1px solid #dbe1ef;border-radius:14px;background:#f8fbff;page-break-inside:avoid;">
+    <div style="font-size:12px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:#9a3412;margin-bottom:10px;">Borrower Details</div>
+    <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;font-size:12px;color:#334155;">
+        <tr>
+            <td style="padding:6px 0;width:34%;font-weight:700;color:#0f172a;">Borrower Name</td>
+            <td style="padding:6px 0;">${borrowerNameHtml}</td>
+        </tr>
+        <tr>
+            <td style="padding:6px 0;font-weight:700;color:#0f172a;">Borrower Address</td>
+            <td style="padding:6px 0;">${borrowerAddressHtml}</td>
+        </tr>
+        <tr>
+            <td style="padding:6px 0;font-weight:700;color:#0f172a;">Mobile</td>
+            <td style="padding:6px 0;">${borrowerMobileHtml}</td>
+        </tr>
+        <tr>
+            <td style="padding:6px 0;font-weight:700;color:#0f172a;">PAN</td>
+            <td style="padding:6px 0;">${borrowerPanHtml}</td>
+        </tr>
+        <tr>
+            <td style="padding:6px 0;font-weight:700;color:#0f172a;">Loan ID</td>
+            <td style="padding:6px 0;">${loanIdHtml}</td>
+        </tr>
+        <tr>
+            <td style="padding:6px 0;font-weight:700;color:#0f172a;">Sanctioned Amount</td>
+            <td style="padding:6px 0;">Rs. ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')}</td>
+        </tr>
+        <tr>
+            <td style="padding:6px 0;font-weight:700;color:#0f172a;">Net Disbursed Amount</td>
+            <td style="padding:6px 0;">Rs. ${netDisbursedAmountText}</td>
+        </tr>
+        <tr>
+            <td style="padding:6px 0;font-weight:700;color:#0f172a;">Repayment Date</td>
+            <td style="padding:6px 0;">${escapeHtml(repaymentDateText)}</td>
+        </tr>
+    </table>
+    <div style="margin-top:10px;padding-top:10px;border-top:1px dashed #cbd5e1;font-size:12px;color:#475569;line-height:1.7;">
+        <strong>Borrower Acceptance:</strong> ${borrowerNameHtml}<br />
+        <strong>Accepted on:</strong> ${escapeHtml(acceptedAt)}<br />
+        <strong>Digitally Signed by:</strong> ${signatoryNameHtml}
+    </div>
+</div>`;
 
     let html = getSanctionLetterTemplateHtml();
+    html = html.replace(/<body([^>]*)>/i, `<body$1>${summaryBlockHtml}`);
 
     html = replaceWordSpanSequence(
         html,

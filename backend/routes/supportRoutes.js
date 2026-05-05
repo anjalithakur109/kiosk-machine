@@ -655,12 +655,35 @@ function registerSupportRoutes(app, deps) {
   })
 
   app.post('/api/loan-progress/clear', async (req, res) => {
-    const { mobile } = req.body || {}
-    if (!mobile) return res.status(400).json({ success: false, message: 'Mobile is required' })
+    const mobile = String(req.body?.mobile || '').trim()
+    const userId = Number(req.body?.userId)
+    const panNumber = normalizePanNumber(req.body?.panNumber || req.body?.pan || '')
+
+    if (!mobile && !(Number.isFinite(userId) && userId > 0) && !panNumber) {
+      return res.status(400).json({ success: false, message: 'mobile, userId, or panNumber is required' })
+    }
 
     try {
-      await db.execute(`DELETE FROM loan_application_progress WHERE mobile_number = ?`, [mobile])
-      res.json({ success: true, cleared: true })
+      const conditions = []
+      const params = []
+      if (mobile) {
+        conditions.push('mobile_number = ?')
+        params.push(mobile)
+      }
+      if (Number.isFinite(userId) && userId > 0) {
+        conditions.push('user_id = ?')
+        params.push(userId)
+      }
+      if (panNumber) {
+        conditions.push('pan_number = ?')
+        params.push(panNumber)
+      }
+
+      const result = await db.execute(
+        `DELETE FROM loan_application_progress WHERE ${conditions.join(' OR ')}`,
+        params
+      )
+      res.json({ success: true, cleared: true, affectedRows: result?.affectedRows || 0 })
     } catch (error) {
       res.status(500).json({ success: false, error: 'Database error', details: error.message })
     }

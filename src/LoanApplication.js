@@ -768,13 +768,28 @@ const fetchPersistedLoanApplicationState = async (mobile) => {
     return data.progress?.journeyState || null;
 };
 
-const clearLoanApplicationProgress = async (mobile) => {
-    if (!mobile) return false;
+const clearLoanApplicationProgress = async (identity) => {
+    const payload = {};
+    const mobile = typeof identity === 'object' && identity !== null
+        ? String(identity.mobile || identity.mobile_number || '').trim()
+        : String(identity || '').trim();
+    const userId = typeof identity === 'object' && identity !== null
+        ? Number(identity.userId || identity.id)
+        : NaN;
+    const panNumber = typeof identity === 'object' && identity !== null
+        ? String(identity.panNumber || identity.pan || identity.pan_number || '').trim()
+        : '';
+
+    if (mobile) payload.mobile = mobile;
+    if (Number.isFinite(userId)) payload.userId = userId;
+    if (panNumber) payload.panNumber = panNumber;
+
+    if (!Object.keys(payload).length) return false;
 
     const response = await fetch(`${getApiBaseUrl()}/api/loan-progress/clear`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mobile })
+        body: JSON.stringify(payload)
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok || !data.success) {
@@ -3090,6 +3105,14 @@ function LoanApplication() {
             }, 800);
             return;
         }
+        const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+        clearLoanApplicationProgress({
+            id: storedUser.id || null,
+            mobile: storedUser.mobile_number || fetchedData?.mobile || '',
+            panNumber: storedUser.pan_number || fetchedData?.pan || ''
+        }).catch((error) => {
+            console.error('Failed to clear stale journey progress before new application:', error);
+        });
         if (approvedLimitAmount <= 0) {
             showPopup(
                 "No active offer is available right now. Please return to the dashboard and try again later.",

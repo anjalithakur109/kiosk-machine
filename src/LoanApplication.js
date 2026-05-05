@@ -1397,6 +1397,7 @@ function LoanApplication() {
     const [borrowerSignaturePresent, setBorrowerSignaturePresent] = useState(false);
     const [borrowerSignaturePreviewDataUrl, setBorrowerSignaturePreviewDataUrl] = useState('');
     const [borrowerSignaturePreviewSignedAtText, setBorrowerSignaturePreviewSignedAtText] = useState('');
+    const [borrowerSignatureSubmitted, setBorrowerSignatureSubmitted] = useState(false);
     const profileStepFetchRef = useRef(false);
     const bankStepSyncRef = useRef(false);
     const accountFieldRef = useRef(null);
@@ -1629,6 +1630,8 @@ function LoanApplication() {
         if (point.x < 0 || point.y < 0 || point.x > canvas.width || point.y > canvas.height) return;
         setBorrowerSignaturePreviewDataUrl('');
         setBorrowerSignaturePreviewSignedAtText('');
+        setBorrowerSignatureSubmitted(false);
+        setShowSanctionPreview(false);
         borrowerSignatureStrokeRef.current = {
             drawing: true,
             lastX: point.x,
@@ -1662,6 +1665,8 @@ function LoanApplication() {
     const clearBorrowerSignature = () => {
         setBorrowerSignaturePreviewDataUrl('');
         setBorrowerSignaturePreviewSignedAtText('');
+        setBorrowerSignatureSubmitted(false);
+        setShowSanctionPreview(false);
         drawBorrowerSignatureCanvas();
     };
     const captureBorrowerSignatureDataUrl = () => {
@@ -3707,6 +3712,8 @@ function LoanApplication() {
 
             setBorrowerSignaturePreviewDataUrl(signatureDataUrl);
             setBorrowerSignaturePreviewSignedAtText(data?.acceptedAtText || '');
+            setBorrowerSignatureSubmitted(true);
+            setShowSanctionPreview(true);
             setPennyDropStatus({ started: false, completed: false, message: '' });
             showPopup(isDemoDisbursalUser ? 'Demo borrower signature saved successfully.' : 'Borrower signature saved successfully.', 'info');
         } catch (error) {
@@ -3722,7 +3729,7 @@ function LoanApplication() {
             showPopup("Please provide the consent to continue.", "error");
             return;
         }
-        if (!hasSavedBorrowerSignature) {
+        if (!borrowerSignatureSubmitted) {
             showPopup('Please save the borrower signature before continuing.', 'error');
             return;
         }
@@ -3807,7 +3814,6 @@ function LoanApplication() {
     const repaymentDate = loanJourney?.repaymentDate || selectedRepaymentDateLabel;
     const savedBorrowerSignatureDataUrl = borrowerSignaturePreviewDataUrl || loanJourney?.borrowerSignatureData || '';
     const savedBorrowerSignatureSignedAtText = borrowerSignaturePreviewSignedAtText || loanJourney?.borrowerSignatureSignedAtText || '';
-    const hasSavedBorrowerSignature = Boolean(String(savedBorrowerSignatureDataUrl || '').trim());
     const storedSanctionLetterHtml = String(loanJourney?.sanctionLetterHtml || '').trim();
     const storedSanctionLetterLoanId = String(loanJourney?.loanId || '').trim();
     const storedSanctionLetterAmountDigits = String(Math.round(Number(finalDisbursement || sanctionedAmount || 0))).trim();
@@ -3852,7 +3858,7 @@ function LoanApplication() {
             || storedSanctionLetterHtml.replace(/\D/g, '').includes(storedSanctionLetterDateDigits)
         )
     );
-    const sanctionPreviewHtml = hasSavedBorrowerSignature
+    const sanctionPreviewHtml = borrowerSignatureSubmitted
         ? refreshedSanctionPreviewHtml
         : (storedSanctionLetterLooksCurrent ? storedSanctionLetterHtml : refreshedSanctionPreviewHtml);
     const getJourneyPosition = () => {
@@ -5014,7 +5020,7 @@ function LoanApplication() {
                                 </label>
                             </div>
 
-                            {!hasSavedBorrowerSignature ? (
+                            {!borrowerSignatureSubmitted ? (
                                 <>
                                     <p className="final-submission-note">
                                         Submit the signature first to update the sanction preview.

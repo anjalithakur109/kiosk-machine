@@ -879,6 +879,12 @@ function LoanApplication() {
     const isHindi = language === 'hi';
     const entryLoaderMessage = useRouteEntryLoader('Opening your loan application...');
     const requestedAmountFromState = Number(location.state?.requestedAmount || 0);
+    const resumeLoanJourneyId = String(
+        location.state?.resumeLoanJourney
+        || location.state?.resumeLoanJourneyId
+        || location.state?.loanId
+        || ''
+    ).trim();
     const isDemoDisbursalFlow = Boolean(location.state?.demoDisbursal);
     const storedUserSnapshot = JSON.parse(localStorage.getItem('user') || '{}');
     const storedUserSnapshotEmail = String(storedUserSnapshot.email || '').trim();
@@ -2065,6 +2071,16 @@ function LoanApplication() {
                 const savedAadhaar = d.user.aadhaar_verification || null;
                 const camsProfile = d.user.cams_profile || null;
                 const aaStatus = d.user.aa_status || null;
+                const latestLoanJourney = d.user.latest_loan_journey || null;
+                const latestLoanJourneyId = String(latestLoanJourney?.loanId || latestLoanJourney?.loan_id || '').trim();
+                const latestLoanJourneyStage = String(latestLoanJourney?.stage || '').trim().toUpperCase();
+                const latestLoanJourneyPaymentStatus = String(latestLoanJourney?.paymentStatus || latestLoanJourney?.payment_status || '').trim().toUpperCase();
+                const hasPendingLoanJourney = Boolean(
+                    latestLoanJourneyId
+                    && latestLoanJourneyStage
+                    && latestLoanJourneyStage !== 'DISBURSED'
+                    && !['PAID', 'OVERPAID', 'CLOSED'].includes(latestLoanJourneyPaymentStatus)
+                );
                 const normalizedAadhaarState = savedAadhaar?.requestId
                     ? {
                         loading: false,
@@ -2113,6 +2129,31 @@ function LoanApplication() {
                     officialEmail: prev.officialEmail || d.user.email || storedUser.email || '',
                     aadhaarRequestId: prev.aadhaarRequestId || savedAadhaar?.requestId || ''
                 }));
+                if (hasPendingLoanJourney && (!resumeLoanJourneyId || latestLoanJourneyId === resumeLoanJourneyId)) {
+                    const hydratedLoanJourney = sanitizeHydratedLoanJourney({
+                        loanId: latestLoanJourney.loanId || latestLoanJourney.loan_id || latestLoanJourneyId,
+                        sanctionedAmount: latestLoanJourney.sanctionedAmount ?? latestLoanJourney.sanctioned_amount ?? null,
+                        totalRepaymentAmount: latestLoanJourney.totalRepaymentAmount ?? latestLoanJourney.total_repayment_amount ?? null,
+                        repaymentDate: latestLoanJourney.repaymentDate || latestLoanJourney.repayment_date || '',
+                        bankName: latestLoanJourney.bankName || latestLoanJourney.bank_name || '',
+                        ifscCode: latestLoanJourney.ifscCode || latestLoanJourney.ifsc_code || '',
+                        accountLast4: latestLoanJourney.accountLast4 || latestLoanJourney.account_last4 || '',
+                        tenureDays: latestLoanJourney.tenureDays ?? latestLoanJourney.tenure_days ?? null,
+                        customerName: latestLoanJourney.customerName || latestLoanJourney.customer_name || nextFetchedData.name || '',
+                        customerAddress: latestLoanJourney.customerAddress || latestLoanJourney.customer_address || nextFetchedData.panAddress || '',
+                        dateOfBirth: latestLoanJourney.dateOfBirth || latestLoanJourney.date_of_birth || nextFetchedData.dob || '',
+                        aadhaarRequestId: latestLoanJourney.aadhaarRequestId || latestLoanJourney.aadhaar_request_id || '',
+                        aadhaarLast4: latestLoanJourney.aadhaarLast4 || latestLoanJourney.aadhaar_last4 || ''
+                    });
+                    setLoanJourney(hydratedLoanJourney);
+                    setSelectedAmount(Number(latestLoanJourney.sanctionedAmount || latestLoanJourney.sanctioned_amount || approvedLimitAmount || requestedAmount || 0));
+                    setSelectedTenure(clampLoanTenureDays(latestLoanJourney.tenureDays || latestLoanJourney.tenure_days || 30));
+                    setBankDetails((prev) => ({
+                        ...prev,
+                        ifscCode: latestLoanJourney.ifscCode || latestLoanJourney.ifsc_code || prev.ifscCode || ''
+                    }));
+                    setStep(6);
+                }
                 if (camsProfile?.accountNumberMasked) {
                     setMoneyOneState((prev) => {
                         if (prev.accounts.length) return prev;

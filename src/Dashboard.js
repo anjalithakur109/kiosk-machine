@@ -673,9 +673,11 @@ function Dashboard() {
         if (dashboardCongratsDismissedKey) {
             sessionStorage.setItem(dashboardCongratsDismissedKey, '1');
         }
+        const resumeLoanJourneyId = String(latestLoanJourney?.loanId || '').trim();
         navigate('/apply-loan', {
             state: {
-                requestedAmount: displayedCongratsAmount
+                requestedAmount: displayedCongratsAmount,
+                resumeLoanJourney: hasPendingLoanJourney ? resumeLoanJourneyId : ''
             }
         });
     };

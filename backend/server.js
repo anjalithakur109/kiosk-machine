@@ -3941,6 +3941,7 @@ const buildSanctionLetterTemplateHtml = ({
     const processingFeeAmountText = Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const gstAmountText = Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const totalFeesText = totalFees.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const netDisbursedAmountText = Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN');
     const finalDisbursementText = Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN');
     const totalRepaymentAmountText = Math.round(Number(totalRepaymentAmount || 0)).toLocaleString('en-IN');
     const totalInterestChargeText = Math.round(Number(totalInterestCharge || 0)).toLocaleString('en-IN');

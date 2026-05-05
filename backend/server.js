@@ -1431,6 +1431,46 @@ async function attemptSanctionEmailForLoan(loanId) {
     }
 
     const row = rows[0];
+    const ledgerSnapshot = await loanLedgerService.loadLedgerSnapshot(row.loan_id);
+    const latestCollection = ledgerSnapshot?.latestCollection || null;
+    const latestDisbursal = ledgerSnapshot?.latestDisbursal || null;
+    const resolvedFinalDisbursement = Number(
+        row.final_disbursement
+        || latestCollection?.metadata?.disbursedAmount
+        || latestDisbursal?.amount
+        || latestCollection?.amount
+        || 0
+    );
+    const resolvedSanctionedAmount = Number(
+        row.sanctioned_amount
+        || latestCollection?.metadata?.sanctionedAmount
+        || latestDisbursal?.metadata?.sanctionedAmount
+        || resolvedFinalDisbursement
+        || 0
+    );
+    const resolvedProcessingFee = Number(
+        row.processing_fee
+        || latestCollection?.metadata?.processingFee
+        || Math.round(resolvedSanctionedAmount * PROCESSING_FEE_RATE)
+        || 0
+    );
+    const resolvedGstAmount = Number(
+        row.gst_amount
+        || latestCollection?.metadata?.gstAmount
+        || Math.round(resolvedProcessingFee * GST_ON_FEE_RATE)
+        || 0
+    );
+    const resolvedTotalInterestCharge = Number(
+        row.total_interest_charge
+        || latestCollection?.metadata?.totalInterestCharge
+        || 0
+    );
+    const resolvedTotalRepaymentAmount = Number(
+        row.total_repayment_amount
+        || latestCollection?.metadata?.totalRepaymentAmount
+        || (resolvedFinalDisbursement + resolvedTotalInterestCharge)
+        || 0
+    );
     const normalizedEmail = String(row.email || '').trim().toLowerCase();
     if (normalizedEmail && !EMAIL_REGEX.test(normalizedEmail)) {
         throw new Error('Loan journey email is invalid');
@@ -1448,13 +1488,13 @@ async function attemptSanctionEmailForLoan(loanId) {
         bankName: row.bank_name,
         ifscCode: row.ifsc_code,
         accountLast4: row.account_last4,
-        sanctionedAmount: row.sanctioned_amount,
-        processingFee: row.processing_fee,
-        gstAmount: row.gst_amount,
-        finalDisbursement: row.final_disbursement,
+        sanctionedAmount: resolvedSanctionedAmount,
+        processingFee: resolvedProcessingFee,
+        gstAmount: resolvedGstAmount,
+        finalDisbursement: resolvedFinalDisbursement,
         tenureDays: row.tenure_days || DEFAULT_TENURE_DAYS,
-        totalInterestCharge: row.total_interest_charge,
-        totalRepaymentAmount: row.total_repayment_amount
+        totalInterestCharge: resolvedTotalInterestCharge,
+        totalRepaymentAmount: resolvedTotalRepaymentAmount
     });
 
     if (normalizedEmail) {
@@ -5399,6 +5439,46 @@ async function backfillSanctionLetterHtmlTable() {
 
         let refreshedCount = 0;
         for (const row of rows) {
+            const ledgerSnapshot = await loanLedgerService.loadLedgerSnapshot(row.loan_id);
+            const latestCollection = ledgerSnapshot?.latestCollection || null;
+            const latestDisbursal = ledgerSnapshot?.latestDisbursal || null;
+            const resolvedFinalDisbursement = Number(
+                row.final_disbursement
+                || latestCollection?.metadata?.disbursedAmount
+                || latestDisbursal?.amount
+                || latestCollection?.amount
+                || 0
+            );
+            const resolvedSanctionedAmount = Number(
+                row.sanctioned_amount
+                || latestCollection?.metadata?.sanctionedAmount
+                || latestDisbursal?.metadata?.sanctionedAmount
+                || resolvedFinalDisbursement
+                || 0
+            );
+            const resolvedProcessingFee = Number(
+                row.processing_fee
+                || latestCollection?.metadata?.processingFee
+                || Math.round(resolvedSanctionedAmount * PROCESSING_FEE_RATE)
+                || 0
+            );
+            const resolvedGstAmount = Number(
+                row.gst_amount
+                || latestCollection?.metadata?.gstAmount
+                || Math.round(resolvedProcessingFee * GST_ON_FEE_RATE)
+                || 0
+            );
+            const resolvedTotalInterestCharge = Number(
+                row.total_interest_charge
+                || latestCollection?.metadata?.totalInterestCharge
+                || 0
+            );
+            const resolvedTotalRepaymentAmount = Number(
+                row.total_repayment_amount
+                || latestCollection?.metadata?.totalRepaymentAmount
+                || (resolvedFinalDisbursement + resolvedTotalInterestCharge)
+                || 0
+            );
             const sanctionLetter = buildSanctionLetterContent({
                 loanId: row.loan_id,
                 customerName: row.customer_name,
@@ -5408,13 +5488,13 @@ async function backfillSanctionLetterHtmlTable() {
                 mobile: row.mobile_number,
                 panNumber: row.pan_number,
                 aadhaarLast4: row.aadhaar_last4,
-                sanctionedAmount: row.sanctioned_amount,
-                processingFee: row.processing_fee,
-                gstAmount: row.gst_amount,
-                finalDisbursement: row.final_disbursement,
+                sanctionedAmount: resolvedSanctionedAmount,
+                processingFee: resolvedProcessingFee,
+                gstAmount: resolvedGstAmount,
+                finalDisbursement: resolvedFinalDisbursement,
                 tenureDays: row.tenure_days,
-                totalInterestCharge: row.total_interest_charge,
-                totalRepaymentAmount: row.total_repayment_amount,
+                totalInterestCharge: resolvedTotalInterestCharge,
+                totalRepaymentAmount: resolvedTotalRepaymentAmount,
                 repaymentDate: row.repayment_date,
                 bankName: row.bank_name,
                 accountLast4: row.account_last4,

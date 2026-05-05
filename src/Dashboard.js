@@ -408,6 +408,7 @@ function Dashboard() {
         )
     );
     const hasDisbursedLoan = Boolean(user.hasDisbursedLoan) || repaymentState.loans.length > 0;
+    const activeLoanCount = repaymentState.loans.filter((loan) => Number(loan.dueAmount || 0) > 0).length;
     const latestLoanJourneyStage = String(latestLoanJourney?.stage || '').trim().toUpperCase();
     const latestLoanJourneyPaymentStatus = String(latestLoanJourney?.paymentStatus || '').trim().toUpperCase();
     const hasPendingLoanJourney = Boolean(
@@ -443,7 +444,6 @@ function Dashboard() {
     const hasJourneyCompletionFlag = Boolean(
         journeyCompletionStorageKey && localStorage.getItem(journeyCompletionStorageKey)
     );
-    const activeLoanCount = repaymentState.loans.filter((loan) => Number(loan.dueAmount || 0) > 0).length;
     const localizedUserName = getLocalizedName(user.name, language) || user.name;
     const localizedFirstName = localizedUserName.split(' ')[0] || localizedUserName;
     const journeyProgressMeta = getJourneyProgressMeta({

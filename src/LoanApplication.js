@@ -2122,6 +2122,7 @@ function LoanApplication() {
                     loanTarget: Number(d.user.loan_target || d.user.marketing_limit || 0),
                     currentOffer: d.user.current_offer || null
                 };
+                const nextCurrentOffer = nextFetchedData.currentOffer || null;
                 setFetchedData(nextFetchedData);
                 setAadhaarFetchState(normalizedAadhaarState);
                 setVerificationData((prev) => ({
@@ -2130,6 +2131,21 @@ function LoanApplication() {
                     aadhaarRequestId: prev.aadhaarRequestId || savedAadhaar?.requestId || ''
                 }));
                 if (hasPendingLoanJourney && (!resumeLoanJourneyId || latestLoanJourneyId === resumeLoanJourneyId)) {
+                    const hydratedCurrentOfferAmount = Number(
+                        nextCurrentOffer?.offeredAmount
+                        || nextCurrentOffer?.amount
+                        || latestLoanJourney.sanctionedAmount
+                        || latestLoanJourney.sanctioned_amount
+                        || approvedLimitAmount
+                        || requestedAmount
+                        || 0
+                    );
+                    const hydratedCurrentOfferPricing = nextCurrentOffer?.pricing || {};
+                    const resumedInterestPerDayRate = normalizeRate(
+                        hydratedCurrentOfferPricing.interestPerDay,
+                        DAILY_INTEREST_RATE,
+                        { treatZeroAsMissing: true }
+                    );
                     const hydratedLoanJourney = sanitizeHydratedLoanJourney({
                         loanId: latestLoanJourney.loanId || latestLoanJourney.loan_id || latestLoanJourneyId,
                         sanctionedAmount: latestLoanJourney.sanctionedAmount ?? latestLoanJourney.sanctioned_amount ?? null,
@@ -2145,6 +2161,22 @@ function LoanApplication() {
                         aadhaarRequestId: latestLoanJourney.aadhaarRequestId || latestLoanJourney.aadhaar_request_id || '',
                         aadhaarLast4: latestLoanJourney.aadhaarLast4 || latestLoanJourney.aadhaar_last4 || ''
                     });
+                    if (!selectedOffer && nextCurrentOffer) {
+                        setSelectedOffer({
+                            bank: nextCurrentOffer.bankName || nextCurrentOffer.bank || latestLoanJourney.bankName || latestLoanJourney.bank_name || '',
+                            amount: formatINR(hydratedCurrentOfferAmount),
+                            tenure: `${clampLoanTenureDays(latestLoanJourney.tenureDays || latestLoanJourney.tenure_days || selectedTenure || 30)} Days`,
+                            interest: `${resumedInterestPerDayRate >= 1 ? resumedInterestPerDayRate : resumedInterestPerDayRate * 100}% per day`,
+                            interestPerDay: resumedInterestPerDayRate,
+                            processingFeePercent: Number(
+                                hydratedCurrentOfferPricing.processingFeePercent != null
+                                    ? hydratedCurrentOfferPricing.processingFeePercent
+                                    : PROCESSING_FEE_RATE * 100
+                            ) || (PROCESSING_FEE_RATE * 100),
+                            gstApplicable: hydratedCurrentOfferPricing.gstApplicable !== false,
+                            productCode: nextCurrentOffer.productCode || nextCurrentOffer.product || null
+                        });
+                    }
                     setLoanJourney(hydratedLoanJourney);
                     setSelectedAmount(Number(latestLoanJourney.sanctionedAmount || latestLoanJourney.sanctioned_amount || approvedLimitAmount || requestedAmount || 0));
                     setSelectedTenure(clampLoanTenureDays(latestLoanJourney.tenureDays || latestLoanJourney.tenure_days || 30));

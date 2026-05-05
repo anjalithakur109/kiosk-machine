@@ -1724,7 +1724,7 @@ function LoanApplication() {
             eventTarget.removeEventListener('touchend', handleEnd);
             eventTarget.removeEventListener('touchcancel', handleEnd);
         };
-    }, [step, resizeBorrowerSignatureCanvas]);
+    }, [step, resizeBorrowerSignatureCanvas, startBorrowerSignatureStroke, continueBorrowerSignatureStroke, endBorrowerSignatureStroke]);
     const persistMoneyoneJourneyCallback = useEffectEvent(async ({
         debugEvent = '',
         skipDedupe = false,

@@ -1614,11 +1614,12 @@ function LoanApplication() {
         if (!canvas) return null;
         const rect = canvas.getBoundingClientRect();
         if (!rect.width || !rect.height) return null;
+        const source = event.touches?.[0] || event.changedTouches?.[0] || event;
         const scaleX = canvas.width / rect.width;
         const scaleY = canvas.height / rect.height;
         return {
-            x: (event.clientX - rect.left) * scaleX,
-            y: (event.clientY - rect.top) * scaleY
+            x: (source.clientX - rect.left) * scaleX,
+            y: (source.clientY - rect.top) * scaleY
         };
     };
     const startBorrowerSignatureStroke = (event) => {
@@ -3682,6 +3683,10 @@ function LoanApplication() {
         setStep(7);
     };
 
+    const handleBorrowerSignatureSubmit = async () => {
+        await saveBorrowerSignatureAndPreview();
+    };
+
     const formatINR = (amt) => `₹${Number(amt).toLocaleString('en-IN')}`;
     const minimumSelectableAmount = Math.min(5000, approvedLimitAmount || requestedAmount);
     const formatDate = (value) => {
@@ -4922,6 +4927,19 @@ function LoanApplication() {
                                     }}
                                     onPointerLeave={() => endBorrowerSignatureStroke()}
                                     onPointerCancel={() => endBorrowerSignatureStroke()}
+                                    onTouchStart={(event) => {
+                                        event.preventDefault();
+                                        startBorrowerSignatureStroke(event);
+                                    }}
+                                    onTouchMove={(event) => {
+                                        event.preventDefault();
+                                        continueBorrowerSignatureStroke(event);
+                                    }}
+                                    onTouchEnd={(event) => {
+                                        event.preventDefault();
+                                        endBorrowerSignatureStroke(event);
+                                    }}
+                                    onTouchCancel={() => endBorrowerSignatureStroke()}
                                 />
                                 <div style={{ marginTop: '8px', color: borrowerSignaturePresent ? '#16a34a' : '#94a3b8', fontSize: '0.9rem', fontWeight: 600 }}>
                                     {borrowerSignaturePresent ? 'Signature captured' : 'Signature pending'}
@@ -5003,19 +5021,28 @@ function LoanApplication() {
                             </div>
 
                             <p className="final-submission-note">
-                                The sanction letter acceptance will be recorded here. You can continue the journey after confirming the letter.
+                                Submit the signature first to update the sanction preview, then continue the journey.
                             </p>
 
-                            <button
-                                className="action-btn"
-                                style={{ width: '100%', marginTop: '30px' }}
-                                onClick={hasSavedBorrowerSignature ? continueToPennyDrop : saveBorrowerSignatureAndPreview}
-                                disabled={loading || (!hasSavedBorrowerSignature && !borrowerSignaturePresent)}
-                            >
-                                {loading
-                                    ? 'Recording Sanction Acceptance...'
-                                    : (hasSavedBorrowerSignature ? 'Continue to Penny Drop →' : 'Save Signature & Preview Sanction Letter →')}
-                            </button>
+                            {!hasSavedBorrowerSignature ? (
+                                <button
+                                    className="action-btn"
+                                    style={{ width: '100%', marginTop: '30px' }}
+                                    onClick={handleBorrowerSignatureSubmit}
+                                    disabled={loading || !borrowerSignaturePresent}
+                                >
+                                    {loading ? 'Submitting Signature...' : 'Submit Signature →'}
+                                </button>
+                            ) : (
+                                <button
+                                    className="action-btn"
+                                    style={{ width: '100%', marginTop: '30px' }}
+                                    onClick={continueToPennyDrop}
+                                    disabled={loading}
+                                >
+                                    {loading ? 'Recording Sanction Acceptance...' : 'Continue to Penny Drop →'}
+                                </button>
+                            )}
                             {renderDashboardSaveButton()}
                         </div>
                     </div>

@@ -1078,6 +1078,10 @@ function registerSupportRoutes(app, deps) {
             latest_sanction_letter: resolvedSanctionLetter
               ? {
                   loanId: latestSanctionLetterLoanId || null,
+                  customerName: resolvedSanctionLetter.customer_name || null,
+                  sanctionedAmount: resolvedSanctionLetter.sanctioned_amount ?? null,
+                  finalDisbursement: resolvedSanctionLetter.final_disbursement ?? null,
+                  repaymentDate: resolvedSanctionLetter.repayment_date || null,
                   html: resolvedSanctionLetterHtml || null,
                   sentAt: resolvedSanctionLetter.sanction_letter_sent_at || null,
                   viewUrl: latestSanctionLetterLoanId && typeof buildSanctionLetterViewUrl === 'function'

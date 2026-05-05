@@ -372,10 +372,31 @@ function Dashboard() {
     const latestSanctionLetter = user.latestSanctionLetter || null;
     const latestSanctionLetterHtml = String(latestSanctionLetter?.html || '').trim();
     const currentCustomerName = String(user.name || '').trim();
+    const currentSanctionLoanId = String(latestSanctionLetter?.loanId || '').trim();
+    const currentSanctionAmountDigits = String(
+        Math.round(
+            Number(latestSanctionLetter?.finalDisbursement || latestSanctionLetter?.sanctionedAmount || 0)
+        )
+    ).trim();
+    const currentSanctionDateDigits = String(
+        latestSanctionLetter?.repaymentDate
+            ? String(latestSanctionLetter.repaymentDate).replace(/\D/g, '')
+            : ''
+    );
     const latestSanctionLetterLooksCurrent = Boolean(
         latestSanctionLetterHtml
         && currentCustomerName
+        && currentSanctionLoanId
         && latestSanctionLetterHtml.includes(currentCustomerName)
+        && latestSanctionLetterHtml.includes(currentSanctionLoanId)
+        && (
+            !currentSanctionAmountDigits
+            || latestSanctionLetterHtml.replace(/\D/g, '').includes(currentSanctionAmountDigits)
+        )
+        && (
+            !currentSanctionDateDigits
+            || latestSanctionLetterHtml.replace(/\D/g, '').includes(currentSanctionDateDigits)
+        )
     );
     const sanctionLetterPreviewHtml = latestSanctionLetterLooksCurrent ? latestSanctionLetterHtml : '';
     const sanctionLetterPreviewUrl = latestSanctionLetter?.viewUrl || null;

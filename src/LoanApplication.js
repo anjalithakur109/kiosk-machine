@@ -3793,6 +3793,9 @@ function LoanApplication() {
     const totalRepaymentAmount = loanJourney?.totalRepaymentAmount ?? Math.round(sanctionedAmount + totalInterestCharge);
     const repaymentDate = loanJourney?.repaymentDate || selectedRepaymentDateLabel;
     const storedSanctionLetterHtml = String(loanJourney?.sanctionLetterHtml || '').trim();
+    const storedSanctionLetterLoanId = String(loanJourney?.loanId || '').trim();
+    const storedSanctionLetterAmountDigits = String(Math.round(Number(finalDisbursement || sanctionedAmount || 0))).trim();
+    const storedSanctionLetterDateDigits = String(repaymentDate || '').replace(/\D/g, '');
     const refreshedSanctionPreviewHtml = buildSanctionLetterPreviewHtml({
         loanId: loanJourney?.loanId,
         customerName: resolvedCustomerName,
@@ -3819,7 +3822,17 @@ function LoanApplication() {
     const storedSanctionLetterLooksCurrent = Boolean(
         storedSanctionLetterHtml
         && resolvedCustomerName
+        && storedSanctionLetterLoanId
         && storedSanctionLetterHtml.includes(resolvedCustomerName)
+        && storedSanctionLetterHtml.includes(storedSanctionLetterLoanId)
+        && (
+            !storedSanctionLetterAmountDigits
+            || storedSanctionLetterHtml.replace(/\D/g, '').includes(storedSanctionLetterAmountDigits)
+        )
+        && (
+            !storedSanctionLetterDateDigits
+            || storedSanctionLetterHtml.replace(/\D/g, '').includes(storedSanctionLetterDateDigits)
+        )
     );
     const sanctionPreviewHtml = storedSanctionLetterLooksCurrent
         ? storedSanctionLetterHtml

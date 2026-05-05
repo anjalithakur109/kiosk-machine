@@ -2158,6 +2158,11 @@ function LoanApplication() {
                     const hydratedLoanJourney = sanitizeHydratedLoanJourney({
                         loanId: latestLoanJourney.loanId || latestLoanJourney.loan_id || latestLoanJourneyId,
                         sanctionedAmount: latestLoanJourney.sanctionedAmount ?? latestLoanJourney.sanctioned_amount ?? null,
+                        processingFee: latestLoanJourney.processingFee ?? latestLoanJourney.processing_fee ?? null,
+                        gstAmount: latestLoanJourney.gstAmount ?? latestLoanJourney.gst_amount ?? null,
+                        finalDisbursement: latestLoanJourney.finalDisbursement ?? latestLoanJourney.final_disbursement ?? null,
+                        tenureDays: latestLoanJourney.tenureDays ?? latestLoanJourney.tenure_days ?? null,
+                        totalInterestCharge: latestLoanJourney.totalInterestCharge ?? latestLoanJourney.total_interest_charge ?? null,
                         totalRepaymentAmount: latestLoanJourney.totalRepaymentAmount ?? latestLoanJourney.total_repayment_amount ?? null,
                         repaymentDate: latestLoanJourney.repaymentDate || latestLoanJourney.repayment_date || '',
                         bankName: latestLoanJourney.bankName || latestLoanJourney.bank_name || '',

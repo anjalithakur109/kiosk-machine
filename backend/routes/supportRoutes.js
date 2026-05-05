@@ -1173,6 +1173,7 @@ function registerSupportRoutes(app, deps) {
               sanctionedAmount: latestLoanJourneyRow.sanctioned_amount ?? null,
               totalRepaymentAmount: latestLoanJourneyRow.total_repayment_amount ?? null,
               repaymentDate: latestLoanJourneyRow.repayment_date || null,
+              productCode: latestLoanJourneyRow.product_code || null,
               createdAt: latestLoanJourneyRow.created_at || null,
               updatedAt: latestLoanJourneyRow.updated_at || null
             } : null,

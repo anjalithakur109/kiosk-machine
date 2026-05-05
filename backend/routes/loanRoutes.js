@@ -1568,6 +1568,7 @@ function registerLoanRoutes(app, deps) {
     const gstApplicable = req.body?.gstApplicable !== false
     const ifscCode = String(req.body?.ifscCode || '').trim().toUpperCase()
     const accountNumber = String(req.body?.accountNumber || '').replace(/\D/g, '')
+    const productCode = String(req.body?.productCode || '').trim()
     const customerName = String(req.body?.customerName || 'Customer').trim()
     const customerAddress = String(req.body?.customerAddress || '').trim()
     const dateOfBirth = String(req.body?.dateOfBirth || '').trim()
@@ -1761,6 +1762,7 @@ function registerLoanRoutes(app, deps) {
         bankName,
         ifscCode,
         accountLast4,
+        productCode,
         sanctionedAmount,
         processingFee,
         gstAmount,
@@ -1830,6 +1832,7 @@ function registerLoanRoutes(app, deps) {
                bank_name = COALESCE(?, bank_name),
                account_last4 = COALESCE(?, account_last4),
                ifsc_code = COALESCE(?, ifsc_code),
+               product_code = COALESCE(?, product_code),
                sanction_letter_html = COALESCE(?, sanction_letter_html),
                updated_at = CURRENT_TIMESTAMP
            WHERE loan_id = ?`,
@@ -1854,6 +1857,7 @@ function registerLoanRoutes(app, deps) {
             toDbNull(bankName),
             toDbNull(accountLast4),
             toDbNull(ifscCode),
+            toDbNull(productCode),
             toDbNull(sanctionLetter?.html),
             loanId
           ]
@@ -1861,8 +1865,8 @@ function registerLoanRoutes(app, deps) {
       } else {
         await db.execute(
           `INSERT INTO loan_journeys
-           (loan_id, user_id, mobile_number, email, customer_name, customer_address, date_of_birth, pan_number, aadhaar_request_id, aadhaar_last4, stage, sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days, total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code, sanction_letter_html)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'EMAIL_AADHAAR_VERIFIED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (loan_id, user_id, mobile_number, email, customer_name, customer_address, date_of_birth, pan_number, aadhaar_request_id, aadhaar_last4, stage, sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days, total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code, product_code, sanction_letter_html)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'EMAIL_AADHAAR_VERIFIED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           loanJourneyValues
         )
       }
@@ -1939,7 +1943,8 @@ function registerLoanRoutes(app, deps) {
           tenureDays: sanctionLetter.tenureDays,
           totalInterestCharge: sanctionLetter.totalInterestCharge,
           totalRepaymentAmount: sanctionLetter.totalRepaymentAmount,
-          sanctionLetterHtml: sanctionLetter.html
+          sanctionLetterHtml: sanctionLetter.html,
+          productCode: productCode || null
         }
       })
     } catch (error) {

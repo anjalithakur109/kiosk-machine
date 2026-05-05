@@ -2159,7 +2159,8 @@ function LoanApplication() {
                         customerAddress: latestLoanJourney.customerAddress || latestLoanJourney.customer_address || nextFetchedData.panAddress || '',
                         dateOfBirth: latestLoanJourney.dateOfBirth || latestLoanJourney.date_of_birth || nextFetchedData.dob || '',
                         aadhaarRequestId: latestLoanJourney.aadhaarRequestId || latestLoanJourney.aadhaar_request_id || '',
-                        aadhaarLast4: latestLoanJourney.aadhaarLast4 || latestLoanJourney.aadhaar_last4 || ''
+                        aadhaarLast4: latestLoanJourney.aadhaarLast4 || latestLoanJourney.aadhaar_last4 || '',
+                        productCode: latestLoanJourney.productCode || latestLoanJourney.product_code || nextCurrentOffer?.productCode || nextCurrentOffer?.product || null
                     });
                     if (!selectedOffer && nextCurrentOffer) {
                         setSelectedOffer({
@@ -3565,6 +3566,7 @@ function LoanApplication() {
                 gstApplicable: gstApplicableOnProcessingFee,
                 accountNumber: bankDetails.accountNumber,
                 ifscCode: bankDetails.ifscCode,
+                productCode: String(selectedOffer?.productCode || fetchedData?.currentOffer?.productCode || fetchedData?.currentOffer?.product || '').trim(),
                 customerName: customerNameForLoan,
                 customerAddress: fetchedData?.panAddress || '',
                 dateOfBirth: fetchedData?.dob || ''

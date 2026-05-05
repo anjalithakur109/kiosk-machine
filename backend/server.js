@@ -5371,6 +5371,7 @@ async function ensureLoanJourneysTable() {
             pan_number VARCHAR(10) NULL,
             aadhaar_request_id VARCHAR(100) NULL,
             aadhaar_last4 VARCHAR(4) NULL,
+            product_code VARCHAR(150) NULL,
             stage ENUM('EMAIL_AADHAAR_VERIFIED','SUMMARY_CONFIRMED','DISBURSEMENT_READY','DISBURSED') DEFAULT 'EMAIL_AADHAAR_VERIFIED',
             sanctioned_amount DECIMAL(15, 2) NOT NULL,
             processing_fee DECIMAL(15, 2) NOT NULL,
@@ -5416,6 +5417,7 @@ async function ensureLoanJourneysTable() {
     await ensureTableColumn('loan_journeys', 'total_interest_charge', 'DECIMAL(15, 2) NOT NULL DEFAULT 0');
     await ensureTableColumn('loan_journeys', 'total_repayment_amount', 'DECIMAL(15, 2) NOT NULL DEFAULT 0');
     await ensureTableColumn('loan_journeys', 'repayment_date', 'VARCHAR(32) NULL');
+    await ensureTableColumn('loan_journeys', 'product_code', 'VARCHAR(150) NULL');
     await ensureTableColumn('loan_journeys', 'aadhaar_esign_request_id', 'VARCHAR(100) NULL');
     await ensureTableColumn('loan_journeys', 'aadhaar_esign_url', 'TEXT NULL');
     await ensureTableColumn('loan_journeys', 'aadhaar_esign_status', 'VARCHAR(32) NULL');

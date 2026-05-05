@@ -4269,7 +4269,7 @@ const buildSanctionLetterContent = ({
     const borrowerMobileHtml = escapeHtml(String(mobile || '--').trim() || '--');
     const borrowerPanHtml = escapeHtml(String(panNumber || '--').trim().toUpperCase() || '--');
     const loanIdHtml = escapeHtml(String(loanId || '--').trim() || '--');
-    const amountWordsHtml = escapeHtml(`${convertNumberToIndianWords(Math.round(displayedDisbursedAmount))} Rupees Only`);
+    const amountWordsHtml = escapeHtml(`${convertNumberToIndianWords(Math.round(displayDisbursedAmount))} Rupees Only`);
     const docKfsRows = [
         ['(a)', 'Name of the Lender', escapeHtml('Pawansut Holding Limited')],
         ['(b)', 'Name of the Borrower', borrowerNameHtml],

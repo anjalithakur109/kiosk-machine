@@ -4067,8 +4067,12 @@ function LoanApplication() {
     const gstAmount = breakdown?.gst ?? loanJourney?.gstAmount ?? 0;
     const finalDisbursement = breakdown?.finalDisbursement ?? loanJourney?.finalDisbursement ?? 0;
     const baseInterestCharge = Math.round(sanctionedAmount * interestPerDayRate * tenureDays);
-    const totalInterestCharge = loanJourney?.totalInterestCharge ?? baseInterestCharge;
-    const totalRepaymentAmount = loanJourney?.totalRepaymentAmount ?? Math.round(sanctionedAmount + totalInterestCharge);
+    const totalInterestCharge = Number.isFinite(Number(loanJourney?.totalInterestCharge)) && Number(loanJourney.totalInterestCharge) > 0
+        ? Number(loanJourney.totalInterestCharge)
+        : baseInterestCharge;
+    const totalRepaymentAmount = Number.isFinite(Number(loanJourney?.totalRepaymentAmount)) && Number(loanJourney.totalRepaymentAmount) > 0
+        ? Number(loanJourney.totalRepaymentAmount)
+        : Math.round(sanctionedAmount + totalInterestCharge);
     const repaymentDate = loanJourney?.repaymentDate || selectedRepaymentDateLabel;
     const savedBorrowerSignatureDataUrl = borrowerSignaturePreviewDataUrl || loanJourney?.borrowerSignatureData || '';
     const savedBorrowerSignatureSignedAtText = borrowerSignaturePreviewSignedAtText || loanJourney?.borrowerSignatureSignedAtText || '';

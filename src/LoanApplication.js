@@ -3313,7 +3313,6 @@ function LoanApplication() {
                 tenureDays
             }));
             setShowSanctionPreview(true);
-            showPopup("Demo final verification completed.", "success");
             setStep(6);
             return true;
         }

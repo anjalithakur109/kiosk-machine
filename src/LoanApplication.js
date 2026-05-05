@@ -1398,6 +1398,7 @@ function LoanApplication() {
     const [borrowerSignaturePreviewDataUrl, setBorrowerSignaturePreviewDataUrl] = useState('');
     const [borrowerSignaturePreviewSignedAtText, setBorrowerSignaturePreviewSignedAtText] = useState('');
     const [borrowerSignatureSubmitted, setBorrowerSignatureSubmitted] = useState(false);
+    const borrowerSignatureStorageKey = loanJourney?.loanId ? `borrower_signature_${loanJourney.loanId}` : '';
     const profileStepFetchRef = useRef(false);
     const bankStepSyncRef = useRef(false);
     const accountFieldRef = useRef(null);
@@ -3798,7 +3799,6 @@ function LoanApplication() {
     const repaymentDate = loanJourney?.repaymentDate || selectedRepaymentDateLabel;
     const savedBorrowerSignatureDataUrl = borrowerSignaturePreviewDataUrl || loanJourney?.borrowerSignatureData || '';
     const savedBorrowerSignatureSignedAtText = borrowerSignaturePreviewSignedAtText || loanJourney?.borrowerSignatureSignedAtText || '';
-    const borrowerSignatureStorageKey = loanJourney?.loanId ? `borrower_signature_${loanJourney.loanId}` : '';
     const storedSanctionLetterHtml = String(loanJourney?.sanctionLetterHtml || '').trim();
     const storedSanctionLetterLoanId = String(loanJourney?.loanId || '').trim();
     const storedSanctionLetterAmountDigits = String(Math.round(Number(finalDisbursement || sanctionedAmount || 0))).trim();

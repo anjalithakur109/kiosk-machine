@@ -4959,15 +4959,47 @@ function LoanApplication() {
                                     ref={borrowerSignatureCanvasRef}
                                     width={900}
                                     height={220}
+                                    draggable={false}
                                     style={{
                                         width: '100%',
                                         height: '220px',
                                         border: '1px solid #cbd5e1',
                                         borderRadius: '14px',
                                         touchAction: 'none',
+                                        userSelect: 'none',
+                                        WebkitUserSelect: 'none',
+                                        WebkitTouchCallout: 'none',
                                         background: '#fff',
                                         display: 'block'
                                     }}
+                                    onPointerDown={(event) => {
+                                        if (typeof event.preventDefault === 'function') event.preventDefault();
+                                        event.currentTarget.setPointerCapture?.(event.pointerId);
+                                        startBorrowerSignatureStroke(event);
+                                    }}
+                                    onPointerMove={(event) => {
+                                        if (typeof event.preventDefault === 'function') event.preventDefault();
+                                        continueBorrowerSignatureStroke(event);
+                                    }}
+                                    onPointerUp={(event) => {
+                                        if (typeof event.preventDefault === 'function') event.preventDefault();
+                                        endBorrowerSignatureStroke(event);
+                                    }}
+                                    onPointerLeave={() => endBorrowerSignatureStroke()}
+                                    onPointerCancel={() => endBorrowerSignatureStroke()}
+                                    onTouchStart={(event) => {
+                                        if (typeof event.preventDefault === 'function') event.preventDefault();
+                                        startBorrowerSignatureStroke(event);
+                                    }}
+                                    onTouchMove={(event) => {
+                                        if (typeof event.preventDefault === 'function') event.preventDefault();
+                                        continueBorrowerSignatureStroke(event);
+                                    }}
+                                    onTouchEnd={(event) => {
+                                        if (typeof event.preventDefault === 'function') event.preventDefault();
+                                        endBorrowerSignatureStroke(event);
+                                    }}
+                                    onTouchCancel={() => endBorrowerSignatureStroke()}
                                 />
                                 <div style={{ marginTop: '8px', color: borrowerSignaturePresent ? '#16a34a' : '#94a3b8', fontSize: '0.9rem', fontWeight: 600 }}>
                                     {borrowerSignaturePresent ? 'Signature captured' : 'Signature pending'}

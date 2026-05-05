@@ -87,6 +87,17 @@ function registerLoanRoutes(app, deps) {
     parsed.validAadhaarDsc
   )
 
+  const normalizeIdentityName = (value) => String(value || '')
+    .toUpperCase()
+    .replace(/[^A-Z]/g, '')
+    .trim()
+
+  const namesMatch = (left, right) => {
+    const normalizedLeft = normalizeIdentityName(left)
+    const normalizedRight = normalizeIdentityName(right)
+    return Boolean(normalizedLeft && normalizedRight && normalizedLeft === normalizedRight)
+  }
+
   const PAN_BLACKLIST_REJECTION_MESSAGE = 'Thank you. We are unable to continue with this application at the moment.'
 
   const persistSanctionLetterLinks = async ({ loanId, userId = null, generatedSource = 'JOURNEY_HTML' }) => {
@@ -1560,9 +1571,22 @@ function registerLoanRoutes(app, deps) {
     const customerName = String(req.body?.customerName || 'Customer').trim()
     const customerAddress = String(req.body?.customerAddress || '').trim()
     const dateOfBirth = String(req.body?.dateOfBirth || '').trim()
+    const userLookupConditions = []
+    const userLookupParams = []
+    if (Number.isFinite(userId)) {
+      userLookupConditions.push('id = ?')
+      userLookupParams.push(userId)
+    }
+    if (mobile) {
+      userLookupConditions.push('mobile_number = ?')
+      userLookupParams.push(mobile)
+    }
 
     if (!requestedAmount || requestedAmount <= 0) {
       return res.status(400).json({ success: false, message: 'Valid requested amount is required' })
+    }
+    if (!Number.isFinite(userId) && !mobile) {
+      return res.status(400).json({ success: false, message: 'userId or mobile is required' })
     }
     if (!aadhaarRequestId) {
       return res.status(400).json({ success: false, message: 'Verified Digilocker requestId is required' })
@@ -1574,6 +1598,23 @@ function registerLoanRoutes(app, deps) {
     const accountLast4 = accountNumber.length >= 4 ? accountNumber.slice(-4) : ''
 
     try {
+      const userIdentityRows = userLookupConditions.length
+        ? await db.query(
+            `SELECT id, full_name, mobile_number, pan_number, email
+             FROM users
+             WHERE ${userLookupConditions.join(' AND ')}
+             LIMIT 1`,
+            userLookupParams
+          )
+        : []
+      const userIdentity = userIdentityRows[0] || null
+      if ((Number.isFinite(userId) || mobile) && !userIdentity) {
+        return res.status(404).json({
+          success: false,
+          message: 'User account not found'
+        })
+      }
+
       const activeLoan = await findActiveLoan({
         userId,
         mobile,
@@ -1603,15 +1644,8 @@ function registerLoanRoutes(app, deps) {
 
       let resolvedEmail = requestEmail
 
-      if (!resolvedEmail && (Number.isFinite(userId) || mobile)) {
-        const userRows = await db.query(
-          `SELECT email
-           FROM users
-           WHERE ${Number.isFinite(userId) ? 'id = ?' : 'mobile_number = ?'}
-           LIMIT 1`,
-          [Number.isFinite(userId) ? userId : mobile]
-        )
-        const userEmail = String(userRows[0]?.email || '').trim().toLowerCase()
+      if (!resolvedEmail && userIdentity) {
+        const userEmail = String(userIdentity.email || '').trim().toLowerCase()
         resolvedEmail = EMAIL_REGEX.test(userEmail) ? userEmail : ''
       }
 
@@ -1621,13 +1655,21 @@ function registerLoanRoutes(app, deps) {
       const persistedEmail = resolvedEmail || ''
 
       const findLatestCompleteEAadhaarRow = async () => {
+        if (aadhaarRequestId) {
+          const exactRows = await db.query(
+            `SELECT request_id, name, masked_uid, aadhaar_last4, dob, gender, address, district, city, state, pincode, country,
+                    photo_url, aadhaar_pdf_url, aadhaar_jpeg_url, x509_subject_name, valid_aadhaar_dsc, response_payload
+             FROM e_aadhaar_verifications
+             WHERE request_id = ?
+               AND aadhaar_last4 IS NOT NULL
+             LIMIT 1`,
+            [aadhaarRequestId]
+          )
+          return exactRows[0] || null
+        }
+
         const conditions = ['aadhaar_last4 IS NOT NULL']
         const params = []
-
-        if (aadhaarRequestId) {
-          conditions.push('request_id = ?')
-          params.push(aadhaarRequestId)
-        }
         if (Number.isFinite(userId)) {
           conditions.push('user_id = ?')
           params.push(userId)
@@ -1645,7 +1687,7 @@ function registerLoanRoutes(app, deps) {
           `SELECT request_id, name, masked_uid, aadhaar_last4, dob, gender, address, district, city, state, pincode, country,
                   photo_url, aadhaar_pdf_url, aadhaar_jpeg_url, x509_subject_name, valid_aadhaar_dsc, response_payload
            FROM e_aadhaar_verifications
-           WHERE ${conditions.join(' OR ')}
+           WHERE ${conditions.join(' AND ')}
            ORDER BY updated_at DESC, id DESC
            LIMIT 1`,
           params
@@ -1677,7 +1719,22 @@ function registerLoanRoutes(app, deps) {
         valid_aadhaar_dsc: null
       }
 
-      const resolvedCustomerName = String(customerName || eAadhaarRow.name || 'Customer').trim()
+      const aadhaarBorrowerName = String(eAadhaarRow.name || '').trim()
+      const expectedBorrowerName = String(userIdentity?.full_name || customerName || '').trim()
+      if (!aadhaarBorrowerName) {
+        return res.status(409).json({
+          success: false,
+          message: 'Verified Aadhaar name is missing. Please complete e-Aadhaar verification again.'
+        })
+      }
+      if (expectedBorrowerName && !namesMatch(aadhaarBorrowerName, expectedBorrowerName)) {
+        return res.status(409).json({
+          success: false,
+          message: 'Verified Aadhaar details do not match this account holder. Please use the correct Aadhaar for this account.'
+        })
+      }
+
+      const resolvedCustomerName = aadhaarBorrowerName
       const resolvedCustomerAddress = String(customerAddress || eAadhaarRow.address || '').trim()
       const resolvedDateOfBirth = String(dateOfBirth || eAadhaarRow.dob || '').trim()
       const aadhaarLast4 = String(eAadhaarRow.aadhaar_last4 || '').trim()

@@ -108,6 +108,11 @@ const clampLoanTenureDays = (value) => {
     return Math.min(MAX_LOAN_TENURE_DAYS, Math.max(MIN_LOAN_TENURE_DAYS, Math.round(numeric)));
 };
 
+const normalizeIdentityName = (value) => String(value || '')
+    .toUpperCase()
+    .replace(/[^A-Z]/g, '')
+    .trim();
+
 const SALARY_CYCLE_DUE_DAY = 7;
 const MAX_REPAYMENT_CUTOFF_DAY = 25;
 
@@ -3459,9 +3464,10 @@ function LoanApplication() {
             ? Math.min(requestedJourneyAmount, approvedLimitAmount)
             : requestedJourneyAmount;
         const customerNameForLoan = String(
-            fetchedData?.creditReport?.applicant_name ||
+            aadhaarFetchState.details?.name ||
             fetchedData?.name ||
             storedUser.full_name ||
+            fetchedData?.creditReport?.applicant_name ||
             'Customer'
         ).trim();
         const journeyResponse = await fetch(`${baseUrl}/api/loan-journey/initiate`, {
@@ -3667,6 +3673,9 @@ function LoanApplication() {
         e.preventDefault();
         const { aadhaarRequestId } = verificationData;
         const officialEmail = String(officialEmailDraft || verificationData.officialEmail || '').trim().toLowerCase();
+        const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+        const expectedBorrowerName = String(storedUser.full_name || '').trim();
+        const verifiedAadhaarName = String(aadhaarFetchState.details?.name || '').trim();
         setVerificationData((prev) => ({
             ...prev,
             officialEmail
@@ -3686,6 +3695,14 @@ function LoanApplication() {
         }
         if (!isAadhaarVerified) {
             showPopup("Please fetch verified e-Aadhaar details before continuing.", "error");
+            return;
+        }
+        if (
+            expectedBorrowerName &&
+            verifiedAadhaarName &&
+            normalizeIdentityName(expectedBorrowerName) !== normalizeIdentityName(verifiedAadhaarName)
+        ) {
+            showPopup("Verified Aadhaar name does not match this account holder. Please use the correct Aadhaar for this account.", "error");
             return;
         }
         setStep(5);

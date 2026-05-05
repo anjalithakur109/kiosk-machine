@@ -3940,6 +3940,7 @@ const buildSanctionLetterTemplateHtml = ({
     const principalAmountText = Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN');
     const processingFeeAmountText = Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const gstAmountText = Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const totalFeesText = totalFees.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const finalDisbursementText = Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN');
     const totalRepaymentAmountText = Math.round(Number(totalRepaymentAmount || 0)).toLocaleString('en-IN');
     const totalInterestChargeText = Math.round(Number(totalInterestCharge || 0)).toLocaleString('en-IN');
@@ -4181,13 +4182,14 @@ const buildSanctionLetterContent = ({
     const totalRepaymentAmount = providedTotalRepaymentAmount == null
         ? Math.round(Number(sanctionedAmount || 0) + totalInterestCharge)
         : Math.round(Number(providedTotalRepaymentAmount || 0));
-    const totalFees = Math.round(Number(processingFee || 0) + Number(gstAmount || 0));
+    const displayedGstAmount = Math.round(Number(finalDisbursement || 0) * GST_ON_FEE_RATE);
+    const totalFees = Math.round(Number(processingFee || 0) + displayedGstAmount);
     const aprBaseAmount = Math.max(1, Number(sanctionedAmount || 0));
     const aprChargeAmount = Math.max(0, Number(totalInterestCharge || 0) + Number(processingFee || 0));
     const aprPercent = (aprChargeAmount / aprBaseAmount) * (365 / Math.max(1, requestedTenureDays)) * 100;
     const principalAmountText = Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN');
     const processingFeeAmountText = Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    const gstAmountText = Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const gstAmountText = Number(displayedGstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const totalFeesText = totalFees.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const netDisbursedAmountText = Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN');
     const totalRepaymentAmountText = Math.round(Number(totalRepaymentAmount || 0)).toLocaleString('en-IN');

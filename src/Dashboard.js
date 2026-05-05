@@ -534,7 +534,14 @@ function Dashboard() {
                 const query = new URLSearchParams();
                 if (user.id) query.set('userId', String(user.id));
                 if (user.mobile && user.mobile !== '--') query.set('mobile', user.mobile);
-                const response = await fetch(`${baseUrl}/api/repayments?${query.toString()}`);
+                query.set('_ts', String(Date.now()));
+                const response = await fetch(`${baseUrl}/api/repayments?${query.toString()}`, {
+                    cache: 'no-store',
+                    headers: {
+                        'Cache-Control': 'no-cache',
+                        Pragma: 'no-cache'
+                    }
+                });
                 const data = await response.json();
                 if (!response.ok || !data.success) {
                     throw new Error(data.message || 'Failed to load repayment data');

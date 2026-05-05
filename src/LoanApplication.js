@@ -2088,9 +2088,16 @@ function LoanApplication() {
         }
 
         if (![...query.keys()].length) return null;
+        query.set('_ts', String(Date.now()));
 
         try {
-            const response = await fetch(`${getApiBaseUrl()}/api/repayments?${query.toString()}`);
+            const response = await fetch(`${getApiBaseUrl()}/api/repayments?${query.toString()}`, {
+                cache: 'no-store',
+                headers: {
+                    'Cache-Control': 'no-cache',
+                    Pragma: 'no-cache'
+                }
+            });
             const data = await response.json().catch(() => ({}));
             if (!response.ok || !data.success) return null;
             return (Array.isArray(data.loans) ? data.loans : []).find((loan) => getRepaymentDisplayState(loan) === 'PENDING') || null;

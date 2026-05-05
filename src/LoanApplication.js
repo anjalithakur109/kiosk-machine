@@ -1029,12 +1029,21 @@ function LoanApplication() {
 
     useEffect(() => {
         setSelectedAmount((prev) => {
-            if (!hasBackendApprovedOffer) return 0;
             const current = Number(prev || 0);
-            if (!(current > 0)) return requestedAmount;
+            const journeyAmount = Number(loanJourney?.sanctionedAmount || loanJourney?.sanctioned_amount || 0);
+
+            if (!hasBackendApprovedOffer) {
+                if (journeyAmount > 0) return journeyAmount;
+                if (loanJourney?.loanId) return current > 0 ? current : 0;
+                return 0;
+            }
+
+            if (!(current > 0)) {
+                return requestedAmount > 0 ? requestedAmount : journeyAmount;
+            }
             return Math.min(current, approvedLimitAmount);
         });
-    }, [hasBackendApprovedOffer, approvedLimitAmount, requestedAmount]);
+    }, [hasBackendApprovedOffer, approvedLimitAmount, requestedAmount, loanJourney?.loanId, loanJourney?.sanctionedAmount, loanJourney?.sanctioned_amount]);
 
     useEffect(() => {
         if (!hasBackendApprovedOffer || !approvedLimitAmount) {

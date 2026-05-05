@@ -476,6 +476,7 @@ function registerSupportRoutes(app, deps) {
         totalInterestCharge: row.total_interest_charge,
         totalRepaymentAmount: row.total_repayment_amount,
         repaymentDate: row.repayment_date,
+        disbursedAt: row.disbursed_at || null,
         bankName: row.bank_name,
         accountLast4: row.account_last4,
         ifscCode: row.ifsc_code
@@ -484,6 +485,44 @@ function registerSupportRoutes(app, deps) {
     } catch (_error) {
       return null
     }
+  }
+
+  const resolveJourneyTenureDays = (row = {}) => {
+    const explicitTenureDays = Number.isFinite(Number(row.selected_tenure_days)) && Number(row.selected_tenure_days) > 0
+      ? Number(row.selected_tenure_days)
+      : (Number.isFinite(Number(row.tenure_days)) && Number(row.tenure_days) > 0 ? Number(row.tenure_days) : null)
+    const parseDate = (value) => {
+      if (value instanceof Date) {
+        return Number.isNaN(value.getTime()) ? null : new Date(value)
+      }
+      const text = String(value || '').trim()
+      if (!text) return null
+      const isoMatch = text.match(/^(\d{4})[-/](\d{2})[-/](\d{2})$/)
+      if (isoMatch) {
+        const [, year, month, day] = isoMatch
+        const parsed = new Date(Number(year), Number(month) - 1, Number(day))
+        return Number.isNaN(parsed.getTime()) ? null : parsed
+      }
+      const dmyMatch = text.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/)
+      if (dmyMatch) {
+        const [, day, month, year] = dmyMatch
+        const parsed = new Date(Number(year), Number(month) - 1, Number(day))
+        return Number.isNaN(parsed.getTime()) ? null : parsed
+      }
+      const direct = new Date(text)
+      return Number.isNaN(direct.getTime()) ? null : direct
+    }
+    const startDate = parseDate(row.disbursed_at || row.disbursedAt || null)
+    const endDate = parseDate(row.repayment_date || row.repaymentDate || null)
+    if (startDate && endDate) {
+      startDate.setHours(0, 0, 0, 0)
+      endDate.setHours(0, 0, 0, 0)
+      const inferred = Math.max(1, Math.round((endDate.getTime() - startDate.getTime()) / (24 * 60 * 60 * 1000)))
+      if (Number.isFinite(inferred) && inferred > 0 && inferred !== 30) {
+        return inferred
+      }
+    }
+    return explicitTenureDays || 30
   }
 
   app.get('/api/health', async (_req, res) => {
@@ -807,7 +846,7 @@ function registerSupportRoutes(app, deps) {
         )
         const latestLoanJourneyRows = await db.query(
           `SELECT loan_id, stage, payment_status, disbursed_at, closed_at, sanctioned_amount, total_repayment_amount,
-                  repayment_date, created_at, updated_at
+                  repayment_date, selected_tenure_days, tenure_days, created_at, updated_at
            FROM loan_journeys
            WHERE (user_id = ? OR mobile_number = ?)
            ORDER BY created_at DESC, id DESC
@@ -825,7 +864,7 @@ function registerSupportRoutes(app, deps) {
         )
         let sanctionLetterRows = await db.query(
           `SELECT loan_id, customer_name, customer_address, date_of_birth, email, mobile_number, pan_number, aadhaar_last4,
-                  sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days,
+                  sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days, selected_tenure_days, disbursed_at,
                   total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code,
                   sanction_letter_html, sanction_letter_sent_at, created_at
            FROM loan_journeys
@@ -994,7 +1033,7 @@ function registerSupportRoutes(app, deps) {
         if (latestSanctionLetterLoanId) {
           const journeySanctionLetterRows = await db.query(
             `SELECT loan_id, customer_name, customer_address, date_of_birth, email, mobile_number, pan_number, aadhaar_last4,
-                    sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days,
+                    sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days, selected_tenure_days, disbursed_at,
                     total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code, sanction_letter_html,
                     sanction_letter_sent_at, created_at
              FROM loan_journeys
@@ -1174,7 +1213,8 @@ function registerSupportRoutes(app, deps) {
               processingFee: latestLoanJourneyRow.processing_fee ?? null,
               gstAmount: latestLoanJourneyRow.gst_amount ?? null,
               finalDisbursement: latestLoanJourneyRow.final_disbursement ?? null,
-              tenureDays: latestLoanJourneyRow.tenure_days ?? null,
+              selectedTenureDays: latestLoanJourneyRow.selected_tenure_days ?? null,
+              tenureDays: resolveJourneyTenureDays(latestLoanJourneyRow),
               totalInterestCharge: latestLoanJourneyRow.total_interest_charge ?? null,
               totalRepaymentAmount: latestLoanJourneyRow.total_repayment_amount ?? null,
               repaymentDate: latestLoanJourneyRow.repayment_date || null,

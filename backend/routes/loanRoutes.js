@@ -395,6 +395,53 @@ function registerLoanRoutes(app, deps) {
     const ledgerSnapshot = await loanLedgerService.loadLedgerSnapshot(loanId)
     const collectionMeta = ledgerSnapshot?.latestCollection?.metadata || {}
     const latestDisbursal = ledgerSnapshot?.latestDisbursal || null
+    const explicitTenureDays = Number.isFinite(Number(row.selected_tenure_days)) && Number(row.selected_tenure_days) > 0
+      ? Number(row.selected_tenure_days)
+      : (Number.isFinite(Number(row.tenure_days)) && Number(row.tenure_days) > 0
+        ? Number(row.tenure_days)
+        : null)
+    const parseDateLike = (value) => {
+      if (value instanceof Date) {
+        return Number.isNaN(value.getTime()) ? null : new Date(value)
+      }
+
+      const text = String(value || '').trim()
+      if (!text) return null
+
+      const isoMatch = text.match(/^(\d{4})[-/](\d{2})[-/](\d{2})$/)
+      if (isoMatch) {
+        const [, year, month, day] = isoMatch
+        const parsed = new Date(Number(year), Number(month) - 1, Number(day))
+        return Number.isNaN(parsed.getTime()) ? null : parsed
+      }
+
+      const dmyMatch = text.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/)
+      if (dmyMatch) {
+        const [, day, month, year] = dmyMatch
+        const parsed = new Date(Number(year), Number(month) - 1, Number(day))
+        return Number.isNaN(parsed.getTime()) ? null : parsed
+      }
+
+      const direct = new Date(text)
+      return Number.isNaN(direct.getTime()) ? null : direct
+    }
+    const resolveTenureDays = () => {
+      const parsedDisbursedDate = parseDateLike(row.disbursed_at || latestDisbursal?.createdAt || collectionMeta.disbursedAt || null)
+      const parsedRepaymentDate = parseDateLike(row.repayment_date || collectionMeta.dueDate || null)
+      if (parsedDisbursedDate && parsedRepaymentDate) {
+        const inferredTenureDays = Math.max(
+          1,
+          Math.round((parsedRepaymentDate.setHours(0, 0, 0, 0) - parsedDisbursedDate.setHours(0, 0, 0, 0)) / (24 * 60 * 60 * 1000))
+        )
+        if (Number.isFinite(inferredTenureDays) && inferredTenureDays > 0 && inferredTenureDays !== DEFAULT_TENURE_DAYS) {
+          return inferredTenureDays
+        }
+      }
+      if (Number.isFinite(explicitTenureDays) && explicitTenureDays > 0) {
+        return explicitTenureDays
+      }
+      return DEFAULT_TENURE_DAYS
+    }
 
     const fallbackSanctionedAmount = Number(
       collectionMeta.sanctionedAmount
@@ -402,15 +449,16 @@ function registerLoanRoutes(app, deps) {
       || row.sanctioned_amount
       || 0
     )
+    const fallbackTenureDays = resolveTenureDays()
     const fallbackProcessingFee = Number.isFinite(Number(row.processing_fee)) && Number(row.processing_fee) > 0
       ? Number(row.processing_fee)
       : Math.round(fallbackSanctionedAmount * 0.10)
     const fallbackGstAmount = Number.isFinite(Number(row.gst_amount)) && Number(row.gst_amount) > 0
       ? Number(row.gst_amount)
       : Math.round(fallbackProcessingFee * 0.18)
-    const fallbackTotalInterestCharge = Number.isFinite(Number(row.total_interest_charge)) && Number(row.total_interest_charge) > 0
+    const fallbackTotalInterestCharge = explicitTenureDays === fallbackTenureDays && Number.isFinite(Number(row.total_interest_charge)) && Number(row.total_interest_charge) > 0
       ? Number(row.total_interest_charge)
-      : Math.round(fallbackSanctionedAmount * 0.01 * fallbackTenureDays)
+      : 0
     const fallbackFinalDisbursement = Number(
       row.final_disbursement
       || collectionMeta.disbursedAmount
@@ -418,9 +466,6 @@ function registerLoanRoutes(app, deps) {
       || (fallbackSanctionedAmount - fallbackProcessingFee - fallbackGstAmount)
       || 0
     )
-    const fallbackTenureDays = Number.isFinite(Number(row.tenure_days)) && Number(row.tenure_days) > 0
-      ? Number(row.tenure_days)
-      : DEFAULT_TENURE_DAYS
 
     return {
       ...row,
@@ -1562,7 +1607,11 @@ function registerLoanRoutes(app, deps) {
     const panNumber = normalizePan(req.body?.panNumber || '')
     const aadhaarRequestId = String(req.body?.aadhaarRequestId || '').trim()
     const requestedAmount = Number(req.body?.requestedAmount || 0)
-    const tenureDays = Math.max(1, Number(req.body?.tenureDays || DEFAULT_TENURE_DAYS))
+    const selectedTenureDays = Math.max(
+      1,
+      Number(req.body?.selectedTenureDays || req.body?.tenureDays || DEFAULT_TENURE_DAYS)
+    )
+    const tenureDays = selectedTenureDays
     const bankName = String(req.body?.bankName || 'Pawansut Holding Limited').trim()
     const interestPerDay = req.body?.interestPerDay != null ? Number(req.body.interestPerDay) : null
     const processingFeePercent = req.body?.processingFeePercent != null ? Number(req.body.processingFeePercent) : null
@@ -1801,6 +1850,7 @@ function registerLoanRoutes(app, deps) {
         Number.isFinite(gstAmount) ? gstAmount : null,
         Number.isFinite(finalDisbursement) ? finalDisbursement : null,
         normalizedTenureDays,
+        normalizedTenureDays,
         normalizedTotalInterestCharge,
         normalizedTotalRepaymentAmount,
         toDbNull(sanctionLetter?.repaymentDate),
@@ -1813,8 +1863,8 @@ function registerLoanRoutes(app, deps) {
 
       if (reusableJourney?.loan_id) {
         await db.execute(
-          `UPDATE loan_journeys
-           SET user_id = ?,
+         `UPDATE loan_journeys
+          SET user_id = ?,
                mobile_number = COALESCE(?, mobile_number),
                email = COALESCE(?, email),
                customer_name = COALESCE(?, customer_name),
@@ -1828,6 +1878,7 @@ function registerLoanRoutes(app, deps) {
                gst_amount = COALESCE(?, gst_amount),
                final_disbursement = COALESCE(?, final_disbursement),
                tenure_days = COALESCE(?, tenure_days),
+               selected_tenure_days = COALESCE(?, selected_tenure_days),
                total_interest_charge = COALESCE(?, total_interest_charge),
                total_repayment_amount = COALESCE(?, total_repayment_amount),
                repayment_date = COALESCE(?, repayment_date),
@@ -1853,6 +1904,7 @@ function registerLoanRoutes(app, deps) {
             Number.isFinite(gstAmount) ? gstAmount : null,
             Number.isFinite(finalDisbursement) ? finalDisbursement : null,
             normalizedTenureDays,
+            normalizedTenureDays,
             normalizedTotalInterestCharge,
             normalizedTotalRepaymentAmount,
             toDbNull(sanctionLetter?.repaymentDate),
@@ -1867,8 +1919,8 @@ function registerLoanRoutes(app, deps) {
       } else {
         await db.execute(
           `INSERT INTO loan_journeys
-           (loan_id, user_id, mobile_number, email, customer_name, customer_address, date_of_birth, pan_number, aadhaar_request_id, aadhaar_last4, stage, sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days, total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code, product_code, sanction_letter_html)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'EMAIL_AADHAAR_VERIFIED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (loan_id, user_id, mobile_number, email, customer_name, customer_address, date_of_birth, pan_number, aadhaar_request_id, aadhaar_last4, stage, sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days, selected_tenure_days, total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code, product_code, sanction_letter_html)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'EMAIL_AADHAAR_VERIFIED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           loanJourneyValues
         )
       }
@@ -1942,6 +1994,7 @@ function registerLoanRoutes(app, deps) {
           finalDisbursement,
           sanctionDate: sanctionLetter.today,
           repaymentDate: sanctionLetter.repaymentDate,
+          selectedTenureDays: sanctionLetter.tenureDays,
           tenureDays: sanctionLetter.tenureDays,
           totalInterestCharge: sanctionLetter.totalInterestCharge,
           totalRepaymentAmount: sanctionLetter.totalRepaymentAmount,

@@ -2140,6 +2140,16 @@ function LoanApplication() {
                     aadhaarRequestId: prev.aadhaarRequestId || savedAadhaar?.requestId || ''
                 }));
                 if (hasPendingLoanJourney && (!resumeLoanJourneyId || latestLoanJourneyId === resumeLoanJourneyId)) {
+                    const resolvedJourneyTenureDays = clampLoanTenureDays(
+                        Number(
+                            latestLoanJourney.selectedTenureDays
+                            || latestLoanJourney.selected_tenure_days
+                            || latestLoanJourney.tenureDays
+                            || latestLoanJourney.tenure_days
+                            || selectedTenure
+                            || 30
+                        )
+                    );
                     const hydratedCurrentOfferAmount = Number(
                         nextCurrentOffer?.offeredAmount
                         || nextCurrentOffer?.amount
@@ -2161,14 +2171,13 @@ function LoanApplication() {
                         processingFee: latestLoanJourney.processingFee ?? latestLoanJourney.processing_fee ?? null,
                         gstAmount: latestLoanJourney.gstAmount ?? latestLoanJourney.gst_amount ?? null,
                         finalDisbursement: latestLoanJourney.finalDisbursement ?? latestLoanJourney.final_disbursement ?? null,
-                        tenureDays: latestLoanJourney.tenureDays ?? latestLoanJourney.tenure_days ?? null,
+                        tenureDays: resolvedJourneyTenureDays,
                         totalInterestCharge: latestLoanJourney.totalInterestCharge ?? latestLoanJourney.total_interest_charge ?? null,
                         totalRepaymentAmount: latestLoanJourney.totalRepaymentAmount ?? latestLoanJourney.total_repayment_amount ?? null,
                         repaymentDate: latestLoanJourney.repaymentDate || latestLoanJourney.repayment_date || '',
                         bankName: latestLoanJourney.bankName || latestLoanJourney.bank_name || '',
                         ifscCode: latestLoanJourney.ifscCode || latestLoanJourney.ifsc_code || '',
                         accountLast4: latestLoanJourney.accountLast4 || latestLoanJourney.account_last4 || '',
-                        tenureDays: latestLoanJourney.tenureDays ?? latestLoanJourney.tenure_days ?? null,
                         customerName: latestLoanJourney.customerName || latestLoanJourney.customer_name || nextFetchedData.name || '',
                         customerAddress: latestLoanJourney.customerAddress || latestLoanJourney.customer_address || nextFetchedData.panAddress || '',
                         dateOfBirth: latestLoanJourney.dateOfBirth || latestLoanJourney.date_of_birth || nextFetchedData.dob || '',
@@ -2180,21 +2189,21 @@ function LoanApplication() {
                         setSelectedOffer({
                             bank: nextCurrentOffer.bankName || nextCurrentOffer.bank || latestLoanJourney.bankName || latestLoanJourney.bank_name || '',
                             amount: formatINR(hydratedCurrentOfferAmount),
-                            tenure: `${clampLoanTenureDays(latestLoanJourney.tenureDays || latestLoanJourney.tenure_days || selectedTenure || 30)} Days`,
+                            tenure: `${resolvedJourneyTenureDays} Days`,
                             interest: `${resumedInterestPerDayRate >= 1 ? resumedInterestPerDayRate : resumedInterestPerDayRate * 100}% per day`,
                             interestPerDay: resumedInterestPerDayRate,
-                            processingFeePercent: Number(
-                                hydratedCurrentOfferPricing.processingFeePercent != null
-                                    ? hydratedCurrentOfferPricing.processingFeePercent
-                                    : PROCESSING_FEE_RATE * 100
+                        processingFeePercent: Number(
+                            hydratedCurrentOfferPricing.processingFeePercent != null
+                                ? hydratedCurrentOfferPricing.processingFeePercent
+                                : PROCESSING_FEE_RATE * 100
                             ) || (PROCESSING_FEE_RATE * 100),
-                            gstApplicable: hydratedCurrentOfferPricing.gstApplicable !== false,
-                            productCode: nextCurrentOffer.productCode || nextCurrentOffer.product || null
-                        });
-                    }
+                        gstApplicable: hydratedCurrentOfferPricing.gstApplicable !== false,
+                        productCode: nextCurrentOffer.productCode || nextCurrentOffer.product || null
+                    });
+                }
                     setLoanJourney(hydratedLoanJourney);
                     setSelectedAmount(Number(latestLoanJourney.sanctionedAmount || latestLoanJourney.sanctioned_amount || approvedLimitAmount || requestedAmount || 0));
-                    setSelectedTenure(clampLoanTenureDays(latestLoanJourney.tenureDays || latestLoanJourney.tenure_days || 30));
+                    setSelectedTenure(resolvedJourneyTenureDays);
                     setBankDetails((prev) => ({
                         ...prev,
                         ifscCode: latestLoanJourney.ifscCode || latestLoanJourney.ifsc_code || prev.ifscCode || ''
@@ -3574,6 +3583,7 @@ function LoanApplication() {
                 aadhaarRequestId: resolvedAadhaarRequestId,
                 requestedAmount: requestAmount,
                 tenureDays,
+                selectedTenureDays,
                 bankName: resolvedDisbursementBankName || 'Pawansut Holding Limited',
                 interestPerDay: interestPerDayRate,
                 processingFeePercent: processingFeeRate * 100,

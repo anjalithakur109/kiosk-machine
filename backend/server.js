@@ -1505,6 +1505,7 @@ async function attemptSanctionEmailForLoan(loanId, { recipientEmailOverride = nu
         processingFee: resolvedProcessingFee,
         gstAmount: resolvedGstAmount,
         finalDisbursement: resolvedFinalDisbursement,
+        disbursedAt: row.disbursed_at || latestCollection?.metadata?.disbursedAt || null,
         repaymentDate: row.repayment_date || null,
         tenureDays: resolvedTenureDays,
         totalInterestCharge: resolvedTotalInterestCharge,
@@ -4236,6 +4237,18 @@ const getDaysUntilDate = (startDate, endDate) => {
     end.setHours(0, 0, 0, 0);
     return Math.max(1, Math.round((end.getTime() - start.getTime()) / (24 * 60 * 60 * 1000)));
 };
+const resolveSanctionTenureDays = ({ tenureDays, repaymentDate = null, disbursedAt = null } = {}) => {
+    const explicitTenureDays = Math.max(1, Math.round(Number(tenureDays || DEFAULT_TENURE_DAYS)));
+    const parsedDisbursedDate = parseFlexibleDate(disbursedAt);
+    const parsedRepaymentDate = parseFlexibleDate(repaymentDate);
+    if (parsedDisbursedDate && parsedRepaymentDate) {
+        const inferredTenureDays = getDaysUntilDate(parsedDisbursedDate, parsedRepaymentDate);
+        if (Number.isFinite(inferredTenureDays) && inferredTenureDays > 0 && inferredTenureDays !== DEFAULT_TENURE_DAYS) {
+            return inferredTenureDays;
+        }
+    }
+    return explicitTenureDays;
+};
 const getDateAfterDays = (baseDate = new Date(), days = 0) => {
     const anchor = new Date(baseDate);
     anchor.setHours(0, 0, 0, 0);
@@ -4302,7 +4315,11 @@ const buildSanctionLetterContent = ({
     totalRepaymentAmount: providedTotalRepaymentAmount = null,
     salaryCycleDueDay = 7
 }) => {
-    const requestedTenureDays = Math.max(1, Number(tenureDays || DEFAULT_TENURE_DAYS));
+    const requestedTenureDays = resolveSanctionTenureDays({
+        tenureDays,
+        repaymentDate,
+        disbursedAt
+    });
     const disbursedDate = disbursedAt ? new Date(disbursedAt) : null;
     const today = toDateDdMmYyyy(disbursedDate && !Number.isNaN(disbursedDate.getTime()) ? disbursedDate : new Date());
     const acceptedAt = new Date().toLocaleString('en-IN', {
@@ -4327,13 +4344,22 @@ const buildSanctionLetterContent = ({
         Number.isFinite(Number(sanctionedAmount)) && Number(sanctionedAmount) > 0 ? Number(sanctionedAmount) : 0,
         Number.isFinite(Number(finalDisbursement)) && Number(finalDisbursement) > 0 ? Number(finalDisbursement) : 0
     );
+    const baseDefaultInterestCharge = Math.round(resolvedSanctionedAmount * DEFAULT_DAILY_INTEREST_RATE * Math.max(1, Number(tenureDays || DEFAULT_TENURE_DAYS)));
+    const shouldRecalculateInterestFromResolvedTenure = (
+        Number.isFinite(Number(providedTotalInterestCharge))
+        && Number(providedTotalInterestCharge) > 0
+        && requestedTenureDays !== Math.max(1, Number(tenureDays || DEFAULT_TENURE_DAYS))
+        && Math.abs(Math.round(Number(providedTotalInterestCharge)) - baseDefaultInterestCharge) <= 1
+    );
     const resolvedProcessingFee = Number.isFinite(Number(processingFee)) && Number(processingFee) > 0
         ? Number(processingFee)
         : Math.round(resolvedSanctionedAmount * resolvedProcessingFeeRate);
     const totalInterestCharge = Number.isFinite(Number(providedTotalInterestCharge)) && Number(providedTotalInterestCharge) > 0
+        && !shouldRecalculateInterestFromResolvedTenure
         ? Math.round(Number(providedTotalInterestCharge))
         : Math.round(resolvedSanctionedAmount * resolvedDailyInterestRate * requestedTenureDays);
     const totalRepaymentAmount = Number.isFinite(Number(providedTotalRepaymentAmount)) && Number(providedTotalRepaymentAmount) > 0
+        && !shouldRecalculateInterestFromResolvedTenure
         ? Math.round(Number(providedTotalRepaymentAmount))
         : Math.round(resolvedSanctionedAmount + totalInterestCharge);
     const repaymentDateText = String(repaymentDate || '').trim()
@@ -5415,6 +5441,7 @@ async function ensureLoanJourneysTable() {
     await ensureTableColumn('loan_journeys', 'email', 'VARCHAR(255) NULL');
     await ensureTableColumn('loan_journeys', 'aadhaar_request_id', 'VARCHAR(100) NULL');
     await ensureTableColumn('loan_journeys', 'tenure_days', 'INT NOT NULL DEFAULT 30');
+    await ensureTableColumn('loan_journeys', 'selected_tenure_days', 'INT NULL');
     await ensureTableColumn('loan_journeys', 'total_interest_charge', 'DECIMAL(15, 2) NOT NULL DEFAULT 0');
     await ensureTableColumn('loan_journeys', 'total_repayment_amount', 'DECIMAL(15, 2) NOT NULL DEFAULT 0');
     await ensureTableColumn('loan_journeys', 'repayment_date', 'VARCHAR(32) NULL');

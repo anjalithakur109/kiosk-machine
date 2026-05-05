@@ -1723,7 +1723,6 @@ function LoanApplication() {
         const canvas = borrowerSignatureCanvasRef.current;
         if (!canvas || !borrowerSignaturePresent) return '';
 
-        // Read the full canvas pixels to find the bounding box of actual strokes
         const ctx = canvas.getContext('2d');
         if (!ctx) return canvas.toDataURL('image/png');
 
@@ -1731,15 +1730,18 @@ function LoanApplication() {
         const imageData = ctx.getImageData(0, 0, width, height);
         const data = imageData.data;
 
-        // The canvas background is white (#fff = r255,g255,b255).
-        // Find min/max x/y of any pixel that differs from pure white.
+        // Signature ink color is #0f172a = rgb(15,23,42) — all channels < 128.
+        // Dashed border is #cbd5e1 = rgb(203,213,225) — all channels > 128.
+        // Watermark text is #94a3b8 = rgb(148,163,184) — all channels > 128.
+        // So: a pixel is "ink" only if ALL three channels are below 128.
+        const isInk = (r, g, b) => r < 128 && g < 128 && b < 128;
+
+        // Find tight bounding box of actual ink strokes only
         let minX = width, minY = height, maxX = 0, maxY = 0;
         for (let y = 0; y < height; y++) {
             for (let x = 0; x < width; x++) {
                 const idx = (y * width + x) * 4;
-                const r = data[idx], g = data[idx + 1], b = data[idx + 2];
-                // Treat anything darker than 240,240,240 as ink
-                if (r < 240 || g < 240 || b < 240) {
+                if (isInk(data[idx], data[idx + 1], data[idx + 2])) {
                     if (x < minX) minX = x;
                     if (x > maxX) maxX = x;
                     if (y < minY) minY = y;
@@ -1748,32 +1750,31 @@ function LoanApplication() {
             }
         }
 
-        // No ink found — fall back to full canvas
-        if (minX >= maxX || minY >= maxY) return canvas.toDataURL('image/png');
+        // No ink found — nothing to capture
+        if (minX >= maxX || minY >= maxY) return '';
 
-        // Add a small padding around the strokes
-        const pad = Math.max(8, Math.round(width * 0.02));
+        // Add small padding around the strokes
+        const pad = Math.max(10, Math.round(width * 0.02));
         const cropX = Math.max(0, minX - pad);
         const cropY = Math.max(0, minY - pad);
         const cropW = Math.min(width, maxX + pad) - cropX;
         const cropH = Math.min(height, maxY + pad) - cropY;
 
-        // Draw only the cropped signature onto a transparent off-screen canvas
+        // Render cropped region onto a transparent off-screen canvas
         const offscreen = document.createElement('canvas');
         offscreen.width = cropW;
         offscreen.height = cropH;
         const offCtx = offscreen.getContext('2d');
         if (!offCtx) return canvas.toDataURL('image/png');
 
-        // Transparent background — do NOT fill white
         offCtx.drawImage(canvas, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
 
-        // Make white pixels fully transparent so only the ink stroke is visible
+        // Remove everything that is NOT dark ink — border, watermark, white bg all become transparent
         const croppedData = offCtx.getImageData(0, 0, cropW, cropH);
         const cd = croppedData.data;
         for (let i = 0; i < cd.length; i += 4) {
-            if (cd[i] >= 240 && cd[i + 1] >= 240 && cd[i + 2] >= 240) {
-                cd[i + 3] = 0; // fully transparent
+            if (!isInk(cd[i], cd[i + 1], cd[i + 2])) {
+                cd[i + 3] = 0; // transparent — removes border + watermark + background
             }
         }
         offCtx.putImageData(croppedData, 0, 0);

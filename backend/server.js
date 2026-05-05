@@ -271,7 +271,7 @@ function buildSanctionLetterDocHtml({
             <p style="margin:0 0 10px;">Dear ${borrowerNameHtml},</p>
             <p style="margin:0 0 10px;">Address: ${borrowerAddressHtml}<br />Mobile: ${borrowerMobileHtml}<br />PAN No: ${borrowerPanHtml}</p>
             <p style="margin:0 0 10px;"><strong>Sub:</strong> Short Term Personal Loan from ${lenderNameHtml}.</p>
-            <p style="margin:0 0 12px;">With reference to your application dated ${sanctionDateText} for a Short Term Personal Loan, we have the pleasure of sanctioning you an amount of Rs. ${principalAmountText} (${amountWordsHtml}) subject to the following terms and conditions:</p>
+            <p style="margin:0 0 12px;">With reference to your disbursal date ${sanctionDateText} for a Short Term Personal Loan, we have the pleasure of sanctioning you an amount of Rs. ${principalAmountText} (${amountWordsHtml}) subject to the following terms and conditions:</p>
             <div style="margin:0 0 12px;">
                 <div>Loan Amount: Rs. ${principalAmountText}</div>
                 <div>Interest Rate: 1% per day</div>
@@ -4284,7 +4284,7 @@ const buildSanctionLetterContent = ({
         ['(h)', 'Name of the Loan Service Provider acting as recovery agent and authorized to approach the Borrower', escapeHtml('Pawansut Holding Limited')],
         ['(i)', 'Loan ID', loanIdHtml],
         ['(j)', 'Sanction Loan Amount', `Rs. ${principalAmountText}`],
-        ['(k)', 'Sanction Date', escapeHtml(today)],
+        ['(k)', 'Disbursal Date', escapeHtml(today)],
         ['(l)', 'ROI (% per day)', '1%'],
         ['(m)', 'Total Interest charge during the entire Tenure of the loan', `Rs. ${totalInterestChargeText}`],
         ['(n)', 'Processing Fee', `Rs. ${processingFeeAmountText}`],
@@ -4444,7 +4444,7 @@ const buildSanctionLetterContent = ({
         'The Lender may engage service providers, collection agencies and other authorized representatives for communication, recovery and enforcement actions connected with the Loan.'
     ];
     const scheduleAParticulars = [
-        ['1.', 'Date of Execution', sanctionDateText],
+        ['1.', 'Disbursal Date', sanctionDateText],
         ['2.', 'Place of Execution', 'India'],
         ['3.', 'Name of the Lender', 'Pawansut Holding Limited'],
         ['4.', 'Name of the Service Provider', 'Pawansut Holding Limited'],
@@ -4452,7 +4452,7 @@ const buildSanctionLetterContent = ({
         ['6.', 'Name of the Borrower', safeName],
         ['7.', 'Address of the Borrower', safeAddress],
         ['8.', 'Reference number of Sanction Letter cum KFS', safeLoanId],
-        ['9.', 'Date of Execution of Sanction Letter cum KFS', sanctionDateText],
+        ['9.', 'Disbursal Date of Sanction Letter cum KFS', sanctionDateText],
         ['10.', 'Bank Account Details', 'As per registered bank account'],
         ['11.', 'Sanctioned Loan Amount', `INR ${Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN')}`],
         ['12.', 'Interest Rate', `Interest on the Loan: ${roiPerDayText} per day from the date of disbursal until the due date. If repayment is delayed beyond the due date, an additional penal interest of ${penalInterestRateText} per day shall apply on the overdue amount until the date of payment.`],
@@ -4486,11 +4486,11 @@ const buildSanctionLetterContent = ({
                     <td style="padding:28px;">
                         <div style="margin:0 0 20px;padding:18px 20px;background:#fff7ed;border:1px solid #fed7aa;border-radius:14px;text-align:center;">
                             <div style="font-size:24px;font-weight:800;color:#9a3412;letter-spacing:0.06em;">SANCTION LETTER</div>
-                            <div style="margin-top:4px;font-size:13px;color:#7c2d12;">Reference: ${safeLoanId} | Date: ${sanctionDateText}</div>
+            <div style="margin-top:4px;font-size:13px;color:#7c2d12;">Reference: ${safeLoanId} | Disbursal Date: ${sanctionDateText}</div>
                         </div>
                         <p style="margin:0 0 14px;font-size:14px;">Dear <strong>${greetingName}</strong>,</p>
                         <p style="margin:0 0 14px;font-size:14px;color:#334155;"><strong>Sub: Short Term Personal Loan from ${lenderName}.</strong></p>
-                        <p style="margin:0 0 18px;font-size:14px;color:#334155;line-height:1.7;">With reference to your application dated ${sanctionDateText} for a Short Term Personal Loan, we have the pleasure of sanctioning you an amount of Rs. ${Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN')} (${escapeHtml(amountWords)}) subject to the following terms and conditions:</p>
+                        <p style="margin:0 0 18px;font-size:14px;color:#334155;line-height:1.7;">With reference to your disbursal date ${sanctionDateText} for a Short Term Personal Loan, we have the pleasure of sanctioning you an amount of Rs. ${Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN')} (${escapeHtml(amountWords)}) subject to the following terms and conditions:</p>
                         <ol style="margin:0 0 18px 18px;padding:0;font-size:14px;color:#334155;line-height:1.8;">
                             <li>Loan Amount: Rs. ${Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN')}</li>
                             <li>Interest Rate: ${roiPerDayText} per day</li>
@@ -4634,7 +4634,7 @@ const buildSanctionLetterContent = ({
                     <div style="margin-top:10px;font-size:13px;color:#7c2d12;">Loan ID: ${safeLoanId}</div>
                     <div style="margin-top:4px;font-size:13px;color:#7c2d12;">PAN: ${safePan}</div>
                     <div style="margin-top:4px;font-size:13px;color:#7c2d12;">Loan Amount: ${toCurrency(finalDisbursement)}</div>
-                    <div style="margin-top:4px;font-size:13px;color:#7c2d12;">Date: ${escapeHtml(acceptedAt)}</div>
+                    <div style="margin-top:4px;font-size:13px;color:#7c2d12;">Disbursal Date: ${escapeHtml(acceptedAt)}</div>
                 </div>
                 </div>
                 ${sanctionLetterFooter}
@@ -4643,7 +4643,7 @@ const buildSanctionLetterContent = ({
     `;
     const text = [
         'Sanction Letter',
-        `Date: ${today}`,
+        `Disbursal Date: ${today}`,
         `Subject: Short Term Personal Loan from Pawansut Holding Limited`,
         `Borrower: ${customerName || 'Customer'}`,
         `Loan ID: ${loanId}`,

@@ -251,35 +251,49 @@ function createEmailService({
       }
     }
 
-    if (smtpHost && smtpPort && smtpUserName && smtpPass && fromEmail) {
-      try {
-        const transport = nodemailer.createTransport({
-          host: smtpHost,
-          port: smtpPort,
-          secure: smtpPort === 465,
-          auth: {
-            user: smtpUserName,
-            pass: smtpPass
-          }
-        })
-
-        await transport.sendMail({
-          from: `"${fromName}" <${fromEmail}>`,
-          to: normalizedEmail,
-          subject: `Loan Sanction Letter - ${loanId}`,
-          text: textWithSignedLink,
-          html: htmlWithSignedLink,
-          attachments
-        })
-        await cleanupTemporaryFiles([generatedPdf?.tempDir])
-        return
-      } catch (smtpError) {
-        console.error('[SANCTION_EMAIL] SMTP send failed, trying SendClean fallback:', smtpError.message)
-      }
-    }
-
     try {
-      await sendViaSendClean()
+      try {
+        await sendViaSendClean()
+        console.log('[SANCTION_EMAIL] Sent via SendClean API', {
+          loanId,
+          email: normalizedEmail
+        })
+        return
+      } catch (sendCleanError) {
+        console.error('[SANCTION_EMAIL] SendClean API failed, trying SMTP fallback:', sendCleanError.message)
+      }
+
+      if (smtpHost && smtpPort && smtpUserName && smtpPass && fromEmail) {
+        try {
+          const transport = nodemailer.createTransport({
+            host: smtpHost,
+            port: smtpPort,
+            secure: smtpPort === 465,
+            auth: {
+              user: smtpUserName,
+              pass: smtpPass
+            }
+          })
+
+          await transport.sendMail({
+            from: `"${fromName}" <${fromEmail}>`,
+            to: normalizedEmail,
+            subject: `Loan Sanction Letter - ${loanId}`,
+            text: textWithSignedLink,
+            html: htmlWithSignedLink,
+            attachments
+          })
+          console.log('[SANCTION_EMAIL] Sent via SMTP fallback', {
+            loanId,
+            email: normalizedEmail
+          })
+          return
+        } catch (smtpError) {
+          console.error('[SANCTION_EMAIL] SMTP fallback failed:', smtpError.message)
+        }
+      }
+
+      throw new Error('Sanction email delivery failed via SendClean API and SMTP fallback')
     } finally {
       await cleanupTemporaryFiles([generatedPdf?.tempDir])
     }

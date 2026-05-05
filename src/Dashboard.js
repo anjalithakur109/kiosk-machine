@@ -271,7 +271,8 @@ function Dashboard() {
             aadhaarMaskedUid: storedUser.aadhaar_verification?.maskedUid || storedUser.aadhaarMaskedUid || null,
             panAddress: storedUser.pan_address || storedUser.panAddress || storedUser.address || null,
             cibilScore: storedUser.cibil_score ?? null,
-            latestSanctionLetter: storedUser.latest_sanction_letter || null
+            hasDisbursedLoan: Boolean(storedUser.has_disbursed_loan),
+            latestSanctionLetter: storedUser.has_disbursed_loan ? storedUser.latest_sanction_letter || null : null
         };
     });
 
@@ -309,7 +310,8 @@ function Dashboard() {
                                 aadhaarMaskedUid: mergedUser.aadhaar_verification?.maskedUid || mergedUser.aadhaarMaskedUid || prev.aadhaarMaskedUid || null,
                                 panAddress: mergedUser.pan_address || mergedUser.panAddress || mergedUser.address || null,
                                 cibilScore: mergedUser.cibil_score ?? null,
-                                latestSanctionLetter: mergedUser.latest_sanction_letter || prev.latestSanctionLetter || null
+                                hasDisbursedLoan: Boolean(mergedUser.has_disbursed_loan),
+                                latestSanctionLetter: mergedUser.latest_sanction_letter || null
                             };
                             localStorage.setItem('user', JSON.stringify(mergedUser));
 
@@ -398,7 +400,8 @@ function Dashboard() {
             || latestSanctionLetterHtml.replace(/\D/g, '').includes(currentSanctionDateDigits)
         )
     );
-    const sanctionLetterPreviewHtml = latestSanctionLetterLooksCurrent ? latestSanctionLetterHtml : '';
+    const hasDisbursedLoan = Boolean(user.hasDisbursedLoan) || repaymentState.loans.length > 0;
+    const sanctionLetterPreviewHtml = hasDisbursedLoan && latestSanctionLetterLooksCurrent ? latestSanctionLetterHtml : '';
     const sanctionLetterPreviewUrl = latestSanctionLetter?.viewUrl || null;
     const hasCurrentOffer = Number(user.currentOfferAmount || 0) > 0 && user.currentOfferEligible;
     const displayedOfferAmount = hasCurrentOffer ? Number(user.currentOfferAmount || 0) : 0;
@@ -499,12 +502,18 @@ function Dashboard() {
     };
     const sidebarItems = [
         { key: 'dashboard', label: isHindi ? 'डैशबोर्ड' : 'Dashboard', icon: 'home' },
-        { key: 'loans', label: isHindi ? 'मेरे लोन' : 'My Loans', icon: 'loans' },
-        { key: 'sanction-letter', label: isHindi ? 'स्वीकृति पत्र' : 'Sanction Letter', icon: 'statement' },
-        { key: 'repayment', label: isHindi ? 'रीपेमेंट सेवा' : 'Repayment Service', icon: 'payments' },
         { key: 'profile', label: isHindi ? 'प्रोफाइल' : 'Profile', icon: 'profile' },
         { key: 'settings', label: isHindi ? 'सेटिंग्स' : 'Settings', icon: 'settings' }
     ];
+    if (hasDisbursedLoan) {
+        sidebarItems.splice(1, 0,
+            { key: 'loans', label: isHindi ? 'मेरे लोन' : 'My Loans', icon: 'loans' },
+            { key: 'repayment', label: isHindi ? 'रीपेमेंट सेवा' : 'Repayment Service', icon: 'payments' }
+        );
+    }
+    if (hasDisbursedLoan && latestSanctionLetter?.loanId) {
+        sidebarItems.splice(2, 0, { key: 'sanction-letter', label: isHindi ? 'स्वीकृति पत्र' : 'Sanction Letter', icon: 'statement' });
+    }
 
     useEffect(() => {
         if (hasJourneyCompletionFlag || activeLoanCount > 0) {
@@ -977,6 +986,21 @@ function Dashboard() {
                     );
                 }
             case 'loans':
+                if (!hasDisbursedLoan) {
+                    return (
+                        <div className="profile-section">
+                            <div className="repayment-empty-card">
+                                <div style={{ fontSize: '4rem', marginBottom: '16px' }}>🏦</div>
+                                <h3>{isHindi ? 'कोई लोन उपलब्ध नहीं' : 'No Loans Available'}</h3>
+                                <p>
+                                    {isHindi
+                                        ? 'आपका लोन अभी डिस्बर्स नहीं हुआ है। डिस्बर्समेंट के बाद यह सेक्शन दिखेगा।'
+                                        : 'Your loan has not been disbursed yet. This section will appear after disbursement.'}
+                                </p>
+                            </div>
+                        </div>
+                    );
+                }
                 return (
                     <div className="profile-section">
                         <div className="profile-header-card repayment-header-card" style={{ background: 'linear-gradient(135deg, #1d4ed8 0%, #3b82f6 100%)' }}>
@@ -1081,6 +1105,21 @@ function Dashboard() {
                     </div>
                 );
             case 'repayment':
+                if (!hasDisbursedLoan) {
+                    return (
+                        <div className="profile-section">
+                            <div className="repayment-empty-card">
+                                <div style={{ fontSize: '4rem', marginBottom: '16px' }}>💳</div>
+                                <h3>{isHindi ? 'कोई रीपेमेंट उपलब्ध नहीं' : 'No Repayment Available'}</h3>
+                                <p>
+                                    {isHindi
+                                        ? 'डिस्बर्समेंट के बाद ही रीपेमेंट सेवा दिखेगी।'
+                                        : 'Repayment service will appear only after disbursement.'}
+                                </p>
+                            </div>
+                        </div>
+                    );
+                }
                 return (
                     <div className="profile-section">
                         <div className="profile-header-card repayment-header-card" style={{ background: 'linear-gradient(135deg, #f97316 0%, #ea580c 100%)' }}>
@@ -1250,6 +1289,21 @@ function Dashboard() {
                     </div>
                 );
             case 'sanction-letter':
+                if (!hasDisbursedLoan || !latestSanctionLetter?.loanId) {
+                    return (
+                        <div className="profile-section">
+                            <div className="repayment-empty-card">
+                                <div style={{ fontSize: '4rem', marginBottom: '16px' }}>📄</div>
+                                <h3>{isHindi ? 'स्वीकृति पत्र उपलब्ध नहीं' : 'No Sanction Letter Available'}</h3>
+                                <p>
+                                    {isHindi
+                                        ? 'स्वीकृति पत्र केवल डिस्बर्समेंट के बाद दिखाई देगा।'
+                                        : 'The sanction letter will appear only after the loan is disbursed.'}
+                                </p>
+                            </div>
+                        </div>
+                    );
+                }
                 return (
                     <div className="profile-section">
                         <div className="profile-header-card repayment-header-card" style={{ background: 'linear-gradient(135deg, #7c2d12 0%, #ea580c 100%)' }}>

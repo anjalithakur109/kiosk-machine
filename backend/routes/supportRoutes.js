@@ -811,7 +811,8 @@ function registerSupportRoutes(app, deps) {
                   total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code,
                   sanction_letter_html, sanction_letter_sent_at, created_at
            FROM loan_journeys
-           WHERE user_id = ? OR mobile_number = ?
+           WHERE (user_id = ? OR mobile_number = ?)
+             AND UPPER(COALESCE(stage, '')) = 'DISBURSED'
            ORDER BY created_at DESC, id DESC
            LIMIT 10`,
           [user.id, mobile]
@@ -843,15 +844,18 @@ function registerSupportRoutes(app, deps) {
               `SELECT loan_id, sanction_letter_html, sanction_letter_sent_at, created_at
                FROM loan_journeys
                WHERE loan_id = ?
+                 AND UPPER(COALESCE(stage, '')) = 'DISBURSED'
                LIMIT 1`,
               [ledgerLoanId]
             )
             latestSanctionLetter = ledgerJourneyRows.find((row) => hasMeaningfulSanctionLetterHtml(row?.sanction_letter_html)) || null
             if (!latestSanctionLetter) {
               const ledgerDocumentRows = await db.query(
-                `SELECT loan_id, user_id, sanction_letter_html, generated_at AS sanction_letter_sent_at
-                 FROM sanction_letter_documents
-                 WHERE loan_id = ?
+                `SELECT sld.loan_id, sld.user_id, sld.sanction_letter_html, sld.generated_at AS sanction_letter_sent_at
+                 FROM sanction_letter_documents sld
+                 INNER JOIN loan_journeys lj ON lj.loan_id = sld.loan_id
+                 WHERE sld.loan_id = ?
+                   AND UPPER(COALESCE(lj.stage, '')) = 'DISBURSED'
                  ORDER BY updated_at DESC, id DESC
                  LIMIT 1`,
                 [ledgerLoanId]
@@ -868,9 +872,11 @@ function registerSupportRoutes(app, deps) {
 
         if (!latestSanctionLetter) {
           sanctionLetterRows = await db.query(
-            `SELECT loan_id, sanction_letter_html, generated_at AS sanction_letter_sent_at
-             FROM sanction_letter_documents
-             WHERE user_id = ?
+            `SELECT sld.loan_id, sld.sanction_letter_html, sld.generated_at AS sanction_letter_sent_at
+             FROM sanction_letter_documents sld
+             INNER JOIN loan_journeys lj ON lj.loan_id = sld.loan_id
+             WHERE sld.user_id = ?
+               AND UPPER(COALESCE(lj.stage, '')) = 'DISBURSED'
                AND sanction_letter_html IS NOT NULL
                AND TRIM(sanction_letter_html) <> ''
              ORDER BY updated_at DESC, id DESC
@@ -954,6 +960,15 @@ function registerSupportRoutes(app, deps) {
         const resolvedAadhaarLast4 = aadhaarLast4 || latestCamsProfile?.aadhaarLast4 || null
         const latestCreditReport = creditBureauRows[0] || null
         const parsedCreditSummary = parseJsonObjectSafely(latestCreditReport?.parsed_summary) || {}
+        const disbursedLoanRows = await db.query(
+          `SELECT 1 AS has_disbursed_loan
+           FROM loan_journeys
+           WHERE (user_id = ? OR mobile_number = ?)
+             AND UPPER(COALESCE(stage, '')) = 'DISBURSED'
+           LIMIT 1`,
+          [user.id, mobile]
+        )
+        const hasDisbursedLoan = Boolean(disbursedLoanRows[0])
         const latestSanctionLetterLoanId = String(latestSanctionLetter?.loan_id || '').trim()
         let resolvedSanctionLetter = latestSanctionLetter
         let resolvedSanctionLetterHtml = latestSanctionLetterHtml
@@ -981,9 +996,11 @@ function registerSupportRoutes(app, deps) {
             resolvedSanctionLetterHtml = String(journeySanctionLetter.sanction_letter_html || '').trim()
           } else {
             const documentSanctionLetterRows = await db.query(
-              `SELECT loan_id, user_id, sanction_letter_html, generated_at AS sanction_letter_sent_at
-               FROM sanction_letter_documents
-               WHERE loan_id = ?
+              `SELECT sld.loan_id, sld.user_id, sld.sanction_letter_html, sld.generated_at AS sanction_letter_sent_at
+               FROM sanction_letter_documents sld
+               INNER JOIN loan_journeys lj ON lj.loan_id = sld.loan_id
+               WHERE sld.loan_id = ?
+                 AND UPPER(COALESCE(lj.stage, '')) = 'DISBURSED'
                ORDER BY updated_at DESC, id DESC
                LIMIT 1`,
               [latestSanctionLetterLoanId]
@@ -1146,6 +1163,7 @@ function registerSupportRoutes(app, deps) {
                     : null
                 }
               : null,
+            has_disbursed_loan: hasDisbursedLoan,
             aa_status: {
               status: aaStatusPayload.status,
               phase: aaStatusPayload.phase,

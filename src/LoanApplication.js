@@ -1677,54 +1677,8 @@ function LoanApplication() {
     useEffect(() => {
         if (step !== 6) return undefined;
         const timer = window.setTimeout(() => resizeBorrowerSignatureCanvas(), 0);
-        const canvas = borrowerSignatureCanvasRef.current;
-        if (!canvas) {
-            return () => window.clearTimeout(timer);
-        }
-
-        const handleStart = (event) => {
-            if (typeof event.preventDefault === 'function') event.preventDefault();
-            startBorrowerSignatureStroke(event);
-        };
-        const handleMove = (event) => {
-            if (typeof event.preventDefault === 'function') event.preventDefault();
-            continueBorrowerSignatureStroke(event);
-        };
-        const handleEnd = (event) => {
-            if (typeof event.preventDefault === 'function') event.preventDefault();
-            endBorrowerSignatureStroke(event);
-        };
-
-        const eventTarget = document;
-        eventTarget.addEventListener('pointerdown', handleStart);
-        eventTarget.addEventListener('pointermove', handleMove);
-        eventTarget.addEventListener('pointerup', handleEnd);
-        eventTarget.addEventListener('pointercancel', handleEnd);
-        eventTarget.addEventListener('mousedown', handleStart);
-        eventTarget.addEventListener('mousemove', handleMove);
-        eventTarget.addEventListener('mouseup', handleEnd);
-        eventTarget.addEventListener('mouseleave', handleEnd);
-        eventTarget.addEventListener('touchstart', handleStart, { passive: false });
-        eventTarget.addEventListener('touchmove', handleMove, { passive: false });
-        eventTarget.addEventListener('touchend', handleEnd, { passive: false });
-        eventTarget.addEventListener('touchcancel', handleEnd, { passive: false });
-
-        return () => {
-            window.clearTimeout(timer);
-            eventTarget.removeEventListener('pointerdown', handleStart);
-            eventTarget.removeEventListener('pointermove', handleMove);
-            eventTarget.removeEventListener('pointerup', handleEnd);
-            eventTarget.removeEventListener('pointercancel', handleEnd);
-            eventTarget.removeEventListener('mousedown', handleStart);
-            eventTarget.removeEventListener('mousemove', handleMove);
-            eventTarget.removeEventListener('mouseup', handleEnd);
-            eventTarget.removeEventListener('mouseleave', handleEnd);
-            eventTarget.removeEventListener('touchstart', handleStart);
-            eventTarget.removeEventListener('touchmove', handleMove);
-            eventTarget.removeEventListener('touchend', handleEnd);
-            eventTarget.removeEventListener('touchcancel', handleEnd);
-        };
-    }, [step, resizeBorrowerSignatureCanvas, startBorrowerSignatureStroke, continueBorrowerSignatureStroke, endBorrowerSignatureStroke]);
+        return () => window.clearTimeout(timer);
+    }, [step, resizeBorrowerSignatureCanvas]);
     const persistMoneyoneJourneyCallback = useEffectEvent(async ({
         debugEvent = '',
         skipDedupe = false,

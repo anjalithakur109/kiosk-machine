@@ -1364,7 +1364,7 @@ function LoanApplication() {
             }
             clearPersistedLoanApplicationState();
             lastAutoSavedSnapshotRef.current = '';
-            if (loanProgressSaveEnabled && storedUser.mobile_number) {
+            if (storedUser.mobile_number) {
                 clearLoanApplicationProgress({
                     mobile: storedUser.mobile_number,
                     id: storedUser.id || null,

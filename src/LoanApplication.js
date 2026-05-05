@@ -795,10 +795,14 @@ const clearLoanApplicationProgress = async (identity) => {
     const panNumber = typeof identity === 'object' && identity !== null
         ? String(identity.panNumber || identity.pan || identity.pan_number || '').trim()
         : '';
+    const loanId = typeof identity === 'object' && identity !== null
+        ? String(identity.loanId || identity.loan_id || '').trim()
+        : '';
 
     if (mobile) payload.mobile = mobile;
     if (Number.isFinite(userId)) payload.userId = userId;
     if (panNumber) payload.panNumber = panNumber;
+    if (loanId) payload.loanId = loanId;
 
     if (!Object.keys(payload).length) return false;
 
@@ -1351,7 +1355,12 @@ function LoanApplication() {
             clearPersistedLoanApplicationState();
             lastAutoSavedSnapshotRef.current = '';
             if (loanProgressSaveEnabled && storedUser.mobile_number) {
-                clearLoanApplicationProgress(storedUser.mobile_number).catch((error) => {
+                clearLoanApplicationProgress({
+                    mobile: storedUser.mobile_number,
+                    id: storedUser.id || null,
+                    panNumber: storedUser.pan_number || fetchedData?.pan || '',
+                    loanId: loanJourney?.loanId || ''
+                }).catch((error) => {
                     console.error('Progress clear failed:', error);
                 });
             }

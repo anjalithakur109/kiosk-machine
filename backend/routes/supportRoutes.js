@@ -658,9 +658,10 @@ function registerSupportRoutes(app, deps) {
     const mobile = String(req.body?.mobile || '').trim()
     const userId = Number(req.body?.userId)
     const panNumber = normalizePanNumber(req.body?.panNumber || req.body?.pan || '')
+    const loanId = String(req.body?.loanId || '').trim()
 
-    if (!mobile && !(Number.isFinite(userId) && userId > 0) && !panNumber) {
-      return res.status(400).json({ success: false, message: 'mobile, userId, or panNumber is required' })
+    if (!mobile && !(Number.isFinite(userId) && userId > 0) && !panNumber && !loanId) {
+      return res.status(400).json({ success: false, message: 'mobile, userId, panNumber, or loanId is required' })
     }
 
     try {
@@ -683,7 +684,37 @@ function registerSupportRoutes(app, deps) {
         `DELETE FROM loan_application_progress WHERE ${conditions.join(' OR ')}`,
         params
       )
-      res.json({ success: true, cleared: true, affectedRows: result?.affectedRows || 0 })
+
+      let incompleteLoanCleanup = null
+      if (loanId) {
+        const loanRows = await db.query(
+          `SELECT loan_id, stage
+           FROM loan_journeys
+           WHERE loan_id = ?
+           LIMIT 1`,
+          [loanId]
+        )
+        const loanRow = loanRows[0] || null
+        const loanStage = String(loanRow?.stage || '').trim().toUpperCase()
+
+        if (loanRow && loanStage && loanStage !== 'DISBURSED') {
+          await db.execute(`DELETE FROM sanction_letter_documents WHERE loan_id = ?`, [loanId])
+          await db.execute(`DELETE FROM sanction_letter_links WHERE loan_id = ?`, [loanId])
+          await db.execute(`DELETE FROM collection_cases WHERE loan_id = ?`, [loanId])
+          await db.execute(`DELETE FROM loan_ledger_entries WHERE loan_id = ?`, [loanId])
+          await db.execute(`DELETE FROM loan_journeys WHERE loan_id = ?`, [loanId])
+          incompleteLoanCleanup = { loanId, stage: loanStage, cleared: true }
+        } else if (loanRow) {
+          incompleteLoanCleanup = { loanId, stage: loanStage || null, cleared: false }
+        }
+      }
+
+      res.json({
+        success: true,
+        cleared: true,
+        affectedRows: result?.affectedRows || 0,
+        incompleteLoanCleanup
+      })
     } catch (error) {
       res.status(500).json({ success: false, error: 'Database error', details: error.message })
     }

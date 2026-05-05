@@ -175,6 +175,8 @@ const buildSanctionLetterPreviewHtml = ({
     bankName,
     ifscCode,
     accountLast4,
+    borrowerSignatureDataUri = null,
+    borrowerSignatureSignedAtText = null,
     sanctionedAmount,
     processingFee,
     gstAmount,
@@ -242,9 +244,10 @@ const buildSanctionLetterPreviewHtml = ({
                 </div>
                 <div style="margin-top:18px;padding:16px 18px;border-radius:14px;background:#fff7ed;border:1px solid #fed7aa;font-size:13px;line-height:1.8;color:#7c2d12;">
                     <div style="font-size:12px;font-weight:800;letter-spacing:0.12em;text-transform:uppercase;color:#9a3412;margin-bottom:8px;">Borrower Acceptance</div>
+                    ${String(borrowerSignatureDataUri || '').trim() ? `<div style="margin:0 0 8px;"><img src="${escapeSanctionHtml(String(borrowerSignatureDataUri || '').trim())}" alt="Borrower signature" style="max-width:150px;max-height:64px;object-fit:contain;display:block;" /></div>` : ''}
                     <div><strong>Accepted by:</strong> ${escapeSanctionHtml(customerName || 'Customer')}</div>
                     <div>I accept the sanction letter and commercial terms.</div>
-                    <div><strong>Accepted on:</strong> ${escapeSanctionHtml(formatSanctionDateText(sanctionDate))}</div>
+                    <div><strong>Accepted on:</strong> ${escapeSanctionHtml(borrowerSignatureSignedAtText || formatSanctionDateText(sanctionDate))}</div>
                 </div>
             </div>
         </div>
@@ -1392,6 +1395,8 @@ function LoanApplication() {
     const aaStatusRequestRef = useRef(false);
     const aaVerifiedSyncRef = useRef('');
     const [borrowerSignaturePresent, setBorrowerSignaturePresent] = useState(false);
+    const [borrowerSignaturePreviewDataUrl, setBorrowerSignaturePreviewDataUrl] = useState('');
+    const [borrowerSignaturePreviewSignedAtText, setBorrowerSignaturePreviewSignedAtText] = useState('');
     const profileStepFetchRef = useRef(false);
     const bankStepSyncRef = useRef(false);
     const accountFieldRef = useRef(null);
@@ -1620,6 +1625,8 @@ function LoanApplication() {
         const canvas = borrowerSignatureCanvasRef.current;
         const point = getBorrowerSignaturePoint(event);
         if (!canvas || !point) return;
+        setBorrowerSignaturePreviewDataUrl('');
+        setBorrowerSignaturePreviewSignedAtText('');
         borrowerSignatureStrokeRef.current = {
             drawing: true,
             lastX: point.x,
@@ -1651,6 +1658,8 @@ function LoanApplication() {
         borrowerSignatureStrokeRef.current.drawing = false;
     };
     const clearBorrowerSignature = () => {
+        setBorrowerSignaturePreviewDataUrl('');
+        setBorrowerSignaturePreviewSignedAtText('');
         drawBorrowerSignatureCanvas();
     };
     const captureBorrowerSignatureDataUrl = () => {
@@ -3617,7 +3626,7 @@ function LoanApplication() {
         }
     };
 
-    const handleConfirmAndVerifyAccount = async () => {
+    const saveBorrowerSignatureAndPreview = async () => {
         if (!loanJourney?.loanId) {
             showPopup("Loan ID not found. Please retry verification step.", "error");
             return;
@@ -3648,17 +3657,29 @@ function LoanApplication() {
                 throw new Error(data?.message || 'Failed to save borrower signature');
             }
 
-            setShowSanctionPreview(false);
+            setBorrowerSignaturePreviewDataUrl(signatureDataUrl);
+            setBorrowerSignaturePreviewSignedAtText(data?.acceptedAtText || '');
             setPennyDropStatus({ started: false, completed: false, message: '' });
-            setStep(7);
             showPopup(isDemoDisbursalUser ? 'Demo borrower signature saved successfully.' : 'Borrower signature saved successfully.', 'info');
         } catch (error) {
             console.error('Borrower signature save failed:', error);
-            setShowSanctionPreview(false);
             setPennyDropStatus({ started: false, completed: false, message: '' });
         } finally {
             setLoading(false);
         }
+    };
+
+    const continueToPennyDrop = () => {
+        if (!sanctionConsent) {
+            showPopup("Please provide the consent to continue.", "error");
+            return;
+        }
+        if (!hasSavedBorrowerSignature) {
+            showPopup('Please save the borrower signature before continuing.', 'error');
+            return;
+        }
+        setPennyDropStatus({ started: false, completed: false, message: '' });
+        setStep(7);
     };
 
     const formatINR = (amt) => `₹${Number(amt).toLocaleString('en-IN')}`;
@@ -3732,6 +3753,9 @@ function LoanApplication() {
     const totalInterestCharge = loanJourney?.totalInterestCharge ?? baseInterestCharge;
     const totalRepaymentAmount = loanJourney?.totalRepaymentAmount ?? Math.round(sanctionedAmount + totalInterestCharge);
     const repaymentDate = loanJourney?.repaymentDate || selectedRepaymentDateLabel;
+    const savedBorrowerSignatureDataUrl = borrowerSignaturePreviewDataUrl || loanJourney?.borrowerSignatureData || '';
+    const savedBorrowerSignatureSignedAtText = borrowerSignaturePreviewSignedAtText || loanJourney?.borrowerSignatureSignedAtText || '';
+    const hasSavedBorrowerSignature = Boolean(String(savedBorrowerSignatureDataUrl || '').trim());
     const storedSanctionLetterHtml = String(loanJourney?.sanctionLetterHtml || '').trim();
     const storedSanctionLetterLoanId = String(loanJourney?.loanId || '').trim();
     const storedSanctionLetterAmountDigits = String(Math.round(Number(finalDisbursement || sanctionedAmount || 0))).trim();
@@ -3748,6 +3772,8 @@ function LoanApplication() {
         bankName: loanJourney?.bankName,
         ifscCode: loanJourney?.ifscCode,
         accountLast4: loanJourney?.accountLast4,
+        borrowerSignatureDataUri: savedBorrowerSignatureDataUrl || null,
+        borrowerSignatureSignedAtText: savedBorrowerSignatureSignedAtText || null,
         sanctionedAmount,
         processingFee,
         gstAmount,
@@ -3774,9 +3800,9 @@ function LoanApplication() {
             || storedSanctionLetterHtml.replace(/\D/g, '').includes(storedSanctionLetterDateDigits)
         )
     );
-    const sanctionPreviewHtml = storedSanctionLetterLooksCurrent
-        ? storedSanctionLetterHtml
-        : refreshedSanctionPreviewHtml;
+    const sanctionPreviewHtml = hasSavedBorrowerSignature
+        ? refreshedSanctionPreviewHtml
+        : (storedSanctionLetterLooksCurrent ? storedSanctionLetterHtml : refreshedSanctionPreviewHtml);
     const getJourneyPosition = () => {
         if (step === 1) return 1;
         if (step === 2) return 2;
@@ -4854,31 +4880,6 @@ function LoanApplication() {
                                 </div>
                             </div>
 
-                            <div className="sanction-preview-inline">
-                                <div>
-                                    <strong>Client-specific sanction letter</strong>
-                                    <p>Name, date of birth, loan amount, repayment date, fees, and verified account details are filled automatically.</p>
-                                </div>
-                                <button
-                                    type="button"
-                                    className="secondary-btn"
-                                    onClick={() => setShowSanctionPreview(true)}
-                                >
-                                    Sanction Letter Preview
-                                </button>
-                            </div>
-
-                            <div className="sanction-preview-embed">
-                                <div className="sanction-preview-embed-header">
-                                    <span>Visible sanction letter window</span>
-                                    <strong>{loanJourney?.loanId || 'Pending Loan ID'}</strong>
-                                </div>
-                                <div
-                                    className="sanction-preview-embed-body"
-                                    dangerouslySetInnerHTML={{ __html: sanctionPreviewHtml }}
-                                />
-                            </div>
-
                             <div style={{ marginTop: '18px', padding: '18px', borderRadius: '18px', border: '1px solid #e2e8f0', background: '#fff' }}>
                                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', marginBottom: '12px' }}>
                                     <div>
@@ -4925,6 +4926,31 @@ function LoanApplication() {
                                 <div style={{ marginTop: '8px', color: borrowerSignaturePresent ? '#16a34a' : '#94a3b8', fontSize: '0.9rem', fontWeight: 600 }}>
                                     {borrowerSignaturePresent ? 'Signature captured' : 'Signature pending'}
                                 </div>
+                            </div>
+
+                            <div className="sanction-preview-inline" style={{ marginTop: '18px' }}>
+                                <div>
+                                    <strong>Client-specific sanction letter</strong>
+                                    <p>Name, date of birth, loan amount, repayment date, fees, and verified account details are filled automatically.</p>
+                                </div>
+                                <button
+                                    type="button"
+                                    className="secondary-btn"
+                                    onClick={() => setShowSanctionPreview(true)}
+                                >
+                                    Sanction Letter Preview
+                                </button>
+                            </div>
+
+                            <div className="sanction-preview-embed" style={{ marginTop: '18px' }}>
+                                <div className="sanction-preview-embed-header">
+                                    <span>Visible sanction letter window</span>
+                                    <strong>{loanJourney?.loanId || 'Pending Loan ID'}</strong>
+                                </div>
+                                <div
+                                    className="sanction-preview-embed-body"
+                                    dangerouslySetInnerHTML={{ __html: sanctionPreviewHtml }}
+                                />
                             </div>
 
                             <div className="form-group" style={{ marginTop: '16px' }}>
@@ -4983,10 +5009,12 @@ function LoanApplication() {
                             <button
                                 className="action-btn"
                                 style={{ width: '100%', marginTop: '30px' }}
-                                onClick={handleConfirmAndVerifyAccount}
-                                disabled={loading || !borrowerSignaturePresent}
+                                onClick={hasSavedBorrowerSignature ? continueToPennyDrop : saveBorrowerSignatureAndPreview}
+                                disabled={loading || (!hasSavedBorrowerSignature && !borrowerSignaturePresent)}
                             >
-                                {loading ? 'Recording Sanction Acceptance...' : 'Accept & Sign Sanction Letter →'}
+                                {loading
+                                    ? 'Recording Sanction Acceptance...'
+                                    : (hasSavedBorrowerSignature ? 'Continue to Penny Drop →' : 'Save Signature & Preview Sanction Letter →')}
                             </button>
                             {renderDashboardSaveButton()}
                         </div>

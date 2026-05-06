@@ -4690,15 +4690,14 @@ function LoanApplication() {
                                             hasBackendPendingAaState
                                         )
                                     );
-                                    const showAaWaitingLoader = !aaVerifiedToday
-                                        && !moneyOneState.consentWindowOpen
-                                        && (
-                                            isAutoTracking
-                                            || isAaDataPending
-                                            || moneyOneState.status === 'DATA_PENDING'
-                                            || moneyOneState.status === 'WAITING_FOR_CONSENT'
-                                            || hasPendingConsentSession
-                                        );
+                                    const showAaWaitingLoader = !aaVerifiedToday && (
+                                        moneyOneState.connecting ||
+                                        moneyOneState.polling ||
+                                        moneyOneState.fetchingData ||
+                                        Boolean(moneyOneState.consentId) ||
+                                        hasBackendPendingAaState ||
+                                        isAaDataPending
+                                    );
                                     const trackerSubtext = aaVerifiedToday
                                         ? 'Bank AA verified'
                                         : moneyOneState.connecting
@@ -4707,11 +4706,9 @@ function LoanApplication() {
                                                 ? 'Consent popup is open'
                                                 : moneyOneState.fetchingData
                                                     ? 'Fetching bank data automatically'
-                                                    : nextPollCountdownSeconds > 0
-                                                        ? `Checking again in ${nextPollCountdownSeconds}s`
-                                                        : isAutoTracking
-                                                            ? 'Tracking automatically'
-                                                            : '';
+                                                    : isAutoTracking
+                                                        ? 'Tracking automatically'
+                                                        : 'Awaiting AA data';
                                     const primaryButtonLabel = aaStatusView.label === 'Verified'
                                         ? 'Verified'
                                         : moneyOneState.connecting
@@ -4747,12 +4744,9 @@ function LoanApplication() {
                                                         </span>
                                                         <div>
                                                             <span>{aaStatusView.helperMessage}</span>
-                                                            {(isAutoTracking || aaVerifiedToday) && trackerSubtext && (
-                                                                <span style={{ display: 'block', marginTop: '6px', fontSize: '0.84rem', opacity: 0.8 }}>
-                                                                    {trackerSubtext}
-                                                                    {trackingElapsedSeconds > 0 && !aaVerifiedToday ? ` • ${formatElapsedAaTime(trackingElapsedSeconds)} elapsed` : ''}
-                                                                </span>
-                                                            )}
+                                                            <span style={{ display: 'block', marginTop: '6px', fontSize: '0.84rem', opacity: 0.8, minHeight: '1.1em' }}>
+                                                                {trackerSubtext}
+                                                            </span>
                                                         </div>
                                                     </div>
                                                     {!aaVerifiedToday && moneyOneState.status === 'WAITING_FOR_CONSENT' && hasReusableConsentLink && !isAutoTracking && (

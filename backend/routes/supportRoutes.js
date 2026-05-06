@@ -952,7 +952,7 @@ function registerSupportRoutes(app, deps) {
                  INNER JOIN loan_journeys lj ON lj.loan_id = sld.loan_id
                  WHERE sld.loan_id = ?
                    AND UPPER(COALESCE(lj.stage, '')) = 'DISBURSED'
-                 ORDER BY updated_at DESC, id DESC
+                 ORDER BY sld.updated_at DESC, sld.id DESC
                  LIMIT 1`,
                 [ledgerLoanId]
               )
@@ -973,9 +973,9 @@ function registerSupportRoutes(app, deps) {
              INNER JOIN loan_journeys lj ON lj.loan_id = sld.loan_id
              WHERE sld.user_id = ?
                AND UPPER(COALESCE(lj.stage, '')) = 'DISBURSED'
-               AND sanction_letter_html IS NOT NULL
-               AND TRIM(sanction_letter_html) <> ''
-             ORDER BY updated_at DESC, id DESC
+               AND sld.sanction_letter_html IS NOT NULL
+               AND TRIM(sld.sanction_letter_html) <> ''
+             ORDER BY sld.updated_at DESC, sld.id DESC
              LIMIT 10`,
             [user.id]
           )
@@ -1097,7 +1097,7 @@ function registerSupportRoutes(app, deps) {
                INNER JOIN loan_journeys lj ON lj.loan_id = sld.loan_id
                WHERE sld.loan_id = ?
                  AND UPPER(COALESCE(lj.stage, '')) = 'DISBURSED'
-               ORDER BY updated_at DESC, id DESC
+               ORDER BY sld.updated_at DESC, sld.id DESC
                LIMIT 1`,
               [latestSanctionLetterLoanId]
             )

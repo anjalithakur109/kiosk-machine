@@ -10931,7 +10931,8 @@ registerSupportRoutes(app, {
     verifyUserAccessToken: userAccessTokenService.verifyToken,
     extractBearerToken: userAccessTokenService.extractBearerToken,
     buildSanctionLetterViewUrl,
-    buildSanctionLetterDownloadUrl
+    buildSanctionLetterDownloadUrl,
+    buildSanctionLetterContent
 });
 
 registerMediaRoutes(app, {

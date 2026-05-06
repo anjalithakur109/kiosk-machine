@@ -336,28 +336,43 @@ async function getRawProcessedDataSalarySignal({
   conditions.push(`(${identityClauses.join(' OR ')})`)
 
   try {
-    const rows = await queryWebhookDb(
-      `SELECT id, payload
-       FROM general_webhook_logs
-       WHERE ${conditions.join(' AND ')}
-       ORDER BY created_at DESC, id DESC
-       LIMIT 5`,
-      params
-    )
+    const sources = [
+      {
+        label: 'general_webhook_logs',
+        sql: `SELECT id, payload
+              FROM general_webhook_logs
+              WHERE ${conditions.join(' AND ')}
+              ORDER BY created_at DESC, id DESC
+              LIMIT 5`
+      },
+      {
+        label: 'moneyone_sessions',
+        sql: `SELECT id, response_payload AS payload
+              FROM moneyone_sessions
+              WHERE JSON_UNQUOTE(JSON_EXTRACT(response_payload, '$.purpose')) = 'Processed_Data'
+                AND (${identityClauses.join(' OR ')})
+              ORDER BY updated_at DESC, id DESC
+              LIMIT 5`
+      }
+    ]
 
-    for (const row of rows || []) {
-      const payload = typeof parseJsonObject === 'function'
-        ? (parseJsonObject(row.payload) || row.payload)
-        : parseJsonObjectSafely(row.payload)
-      if (!payload || typeof payload !== 'object') continue
+    for (const source of sources) {
+      const rows = await queryWebhookDb(source.sql, params)
 
-      const transactions = normalizeProcessedDataTransactionsFromPayload(payload)
-      const signal = buildAaCompositeSignal(transactions, null)
-      if (signal.monthlySalary != null || signal.averageEligibleAaCreditsLast6Months != null) {
-        return {
-          ...signal,
-          salaryDetectionMode: signal.salaryDetectionMode ? `${signal.salaryDetectionMode}_RAW_WEBHOOK` : null,
-          confidence: signal.confidence === 'HIGH' ? 'HIGH' : (signal.monthlySalary != null ? 'MEDIUM' : 'LOW')
+      for (const row of rows || []) {
+        const payload = typeof parseJsonObject === 'function'
+          ? (parseJsonObject(row.payload) || row.payload)
+          : parseJsonObjectSafely(row.payload)
+        if (!payload || typeof payload !== 'object') continue
+
+        const transactions = normalizeProcessedDataTransactionsFromPayload(payload)
+        const signal = buildAaCompositeSignal(transactions, null)
+        if (signal.monthlySalary != null || signal.averageEligibleAaCreditsLast6Months != null) {
+          return {
+            ...signal,
+            salaryDetectionMode: signal.salaryDetectionMode ? `${signal.salaryDetectionMode}_RAW_WEBHOOK` : null,
+            confidence: signal.confidence === 'HIGH' ? 'HIGH' : (signal.monthlySalary != null ? 'MEDIUM' : 'LOW')
+          }
         }
       }
     }

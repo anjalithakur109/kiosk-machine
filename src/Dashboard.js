@@ -1512,7 +1512,18 @@ function Dashboard() {
                                         overflow: 'auto'
                                     }}
                                 >
-                                    {sanctionLetterPreviewText ? (
+                                    {resolvedSanctionLetterPreviewDocument ? (
+                                        <iframe
+                                            title="Sanction Letter Preview"
+                                            style={{
+                                                width: '100%',
+                                                minHeight: '1120px',
+                                                border: '0',
+                                                background: '#fff'
+                                            }}
+                                            srcDoc={resolvedSanctionLetterPreviewDocument || undefined}
+                                        />
+                                    ) : sanctionLetterPreviewText ? (
                                         <pre style={{
                                             margin: 0,
                                             whiteSpace: 'pre-wrap',
@@ -1524,17 +1535,6 @@ function Dashboard() {
                                         }}>
                                             {sanctionLetterPreviewText}
                                         </pre>
-                                    ) : resolvedSanctionLetterPreviewDocument ? (
-                                        <iframe
-                                            title="Sanction Letter Preview"
-                                            style={{
-                                                width: '100%',
-                                                minHeight: '1120px',
-                                                border: '0',
-                                                background: '#fff'
-                                            }}
-                                            srcDoc={resolvedSanctionLetterPreviewDocument || undefined}
-                                        />
                                     ) : (
                                         <div style={{ padding: '24px', color: '#64748b' }}>
                                             {isHindi ? 'प्रिव्यू लोड हो रहा है…' : 'Loading preview…'}

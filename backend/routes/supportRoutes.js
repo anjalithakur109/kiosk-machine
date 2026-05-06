@@ -62,14 +62,15 @@ function resolveLoanJourneyPrincipalAmount(row = {}) {
 }
 
 function resolveOfferDecisionSalarySignal(row = {}) {
-  const salaryAmount = toPositiveNumber(row.salary_amount ?? row.salaryAmount)
+  const safeRow = row && typeof row === 'object' ? row : {}
+  const salaryAmount = toPositiveNumber(safeRow.salary_amount ?? safeRow.salaryAmount)
   if (!salaryAmount) return null
 
   return {
     monthlySalary: salaryAmount,
     totalSalary: salaryAmount,
-    salarySource: row.salary_source || row.salarySource || 'ACCOUNT_AGGREGATOR',
-    salaryDetectionMode: row.salary_detection_mode || row.salaryDetectionMode || 'AA_AUDIT_LOG_FALLBACK'
+    salarySource: safeRow.salary_source || safeRow.salarySource || 'ACCOUNT_AGGREGATOR',
+    salaryDetectionMode: safeRow.salary_detection_mode || safeRow.salaryDetectionMode || 'AA_AUDIT_LOG_FALLBACK'
   }
 }
 

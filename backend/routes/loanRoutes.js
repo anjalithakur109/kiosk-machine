@@ -2861,7 +2861,7 @@ function registerLoanRoutes(app, deps) {
         })
       }
 
-      return res.type('html').send(buildSanctionLetterPreviewHtmlDocument(html, loanId, renderRow))
+      return res.type('html').send(html)
     } catch (error) {
       console.error('[SANCTION_VIEW] Error', { loanId, error: error.message })
       return res.status(500).json({

@@ -961,17 +961,6 @@ function LoanApplication() {
     const autoSaveTimeoutRef = useRef(null);
     const lastAutoSavedSnapshotRef = useRef('');
     const declinedOfferLogoutHandledRef = useRef(false);
-    const storedUserSnapshotCurrentOfferAmount = Number(
-        storedUserSnapshot.current_offer?.offeredAmount
-        || storedUserSnapshot.current_offer?.amount
-        || 0
-    );
-    const fallbackOfferAmount = Number(
-        fetchedData?.currentOffer?.offeredAmount
-        || fetchedData?.currentOffer?.amount
-        || storedUserSnapshotCurrentOfferAmount
-        || 0
-    ) || 0;
     const currentOfferAmountSource = fetchedData?.currentOffer?.offeredAmount ?? fetchedData?.currentOffer?.amount ?? 0;
     const approvedOfferAmount = Number(currentOfferAmountSource || 0);
     const isCurrentOfferApproved = fetchedData?.currentOffer?.isEligible ?? fetchedData?.currentOffer?.approved;
@@ -989,9 +978,7 @@ function LoanApplication() {
         (typeof isCurrentOfferApproved === 'boolean' ? isCurrentOfferApproved : approvedOfferAmount > 0)
         && approvedOfferAmount > 0
     );
-    const approvedLimitAmount = hasBackendApprovedOffer
-        ? approvedOfferAmount
-        : (hasCurrentOfferDecision ? 0 : fallbackOfferAmount);
+    const approvedLimitAmount = hasBackendApprovedOffer ? approvedOfferAmount : 0;
     const requestedAmount = approvedLimitAmount > 0
         ? Math.min(requestedAmountFromState > 0 ? requestedAmountFromState : DEFAULT_LOAN_PRINCIPAL_AMOUNT, approvedLimitAmount)
         : DEFAULT_LOAN_PRINCIPAL_AMOUNT;
@@ -2337,8 +2324,8 @@ function LoanApplication() {
                     aadhaarLast4: '',
                     camsProfile: null,
                     aaStatus: null,
-                    marketingLimit: storedUserSnapshotCurrentOfferAmount || 0,
-                    loanTarget: storedUserSnapshotCurrentOfferAmount || 0,
+                    marketingLimit: 0,
+                    loanTarget: 0,
                     currentOffer: null
                 };
                 setVerificationData((prev) => ({
@@ -2362,8 +2349,8 @@ function LoanApplication() {
                 aadhaarLast4: '',
                 camsProfile: null,
                 aaStatus: null,
-                marketingLimit: storedUserSnapshotCurrentOfferAmount || 0,
-                loanTarget: storedUserSnapshotCurrentOfferAmount || 0,
+                marketingLimit: 0,
+                loanTarget: 0,
                 currentOffer: null
             };
             setFetchedData(fallbackData);

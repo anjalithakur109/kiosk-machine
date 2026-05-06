@@ -416,8 +416,7 @@ function Dashboard() {
         error: ''
     });
     const [sanctionDownloadBusy, setSanctionDownloadBusy] = useState(false);
-    const [sanctionLetterIframeUrl, setSanctionLetterIframeUrl] = useState('');
-    const [sanctionLetterIframeHtml, setSanctionLetterIframeHtml] = useState('');
+    const [sanctionLetterPreviewMarkup, setSanctionLetterPreviewMarkup] = useState('');
     const creditScoreMetaBase = getCreditScoreMeta(user.cibilScore);
     const creditScoreMeta = {
         ...creditScoreMetaBase,
@@ -474,45 +473,24 @@ function Dashboard() {
             : (isHindi ? 'कोई सक्रिय देनदारी नहीं' : 'No active liabilities');
     const sanctionLetterPreviewHtml = hasDisbursedLoan ? latestSanctionLetterHtml : '';
     const sanctionLetterPreviewUrl = latestSanctionLetter?.viewUrl || null;
+    const extractSanctionLetterMarkup = (html) => {
+        const raw = String(html || '').trim();
+        if (!raw) return '';
+        const bodyMatch = raw.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+        if (bodyMatch && bodyMatch[1]) {
+            return bodyMatch[1].trim();
+        }
+        if (/^<!doctype/i.test(raw) || /^<html[\s>]/i.test(raw)) {
+            return raw.replace(/^[\s\S]*?<body[^>]*>/i, '').replace(/<\/body>[\s\S]*$/i, '').trim() || raw;
+        }
+        return raw;
+    };
     useEffect(() => {
         let cancelled = false;
-        let objectUrl = '';
-
-        const revokeObjectUrl = () => {
-            if (objectUrl) {
-                try {
-                    URL.revokeObjectURL(objectUrl);
-                } catch (_error) {
-                }
-                objectUrl = '';
-            }
-        };
-
-        const setIframeSourceFromHtml = (html) => {
-            const normalizedHtml = String(html || '').trim();
-            if (!normalizedHtml) {
-                revokeObjectUrl();
-                if (!cancelled) {
-                    setSanctionLetterIframeHtml('');
-                    setSanctionLetterIframeUrl('');
-                }
-                return;
-            }
-
+        const setPreviewMarkup = (html) => {
+            const markup = extractSanctionLetterMarkup(html);
             if (!cancelled) {
-                setSanctionLetterIframeHtml(normalizedHtml);
-            }
-
-            revokeObjectUrl();
-            try {
-                objectUrl = URL.createObjectURL(new Blob([normalizedHtml], { type: 'text/html;charset=utf-8' }));
-                if (!cancelled) {
-                    setSanctionLetterIframeUrl(objectUrl);
-                }
-            } catch (_error) {
-                if (!cancelled) {
-                    setSanctionLetterIframeUrl('');
-                }
+                setSanctionLetterPreviewMarkup(markup);
             }
         };
 
@@ -520,14 +498,14 @@ function Dashboard() {
             if (activeTab !== 'sanction-letter') return;
 
             if (sanctionLetterPreviewHtml) {
-                setIframeSourceFromHtml(sanctionLetterPreviewHtml);
+                setPreviewMarkup(sanctionLetterPreviewHtml);
                 return;
             }
 
             if (!sanctionLetterPreviewUrl) {
-                revokeObjectUrl();
-                setSanctionLetterIframeHtml('');
-                setSanctionLetterIframeUrl('');
+                if (!cancelled) {
+                    setSanctionLetterPreviewMarkup('');
+                }
                 return;
             }
 
@@ -546,12 +524,11 @@ function Dashboard() {
 
                 const html = (await response.text()).trim();
                 if (!cancelled) {
-                    setIframeSourceFromHtml(html);
+                    setPreviewMarkup(html);
                 }
             } catch (_error) {
                 if (!cancelled) {
-                    setSanctionLetterIframeHtml('');
-                    setSanctionLetterIframeUrl('');
+                    setSanctionLetterPreviewMarkup('');
                 }
             }
         };
@@ -559,12 +536,11 @@ function Dashboard() {
         loadSanctionLetterIframeHtml();
         return () => {
             cancelled = true;
-            revokeObjectUrl();
         };
     }, [activeTab, sanctionLetterPreviewHtml, sanctionLetterPreviewUrl, latestSanctionLetter?.loanId]);
 
-    const resolvedSanctionLetterIframeHtml = sanctionLetterPreviewHtml || sanctionLetterIframeHtml;
-    const hasRenderableSanctionLetter = hasDisbursedLoan && Boolean(sanctionLetterIframeUrl || resolvedSanctionLetterIframeHtml || sanctionLetterPreviewUrl);
+    const resolvedSanctionLetterIframeHtml = sanctionLetterPreviewMarkup || extractSanctionLetterMarkup(sanctionLetterPreviewHtml);
+    const hasRenderableSanctionLetter = hasDisbursedLoan && Boolean(resolvedSanctionLetterIframeHtml || sanctionLetterPreviewUrl);
     const hasCurrentOffer = Number(user.currentOfferAmount || 0) > 0 && user.currentOfferEligible;
     const displayedOfferAmount = DASHBOARD_PREVIEW_OFFER_AMOUNT;
     const displayedJourneyEntryAmount = DASHBOARD_PREVIEW_OFFER_AMOUNT;
@@ -1547,18 +1523,25 @@ function Dashboard() {
                                         )}
                                     </div>
                                 </div>
-                                <iframe
+                                <div
                                     title="Sanction Letter Preview"
-                                    src={sanctionLetterIframeUrl || sanctionLetterPreviewUrl || undefined}
-                                    srcDoc={sanctionLetterIframeUrl ? undefined : resolvedSanctionLetterIframeHtml || undefined}
                                     style={{
                                         width: '100%',
                                         minHeight: '1200px',
                                         border: '1px solid #e2e8f0',
                                         borderRadius: '18px',
-                                        background: '#fff'
+                                        background: '#fff',
+                                        overflow: 'auto'
                                     }}
-                                />
+                                >
+                                    {resolvedSanctionLetterIframeHtml ? (
+                                        <div dangerouslySetInnerHTML={{ __html: resolvedSanctionLetterIframeHtml }} />
+                                    ) : (
+                                        <div style={{ padding: '24px', color: '#64748b' }}>
+                                            {isHindi ? 'प्रिव्यू लोड हो रहा है…' : 'Loading preview…'}
+                                        </div>
+                                    )}
+                                </div>
                             </div>
                         ) : (
                             <div className="repayment-empty-card">

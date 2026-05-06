@@ -398,6 +398,28 @@ const buildAaCrifFallbackPopupMessage = (currentOffer) => {
     return `${baseMessage} We could not approve an offer from the CRIF report at this time.`;
 };
 
+const buildAaLowSalaryPopupMessage = (currentOffer) => {
+    const salaryAmount = Number(currentOffer?.salaryAmount || 0);
+    const decisionExplanation = String(currentOffer?.decisionExplanation || '').trim().toLowerCase();
+    const decisionReason = String(currentOffer?.reason || '').trim().toLowerCase();
+
+    const isBelowMinimumSalary =
+        salaryAmount > 0
+        && salaryAmount < 25000
+        && (
+            decisionExplanation.includes('minimum salary requirement')
+            || decisionReason.includes('minimum salary requirement')
+            || String(currentOffer?.ruleCode || '').trim().toUpperCase() === 'SP_001'
+            || String(currentOffer?.ruleCode || '').trim().toUpperCase() === 'SP_004'
+        );
+
+    if (!isBelowMinimumSalary) {
+        return '';
+    }
+
+    return 'We verified your account, but the salary is below the minimum eligibility requirement right now.';
+};
+
 const AA_CRIF_LOADER_MESSAGE = 'No salary found in the provided account. Checking your eligibility from the CRIF report...';
 const AA_CRIF_LOADER_MIN_MS = 3000;
 const AA_OFFER_REFRESH_ATTEMPTS = 4;
@@ -3480,6 +3502,7 @@ function LoanApplication() {
 
             const latestCurrentOffer = latestData?.currentOffer || null;
             const aaCrifFallbackMessage = buildAaCrifFallbackPopupMessage(latestCurrentOffer);
+            const aaLowSalaryMessage = buildAaLowSalaryPopupMessage(latestCurrentOffer);
             const latestOfferApproved = Boolean(latestCurrentOffer?.isEligible && refreshedOfferAmount > 0);
             const nextStageAmount = refreshedEligible && refreshedOfferAmount > 0
                 ? refreshedOfferAmount
@@ -3490,10 +3513,11 @@ function LoanApplication() {
             setSelectedOffer(null);
             setSelectedAmount(nextStageAmount);
             showPopup(
-                refreshedEligible
-                    ? (aaCrifFallbackMessage || data.message || "Bank account verified successfully. Your latest offer is ready.")
-                    : AA_NEXT_STAGE_MESSAGE,
-                refreshedEligible ? "success" : "info"
+                aaLowSalaryMessage
+                    || (refreshedEligible
+                        ? (aaCrifFallbackMessage || data.message || "Bank account verified successfully. Your latest offer is ready.")
+                        : AA_NEXT_STAGE_MESSAGE),
+                aaLowSalaryMessage ? "info" : (refreshedEligible ? "success" : "info")
             );
             setStep(3);
         } catch (error) {

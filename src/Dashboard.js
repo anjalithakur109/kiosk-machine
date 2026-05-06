@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import './Dashboard.css';
 import { useNavigate } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
-import { clearUserSession, fetchUserDataWithAuth } from './authSession';
+import { clearUserSession, compactUserForStorage, fetchUserDataWithAuth } from './authSession';
 import {
     isKioskBridgeAvailable,
     getKioskRuntimeConfig,
@@ -335,7 +335,7 @@ function Dashboard() {
                                 latestLoanJourney: mergedUser.latest_loan_journey || null,
                                 hasPendingLoanJourney: Boolean(mergedUser.has_pending_loan_journey)
                             };
-                            localStorage.setItem('user', JSON.stringify(mergedUser));
+                            localStorage.setItem('user', JSON.stringify(compactUserForStorage(mergedUser)));
 
                             return nextUserState;
                         });

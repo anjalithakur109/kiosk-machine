@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import './LoginPage.css';
 import { Link, useNavigate } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
-import { clearUserSession } from './authSession';
+import { clearUserSession, compactUserForStorage } from './authSession';
 import { FullPageLoader, useRouteEntryLoader, withRouteLoaderState } from './navigationLoader';
 
 const preserveFirstProfilePic = (nextUser) => {
@@ -445,7 +445,7 @@ const LoginPage = () => {
                 if (data.user) {
                     clearUserSession();
                     const mergedUser = preserveFirstProfilePic(data.user);
-                    localStorage.setItem('user', JSON.stringify(mergedUser));
+                    localStorage.setItem('user', JSON.stringify(compactUserForStorage(mergedUser)));
                     if (data.token) {
                         localStorage.setItem('token', data.token);
                     }

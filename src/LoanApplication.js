@@ -158,6 +158,7 @@ const escapeSanctionHtml = (value) => String(value || '')
 
 const formatSanctionAmount = (amount) => `₹${Math.round(Number(amount || 0)).toLocaleString('en-IN')}`;
 const DEFAULT_LOAN_PRINCIPAL_AMOUNT = 10000;
+const DEFAULT_LOAN_MAX_AMOUNT = 100000;
 
 const toPositiveNumber = (value) => {
     const numeric = Number(value);
@@ -954,7 +955,7 @@ function LoanApplication() {
         || fetchedData?.currentOffer?.amount
         || storedUserSnapshotCurrentOfferAmount
         || 0
-    ) || DEFAULT_LOAN_PRINCIPAL_AMOUNT;
+    ) || DEFAULT_LOAN_MAX_AMOUNT;
     const currentOfferAmountSource = fetchedData?.currentOffer?.offeredAmount ?? fetchedData?.currentOffer?.amount ?? 0;
     const approvedOfferAmount = Number(currentOfferAmountSource || 0);
     const isCurrentOfferApproved = fetchedData?.currentOffer?.isEligible ?? fetchedData?.currentOffer?.approved;
@@ -964,8 +965,8 @@ function LoanApplication() {
     );
     const approvedLimitAmount = hasBackendApprovedOffer ? approvedOfferAmount : fallbackOfferAmount;
     const requestedAmount = approvedLimitAmount > 0
-        ? Math.min(requestedAmountFromState > 0 ? requestedAmountFromState : approvedLimitAmount, approvedLimitAmount)
-        : 0;
+        ? Math.min(requestedAmountFromState > 0 ? requestedAmountFromState : DEFAULT_LOAN_PRINCIPAL_AMOUNT, approvedLimitAmount)
+        : DEFAULT_LOAN_PRINCIPAL_AMOUNT;
     const currentOfferPricing = fetchedData?.currentOffer?.pricing || null;
     const interestPerDayRate = normalizeRate(currentOfferPricing?.interestPerDay, DAILY_INTEREST_RATE, {
         treatZeroAsMissing: true
@@ -1053,14 +1054,15 @@ function LoanApplication() {
             requestedAmount,
             approvedLimitAmount
         });
+        const storedJourneyPrincipalAmount = toPositiveNumber(loanJourney?.sanctionedAmount ?? loanJourney?.sanctioned_amount) || 0;
 
         setSelectedAmount((prev) => {
             const current = Number(prev || 0);
 
             if (!hasBackendApprovedOffer) {
-                if (resolvedLoanPrincipalAmount > 0) return resolvedLoanPrincipalAmount;
+                if (storedJourneyPrincipalAmount > 0) return storedJourneyPrincipalAmount;
                 if (loanJourney?.loanId) return current > 0 ? current : (requestedAmount > 0 ? requestedAmount : DEFAULT_LOAN_PRINCIPAL_AMOUNT);
-                return DEFAULT_LOAN_PRINCIPAL_AMOUNT;
+                return requestedAmount > 0 ? requestedAmount : DEFAULT_LOAN_PRINCIPAL_AMOUNT;
             }
 
             if (!(current > 0)) {
@@ -4039,7 +4041,7 @@ function LoanApplication() {
     };
 
     const formatINR = (amt) => `₹${Number(amt).toLocaleString('en-IN')}`;
-    const minimumSelectableAmount = Math.min(5000, approvedLimitAmount || requestedAmount);
+    const minimumSelectableAmount = Math.min(DEFAULT_LOAN_PRINCIPAL_AMOUNT, approvedLimitAmount || requestedAmount);
     const formatDate = (value) => {
         if (!value) return '--';
         const date = new Date(value);

@@ -158,6 +158,25 @@ const escapeSanctionHtml = (value) => String(value || '')
 
 const formatSanctionAmount = (amount) => `₹${Math.round(Number(amount || 0)).toLocaleString('en-IN')}`;
 
+const toPositiveNumber = (value) => {
+    const numeric = Number(value);
+    return Number.isFinite(numeric) && numeric > 0 ? numeric : null;
+};
+
+const resolveLoanJourneyPrincipalAmount = (loanJourney, { requestedAmount = 0, approvedLimitAmount = 0 } = {}) => {
+    const directAmount = toPositiveNumber(loanJourney?.sanctionedAmount ?? loanJourney?.sanctioned_amount);
+    if (directAmount) return directAmount;
+
+    const finalDisbursement = toPositiveNumber(loanJourney?.finalDisbursement ?? loanJourney?.final_disbursement);
+    const processingFee = toPositiveNumber(loanJourney?.processingFee ?? loanJourney?.processing_fee);
+    const gstAmount = toPositiveNumber(loanJourney?.gstAmount ?? loanJourney?.gst_amount);
+    if (finalDisbursement != null && processingFee != null && gstAmount != null) {
+        return finalDisbursement + processingFee + gstAmount;
+    }
+
+    return toPositiveNumber(approvedLimitAmount) || toPositiveNumber(requestedAmount) || 0;
+};
+
 const formatSanctionDateText = (value) => {
     const parsed = value ? new Date(value) : new Date();
     if (Number.isNaN(parsed.getTime())) return String(value || '--');
@@ -1029,18 +1048,22 @@ function LoanApplication() {
     }, []);
 
     useEffect(() => {
+        const resolvedLoanPrincipalAmount = resolveLoanJourneyPrincipalAmount(loanJourney, {
+            requestedAmount,
+            approvedLimitAmount
+        });
+
         setSelectedAmount((prev) => {
             const current = Number(prev || 0);
-            const journeyAmount = Number(loanJourney?.sanctionedAmount || loanJourney?.sanctioned_amount || 0);
 
             if (!hasBackendApprovedOffer) {
-                if (journeyAmount > 0) return journeyAmount;
-                if (loanJourney?.loanId) return current > 0 ? current : 0;
+                if (resolvedLoanPrincipalAmount > 0) return resolvedLoanPrincipalAmount;
+                if (loanJourney?.loanId) return current > 0 ? current : (requestedAmount > 0 ? requestedAmount : 0);
                 return 0;
             }
 
             if (!(current > 0)) {
-                return requestedAmount > 0 ? requestedAmount : journeyAmount;
+                return requestedAmount > 0 ? requestedAmount : resolvedLoanPrincipalAmount;
             }
             return Math.min(current, approvedLimitAmount);
         });
@@ -2203,7 +2226,10 @@ function LoanApplication() {
                     });
                 }
                     setLoanJourney(hydratedLoanJourney);
-                    setSelectedAmount(Number(latestLoanJourney.sanctionedAmount || latestLoanJourney.sanctioned_amount || approvedLimitAmount || requestedAmount || 0));
+                    setSelectedAmount(resolveLoanJourneyPrincipalAmount(latestLoanJourney, {
+                        requestedAmount,
+                        approvedLimitAmount
+                    }));
                     setSelectedTenure(resolvedJourneyTenureDays);
                     setBankDetails((prev) => ({
                         ...prev,

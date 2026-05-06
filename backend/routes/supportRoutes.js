@@ -36,6 +36,31 @@ function hasMeaningfulSanctionLetterHtml(html) {
   return textOnly.length > 0
 }
 
+function toPositiveNumber(value) {
+  const numeric = Number(value)
+  return Number.isFinite(numeric) && numeric > 0 ? numeric : null
+}
+
+function resolveLoanJourneyPrincipalAmount(row = {}) {
+  const sanctionedAmount = toPositiveNumber(row.sanctioned_amount ?? row.sanctionedAmount)
+  if (sanctionedAmount) return sanctionedAmount
+
+  const finalDisbursement = toPositiveNumber(row.final_disbursement ?? row.finalDisbursement)
+  const processingFee = toPositiveNumber(row.processing_fee ?? row.processingFee)
+  const gstAmount = toPositiveNumber(row.gst_amount ?? row.gstAmount)
+  if (finalDisbursement != null && processingFee != null && gstAmount != null) {
+    return finalDisbursement + processingFee + gstAmount
+  }
+
+  const totalRepaymentAmount = toPositiveNumber(row.total_repayment_amount ?? row.totalRepaymentAmount)
+  const totalInterestCharge = toPositiveNumber(row.total_interest_charge ?? row.totalInterestCharge)
+  if (totalRepaymentAmount != null && totalInterestCharge != null) {
+    return Math.max(totalRepaymentAmount - totalInterestCharge, 0)
+  }
+
+  return null
+}
+
 const DEMO_DISBURSAL_MOBILE = '9000000001'
 const DEMO_DISBURSAL_PAN = 'ABCDE1234F'
 const DEMO_DISBURSAL_AMOUNT = 50000
@@ -459,6 +484,7 @@ function registerSupportRoutes(app, deps) {
     if (!String(row.customer_name || '').trim()) return null
 
     try {
+      const resolvedSanctionedAmount = resolveLoanJourneyPrincipalAmount(row)
       const rendered = buildSanctionLetterContent({
         loanId: row.loan_id,
         customerName: row.customer_name,
@@ -468,13 +494,13 @@ function registerSupportRoutes(app, deps) {
         mobile: row.mobile_number,
         panNumber: row.pan_number,
         aadhaarLast4: row.aadhaar_last4,
-        sanctionedAmount: row.sanctioned_amount,
-        processingFee: row.processing_fee,
-        gstAmount: row.gst_amount,
-        finalDisbursement: row.final_disbursement,
+        sanctionedAmount: resolvedSanctionedAmount,
+        processingFee: toPositiveNumber(row.processing_fee ?? row.processingFee),
+        gstAmount: toPositiveNumber(row.gst_amount ?? row.gstAmount),
+        finalDisbursement: toPositiveNumber(row.final_disbursement ?? row.finalDisbursement),
         tenureDays: row.tenure_days,
-        totalInterestCharge: row.total_interest_charge,
-        totalRepaymentAmount: row.total_repayment_amount,
+        totalInterestCharge: toPositiveNumber(row.total_interest_charge ?? row.totalInterestCharge),
+        totalRepaymentAmount: toPositiveNumber(row.total_repayment_amount ?? row.totalRepaymentAmount),
         repaymentDate: row.repayment_date,
         disbursedAt: row.disbursed_at || null,
         bankName: row.bank_name,
@@ -1209,14 +1235,14 @@ function registerSupportRoutes(app, deps) {
               paymentStatus: latestLoanJourneyRow.payment_status || null,
               disbursedAt: latestLoanJourneyRow.disbursed_at || null,
               closedAt: latestLoanJourneyRow.closed_at || null,
-              sanctionedAmount: latestLoanJourneyRow.sanctioned_amount ?? null,
-              processingFee: latestLoanJourneyRow.processing_fee ?? null,
-              gstAmount: latestLoanJourneyRow.gst_amount ?? null,
-              finalDisbursement: latestLoanJourneyRow.final_disbursement ?? null,
+              sanctionedAmount: resolveLoanJourneyPrincipalAmount(latestLoanJourneyRow),
+              processingFee: toPositiveNumber(latestLoanJourneyRow.processing_fee ?? latestLoanJourneyRow.processingFee),
+              gstAmount: toPositiveNumber(latestLoanJourneyRow.gst_amount ?? latestLoanJourneyRow.gstAmount),
+              finalDisbursement: toPositiveNumber(latestLoanJourneyRow.final_disbursement ?? latestLoanJourneyRow.finalDisbursement),
               selectedTenureDays: latestLoanJourneyRow.selected_tenure_days ?? null,
               tenureDays: resolveJourneyTenureDays(latestLoanJourneyRow),
-              totalInterestCharge: latestLoanJourneyRow.total_interest_charge ?? null,
-              totalRepaymentAmount: latestLoanJourneyRow.total_repayment_amount ?? null,
+              totalInterestCharge: toPositiveNumber(latestLoanJourneyRow.total_interest_charge ?? latestLoanJourneyRow.totalInterestCharge),
+              totalRepaymentAmount: toPositiveNumber(latestLoanJourneyRow.total_repayment_amount ?? latestLoanJourneyRow.totalRepaymentAmount),
               repaymentDate: latestLoanJourneyRow.repayment_date || null,
               productCode: latestLoanJourneyRow.product_code || null,
               createdAt: latestLoanJourneyRow.created_at || null,

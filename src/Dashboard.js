@@ -474,9 +474,9 @@ function Dashboard() {
     const sanctionLetterPreviewUrl = latestSanctionLetter?.viewUrl || null;
     const hasRenderableSanctionLetter = hasDisbursedLoan && Boolean(sanctionLetterPreviewHtml || sanctionLetterPreviewUrl);
     const hasCurrentOffer = Number(user.currentOfferAmount || 0) > 0 && user.currentOfferEligible;
-    const displayedOfferAmount = hasCurrentOffer ? Number(user.currentOfferAmount || 0) : 0;
-    const displayedJourneyEntryAmount = Number(user.marketingLimit || user.loanTarget || user.currentOfferAmount || DASHBOARD_PREVIEW_OFFER_AMOUNT) || DASHBOARD_PREVIEW_OFFER_AMOUNT;
-    const displayedCongratsAmount = Number(user.marketingLimit || user.loanTarget || user.currentOfferAmount || DASHBOARD_PREVIEW_OFFER_AMOUNT) || DASHBOARD_PREVIEW_OFFER_AMOUNT;
+    const displayedOfferAmount = DASHBOARD_PREVIEW_OFFER_AMOUNT;
+    const displayedJourneyEntryAmount = DASHBOARD_PREVIEW_OFFER_AMOUNT;
+    const displayedCongratsAmount = DASHBOARD_PREVIEW_OFFER_AMOUNT;
     const journeyCompletionStorageKey = getJourneyCompletionStorageKey(user.mobile);
     const dashboardCongratsDismissedKey = getDashboardCongratsDismissedKey(user.mobile);
     const hasJourneyCompletionFlag = Boolean(
@@ -890,7 +890,7 @@ function Dashboard() {
                             <section className="dashboard-overview-grid">
                                 <section className="dashboard-hero dashboard-hero-refined">
                                     <div className="hero-content">
-                                        <p className="hero-kicker">Current Eligible Offer</p>
+                                        <p className="hero-kicker">Offer Preview</p>
                                         <h1>{`Up to ₹${displayedCongratsAmount.toLocaleString('en-IN')}`}</h1>
                                         <p>{LATEST_ELIGIBILITY_SUBTITLE}</p>
                                         <div className="hero-cta-row">
@@ -901,11 +901,9 @@ function Dashboard() {
                                                 <span>View Profile</span>
                                             </button>
                                         </div>
-                                        {!hasCurrentOffer && (
-                                            <p style={{ marginTop: '12px', color: '#94a3b8', fontSize: '0.88rem' }}>
-                                                Final slider amount will be updated after AA verification and BRE evaluation.
-                                            </p>
-                                        )}
+                                        <p style={{ marginTop: '12px', color: '#94a3b8', fontSize: '0.88rem' }}>
+                                            Final slider amount will be updated after AA verification and BRE evaluation.
+                                        </p>
                                     </div>
                                     <div className="hero-visual-wrap">
                                         <div className="hero-visual">₹</div>
@@ -1189,11 +1187,11 @@ function Dashboard() {
                             </div>
                             <div className="profile-stat-divider" />
                             <div className="profile-stat">
-                                <div className="profile-stat-value" style={{ color: hasCurrentOffer ? '#ea580c' : '#94a3b8' }}>
+                                <div className="profile-stat-value" style={{ color: '#ea580c' }}>
                                     {`Up to ₹${displayedCongratsAmount.toLocaleString('en-IN')}`}
                                 </div>
-                                <div className="profile-stat-label">{isHindi ? 'वर्तमान ऑफर' : 'Current Offer'}</div>
-                                <div className="profile-stat-sub">{hasCurrentOffer ? (isHindi ? 'लाइव पात्रता' : 'Live eligibility') : (isHindi ? 'अंतिम राशि AA के बाद' : 'Final amount after AA')}</div>
+                                <div className="profile-stat-label">{isHindi ? 'ऑफर पूर्वावलोकन' : 'Offer Preview'}</div>
+                                <div className="profile-stat-sub">{isHindi ? 'AA के बाद फाइनल' : 'Final after AA'}</div>
                             </div>
                         </div>
                     </div>
@@ -1561,11 +1559,11 @@ function Dashboard() {
                             </div>
                             <div className="profile-stat-divider" />
                             <div className="profile-stat">
-                                <div className="profile-stat-value" style={{ color: hasCurrentOffer ? '#ea580c' : '#94a3b8' }}>
-                                    {hasCurrentOffer ? `₹${displayedOfferAmount.toLocaleString('en-IN')}` : `₹${displayedJourneyEntryAmount.toLocaleString('en-IN')}`}
+                                <div className="profile-stat-value" style={{ color: '#ea580c' }}>
+                                    {`₹${displayedJourneyEntryAmount.toLocaleString('en-IN')}`}
                                 </div>
-                                <div className="profile-stat-label">{isHindi ? 'वर्तमान ऑफर' : 'Current Offer'}</div>
-                                <div className="profile-stat-sub">{hasCurrentOffer ? (isHindi ? 'लाइव पात्रता' : 'Live eligibility') : (isHindi ? 'AA के बाद फाइनल' : 'Final after AA')}</div>
+                                <div className="profile-stat-label">{isHindi ? 'ऑफर पूर्वावलोकन' : 'Offer Preview'}</div>
+                                <div className="profile-stat-sub">{isHindi ? 'AA के बाद फाइनल' : 'Final after AA'}</div>
                             </div>
                             <div className="profile-stat-divider" />
                             <div className="profile-stat">

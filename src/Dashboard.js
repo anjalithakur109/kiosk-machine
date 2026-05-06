@@ -24,7 +24,6 @@ const formatCurrentOfferReason = (offer) => {
     return [ruleCode, reason].filter(Boolean).join(': ');
 };
 
-const DECLINED_OFFER_MESSAGE = 'We are unable to show a loan amount right now based on the information available.';
 
 const getCreditScoreMeta = (score) => {
     const numericScore = Number(score);
@@ -257,7 +256,6 @@ function Dashboard() {
     const payuPopupRef = useRef(null);
     const entryLoaderMessage = useRouteEntryLoader('Opening your dashboard...');
     const [confetti, setConfetti] = useState([]);
-    const declinedOfferLogoutHandledRef = useRef(false);
     const [user, setUser] = useState(() => {
         const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
         const storedLatestSanctionLetter = storedUser.latest_sanction_letter || null;
@@ -348,41 +346,6 @@ function Dashboard() {
         };
         fetchUserData();
     }, [navigate, user.mobile]);
-
-    useEffect(() => {
-        const decisionStatus = String(user.currentOfferDecisionStatus || '').trim().toUpperCase();
-        const offerAmount = Number(user.currentOfferAmount || 0);
-        const offerReason = String(user.currentOfferReason || '').trim();
-        const aaStatusPhase = String(user.aaStatusPhase || '').trim().toUpperCase();
-        const shouldLogoutForDeclinedOffer = Boolean(
-            aaStatusPhase === 'VERIFIED'
-            && (
-            decisionStatus === 'DECLINED'
-            || (
-                offerAmount === 0
-                && !user.currentOfferEligible
-                && offerReason
-                && offerReason !== '--'
-            )
-            )
-        );
-
-        if (!shouldLogoutForDeclinedOffer || declinedOfferLogoutHandledRef.current) {
-            return;
-        }
-
-        declinedOfferLogoutHandledRef.current = true;
-        window.alert(DECLINED_OFFER_MESSAGE);
-        clearUserSession();
-        navigate('/login', { replace: true });
-    }, [
-        navigate,
-        user.currentOfferAmount,
-        user.currentOfferEligible,
-        user.currentOfferDecisionStatus,
-        user.currentOfferReason,
-        user.aaStatusPhase
-    ]);
 
     const [activeTab, setActiveTab] = useState('dashboard');
     const [isSidebarExpanded, setIsSidebarExpanded] = useState(() => {

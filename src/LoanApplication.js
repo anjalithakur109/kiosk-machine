@@ -1542,23 +1542,12 @@ function LoanApplication() {
         if (shouldSuppressAaPopupMessage(message)) return;
         setPopup({ show: true, message: getDisplayMessage(message), type });
     };
-    const logoutDueToDeclinedOffer = useCallback((offer) => {
-        if (declinedOfferLogoutHandledRef.current) return;
-        declinedOfferLogoutHandledRef.current = true;
-
-        showPopup(buildDeclinedOfferPopupMessage(offer), 'error');
-        window.setTimeout(() => {
-            clearPersistedLoanApplicationState();
-            clearUserSession();
-            navigate('/login', { replace: true });
-        }, 2200);
-    }, [navigate, showPopup]);
     useEffect(() => {
         if (!shouldShowDeclinedOfferState || !fetchedData?.currentOffer) {
             return;
         }
-        logoutDueToDeclinedOffer(fetchedData.currentOffer);
-    }, [shouldShowDeclinedOfferState, fetchedData?.currentOffer, logoutDueToDeclinedOffer]);
+        // Intentionally no popup/logout action for declined offer state.
+    }, [shouldShowDeclinedOfferState, fetchedData?.currentOffer]);
     const closePopup = () => setPopup((p) => (p.type === 'loading' ? p : { ...p, show: false }));
     const closeMoneyOneModal = () => {
         setMoneyOneModal({ open: false, url: '' });

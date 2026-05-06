@@ -782,7 +782,7 @@ function registerLoanRoutes(app, deps) {
           `UPDATE loan_journeys
            SET borrower_signature_ip_address = ?,
                borrower_signature_user_agent = ?,
-               stage = COALESCE(stage, 'SUMMARY_CONFIRMED'),
+               stage = 'SUMMARY_CONFIRMED',
                sanction_letter_sent_at = COALESCE(sanction_letter_sent_at, NOW()),
                updated_at = NOW()
            WHERE loan_id = ?`,

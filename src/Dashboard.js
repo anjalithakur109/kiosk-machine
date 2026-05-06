@@ -572,7 +572,7 @@ function Dashboard() {
             { key: 'repayment', label: isHindi ? 'रीपेमेंट सेवा' : 'Repayment Service', icon: 'payments' }
         );
     }
-    if (hasDisbursedLoan) {
+    if (hasRenderableSanctionLetter) {
         sidebarItems.splice(2, 0, { key: 'sanction-letter', label: isHindi ? 'स्वीकृति पत्र' : 'Sanction Letter', icon: 'statement' });
     }
 

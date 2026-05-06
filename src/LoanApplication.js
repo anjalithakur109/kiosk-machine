@@ -954,7 +954,7 @@ function LoanApplication() {
         || fetchedData?.currentOffer?.amount
         || storedUserSnapshotCurrentOfferAmount
         || 0
-    );
+    ) || DEFAULT_LOAN_PRINCIPAL_AMOUNT;
     const currentOfferAmountSource = fetchedData?.currentOffer?.offeredAmount ?? fetchedData?.currentOffer?.amount ?? 0;
     const approvedOfferAmount = Number(currentOfferAmountSource || 0);
     const isCurrentOfferApproved = fetchedData?.currentOffer?.isEligible ?? fetchedData?.currentOffer?.approved;

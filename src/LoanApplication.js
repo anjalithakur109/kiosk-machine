@@ -978,20 +978,9 @@ function LoanApplication() {
     const [isProgressHydrated, setIsProgressHydrated] = useState(false);
     const autoSaveTimeoutRef = useRef(null);
     const lastAutoSavedSnapshotRef = useRef('');
-    const declinedOfferLogoutHandledRef = useRef(false);
     const currentOfferAmountSource = fetchedData?.currentOffer?.offeredAmount ?? fetchedData?.currentOffer?.amount ?? 0;
     const approvedOfferAmount = Number(currentOfferAmountSource || 0);
     const isCurrentOfferApproved = fetchedData?.currentOffer?.isEligible ?? fetchedData?.currentOffer?.approved;
-    const currentOfferDecisionStatus = String(fetchedData?.currentOffer?.decisionStatus || '').trim().toUpperCase();
-    const hasCurrentOfferDecision = Boolean(
-        fetchedData?.currentOffer
-        && (
-            currentOfferDecisionStatus
-            || fetchedData?.currentOffer?.approved != null
-            || fetchedData?.currentOffer?.offeredAmount != null
-            || fetchedData?.currentOffer?.amount != null
-        )
-    );
     const hasBackendApprovedOffer = Boolean(
         (typeof isCurrentOfferApproved === 'boolean' ? isCurrentOfferApproved : approvedOfferAmount > 0)
         && approvedOfferAmount > 0
@@ -1104,7 +1093,7 @@ function LoanApplication() {
             }
             return Math.min(current, approvedLimitAmount);
         });
-    }, [hasBackendApprovedOffer, approvedLimitAmount, requestedAmount, loanJourney?.loanId, loanJourney?.sanctionedAmount, loanJourney?.sanctioned_amount]);
+    }, [hasBackendApprovedOffer, approvedLimitAmount, requestedAmount, loanJourney, loanJourney?.loanId, loanJourney?.sanctionedAmount, loanJourney?.sanctioned_amount]);
 
     useEffect(() => {
         if (!hasBackendApprovedOffer || !approvedLimitAmount) {
@@ -3503,7 +3492,6 @@ function LoanApplication() {
             const latestCurrentOffer = latestData?.currentOffer || null;
             const aaCrifFallbackMessage = buildAaCrifFallbackPopupMessage(latestCurrentOffer);
             const aaLowSalaryMessage = buildAaLowSalaryPopupMessage(latestCurrentOffer);
-            const latestOfferApproved = Boolean(latestCurrentOffer?.isEligible && refreshedOfferAmount > 0);
             const nextStageAmount = refreshedEligible && refreshedOfferAmount > 0
                 ? refreshedOfferAmount
                 : (selectedAmount > 0 ? selectedAmount : (requestedAmount || DEFAULT_LOAN_PRINCIPAL_AMOUNT));
@@ -4143,7 +4131,6 @@ function LoanApplication() {
     const sanctionedAmount = breakdown?.principal ?? loanJourney?.sanctionedAmount ?? requestedAmount;
     const processingFee = breakdown?.processingFee ?? loanJourney?.processingFee ?? 0;
     const gstAmount = breakdown?.gst ?? loanJourney?.gstAmount ?? 0;
-    const totalFees = processingFee + gstAmount;
     const finalDisbursement = breakdown?.finalDisbursement ?? loanJourney?.finalDisbursement ?? 0;
     const baseInterestCharge = Math.round(sanctionedAmount * interestPerDayRate * tenureDays);
     const totalInterestCharge = baseInterestCharge;
@@ -4612,12 +4599,6 @@ function LoanApplication() {
                                         : 0;
                                     const trackingElapsedSeconds = aaTrackingStartMs
                                         ? Math.max(0, Math.floor((aaTrackerNow - aaTrackingStartMs) / 1000))
-                                        : 0;
-                                    const nextPollMs = moneyOneState.nextStatusCheckAt
-                                        ? new Date(moneyOneState.nextStatusCheckAt).getTime()
-                                        : 0;
-                                    const nextPollCountdownSeconds = nextPollMs
-                                        ? Math.max(0, Math.ceil((nextPollMs - aaTrackerNow) / 1000))
                                         : 0;
                                     const aaStatusView = getAaStatusViewModel({
                                         aaStatus: fetchedData?.aaStatus,

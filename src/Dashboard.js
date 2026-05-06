@@ -397,18 +397,6 @@ function Dashboard() {
     const latestSanctionLetter = user.latestSanctionLetter || null;
     const latestLoanJourney = user.latestLoanJourney || null;
     const latestSanctionLetterHtml = String(latestSanctionLetter?.html || '').trim();
-    const currentCustomerName = String(user.name || '').trim();
-    const currentSanctionLoanId = String(latestSanctionLetter?.loanId || '').trim();
-    const currentSanctionAmountDigits = String(
-        Math.round(
-            Number(latestSanctionLetter?.finalDisbursement || latestSanctionLetter?.sanctionedAmount || 0)
-        )
-    ).trim();
-    const currentSanctionDateDigits = String(
-        latestSanctionLetter?.repaymentDate
-            ? String(latestSanctionLetter.repaymentDate).replace(/\D/g, '')
-            : ''
-    );
     const hasDisbursedLoan = Boolean(user.hasDisbursedLoan) || repaymentState.loans.length > 0;
     const activeLoanCount = repaymentState.loans.filter((loan) => Number(loan.dueAmount || 0) > 0).length;
     const latestLoanJourneyStage = String(latestLoanJourney?.stage || '').trim().toUpperCase();
@@ -425,11 +413,6 @@ function Dashboard() {
     const visibleLoanCount = hasDisbursedLoan
         ? activeLoanCount
         : (hasPendingLoanJourney ? 1 : 0);
-    const visibleLoanLabel = hasDisbursedLoan
-        ? (activeLoanCount === 1 ? (isHindi ? '1 सक्रिय ऋण' : '1 Active Loan') : (isHindi ? `${activeLoanCount} सक्रिय ऋण` : `${activeLoanCount} Active Loans`))
-        : hasPendingLoanJourney
-            ? (isHindi ? '1 यात्रा लंबित' : '1 Journey Pending')
-            : (isHindi ? 'कोई सक्रिय ऋण नहीं' : 'No Active Loan');
     const visibleLoanSubtitle = hasDisbursedLoan
         ? (activeLoanCount ? (isHindi ? 'पुनर्भुगतान उपलब्ध' : 'Repayment available') : (isHindi ? 'कोई बकाया नहीं' : 'No outstanding dues'))
         : hasPendingLoanJourney
@@ -518,7 +501,6 @@ function Dashboard() {
         || hasDisbursedLoan
     );
     const hasCurrentOffer = Number(user.currentOfferAmount || 0) > 0 && user.currentOfferEligible;
-    const displayedOfferAmount = DASHBOARD_PREVIEW_OFFER_AMOUNT;
     const displayedJourneyEntryAmount = DASHBOARD_PREVIEW_OFFER_AMOUNT;
     const displayedCongratsAmount = DASHBOARD_PREVIEW_OFFER_AMOUNT;
     const journeyCompletionStorageKey = getJourneyCompletionStorageKey(user.mobile);

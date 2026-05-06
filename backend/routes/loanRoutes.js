@@ -543,6 +543,24 @@ function registerLoanRoutes(app, deps) {
       const parsed = Number(value)
       return Number.isFinite(parsed) && parsed > 0 ? parsed : 0
     }
+    const readMetaNumber = (meta = {}, keys = []) => {
+      if (!meta || typeof meta !== 'object') return 0
+      for (const key of keys) {
+        const value = meta[key]
+        const parsed = toPositiveNumber(value)
+        if (parsed > 0) return parsed
+      }
+      return 0
+    }
+    const readMetaText = (meta = {}, keys = []) => {
+      if (!meta || typeof meta !== 'object') return ''
+      for (const key of keys) {
+        const value = meta[key]
+        const text = String(value || '').trim()
+        if (text) return text
+      }
+      return ''
+    }
 
     const ledgerSnapshot = await loanLedgerService.loadLedgerSnapshot(loanId)
     const collectionMeta = ledgerSnapshot?.latestCollection?.metadata || {}
@@ -628,9 +646,13 @@ function registerLoanRoutes(app, deps) {
 
     const fallbackSanctionedAmount = Number(
       collectionMeta.sanctionedAmount
+      || readMetaNumber(collectionMeta, ['sanctioned_amount', 'sanctionedAmount', 'principalAmount'])
       || collectionMeta.disbursedAmount
+      || readMetaNumber(collectionMeta, ['disbursed_amount', 'disbursedAmount'])
       || collectionCaseMeta.sanctionedAmount
+      || readMetaNumber(collectionCaseMeta, ['sanctioned_amount', 'sanctionedAmount', 'principalAmount'])
       || collectionCaseMeta.disbursedAmount
+      || readMetaNumber(collectionCaseMeta, ['disbursed_amount', 'disbursedAmount'])
       || collectionCaseRow?.sanctioned_amount
       || collectionCaseRow?.disbursed_amount
       || collectionCaseRow?.amount
@@ -643,30 +665,68 @@ function registerLoanRoutes(app, deps) {
       ? Number(row.processing_fee)
       : (Number.isFinite(Number(collectionCaseMeta.processingFee)) && Number(collectionCaseMeta.processingFee) > 0
         ? Number(collectionCaseMeta.processingFee)
-        : Math.round(fallbackSanctionedAmount * 0.10))
+        : (readMetaNumber(collectionMeta, ['processing_fee', 'processingFee']) > 0
+          ? readMetaNumber(collectionMeta, ['processing_fee', 'processingFee'])
+          : (readMetaNumber(collectionCaseMeta, ['processing_fee', 'processingFee']) > 0
+            ? readMetaNumber(collectionCaseMeta, ['processing_fee', 'processingFee'])
+            : Math.round(fallbackSanctionedAmount * 0.10))))
     const fallbackGstAmount = Number.isFinite(Number(row.gst_amount)) && Number(row.gst_amount) > 0
       ? Number(row.gst_amount)
       : (Number.isFinite(Number(collectionCaseMeta.gstAmount)) && Number(collectionCaseMeta.gstAmount) > 0
         ? Number(collectionCaseMeta.gstAmount)
-        : Math.round(fallbackProcessingFee * 0.18))
+        : (readMetaNumber(collectionMeta, ['gst_amount', 'gstAmount']) > 0
+          ? readMetaNumber(collectionMeta, ['gst_amount', 'gstAmount'])
+          : (readMetaNumber(collectionCaseMeta, ['gst_amount', 'gstAmount']) > 0
+            ? readMetaNumber(collectionCaseMeta, ['gst_amount', 'gstAmount'])
+            : Math.round(fallbackProcessingFee * 0.18))))
     let fallbackTotalInterestCharge = 0
     if (explicitTenureDays === fallbackTenureDays && Number.isFinite(Number(row.total_interest_charge)) && Number(row.total_interest_charge) > 0) {
       fallbackTotalInterestCharge = Number(row.total_interest_charge)
     } else if (Number.isFinite(Number(collectionCaseMeta.totalInterestCharge)) && Number(collectionCaseMeta.totalInterestCharge) > 0) {
       fallbackTotalInterestCharge = Number(collectionCaseMeta.totalInterestCharge)
+    } else if (readMetaNumber(collectionMeta, ['total_interest_charge', 'totalInterestCharge']) > 0) {
+      fallbackTotalInterestCharge = readMetaNumber(collectionMeta, ['total_interest_charge', 'totalInterestCharge'])
+    } else if (readMetaNumber(collectionCaseMeta, ['total_interest_charge', 'totalInterestCharge']) > 0) {
+      fallbackTotalInterestCharge = readMetaNumber(collectionCaseMeta, ['total_interest_charge', 'totalInterestCharge'])
     } else {
       fallbackTotalInterestCharge = toPositiveNumber(collectionCaseRow?.interest_amount)
     }
     const fallbackFinalDisbursement = Number(
       row.final_disbursement
       || collectionMeta.disbursedAmount
+      || readMetaNumber(collectionMeta, ['disbursed_amount', 'disbursedAmount'])
       || collectionCaseMeta.disbursedAmount
+      || readMetaNumber(collectionCaseMeta, ['disbursed_amount', 'disbursedAmount'])
       || collectionCaseRow?.disbursed_amount
       || latestDisbursal?.amount
       || collectionCaseRow?.amount
       || (fallbackSanctionedAmount - fallbackProcessingFee - fallbackGstAmount)
       || 0
     )
+    const fallbackTotalRepaymentAmount = Number.isFinite(Number(row.total_repayment_amount)) && Number(row.total_repayment_amount) > 0
+      ? Number(row.total_repayment_amount)
+      : (Number.isFinite(Number(collectionCaseMeta.totalRepaymentAmount)) && Number(collectionCaseMeta.totalRepaymentAmount) > 0
+        ? Number(collectionCaseMeta.totalRepaymentAmount)
+        : (readMetaNumber(collectionMeta, ['total_repayment_amount', 'totalRepaymentAmount']) > 0
+          ? readMetaNumber(collectionMeta, ['total_repayment_amount', 'totalRepaymentAmount'])
+          : (readMetaNumber(collectionCaseMeta, ['total_repayment_amount', 'totalRepaymentAmount']) > 0
+            ? readMetaNumber(collectionCaseMeta, ['total_repayment_amount', 'totalRepaymentAmount'])
+            : Math.max(toPositiveNumber(collectionCaseRow?.amount), Math.round(fallbackSanctionedAmount + fallbackTotalInterestCharge)))))
+    const fallbackRepaymentDate = row.repayment_date
+      || collectionMeta.dueDate
+      || readMetaText(collectionMeta, ['due_date', 'dueDate'])
+      || collectionCaseMeta.dueDate
+      || readMetaText(collectionCaseMeta, ['due_date', 'dueDate'])
+      || collectionCaseRow?.due_date
+      || null
+    const fallbackDisbursedAt = row.disbursed_at
+      || latestDisbursal?.createdAt
+      || collectionMeta.disbursedAt
+      || readMetaText(collectionMeta, ['disbursed_at', 'disbursedAt'])
+      || collectionCaseMeta.disbursedAt
+      || readMetaText(collectionCaseMeta, ['disbursed_at', 'disbursedAt'])
+      || collectionCaseRow?.disbursed_at
+      || null
 
     return {
       ...row,
@@ -676,13 +736,9 @@ function registerLoanRoutes(app, deps) {
       final_disbursement: fallbackFinalDisbursement,
       tenure_days: fallbackTenureDays,
       total_interest_charge: fallbackTotalInterestCharge,
-      total_repayment_amount: Number.isFinite(Number(row.total_repayment_amount)) && Number(row.total_repayment_amount) > 0
-        ? Number(row.total_repayment_amount)
-        : (Number.isFinite(Number(collectionCaseMeta.totalRepaymentAmount)) && Number(collectionCaseMeta.totalRepaymentAmount) > 0
-          ? Number(collectionCaseMeta.totalRepaymentAmount)
-          : Math.max(toPositiveNumber(collectionCaseRow?.amount), Math.round(fallbackSanctionedAmount + fallbackTotalInterestCharge))),
-      repayment_date: row.repayment_date || collectionMeta.dueDate || collectionCaseMeta.dueDate || collectionCaseRow?.due_date || null,
-      disbursed_at: row.disbursed_at || latestDisbursal?.createdAt || collectionMeta.disbursedAt || null
+      total_repayment_amount: fallbackTotalRepaymentAmount,
+      repayment_date: fallbackRepaymentDate,
+      disbursed_at: fallbackDisbursedAt
     }
   }
 

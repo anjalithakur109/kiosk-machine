@@ -157,6 +157,7 @@ const escapeSanctionHtml = (value) => String(value || '')
 
 const formatSanctionAmount = (amount) => `₹${Math.round(Number(amount || 0)).toLocaleString('en-IN')}`;
 const DEFAULT_LOAN_PRINCIPAL_AMOUNT = 10000;
+const OFFER_DETAILS_PREVIEW_MAX_AMOUNT = 100000;
 
 const shouldSuppressAaPopupMessage = (message) => {
     const normalized = String(message || '').trim().toLowerCase();
@@ -1472,7 +1473,7 @@ function LoanApplication() {
     }) || hasRecoveredSalarySignal;
     const offerDetailsPreviewAmount = approvedLimitAmount > 0
         ? approvedLimitAmount
-        : 0;
+        : OFFER_DETAILS_PREVIEW_MAX_AMOUNT;
 
     useEffect(() => {
         const camsAccount = buildMoneyoneAccountFromCamsProfile(fetchedData?.camsProfile);

@@ -24,6 +24,8 @@ const formatCurrentOfferReason = (offer) => {
     return [ruleCode, reason].filter(Boolean).join(': ');
 };
 
+const DECLINED_OFFER_MESSAGE = 'Your salary-based offer was declined, so we cannot show a loan amount right now.';
+
 const getCreditScoreMeta = (score) => {
     const numericScore = Number(score);
 
@@ -355,7 +357,7 @@ function Dashboard() {
         }
 
         declinedOfferLogoutHandledRef.current = true;
-        window.alert(offerReason || 'Your salary-based offer was declined. You will now be signed out.');
+        window.alert(DECLINED_OFFER_MESSAGE);
         clearUserSession();
         navigate('/login', { replace: true });
     }, [

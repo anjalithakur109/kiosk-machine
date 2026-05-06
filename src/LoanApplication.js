@@ -400,23 +400,7 @@ const buildAaCrifFallbackPopupMessage = (currentOffer) => {
 };
 
 const buildDeclinedOfferPopupMessage = (currentOffer) => {
-    const baseMessage = String(
-        currentOffer?.decisionExplanation ||
-        currentOffer?.displayReason ||
-        currentOffer?.reason ||
-        currentOffer?.manualSalaryAccountMessage ||
-        ''
-    ).trim();
-    if (!baseMessage) {
-        return 'Your salary-based offer was declined, so we cannot show a loan amount right now.';
-    }
-
-    const offeredAmount = Number(currentOffer?.offeredAmount || currentOffer?.amount || 0);
-    if (offeredAmount > 0) {
-        return `${baseMessage} Eligible amount: ₹${offeredAmount.toLocaleString('en-IN')}.`;
-    }
-
-    return `${baseMessage} We cannot show a loan amount right now.`;
+    return 'Your salary-based offer was declined, so we cannot show a loan amount right now.';
 };
 
 const AA_CRIF_LOADER_MESSAGE = 'No salary found in the provided account. Checking your eligibility from the CRIF report...';

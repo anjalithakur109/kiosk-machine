@@ -259,6 +259,12 @@ function Dashboard() {
     const declinedOfferLogoutHandledRef = useRef(false);
     const [user, setUser] = useState(() => {
         const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+        const storedLatestSanctionLetter = storedUser.latest_sanction_letter || null;
+        const storedLatestLoanJourney = storedUser.latest_loan_journey || null;
+        const storedLatestLoanJourneyStage = String(storedLatestLoanJourney?.stage || '').trim().toUpperCase();
+        const storedHasDisbursedLoan = Boolean(storedUser.has_disbursed_loan)
+            || Boolean(storedLatestSanctionLetter)
+            || storedLatestLoanJourneyStage === 'DISBURSED';
         return {
             id: storedUser.id || null,
             name: storedUser.full_name || 'User',
@@ -278,9 +284,9 @@ function Dashboard() {
             aadhaarMaskedUid: storedUser.aadhaar_verification?.maskedUid || storedUser.aadhaarMaskedUid || null,
             panAddress: storedUser.pan_address || storedUser.panAddress || storedUser.address || null,
             cibilScore: storedUser.cibil_score ?? null,
-            hasDisbursedLoan: Boolean(storedUser.has_disbursed_loan),
-            latestSanctionLetter: storedUser.has_disbursed_loan ? storedUser.latest_sanction_letter || null : null,
-            latestLoanJourney: storedUser.latest_loan_journey || null,
+            hasDisbursedLoan: storedHasDisbursedLoan,
+            latestSanctionLetter: storedLatestSanctionLetter,
+            latestLoanJourney: storedLatestLoanJourney,
             hasPendingLoanJourney: Boolean(storedUser.has_pending_loan_journey)
         };
     });
@@ -322,7 +328,9 @@ function Dashboard() {
                                 aadhaarMaskedUid: mergedUser.aadhaar_verification?.maskedUid || mergedUser.aadhaarMaskedUid || prev.aadhaarMaskedUid || null,
                                 panAddress: mergedUser.pan_address || mergedUser.panAddress || mergedUser.address || null,
                                 cibilScore: mergedUser.cibil_score ?? null,
-                                hasDisbursedLoan: Boolean(mergedUser.has_disbursed_loan),
+                                hasDisbursedLoan: Boolean(mergedUser.has_disbursed_loan)
+                                    || Boolean(mergedUser.latest_sanction_letter)
+                                    || String(mergedUser.latest_loan_journey?.stage || '').trim().toUpperCase() === 'DISBURSED',
                                 latestSanctionLetter: mergedUser.latest_sanction_letter || null,
                                 latestLoanJourney: mergedUser.latest_loan_journey || null,
                                 hasPendingLoanJourney: Boolean(mergedUser.has_pending_loan_journey)

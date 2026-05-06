@@ -20,6 +20,7 @@ function envBoolean(name, fallback) {
 const DEFAULT_ACTIVE_ENGINE_VERSION = envString('BRE_ENGINE_VERSION', ENGINE_VERSIONS.FINNCUBE_V2)
 const DEFAULT_SHADOW_ENGINE_VERSION = envString('BRE_SHADOW_ENGINE_VERSION', '')
 const DEFAULT_FALLBACK_TO_LEGACY = envBoolean('BRE_V2_FALLBACK_TO_LEGACY', true)
+const MIN_VERIFIED_SALARY = 25000
 
 function getFriendlyDecisionReason(decision = {}) {
   const ruleCode = String(decision?.ruleCode || '').trim().toUpperCase()
@@ -405,6 +406,70 @@ function resolveApprovedAmount(segment, snapshot, schema) {
 }
 
 function evaluateFinncubeV2(snapshot, schema = FINNCUBE_RULE_SCHEMA_V2) {
+  const monthlySalary = toNumber(snapshot?.monthlySalary ?? snapshot?.totalSalary)
+  if (monthlySalary === null) {
+    return {
+      engineVersion: ENGINE_VERSIONS.FINNCUBE_V2,
+      approved: false,
+      decisionStatus: 'DECLINED',
+      amount: 0,
+      offeredAmount: 0,
+      ruleCode: 'SP_004',
+      reason: getFriendlyDecisionReason({ ruleCode: 'SP_004' }),
+      segmentCode: null,
+      productCode: null,
+      pricing: {
+        interestType: 'PER_DAY',
+        interestPerDay: null,
+        processingFeePercent: null,
+        gstApplicable: Boolean(schema?.globalPolicies?.gstApplicableOnProcessingFee)
+      },
+      maxTenureDays: schema?.globalPolicies?.maxTenureDays || null,
+      reasons: [{
+        code: 'SP_004',
+        message: 'Salary could not be verified from the available AA or CRIF income records for this offer band.',
+        field: 'monthlySalary',
+        category: 'RULE_FAIL'
+      }],
+      checks: {
+        score: toNumber(snapshot.cibilScore),
+        matchedSegmentCode: null
+      }
+    }
+  }
+
+  if (monthlySalary < MIN_VERIFIED_SALARY) {
+    return {
+      engineVersion: ENGINE_VERSIONS.FINNCUBE_V2,
+      approved: false,
+      decisionStatus: 'DECLINED',
+      amount: 0,
+      offeredAmount: 0,
+      ruleCode: 'SP_001',
+      reason: getFriendlyDecisionReason({ ruleCode: 'SP_001' }),
+      segmentCode: null,
+      productCode: null,
+      pricing: {
+        interestType: 'PER_DAY',
+        interestPerDay: null,
+        processingFeePercent: null,
+        gstApplicable: Boolean(schema?.globalPolicies?.gstApplicableOnProcessingFee)
+      },
+      maxTenureDays: schema?.globalPolicies?.maxTenureDays || null,
+      reasons: [{
+        code: 'SP_001',
+        message: 'We could not approve this offer band because the verified income did not meet the minimum salary requirement.',
+        field: 'monthlySalary',
+        category: 'RULE_FAIL'
+      }],
+      checks: {
+        score: toNumber(snapshot.cibilScore),
+        matchedSegmentCode: null,
+        monthlySalary
+      }
+    }
+  }
+
   const matchedSegment = findMatchedSegment(schema, snapshot)
   const fallbackMissingDataBehavior = schema?.globalPolicies?.defaultMissingDataBehavior || 'INSUFFICIENT_DATA'
 

@@ -1433,11 +1433,12 @@ function LoanApplication() {
         </div>
     );
     const hasFreshAaProfile = isWithinLast24Hours(fetchedData?.camsProfile?.createdAt);
+    const hasRecoveredSalarySignal = Number(fetchedData?.currentOffer?.salaryAmount || 0) > 0;
     const hasVerifiedAaData = isAaVerified({
         aaStatus: fetchedData?.aaStatus,
         hasFreshAaProfile,
         moneyOneState
-    });
+    }) || hasRecoveredSalarySignal;
     const offerDetailsPreviewAmount = approvedLimitAmount > 0
         ? approvedLimitAmount
         : 0;

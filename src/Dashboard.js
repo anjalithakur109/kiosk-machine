@@ -435,21 +435,6 @@ function Dashboard() {
             ? String(latestSanctionLetter.repaymentDate).replace(/\D/g, '')
             : ''
     );
-    const latestSanctionLetterLooksCurrent = Boolean(
-        latestSanctionLetterHtml
-        && currentCustomerName
-        && currentSanctionLoanId
-        && latestSanctionLetterHtml.includes(currentCustomerName)
-        && latestSanctionLetterHtml.includes(currentSanctionLoanId)
-        && (
-            !currentSanctionAmountDigits
-            || latestSanctionLetterHtml.replace(/\D/g, '').includes(currentSanctionAmountDigits)
-        )
-        && (
-            !currentSanctionDateDigits
-            || latestSanctionLetterHtml.replace(/\D/g, '').includes(currentSanctionDateDigits)
-        )
-    );
     const hasDisbursedLoan = Boolean(user.hasDisbursedLoan) || repaymentState.loans.length > 0;
     const activeLoanCount = repaymentState.loans.filter((loan) => Number(loan.dueAmount || 0) > 0).length;
     const latestLoanJourneyStage = String(latestLoanJourney?.stage || '').trim().toUpperCase();
@@ -476,8 +461,9 @@ function Dashboard() {
         : hasPendingLoanJourney
             ? (isHindi ? 'डिस्बर्समेंट से पहले' : 'Before disbursement')
             : (isHindi ? 'कोई सक्रिय देनदारी नहीं' : 'No active liabilities');
-    const sanctionLetterPreviewHtml = hasDisbursedLoan && latestSanctionLetterLooksCurrent ? latestSanctionLetterHtml : '';
+    const sanctionLetterPreviewHtml = hasDisbursedLoan ? latestSanctionLetterHtml : '';
     const sanctionLetterPreviewUrl = latestSanctionLetter?.viewUrl || null;
+    const hasRenderableSanctionLetter = hasDisbursedLoan && Boolean(sanctionLetterPreviewHtml || sanctionLetterPreviewUrl);
     const hasCurrentOffer = Number(user.currentOfferAmount || 0) > 0 && user.currentOfferEligible;
     const displayedOfferAmount = hasCurrentOffer ? Number(user.currentOfferAmount || 0) : 0;
     const displayedJourneyEntryAmount = Number(user.marketingLimit || user.loanTarget || user.currentOfferAmount || 0) || 0;
@@ -1426,7 +1412,7 @@ function Dashboard() {
                             </div>
                         </div>
 
-                        {(latestSanctionLetter?.viewUrl || latestSanctionLetter?.html) ? (
+                        {hasRenderableSanctionLetter ? (
                             <div className="dashboard-panel" style={{ padding: '18px', background: '#fff' }}>
                                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
                                     <div>

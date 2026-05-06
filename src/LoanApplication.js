@@ -3383,13 +3383,9 @@ function LoanApplication() {
             console.error('Failed to clear stale journey progress before new application:', error);
         });
         if (approvedLimitAmount <= 0) {
-            showPopup(
-                hasCurrentOfferDecision && !hasBackendApprovedOffer
-                    ? buildDeclinedOfferPopupMessage(fetchedData?.currentOffer)
-                    : "No active offer is available right now. Please return to the dashboard and try again later.",
-                "error"
-            );
-            navigate('/dashboard');
+            setSelectedAmount(0);
+            setSelectedTenure(clampLoanTenureDays(30));
+            setStep(2);
             return;
         }
         setSelectedAmount(requestedAmount > 0 ? requestedAmount : approvedOfferAmount);
@@ -4613,7 +4609,41 @@ function LoanApplication() {
 
 
 
-                {step === 2 && (
+                {step === 2 && shouldShowDeclinedOfferState && (
+                    <div className="bank-details-section">
+                        <div className="summary-card" style={{ background: '#fff7ed', padding: '30px', borderRadius: '24px', border: '2px solid #fdba74' }}>
+                            <div style={{ fontSize: '3rem', marginBottom: '15px', textAlign: 'center' }}>⛔</div>
+                            <h3 style={{ fontSize: '1.5rem', color: '#9a3412', textAlign: 'center', marginBottom: '8px' }}>
+                                {isHindi ? 'ऑफर अस्वीकृत' : 'Offer Declined'}
+                            </h3>
+                            <p style={{ color: '#7c2d12', textAlign: 'center', marginBottom: '18px', lineHeight: 1.6 }}>
+                                {buildDeclinedOfferPopupMessage(fetchedData?.currentOffer)}
+                            </p>
+                            <div style={{ background: '#fff', border: '1px solid #fdba74', borderRadius: '16px', padding: '18px', marginBottom: '20px', color: '#7c2d12' }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
+                                    <span style={{ fontWeight: '700' }}>{isHindi ? 'आपका सिस्टम निर्णय' : 'System decision'}</span>
+                                    <strong>{currentOfferDecisionStatus || 'DECLINED'}</strong>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
+                                    <span style={{ fontWeight: '700' }}>{isHindi ? 'दिखाया गया ऑफर' : 'Shown offer'}</span>
+                                    <strong>{formatINR(0)}</strong>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                                    <span style={{ fontWeight: '700' }}>{isHindi ? 'अगला कदम' : 'Next step'}</span>
+                                    <strong>{isHindi ? 'डैशबोर्ड पर जाएं' : 'Return to dashboard'}</strong>
+                                </div>
+                            </div>
+                            <div style={{ display: 'flex', gap: '15px' }}>
+                                <button type="button" className="secondary-btn" onClick={() => setStep(1)} style={{ flex: 0.35, fontSize: '1rem', fontWeight: 600, letterSpacing: 0, textTransform: 'none' }}>Back</button>
+                                <button type="button" className="action-btn" onClick={handleBackToDashboard} style={{ flex: 1, marginTop: 0, fontSize: '1rem', fontWeight: 600, letterSpacing: 0, textTransform: 'none' }}>
+                                    {isHindi ? 'डैशबोर्ड पर जाएं' : 'Back to Dashboard'}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )}
+
+                {step === 2 && !shouldShowDeclinedOfferState && (
                     <div className="bank-details-section">
                         <form className="bank-form" onSubmit={handleBankDetailsSubmit} noValidate>
                             <div className="moneyone-panel">

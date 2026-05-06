@@ -416,6 +416,7 @@ function Dashboard() {
         error: ''
     });
     const [sanctionDownloadBusy, setSanctionDownloadBusy] = useState(false);
+    const [sanctionLetterIframeUrl, setSanctionLetterIframeUrl] = useState('');
     const [sanctionLetterIframeHtml, setSanctionLetterIframeHtml] = useState('');
     const creditScoreMetaBase = getCreditScoreMeta(user.cibilScore);
     const creditScoreMeta = {
@@ -475,17 +476,58 @@ function Dashboard() {
     const sanctionLetterPreviewUrl = latestSanctionLetter?.viewUrl || null;
     useEffect(() => {
         let cancelled = false;
+        let objectUrl = '';
+
+        const revokeObjectUrl = () => {
+            if (objectUrl) {
+                try {
+                    URL.revokeObjectURL(objectUrl);
+                } catch (_error) {
+                }
+                objectUrl = '';
+            }
+        };
+
+        const setIframeSourceFromHtml = (html) => {
+            const normalizedHtml = String(html || '').trim();
+            if (!normalizedHtml) {
+                revokeObjectUrl();
+                if (!cancelled) {
+                    setSanctionLetterIframeHtml('');
+                    setSanctionLetterIframeUrl('');
+                }
+                return;
+            }
+
+            if (!cancelled) {
+                setSanctionLetterIframeHtml(normalizedHtml);
+            }
+
+            revokeObjectUrl();
+            try {
+                objectUrl = URL.createObjectURL(new Blob([normalizedHtml], { type: 'text/html;charset=utf-8' }));
+                if (!cancelled) {
+                    setSanctionLetterIframeUrl(objectUrl);
+                }
+            } catch (_error) {
+                if (!cancelled) {
+                    setSanctionLetterIframeUrl('');
+                }
+            }
+        };
 
         const loadSanctionLetterIframeHtml = async () => {
             if (activeTab !== 'sanction-letter') return;
 
             if (sanctionLetterPreviewHtml) {
-                setSanctionLetterIframeHtml('');
+                setIframeSourceFromHtml(sanctionLetterPreviewHtml);
                 return;
             }
 
             if (!sanctionLetterPreviewUrl) {
+                revokeObjectUrl();
                 setSanctionLetterIframeHtml('');
+                setSanctionLetterIframeUrl('');
                 return;
             }
 
@@ -504,11 +546,12 @@ function Dashboard() {
 
                 const html = (await response.text()).trim();
                 if (!cancelled) {
-                    setSanctionLetterIframeHtml(html);
+                    setIframeSourceFromHtml(html);
                 }
             } catch (_error) {
                 if (!cancelled) {
                     setSanctionLetterIframeHtml('');
+                    setSanctionLetterIframeUrl('');
                 }
             }
         };
@@ -516,11 +559,12 @@ function Dashboard() {
         loadSanctionLetterIframeHtml();
         return () => {
             cancelled = true;
+            revokeObjectUrl();
         };
     }, [activeTab, sanctionLetterPreviewHtml, sanctionLetterPreviewUrl, latestSanctionLetter?.loanId]);
 
     const resolvedSanctionLetterIframeHtml = sanctionLetterPreviewHtml || sanctionLetterIframeHtml;
-    const hasRenderableSanctionLetter = hasDisbursedLoan && Boolean(resolvedSanctionLetterIframeHtml || sanctionLetterPreviewUrl);
+    const hasRenderableSanctionLetter = hasDisbursedLoan && Boolean(sanctionLetterIframeUrl || resolvedSanctionLetterIframeHtml || sanctionLetterPreviewUrl);
     const hasCurrentOffer = Number(user.currentOfferAmount || 0) > 0 && user.currentOfferEligible;
     const displayedOfferAmount = DASHBOARD_PREVIEW_OFFER_AMOUNT;
     const displayedJourneyEntryAmount = DASHBOARD_PREVIEW_OFFER_AMOUNT;
@@ -1505,8 +1549,8 @@ function Dashboard() {
                                 </div>
                                 <iframe
                                     title="Sanction Letter Preview"
-                                    src={resolvedSanctionLetterIframeHtml ? undefined : sanctionLetterPreviewUrl || undefined}
-                                    srcDoc={resolvedSanctionLetterIframeHtml || undefined}
+                                    src={sanctionLetterIframeUrl || sanctionLetterPreviewUrl || undefined}
+                                    srcDoc={sanctionLetterIframeUrl ? undefined : resolvedSanctionLetterIframeHtml || undefined}
                                     style={{
                                         width: '100%',
                                         minHeight: '1200px',

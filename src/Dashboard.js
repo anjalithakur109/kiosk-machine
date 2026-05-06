@@ -107,6 +107,7 @@ const PAYU_POPUP_NAME = 'payuHostedCheckout';
 const JOURNEY_COMPLETION_STORAGE_PREFIX = 'loanJourneyCompleted:';
 const DASHBOARD_CONGRATS_DISMISSED_PREFIX = 'dashboardCongratsDismissed:';
 const DASHBOARD_SIDEBAR_EXPANDED_STORAGE_KEY = 'dashboardSidebarExpanded';
+const DASHBOARD_PREVIEW_OFFER_AMOUNT = 100000;
 const getJourneyCompletionStorageKey = (mobile) => {
     const normalizedMobile = String(mobile || '').replace(/\D/g, '').trim();
     return normalizedMobile ? `${JOURNEY_COMPLETION_STORAGE_PREFIX}${normalizedMobile}` : '';
@@ -474,8 +475,8 @@ function Dashboard() {
     const hasRenderableSanctionLetter = hasDisbursedLoan && Boolean(sanctionLetterPreviewHtml || sanctionLetterPreviewUrl);
     const hasCurrentOffer = Number(user.currentOfferAmount || 0) > 0 && user.currentOfferEligible;
     const displayedOfferAmount = hasCurrentOffer ? Number(user.currentOfferAmount || 0) : 0;
-    const displayedJourneyEntryAmount = Number(user.marketingLimit || user.loanTarget || user.currentOfferAmount || 0) || 0;
-    const displayedCongratsAmount = Number(user.marketingLimit || user.loanTarget || user.currentOfferAmount || 0) || 0;
+    const displayedJourneyEntryAmount = Number(user.marketingLimit || user.loanTarget || user.currentOfferAmount || DASHBOARD_PREVIEW_OFFER_AMOUNT) || DASHBOARD_PREVIEW_OFFER_AMOUNT;
+    const displayedCongratsAmount = Number(user.marketingLimit || user.loanTarget || user.currentOfferAmount || DASHBOARD_PREVIEW_OFFER_AMOUNT) || DASHBOARD_PREVIEW_OFFER_AMOUNT;
     const journeyCompletionStorageKey = getJourneyCompletionStorageKey(user.mobile);
     const dashboardCongratsDismissedKey = getDashboardCongratsDismissedKey(user.mobile);
     const hasJourneyCompletionFlag = Boolean(

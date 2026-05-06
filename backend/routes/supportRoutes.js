@@ -73,6 +73,33 @@ function resolveOfferDecisionSalarySignal(row = {}) {
   }
 }
 
+function buildDefaultAaStatusPayload(sourceDb = null) {
+  return {
+    status: 'NOT_VERIFIED',
+    phase: 'NOT_VERIFIED',
+    label: 'Not Verified',
+    tone: 'idle',
+    helperMessage: 'Start CAMS bank verification to continue.',
+    sourceDb,
+    consentStatus: null,
+    consentId: null,
+    consentHandle: null,
+    hasFreshProfile: false,
+    hasPushData: false,
+    fiData: {
+      attempted: false,
+      status: null,
+      accountsDetected: 0,
+      transactionsDetected: 0,
+      salaryCreditCount: 0,
+      rawStatusCode: null,
+      rawMessage: null,
+      updatedAt: null
+    },
+    updatedAt: null
+  }
+}
+
 const DEMO_DISBURSAL_MOBILE = '9000000001'
 const DEMO_DISBURSAL_PAN = 'ABCDE1234F'
 const DEMO_DISBURSAL_AMOUNT = 50000
@@ -901,85 +928,93 @@ function registerSupportRoutes(app, deps) {
           && latestLoanJourneyStage !== 'DISBURSED'
           && !['PAID', 'OVERPAID', 'CLOSED'].includes(latestLoanJourneyPaymentStatus)
         )
-        let sanctionLetterRows = await db.query(
-          `SELECT loan_id, customer_name, customer_address, date_of_birth, email, mobile_number, pan_number, aadhaar_last4,
-                  sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days, selected_tenure_days, disbursed_at,
-                  total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code,
-                  sanction_letter_html, sanction_letter_sent_at, created_at
-           FROM loan_journeys
-           WHERE (user_id = ? OR mobile_number = ?)
-             AND UPPER(COALESCE(stage, '')) = 'DISBURSED'
-           ORDER BY created_at DESC, id DESC
-           LIMIT 10`,
-          [user.id, mobile]
-        )
-        let latestSanctionLetter = sanctionLetterRows.find((row) => hasMeaningfulSanctionLetterHtml(row?.sanction_letter_html)) || null
-        let latestSanctionLetterHtml = String(latestSanctionLetter?.sanction_letter_html || '').trim()
-
-        if (!latestSanctionLetter && sanctionLetterRows[0]) {
-          const renderedSanctionLetterHtml = buildRenderedSanctionLetterHtml(sanctionLetterRows[0])
-          if (renderedSanctionLetterHtml) {
-            latestSanctionLetter = sanctionLetterRows[0]
-            latestSanctionLetterHtml = renderedSanctionLetterHtml
-          }
-        }
-
-        if (!latestSanctionLetter) {
-          const ledgerLoanRows = await db.query(
-            `SELECT loan_id
-             FROM loan_ledger_entries
-             WHERE user_id = ?
-               AND entry_type IN ('DISBURSAL', 'COLLECTION_SNAPSHOT')
+        let latestSanctionLetter = null
+        let latestSanctionLetterHtml = ''
+        try {
+          let sanctionLetterRows = await db.query(
+            `SELECT loan_id, customer_name, customer_address, date_of_birth, email, mobile_number, pan_number, aadhaar_last4,
+                    sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days, selected_tenure_days, disbursed_at,
+                    total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code,
+                    sanction_letter_html, sanction_letter_sent_at, created_at
+             FROM loan_journeys
+             WHERE (user_id = ? OR mobile_number = ?)
+               AND UPPER(COALESCE(stage, '')) = 'DISBURSED'
              ORDER BY created_at DESC, id DESC
-             LIMIT 1`,
-            [user.id]
+             LIMIT 10`,
+            [user.id, mobile]
           )
-          const ledgerLoanId = String(ledgerLoanRows[0]?.loan_id || '').trim()
-          if (ledgerLoanId) {
-            const ledgerJourneyRows = await db.query(
-              `SELECT loan_id, sanction_letter_html, sanction_letter_sent_at, created_at
-               FROM loan_journeys
-               WHERE loan_id = ?
-                 AND UPPER(COALESCE(stage, '')) = 'DISBURSED'
+          latestSanctionLetter = sanctionLetterRows.find((row) => hasMeaningfulSanctionLetterHtml(row?.sanction_letter_html)) || null
+          latestSanctionLetterHtml = String(latestSanctionLetter?.sanction_letter_html || '').trim()
+
+          if (!latestSanctionLetter && sanctionLetterRows[0]) {
+            const renderedSanctionLetterHtml = buildRenderedSanctionLetterHtml(sanctionLetterRows[0])
+            if (renderedSanctionLetterHtml) {
+              latestSanctionLetter = sanctionLetterRows[0]
+              latestSanctionLetterHtml = renderedSanctionLetterHtml
+            }
+          }
+
+          if (!latestSanctionLetter) {
+            const ledgerLoanRows = await db.query(
+              `SELECT loan_id
+               FROM loan_ledger_entries
+               WHERE user_id = ?
+                 AND entry_type IN ('DISBURSAL', 'COLLECTION_SNAPSHOT')
+               ORDER BY created_at DESC, id DESC
                LIMIT 1`,
-              [ledgerLoanId]
+              [user.id]
             )
-            latestSanctionLetter = ledgerJourneyRows.find((row) => hasMeaningfulSanctionLetterHtml(row?.sanction_letter_html)) || null
-            if (!latestSanctionLetter) {
-              const ledgerDocumentRows = await db.query(
-                `SELECT sld.loan_id, sld.user_id, sld.sanction_letter_html, sld.generated_at AS sanction_letter_sent_at
-                 FROM sanction_letter_documents sld
-                 INNER JOIN loan_journeys lj ON lj.loan_id = sld.loan_id
-                 WHERE sld.loan_id = ?
-                   AND UPPER(COALESCE(lj.stage, '')) = 'DISBURSED'
-                 ORDER BY sld.updated_at DESC, sld.id DESC
+            const ledgerLoanId = String(ledgerLoanRows[0]?.loan_id || '').trim()
+            if (ledgerLoanId) {
+              const ledgerJourneyRows = await db.query(
+                `SELECT loan_id, sanction_letter_html, sanction_letter_sent_at, created_at
+                 FROM loan_journeys
+                 WHERE loan_id = ?
+                   AND UPPER(COALESCE(stage, '')) = 'DISBURSED'
                  LIMIT 1`,
                 [ledgerLoanId]
               )
-              latestSanctionLetter = ledgerDocumentRows.find((row) => hasMeaningfulSanctionLetterHtml(row?.sanction_letter_html)) || null
-              if (latestSanctionLetter) {
-                sanctionLetterRows = ledgerDocumentRows
+              latestSanctionLetter = ledgerJourneyRows.find((row) => hasMeaningfulSanctionLetterHtml(row?.sanction_letter_html)) || null
+              if (!latestSanctionLetter) {
+                const ledgerDocumentRows = await db.query(
+                  `SELECT sld.loan_id, sld.user_id, sld.sanction_letter_html, sld.generated_at AS sanction_letter_sent_at
+                   FROM sanction_letter_documents sld
+                   INNER JOIN loan_journeys lj ON lj.loan_id = sld.loan_id
+                   WHERE sld.loan_id = ?
+                     AND UPPER(COALESCE(lj.stage, '')) = 'DISBURSED'
+                   ORDER BY sld.updated_at DESC, sld.id DESC
+                   LIMIT 1`,
+                  [ledgerLoanId]
+                )
+                latestSanctionLetter = ledgerDocumentRows.find((row) => hasMeaningfulSanctionLetterHtml(row?.sanction_letter_html)) || null
+                if (latestSanctionLetter) {
+                  sanctionLetterRows = ledgerDocumentRows
+                }
+              } else {
+                sanctionLetterRows = ledgerJourneyRows
               }
-            } else {
-              sanctionLetterRows = ledgerJourneyRows
             }
           }
-        }
 
-        if (!latestSanctionLetter) {
-          sanctionLetterRows = await db.query(
-            `SELECT sld.loan_id, sld.sanction_letter_html, sld.generated_at AS sanction_letter_sent_at
-             FROM sanction_letter_documents sld
-             INNER JOIN loan_journeys lj ON lj.loan_id = sld.loan_id
-             WHERE sld.user_id = ?
-               AND UPPER(COALESCE(lj.stage, '')) = 'DISBURSED'
-               AND sld.sanction_letter_html IS NOT NULL
-               AND TRIM(sld.sanction_letter_html) <> ''
-             ORDER BY sld.updated_at DESC, sld.id DESC
-             LIMIT 10`,
-            [user.id]
-          )
-          latestSanctionLetter = sanctionLetterRows.find((row) => hasMeaningfulSanctionLetterHtml(row?.sanction_letter_html)) || null
+          if (!latestSanctionLetter) {
+            sanctionLetterRows = await db.query(
+              `SELECT sld.loan_id, sld.sanction_letter_html, sld.generated_at AS sanction_letter_sent_at
+               FROM sanction_letter_documents sld
+               INNER JOIN loan_journeys lj ON lj.loan_id = sld.loan_id
+               WHERE sld.user_id = ?
+                 AND UPPER(COALESCE(lj.stage, '')) = 'DISBURSED'
+                 AND sld.sanction_letter_html IS NOT NULL
+                 AND TRIM(sld.sanction_letter_html) <> ''
+               ORDER BY sld.updated_at DESC, sld.id DESC
+               LIMIT 10`,
+              [user.id]
+            )
+            latestSanctionLetter = sanctionLetterRows.find((row) => hasMeaningfulSanctionLetterHtml(row?.sanction_letter_html)) || null
+          }
+        } catch (error) {
+          console.error('Sanction letter resolution error:', error.message)
+          latestSanctionLetter = null
+          latestSanctionLetterHtml = ''
         }
 
         let aadhaarLast4 = null
@@ -1036,22 +1071,27 @@ function registerSupportRoutes(app, deps) {
             }
           }
         }
-        const aaStatusPayload = await buildAaStatusPayload({
-          db,
-          user,
-          mobile,
-          getLatestCamsSalaryProfile,
-          queryWebhookDb,
-          parseJsonObject,
-          buildCamsProcessedDataModel,
-          buildCamsSalaryProfile,
-          getLatestCamsPushDataRecord,
-          getSimpleAaStatus,
-          SIMPLE_AA_STATUS,
-          GENERAL_WEBHOOK_DB_NAME,
-          isWithinLast24Hours,
-          logAaEvent
-        })
+        let aaStatusPayload = buildDefaultAaStatusPayload(GENERAL_WEBHOOK_DB_NAME)
+        try {
+          aaStatusPayload = await buildAaStatusPayload({
+            db,
+            user,
+            mobile,
+            getLatestCamsSalaryProfile,
+            queryWebhookDb,
+            parseJsonObject,
+            buildCamsProcessedDataModel,
+            buildCamsSalaryProfile,
+            getLatestCamsPushDataRecord,
+            getSimpleAaStatus,
+            SIMPLE_AA_STATUS,
+            GENERAL_WEBHOOK_DB_NAME,
+            isWithinLast24Hours,
+            logAaEvent
+          })
+        } catch (error) {
+          console.error('AA status payload build error:', error.message)
+        }
         const latestCamsProfile = aaStatusPayload.camsProfile
         const resolvedAadhaarLast4 = aadhaarLast4 || latestCamsProfile?.aadhaarLast4 || null
         const latestCreditReport = creditBureauRows[0] || null
@@ -1130,14 +1170,19 @@ function registerSupportRoutes(app, deps) {
               dateOfBirth: panRows[0]?.dob || null
             }
           : { dateOfBirth: panRows[0]?.dob || null }
-        const aaSignals = await getRecentCamsSalarySignal({
-          mobileNumber: mobile,
-          panNumber: user.pan_number || '',
-          latestCamsProfile,
-          queryWebhookDb,
-          getLatestCamsSalaryProfile: async () => latestCamsProfile,
-          parseJsonObject
-        })
+        let aaSignals = null
+        try {
+          aaSignals = await getRecentCamsSalarySignal({
+            mobileNumber: mobile,
+            panNumber: user.pan_number || '',
+            latestCamsProfile,
+            queryWebhookDb,
+            getLatestCamsSalaryProfile: async () => latestCamsProfile,
+            parseJsonObject
+          })
+        } catch (error) {
+          console.error('AA salary signal lookup error:', error.message)
+        }
         const latestOfferSalaryRows = await db.query(
           `SELECT salary_amount, salary_source, salary_detection_mode, created_at
            FROM offer_decision_audit_logs
@@ -1161,65 +1206,94 @@ function registerSupportRoutes(app, deps) {
             hasProvidedAaAccount: Boolean(latestCamsProfile)
           }
         })
-        const breConfig = await getBreRuleConfigFromDb()
-        const brePassRow = await findActiveBrePass({
-          userId: user.id || null,
-          mobileNumber: mobile,
-          panNumber: user.pan_number || null,
-          sourceContext: 'user_data_current_offer',
-          engineVersion: ACTIVE_BRE_ENGINE_VERSION
-        })
-        const {
-          underwritingSnapshot: effectiveUnderwritingSnapshot,
-          appliedOverrides: brePassFeatureOverrides
-        } = applyBrePassToUnderwritingSnapshot(underwritingSnapshot, brePassRow)
-        const { decision: rawCurrentOfferDecision, activeEngineVersion } = evaluateEligibilityDecision({
-          creditReport: breInput,
-          legacyConfig: breConfig,
-          underwritingSnapshot: effectiveUnderwritingSnapshot,
-          fallbackToLegacyOnInsufficientData: false
-        })
-        const currentOfferDecision = normalizeFinalOfferDecision(applyBrePassToDecision(rawCurrentOfferDecision, brePassRow), {
-          underwritingSnapshot: effectiveUnderwritingSnapshot,
-          creditScore: latestCreditReport?.creditScore ?? resolvedCibilScore ?? null,
-          salaryAmount: resolvedAaSignals?.monthlySalary ?? effectiveUnderwritingSnapshot?.monthlySalary ?? effectiveUnderwritingSnapshot?.totalSalary ?? null,
-          salarySource: resolvedAaSignals?.salarySource || effectiveUnderwritingSnapshot?.salarySource || null,
-          salaryDetectionMode: resolvedAaSignals?.salaryDetectionMode || effectiveUnderwritingSnapshot?.salaryDetectionMode || null
-        })
+        let breConfig = null
+        let brePassRow = null
+        let effectiveUnderwritingSnapshot = underwritingSnapshot
+        let brePassFeatureOverrides = {}
+        let rawCurrentOfferDecision = null
+        let activeEngineVersion = ACTIVE_BRE_ENGINE_VERSION
+        let currentOfferDecision = {
+          approved: false,
+          offeredAmount: 0,
+          amount: 0,
+          isEligible: false,
+          decisionStatus: 'DECLINED',
+          ruleCode: 'FALLBACK_EVALUATION_ERROR',
+          reason: 'Could not evaluate current offer right now',
+          displayReason: 'Could not evaluate current offer right now',
+          pricing: null,
+          maxTenureDays: null
+        }
+        try {
+          breConfig = await getBreRuleConfigFromDb()
+          brePassRow = await findActiveBrePass({
+            userId: user.id || null,
+            mobileNumber: mobile,
+            panNumber: user.pan_number || null,
+            sourceContext: 'user_data_current_offer',
+            engineVersion: ACTIVE_BRE_ENGINE_VERSION
+          })
+          ({
+            underwritingSnapshot: effectiveUnderwritingSnapshot,
+            appliedOverrides: brePassFeatureOverrides
+          } = applyBrePassToUnderwritingSnapshot(underwritingSnapshot, brePassRow))
+          ({
+            decision: rawCurrentOfferDecision,
+            activeEngineVersion
+          } = evaluateEligibilityDecision({
+            creditReport: breInput,
+            legacyConfig: breConfig,
+            underwritingSnapshot: effectiveUnderwritingSnapshot,
+            fallbackToLegacyOnInsufficientData: false
+          }))
+          currentOfferDecision = normalizeFinalOfferDecision(applyBrePassToDecision(rawCurrentOfferDecision, brePassRow), {
+            underwritingSnapshot: effectiveUnderwritingSnapshot,
+            creditScore: latestCreditReport?.creditScore ?? resolvedCibilScore ?? null,
+            salaryAmount: resolvedAaSignals?.monthlySalary ?? effectiveUnderwritingSnapshot?.monthlySalary ?? effectiveUnderwritingSnapshot?.totalSalary ?? null,
+            salarySource: resolvedAaSignals?.salarySource || effectiveUnderwritingSnapshot?.salarySource || null,
+            salaryDetectionMode: resolvedAaSignals?.salaryDetectionMode || effectiveUnderwritingSnapshot?.salaryDetectionMode || null
+          })
+        } catch (error) {
+          console.error('Current offer evaluation error:', error.message)
+        }
         const currentOfferedAmount = Number(currentOfferDecision?.offeredAmount || currentOfferDecision?.amount || 0)
-        await insertOfferDecisionAuditLog({
-          userId: user.id || null,
-          mobileNumber: mobile,
-          panNumber: user.pan_number || null,
-          sourceContext: 'user_data_current_offer',
-          engineVersion: currentOfferDecision?.engineVersion || null,
-          approved: Boolean(currentOfferDecision?.approved),
-          offeredAmount: currentOfferedAmount,
-          decisionStatus: currentOfferDecision?.decisionStatus || null,
-          ruleCode: currentOfferDecision?.ruleCode || null,
-          reason: currentOfferDecision?.reason || null,
-          segmentCode: currentOfferDecision?.segment || currentOfferDecision?.segmentCode || null,
-          productCode: currentOfferDecision?.product || currentOfferDecision?.productCode || null,
-          creditScore: latestCreditReport?.creditScore ?? null,
-          salaryAmount: resolvedAaSignals?.monthlySalary ?? effectiveUnderwritingSnapshot?.salaryAmount ?? null,
-          salarySource: resolvedAaSignals?.salarySource || effectiveUnderwritingSnapshot?.salarySource || null,
-          salaryDetectionMode: resolvedAaSignals?.salaryDetectionMode || null,
-          underwritingSnapshot: effectiveUnderwritingSnapshot,
-          decisionPayload: currentOfferDecision,
-          metadata: {
-            route: '/api/user-data',
-            inquiryRefNo: latestCreditReport?.inquiryRefNo || null,
-            bureauStatus: latestCreditReport?.bureauStatus || null,
-            activeEngineVersion,
-            aaStatus: aaStatusPayload?.status || null,
-            aaPhase: aaStatusPayload?.phase || null,
-            brePassApplied: Boolean(brePassRow),
-            brePassId: brePassRow?.id || null,
-            brePassMode: brePassRow?.pass_mode || null,
-            brePassFeatureOverridesApplied: Object.keys(brePassFeatureOverrides || {}).length > 0,
-            brePassFeatureOverrideFields: Object.keys(brePassFeatureOverrides || {})
-          }
-        })
+        try {
+          await insertOfferDecisionAuditLog({
+            userId: user.id || null,
+            mobileNumber: mobile,
+            panNumber: user.pan_number || null,
+            sourceContext: 'user_data_current_offer',
+            engineVersion: currentOfferDecision?.engineVersion || null,
+            approved: Boolean(currentOfferDecision?.approved),
+            offeredAmount: currentOfferedAmount,
+            decisionStatus: currentOfferDecision?.decisionStatus || null,
+            ruleCode: currentOfferDecision?.ruleCode || null,
+            reason: currentOfferDecision?.reason || null,
+            segmentCode: currentOfferDecision?.segment || currentOfferDecision?.segmentCode || null,
+            productCode: currentOfferDecision?.product || currentOfferDecision?.productCode || null,
+            creditScore: latestCreditReport?.creditScore ?? null,
+            salaryAmount: resolvedAaSignals?.monthlySalary ?? effectiveUnderwritingSnapshot?.salaryAmount ?? null,
+            salarySource: resolvedAaSignals?.salarySource || effectiveUnderwritingSnapshot?.salarySource || null,
+            salaryDetectionMode: resolvedAaSignals?.salaryDetectionMode || null,
+            underwritingSnapshot: effectiveUnderwritingSnapshot,
+            decisionPayload: currentOfferDecision,
+            metadata: {
+              route: '/api/user-data',
+              inquiryRefNo: latestCreditReport?.inquiryRefNo || null,
+              bureauStatus: latestCreditReport?.bureauStatus || null,
+              activeEngineVersion,
+              aaStatus: aaStatusPayload?.status || null,
+              aaPhase: aaStatusPayload?.phase || null,
+              brePassApplied: Boolean(brePassRow),
+              brePassId: brePassRow?.id || null,
+              brePassMode: brePassRow?.pass_mode || null,
+              brePassFeatureOverridesApplied: Object.keys(brePassFeatureOverrides || {}).length > 0,
+              brePassFeatureOverrideFields: Object.keys(brePassFeatureOverrides || {})
+            }
+          })
+        } catch (error) {
+          console.error('Offer decision audit log error:', error.message)
+        }
 
         res.json({
           success: true,

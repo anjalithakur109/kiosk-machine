@@ -200,6 +200,15 @@ function registerAuthRoutes(app, deps) {
     }
   }
 
+  async function getSafeLatestSanctionLetterSummary(args) {
+    try {
+      return await getLatestSanctionLetterSummary(args)
+    } catch (error) {
+      console.error('Sanction letter summary lookup error:', error.message)
+      return null
+    }
+  }
+
   function buildPanVerificationFromStoredRow(row = {}, fallbackPan = null) {
     const panNumber = normalizePan(row.pan || fallbackPan || '')
     if (!panNumber) return null
@@ -1059,7 +1068,7 @@ function registerAuthRoutes(app, deps) {
             approved: Boolean(offerDecision?.approved) && offerDecision?.ruleCode !== 'AGE_ABOVE_LIMIT'
           })
         };
-        const latestSanctionLetter = await getLatestSanctionLetterSummary({
+        const latestSanctionLetter = await getSafeLatestSanctionLetterSummary({
           userId: targetUser.id,
           mobile: loginMobileForDb
         })
@@ -1289,7 +1298,7 @@ function registerAuthRoutes(app, deps) {
             approved: Boolean(offerDecision?.approved) && offerDecision?.ruleCode !== 'AGE_ABOVE_LIMIT'
           })
         };
-        const latestSanctionLetter = await getLatestSanctionLetterSummary({
+        const latestSanctionLetter = await getSafeLatestSanctionLetterSummary({
           userId: insertResult.insertId,
           mobile: loginMobileForDb
         })

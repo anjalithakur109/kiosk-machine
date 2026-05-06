@@ -92,6 +92,13 @@ function registerLoanRoutes(app, deps) {
     .replace(/[^A-Z]/g, '')
     .trim()
 
+  const escapeHtml = (value) => String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+
   const namesMatch = (left, right) => {
     const normalizedLeft = normalizeIdentityName(left)
     const normalizedRight = normalizeIdentityName(right)
@@ -313,6 +320,134 @@ function registerLoanRoutes(app, deps) {
 </head>
 <body>${previewBody || body}</body>
 </html>`
+  }
+
+  const buildSanctionLetterPreviewHtmlDocument = (html, loanId, row = {}) => {
+    const body = String(html || '').trim()
+    const safeLoanId = String(loanId || '').trim() || 'sanction-letter'
+    const previewText = extractSanctionLetterPreviewText(body)
+    const customerName = String(row.customer_name || '').trim() || 'Customer'
+    const sanctionedAmount = Number(row.sanctioned_amount || row.final_disbursement || 0)
+    const repaymentDate = String(row.repayment_date || '').trim() || 'N/A'
+    const disbursedAt = String(row.disbursed_at || '').trim() || 'N/A'
+    return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sanction Letter ${escapeHtml(safeLoanId)}</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #f8fafc;
+      color: #0f172a;
+      font-family: Georgia, "Times New Roman", serif;
+    }
+    body {
+      padding: 24px;
+    }
+    .shell {
+      max-width: 960px;
+      margin: 0 auto;
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 18px;
+      box-shadow: 0 8px 30px rgba(15, 23, 42, 0.08);
+      overflow: hidden;
+    }
+    .hero {
+      padding: 24px 28px;
+      background: linear-gradient(135deg, #7c2d12 0%, #ea580c 100%);
+      color: #fff;
+    }
+    .hero h1 {
+      margin: 0;
+      font-size: 30px;
+      letter-spacing: 0.06em;
+    }
+    .hero p {
+      margin: 8px 0 0;
+      opacity: 0.9;
+      line-height: 1.6;
+    }
+    .meta {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px;
+      padding: 20px 28px 0;
+      color: #334155;
+      font-family: Arial, sans-serif;
+      font-size: 14px;
+    }
+    .meta div {
+      padding: 12px 14px;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      background: #f8fafc;
+    }
+    .preview {
+      margin: 24px 28px 28px;
+      padding: 22px;
+      border: 1px solid #cbd5e1;
+      border-radius: 14px;
+      background: #fff;
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 15px;
+      line-height: 1.8;
+      white-space: pre-wrap;
+      word-break: break-word;
+      min-height: 240px;
+    }
+    .footer {
+      padding: 0 28px 28px;
+      color: #64748b;
+      font-family: Arial, sans-serif;
+      font-size: 13px;
+      line-height: 1.7;
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="hero">
+      <h1>SANCTION LETTER</h1>
+      <p>Loan ID: ${escapeHtml(safeLoanId)} | Borrower: ${escapeHtml(customerName)}</p>
+    </div>
+    <div class="meta">
+      <div><strong>Sanctioned Amount</strong><br/>INR ${Number.isFinite(sanctionedAmount) ? sanctionedAmount.toLocaleString('en-IN') : '0'}</div>
+      <div><strong>Disbursed At</strong><br/>${escapeHtml(disbursedAt)}</div>
+      <div><strong>Repayment Date</strong><br/>${escapeHtml(repaymentDate)}</div>
+      <div><strong>Status</strong><br/>Preview</div>
+    </div>
+    <div class="preview">${escapeHtml(previewText || 'Sanction letter text is available, but preview text could not be extracted.')}</div>
+    <div class="footer">
+      This is a compact browser-safe preview of the sanction letter. Use the PDF download option for the full formatted document.
+    </div>
+  </div>
+</body>
+</html>`
+  }
+
+  const extractSanctionLetterPreviewText = (html = '') => {
+    const body = String(html || '').trim()
+    if (!body) return ''
+
+    const extractedBody = /^<!doctype/i.test(body) || /^<html[\s>]/i.test(body)
+      ? (body.match(/<body[^>]*>([\s\S]*?)<\/body>/i)?.[1] || body)
+      : body
+
+    return extractedBody
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<!--[\s\S]*?-->/g, ' ')
+      .replace(/<img\b[^>]*>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/\s+\n/g, '\n')
+      .replace(/\n\s+/g, '\n')
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim()
   }
 
   const stripLargeSanctionLetterEmbeddedAssets = (html = '') => {
@@ -2726,7 +2861,7 @@ function registerLoanRoutes(app, deps) {
         })
       }
 
-      return res.type('html').send(buildSanctionLetterHtmlDocument(html, loanId))
+      return res.type('html').send(buildSanctionLetterPreviewHtmlDocument(html, loanId, renderRow))
     } catch (error) {
       console.error('[SANCTION_VIEW] Error', { loanId, error: error.message })
       return res.status(500).json({

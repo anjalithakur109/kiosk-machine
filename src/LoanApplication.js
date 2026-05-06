@@ -160,6 +160,18 @@ const formatSanctionAmount = (amount) => `₹${Math.round(Number(amount || 0)).t
 const DEFAULT_LOAN_PRINCIPAL_AMOUNT = 10000;
 const DEFAULT_LOAN_MAX_AMOUNT = 100000;
 
+const shouldSuppressAaPopupMessage = (message) => {
+    const normalized = String(message || '').trim().toLowerCase();
+    return Boolean(
+        normalized
+        && (
+            normalized.includes('periodic consent is not provided')
+            || normalized.includes('consent for the periodic is not provided')
+            || (normalized.includes('periodic') && normalized.includes('not provided') && normalized.includes('consent'))
+        )
+    );
+};
+
 const toPositiveNumber = (value) => {
     const numeric = Number(value);
     return Number.isFinite(numeric) && numeric > 0 ? numeric : null;
@@ -1521,7 +1533,10 @@ function LoanApplication() {
         return false;
     };
     const validateEnteredAccountAgainstCamsEvent = useEffectEvent(() => validateEnteredAccountAgainstCams());
-    const showPopup = (message, type = 'info') => setPopup({ show: true, message: getDisplayMessage(message), type });
+    const showPopup = (message, type = 'info') => {
+        if (shouldSuppressAaPopupMessage(message)) return;
+        setPopup({ show: true, message: getDisplayMessage(message), type });
+    };
     const closePopup = () => setPopup((p) => (p.type === 'loading' ? p : { ...p, show: false }));
     const closeMoneyOneModal = () => {
         setMoneyOneModal({ open: false, url: '' });

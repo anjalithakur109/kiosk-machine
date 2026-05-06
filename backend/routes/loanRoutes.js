@@ -565,10 +565,10 @@ function registerLoanRoutes(app, deps) {
     const ledgerSnapshot = await loanLedgerService.loadLedgerSnapshot(loanId)
     const collectionMeta = ledgerSnapshot?.latestCollection?.metadata || {}
     const latestDisbursal = ledgerSnapshot?.latestDisbursal || null
-    const collectionCaseRows = await db.query(
-      `SELECT
+      const collectionCaseRows = await db.query(
+        `SELECT
           cc.id,
-          cc.amount,
+          cc.total_outstanding AS amount,
           cc.sanctioned_amount,
           cc.disbursed_amount,
           cc.interest_amount,
@@ -1413,7 +1413,7 @@ function registerLoanRoutes(app, deps) {
           cc.status AS collection_status,
           JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.bucketCode')) AS bucket_code,
           JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.daysPastDue')) AS days_past_due,
-          cc.amount AS collection_total_outstanding,
+          cc.total_outstanding AS collection_total_outstanding,
           JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.principalOutstanding')) AS collection_principal_outstanding,
           JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.interestOutstanding')) AS collection_interest_outstanding,
           JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.chargesOutstanding')) AS collection_charges_outstanding,

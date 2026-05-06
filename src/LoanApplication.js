@@ -2076,9 +2076,10 @@ function LoanApplication() {
         }
 
         setAaTrackerNow(Date.now());
+        // Keep the AA status clock in sync with the polling cadence to avoid a jittery UI.
         const timer = window.setInterval(() => {
             setAaTrackerNow(Date.now());
-        }, 1000);
+        }, AA_STATUS_POLL_INTERVAL_MS);
 
         return () => {
             window.clearInterval(timer);

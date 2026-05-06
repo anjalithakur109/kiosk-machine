@@ -269,6 +269,7 @@ function Dashboard() {
             currentOfferEligible: Boolean(storedUser.current_offer?.isEligible) || (Number(storedUser.current_offer?.offeredAmount) || Number(storedUser.current_offer?.amount) || 0) > 0,
             currentOfferDecisionStatus: String(storedUser.current_offer?.decisionStatus || '').trim().toUpperCase(),
             currentOfferReason: formatCurrentOfferReason(storedUser.current_offer),
+            aaStatusPhase: String(storedUser.aa_status?.phase || '').trim().toUpperCase(),
             profilePic: storedUser.profile_pic_url || null,
             panNumber: storedUser.pan_number || '--',
             dob: storedUser.dob || null,
@@ -316,6 +317,7 @@ function Dashboard() {
                                 currentOfferEligible: backendOfferEligible,
                                 currentOfferDecisionStatus: backendOfferDecisionStatus,
                                 currentOfferReason: formatCurrentOfferReason(mergedUser.current_offer),
+                                aaStatusPhase: String(mergedUser.aa_status?.phase || prev.aaStatusPhase || '').trim().toUpperCase(),
                                 aadhaarLast4: mergedUser.aadhaar_last4 || null,
                                 aadhaarMaskedUid: mergedUser.aadhaar_verification?.maskedUid || mergedUser.aadhaarMaskedUid || prev.aadhaarMaskedUid || null,
                                 panAddress: mergedUser.pan_address || mergedUser.panAddress || mergedUser.address || null,
@@ -342,13 +344,17 @@ function Dashboard() {
         const decisionStatus = String(user.currentOfferDecisionStatus || '').trim().toUpperCase();
         const offerAmount = Number(user.currentOfferAmount || 0);
         const offerReason = String(user.currentOfferReason || '').trim();
+        const aaStatusPhase = String(user.aaStatusPhase || '').trim().toUpperCase();
         const shouldLogoutForDeclinedOffer = Boolean(
+            aaStatusPhase === 'VERIFIED'
+            && (
             decisionStatus === 'DECLINED'
             || (
                 offerAmount === 0
                 && !user.currentOfferEligible
                 && offerReason
                 && offerReason !== '--'
+            )
             )
         );
 
@@ -365,7 +371,8 @@ function Dashboard() {
         user.currentOfferAmount,
         user.currentOfferEligible,
         user.currentOfferDecisionStatus,
-        user.currentOfferReason
+        user.currentOfferReason,
+        user.aaStatusPhase
     ]);
 
     const [activeTab, setActiveTab] = useState('dashboard');

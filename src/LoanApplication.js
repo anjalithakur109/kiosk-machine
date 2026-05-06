@@ -1011,17 +1011,6 @@ function LoanApplication() {
     const gstApplicableOnProcessingFee = currentOfferPricing?.gstApplicable !== false;
     const processingFeePercentLabel = `${Math.round(processingFeeRate * 100)}%`;
     const interestPerDayLabel = `${interestPerDayRate >= 1 ? interestPerDayRate : interestPerDayRate * 100}%`;
-    const logoutDueToDeclinedOffer = useCallback((offer) => {
-        if (declinedOfferLogoutHandledRef.current) return;
-        declinedOfferLogoutHandledRef.current = true;
-
-        showPopup(buildDeclinedOfferPopupMessage(offer), 'error');
-        window.setTimeout(() => {
-            clearPersistedLoanApplicationState();
-            clearUserSession();
-            navigate('/login', { replace: true });
-        }, 2200);
-    }, [navigate, showPopup]);
     const resolvedDisbursementBankName = String(
         loanJourney?.bankName ||
         moneyOneState.selectedAccount?.bank ||
@@ -1029,13 +1018,6 @@ function LoanApplication() {
         selectedOffer?.bank ||
         ''
     ).trim();
-
-    useEffect(() => {
-        if (!shouldShowDeclinedOfferState || !fetchedData?.currentOffer) {
-            return;
-        }
-        logoutDueToDeclinedOffer(fetchedData.currentOffer);
-    }, [shouldShowDeclinedOfferState, fetchedData?.currentOffer, logoutDueToDeclinedOffer]);
 
     const calculationAnchorDate = new Date();
     const loanDate = new Date(calculationAnchorDate);
@@ -1574,6 +1556,23 @@ function LoanApplication() {
         if (shouldSuppressAaPopupMessage(message)) return;
         setPopup({ show: true, message: getDisplayMessage(message), type });
     };
+    const logoutDueToDeclinedOffer = useCallback((offer) => {
+        if (declinedOfferLogoutHandledRef.current) return;
+        declinedOfferLogoutHandledRef.current = true;
+
+        showPopup(buildDeclinedOfferPopupMessage(offer), 'error');
+        window.setTimeout(() => {
+            clearPersistedLoanApplicationState();
+            clearUserSession();
+            navigate('/login', { replace: true });
+        }, 2200);
+    }, [navigate, showPopup]);
+    useEffect(() => {
+        if (!shouldShowDeclinedOfferState || !fetchedData?.currentOffer) {
+            return;
+        }
+        logoutDueToDeclinedOffer(fetchedData.currentOffer);
+    }, [shouldShowDeclinedOfferState, fetchedData?.currentOffer, logoutDueToDeclinedOffer]);
     const closePopup = () => setPopup((p) => (p.type === 'loading' ? p : { ...p, show: false }));
     const closeMoneyOneModal = () => {
         setMoneyOneModal({ open: false, url: '' });

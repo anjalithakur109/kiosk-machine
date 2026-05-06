@@ -417,6 +417,7 @@ function Dashboard() {
     });
     const [sanctionDownloadBusy, setSanctionDownloadBusy] = useState(false);
     const [sanctionLetterPreviewDocument, setSanctionLetterPreviewDocument] = useState('');
+    const [sanctionLetterPreviewText, setSanctionLetterPreviewText] = useState('');
     const creditScoreMetaBase = getCreditScoreMeta(user.cibilScore);
     const creditScoreMeta = {
         ...creditScoreMetaBase,
@@ -473,12 +474,29 @@ function Dashboard() {
             : (isHindi ? 'कोई सक्रिय देनदारी नहीं' : 'No active liabilities');
     const sanctionLetterPreviewHtml = hasDisbursedLoan ? latestSanctionLetterHtml : '';
     const sanctionLetterPreviewUrl = latestSanctionLetter?.viewUrl || null;
+    const sanitizeSanctionLetterHtmlToText = (html) => {
+        const raw = String(html || '').trim();
+        if (!raw) return '';
+        const withoutScripts = raw.replace(/<script[\s\S]*?<\/script>/gi, ' ');
+        const withoutStyles = withoutScripts.replace(/<style[\s\S]*?<\/style>/gi, ' ');
+        const textOnly = withoutStyles
+            .replace(/<\/(p|div|section|article|tr|li|h\d|table)>/gi, '\n')
+            .replace(/<br\s*\/?>/gi, '\n')
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/&nbsp;/gi, ' ')
+            .replace(/\s+\n/g, '\n')
+            .replace(/\n\s+/g, '\n')
+            .replace(/[ \t]{2,}/g, ' ')
+            .trim();
+        return textOnly;
+    };
     useEffect(() => {
         let cancelled = false;
         const setPreviewDocument = (html) => {
             const normalizedHtml = String(html || '').trim();
             if (!cancelled) {
                 setSanctionLetterPreviewDocument(normalizedHtml);
+                setSanctionLetterPreviewText(sanitizeSanctionLetterHtmlToText(normalizedHtml));
             }
         };
 
@@ -493,6 +511,7 @@ function Dashboard() {
             if (!sanctionLetterPreviewUrl) {
                 if (!cancelled) {
                     setSanctionLetterPreviewDocument('');
+                    setSanctionLetterPreviewText('');
                 }
                 return;
             }
@@ -517,6 +536,7 @@ function Dashboard() {
             } catch (_error) {
                 if (!cancelled) {
                     setSanctionLetterPreviewDocument('');
+                    setSanctionLetterPreviewText('');
                 }
             }
         };
@@ -528,7 +548,7 @@ function Dashboard() {
     }, [activeTab, sanctionLetterPreviewHtml, sanctionLetterPreviewUrl, latestSanctionLetter?.loanId]);
 
     const resolvedSanctionLetterPreviewDocument = sanctionLetterPreviewDocument || sanctionLetterPreviewHtml;
-    const hasRenderableSanctionLetter = hasDisbursedLoan && Boolean(resolvedSanctionLetterPreviewDocument || sanctionLetterPreviewUrl);
+    const hasRenderableSanctionLetter = hasDisbursedLoan && Boolean(sanctionLetterPreviewText || resolvedSanctionLetterPreviewDocument || sanctionLetterPreviewUrl);
     const hasCurrentOffer = Number(user.currentOfferAmount || 0) > 0 && user.currentOfferEligible;
     const displayedOfferAmount = DASHBOARD_PREVIEW_OFFER_AMOUNT;
     const displayedJourneyEntryAmount = DASHBOARD_PREVIEW_OFFER_AMOUNT;
@@ -1511,17 +1531,47 @@ function Dashboard() {
                                         )}
                                     </div>
                                 </div>
-                                <iframe
+                                <div
                                     title="Sanction Letter Preview"
                                     style={{
                                         width: '100%',
                                         minHeight: '1200px',
                                         border: '1px solid #e2e8f0',
                                         borderRadius: '18px',
-                                        background: '#fff'
+                                        background: '#fff',
+                                        padding: '20px',
+                                        overflow: 'auto'
                                     }}
-                                    srcDoc={resolvedSanctionLetterPreviewDocument || undefined}
-                                />
+                                >
+                                    {sanctionLetterPreviewText ? (
+                                        <pre style={{
+                                            margin: 0,
+                                            whiteSpace: 'pre-wrap',
+                                            wordBreak: 'break-word',
+                                            fontFamily: 'Georgia, "Times New Roman", serif',
+                                            fontSize: '1rem',
+                                            lineHeight: 1.75,
+                                            color: '#0f172a'
+                                        }}>
+                                            {sanctionLetterPreviewText}
+                                        </pre>
+                                    ) : resolvedSanctionLetterPreviewDocument ? (
+                                        <iframe
+                                            title="Sanction Letter Preview"
+                                            style={{
+                                                width: '100%',
+                                                minHeight: '1120px',
+                                                border: '0',
+                                                background: '#fff'
+                                            }}
+                                            srcDoc={resolvedSanctionLetterPreviewDocument || undefined}
+                                        />
+                                    ) : (
+                                        <div style={{ padding: '24px', color: '#64748b' }}>
+                                            {isHindi ? 'प्रिव्यू लोड हो रहा है…' : 'Loading preview…'}
+                                        </div>
+                                    )}
+                                </div>
                             </div>
                         ) : (
                             <div className="repayment-empty-card">

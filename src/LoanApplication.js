@@ -960,7 +960,6 @@ function LoanApplication() {
     const [isProgressHydrated, setIsProgressHydrated] = useState(false);
     const autoSaveTimeoutRef = useRef(null);
     const lastAutoSavedSnapshotRef = useRef('');
-    const declinedOfferLogoutHandledRef = useRef(false);
     const currentOfferAmountSource = fetchedData?.currentOffer?.offeredAmount ?? fetchedData?.currentOffer?.amount ?? 0;
     const approvedOfferAmount = Number(currentOfferAmountSource || 0);
     const isCurrentOfferApproved = fetchedData?.currentOffer?.isEligible ?? fetchedData?.currentOffer?.approved;
@@ -1542,23 +1541,6 @@ function LoanApplication() {
         if (shouldSuppressAaPopupMessage(message)) return;
         setPopup({ show: true, message: getDisplayMessage(message), type });
     };
-    const logoutDueToDeclinedOffer = useCallback((offer) => {
-        if (declinedOfferLogoutHandledRef.current) return;
-        declinedOfferLogoutHandledRef.current = true;
-
-        showPopup(buildDeclinedOfferPopupMessage(offer), 'error');
-        window.setTimeout(() => {
-            clearPersistedLoanApplicationState();
-            clearUserSession();
-            navigate('/login', { replace: true });
-        }, 2200);
-    }, [navigate, showPopup]);
-    useEffect(() => {
-        if (!shouldShowDeclinedOfferState || !fetchedData?.currentOffer) {
-            return;
-        }
-        logoutDueToDeclinedOffer(fetchedData.currentOffer);
-    }, [shouldShowDeclinedOfferState, fetchedData?.currentOffer, logoutDueToDeclinedOffer]);
     const closePopup = () => setPopup((p) => (p.type === 'loading' ? p : { ...p, show: false }));
     const closeMoneyOneModal = () => {
         setMoneyOneModal({ open: false, url: '' });
@@ -3384,7 +3366,7 @@ function LoanApplication() {
             console.error('Failed to clear stale journey progress before new application:', error);
         });
         if (approvedLimitAmount <= 0) {
-            setSelectedAmount(0);
+            setSelectedAmount(offerDetailsPreviewAmount);
             setSelectedTenure(clampLoanTenureDays(30));
             setStep(2);
             return;
@@ -3510,11 +3492,16 @@ function LoanApplication() {
             const latestOfferApproved = Boolean(latestCurrentOffer?.isEligible && refreshedOfferAmount > 0);
             const nextStageAmount = refreshedEligible && refreshedOfferAmount > 0
                 ? refreshedOfferAmount
-                : (selectedAmount > 0 ? selectedAmount : (requestedAmount || DEFAULT_LOAN_PRINCIPAL_AMOUNT));
+                : (selectedAmount > 0 ? selectedAmount : offerDetailsPreviewAmount);
 
             if (latestCurrentOffer && !latestOfferApproved && hasCurrentOfferDecision) {
-                showPopup(buildDeclinedOfferPopupMessage(latestCurrentOffer), "error");
-                navigate('/dashboard');
+                setSelectedOffer(null);
+                setSelectedAmount(offerDetailsPreviewAmount);
+                showPopup(
+                    `${buildDeclinedOfferPopupMessage(latestCurrentOffer)} Showing the step 3 preview amount now.`,
+                    "info"
+                );
+                setStep(3);
                 return;
             }
 
@@ -4086,6 +4073,10 @@ function LoanApplication() {
 
     const formatINR = (amt) => `₹${Number(amt).toLocaleString('en-IN')}`;
     const minimumSelectableAmount = Math.min(DEFAULT_LOAN_PRINCIPAL_AMOUNT, approvedLimitAmount || requestedAmount);
+    const step3SelectedAmount = Math.max(
+        minimumSelectableAmount,
+        Math.min(Number(selectedAmount || offerDetailsPreviewAmount), offerDetailsPreviewAmount)
+    );
     const formatDate = (value) => {
         if (!value) return '--';
         const date = new Date(value);
@@ -4610,44 +4601,20 @@ function LoanApplication() {
 
 
 
-                {step === 2 && shouldShowDeclinedOfferState && (
-                    <div className="bank-details-section">
-                        <div className="summary-card" style={{ background: '#fff7ed', padding: '30px', borderRadius: '24px', border: '2px solid #fdba74' }}>
-                            <div style={{ fontSize: '3rem', marginBottom: '15px', textAlign: 'center' }}>⛔</div>
-                            <h3 style={{ fontSize: '1.5rem', color: '#9a3412', textAlign: 'center', marginBottom: '8px' }}>
-                                {isHindi ? 'ऑफर अस्वीकृत' : 'Offer Declined'}
-                            </h3>
-                            <p style={{ color: '#7c2d12', textAlign: 'center', marginBottom: '18px', lineHeight: 1.6 }}>
-                                {buildDeclinedOfferPopupMessage(fetchedData?.currentOffer)}
-                            </p>
-                            <div style={{ background: '#fff', border: '1px solid #fdba74', borderRadius: '16px', padding: '18px', marginBottom: '20px', color: '#7c2d12' }}>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                                    <span style={{ fontWeight: '700' }}>{isHindi ? 'आपका सिस्टम निर्णय' : 'System decision'}</span>
-                                    <strong>{currentOfferDecisionStatus || 'DECLINED'}</strong>
-                                </div>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                                    <span style={{ fontWeight: '700' }}>{isHindi ? 'दिखाया गया ऑफर' : 'Shown offer'}</span>
-                                    <strong>{formatINR(0)}</strong>
-                                </div>
-                                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                                    <span style={{ fontWeight: '700' }}>{isHindi ? 'अगला कदम' : 'Next step'}</span>
-                                    <strong>{isHindi ? 'डैशबोर्ड पर जाएं' : 'Return to dashboard'}</strong>
-                                </div>
-                            </div>
-                            <div style={{ display: 'flex', gap: '15px' }}>
-                                <button type="button" className="secondary-btn" onClick={() => setStep(1)} style={{ flex: 0.35, fontSize: '1rem', fontWeight: 600, letterSpacing: 0, textTransform: 'none' }}>Back</button>
-                                <button type="button" className="action-btn" onClick={handleBackToDashboard} style={{ flex: 1, marginTop: 0, fontSize: '1rem', fontWeight: 600, letterSpacing: 0, textTransform: 'none' }}>
-                                    {isHindi ? 'डैशबोर्ड पर जाएं' : 'Back to Dashboard'}
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-                )}
-
-                {step === 2 && !shouldShowDeclinedOfferState && (
+                {step === 2 && (
                     <div className="bank-details-section">
                         <form className="bank-form" onSubmit={handleBankDetailsSubmit} noValidate>
                             <div className="moneyone-panel">
+                                {shouldShowDeclinedOfferState && (
+                                    <div style={{ background: '#fff7ed', color: '#9a3412', border: '1px solid #fdba74', padding: '12px 14px', borderRadius: '16px', marginBottom: '16px', fontWeight: '600', lineHeight: 1.5 }}>
+                                        <div style={{ marginBottom: '4px' }}>
+                                            {isHindi ? 'BRE निर्णय: अस्वीकृत' : 'BRE decision: Declined'}
+                                        </div>
+                                        <div style={{ fontWeight: '500' }}>
+                                            {buildDeclinedOfferPopupMessage(fetchedData?.currentOffer)} {isHindi ? 'अब आप चरण 3 पर पूर्वावलोकन राशि देखेंगे.' : 'You will see the preview amount on step 3.'}
+                                        </div>
+                                    </div>
+                                )}
                                 {(() => {
                                     const aaVerifiedToday = hasVerifiedAaData;
                                     const aaTrackingStartMs = moneyOneState.consentStartedAt
@@ -4940,41 +4907,7 @@ function LoanApplication() {
                 )}
 
 
-                {step === 3 && shouldShowDeclinedOfferState && (
-                    <div className="loan-breakdown-section">
-                        <div className="summary-card" style={{ background: '#fff7ed', padding: '30px', borderRadius: '24px', border: '2px solid #fdba74' }}>
-                            <div style={{ fontSize: '3rem', marginBottom: '15px', textAlign: 'center' }}>⛔</div>
-                            <h3 style={{ fontSize: '1.5rem', color: '#9a3412', textAlign: 'center', marginBottom: '8px' }}>
-                                {isHindi ? 'ऑफर अस्वीकृत' : 'Offer Declined'}
-                            </h3>
-                            <p style={{ color: '#7c2d12', textAlign: 'center', marginBottom: '18px', lineHeight: 1.6 }}>
-                                {buildDeclinedOfferPopupMessage(fetchedData?.currentOffer)}
-                            </p>
-                            <div style={{ background: '#fff', border: '1px solid #fdba74', borderRadius: '16px', padding: '18px', marginBottom: '20px', color: '#7c2d12' }}>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                                    <span style={{ fontWeight: '700' }}>{isHindi ? 'आपका सिस्टम निर्णय' : 'System decision'}</span>
-                                    <strong>{currentOfferDecisionStatus || 'DECLINED'}</strong>
-                                </div>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                                    <span style={{ fontWeight: '700' }}>{isHindi ? 'दिखाया गया ऑफर' : 'Shown offer'}</span>
-                                    <strong>{formatINR(0)}</strong>
-                                </div>
-                                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                                    <span style={{ fontWeight: '700' }}>{isHindi ? 'अगला कदम' : 'Next step'}</span>
-                                    <strong>{isHindi ? 'डैशबोर्ड पर जाएं' : 'Return to dashboard'}</strong>
-                                </div>
-                            </div>
-                            <div style={{ display: 'flex', gap: '15px' }}>
-                                <button type="button" className="secondary-btn" onClick={() => setStep(2)} style={{ flex: 0.35, fontSize: '1rem', fontWeight: 600, letterSpacing: 0, textTransform: 'none' }}>Back</button>
-                                <button type="button" className="action-btn" onClick={handleBackToDashboard} style={{ flex: 1, marginTop: 0, fontSize: '1rem', fontWeight: 600, letterSpacing: 0, textTransform: 'none' }}>
-                                    {isHindi ? 'डैशबोर्ड पर जाएं' : 'Back to Dashboard'}
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-                )}
-
-                {step === 3 && !shouldShowDeclinedOfferState && (
+                {step === 3 && (
                     <div className="loan-breakdown-section">
                         <div className="summary-card" style={{ background: '#f8fafc', padding: '30px', borderRadius: '24px', border: '2px solid #e2e8f0' }}>
                             <div style={{ fontSize: '3rem', marginBottom: '15px', textAlign: 'center' }}>🎚️</div>
@@ -4983,28 +4916,33 @@ function LoanApplication() {
                                 Choose the amount and tenure. Your due date is calculated from today and the selected tenure.
                             </p>
                             <div style={{ background: '#fff7ed', color: '#9a3412', padding: '10px 14px', borderRadius: '999px', display: 'inline-flex', margin: '0 auto 24px', fontWeight: '700' }}>
-                                Approved limit: {formatINR(approvedLimitAmount)} | Max repayment date: {maxRepaymentDateLabel}
+                                BRE decision: {currentOfferDecisionStatus || 'DECLINED'} | Preview amount: {formatINR(offerDetailsPreviewAmount)}
                             </div>
+                            {shouldShowDeclinedOfferState && (
+                                <div style={{ background: '#fff1f2', color: '#9f1239', border: '1px solid #fecdd3', padding: '12px 14px', borderRadius: '16px', marginBottom: '18px', fontWeight: '600', textAlign: 'center' }}>
+                                    {buildDeclinedOfferPopupMessage(fetchedData?.currentOffer)}
+                                </div>
+                            )}
                             <div className="form-group">
                                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#1e293b', fontWeight: '700' }}>
                                     <label style={{ marginBottom: 0 }}>{isHindi ? 'लोन राशि' : 'Loan Amount'}</label>
-                                    <span>{formatINR(selectedAmount)}</span>
+                                    <span>{formatINR(step3SelectedAmount)}</span>
                                 </div>
                                 <input
                                     type="range"
                                     min={minimumSelectableAmount}
-                                    max={approvedLimitAmount}
+                                    max={offerDetailsPreviewAmount}
                                     step="500"
-                                    value={selectedAmount}
+                                    value={step3SelectedAmount}
                                     onChange={(e) => setSelectedAmount(Number(e.target.value))}
                                     className="loan-range amount-range"
                                     style={{
-                                        background: `linear-gradient(to right, #ea580c 0%, #ea580c ${(selectedAmount / Math.max(approvedLimitAmount, 1)) * 100}%, #e2e8f0 ${(selectedAmount / Math.max(approvedLimitAmount, 1)) * 100}%, #e2e8f0 100%)`
+                                        background: `linear-gradient(to right, #ea580c 0%, #ea580c ${(step3SelectedAmount / Math.max(offerDetailsPreviewAmount, 1)) * 100}%, #e2e8f0 ${(step3SelectedAmount / Math.max(offerDetailsPreviewAmount, 1)) * 100}%, #e2e8f0 100%)`
                                     }}
                                 />
                                 <div style={{ display: 'flex', justifyContent: 'space-between', color: '#64748b', fontSize: '0.9rem' }}>
                                     <span>{formatINR(minimumSelectableAmount)}</span>
-                                    <span>{formatINR(approvedLimitAmount)}</span>
+                                    <span>{formatINR(offerDetailsPreviewAmount)}</span>
                                 </div>
                             </div>
                             <div className="form-group">
@@ -5037,17 +4975,17 @@ function LoanApplication() {
                                 </div>
                             </div>
                             {(() => {
-                                const { processingFee, gst } = computeCharges(selectedAmount);
-                                const baseInterest = selectedAmount * interestPerDayRate * selectedTenureDays;
+                                const { processingFee, gst } = computeCharges(step3SelectedAmount);
+                                const baseInterest = step3SelectedAmount * interestPerDayRate * selectedTenureDays;
                                 const interest = baseInterest;
-                                const youReceive = selectedAmount - processingFee - gst;
-                                const totalRepayable = selectedAmount + interest;
+                                const youReceive = step3SelectedAmount - processingFee - gst;
+                                const totalRepayable = step3SelectedAmount + interest;
                                 const fmt = (n) => `₹${Math.round(n).toLocaleString('en-IN')}`;
                                 return (
                                     <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '20px', marginTop: '18px' }}>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', color: '#475569' }}>
                                             <span>{isHindi ? 'लोन राशि' : 'Loan Amount'}</span>
-                                            <strong style={{ color: '#1e293b' }}>{fmt(selectedAmount)}</strong>
+                                            <strong style={{ color: '#1e293b' }}>{fmt(step3SelectedAmount)}</strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
                                             <span>{isHindi ? `प्रोसेसिंग शुल्क (${processingFeePercentLabel})` : `Processing Fee (${processingFeePercentLabel})`}{hasProcessorFeeDiscount && <span style={{ color: '#10b981', marginLeft: '6px', fontSize: '0.85rem' }}>{isHindi ? '🎁 20% छूट' : '🎁 20% OFF'}</span>}</span>

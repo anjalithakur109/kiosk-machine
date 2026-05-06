@@ -61,6 +61,18 @@ function resolveLoanJourneyPrincipalAmount(row = {}) {
   return null
 }
 
+function resolveOfferDecisionSalarySignal(row = {}) {
+  const salaryAmount = toPositiveNumber(row.salary_amount ?? row.salaryAmount)
+  if (!salaryAmount) return null
+
+  return {
+    monthlySalary: salaryAmount,
+    totalSalary: salaryAmount,
+    salarySource: row.salary_source || row.salarySource || 'ACCOUNT_AGGREGATOR',
+    salaryDetectionMode: row.salary_detection_mode || row.salaryDetectionMode || 'AA_AUDIT_LOG_FALLBACK'
+  }
+}
+
 const DEMO_DISBURSAL_MOBILE = '9000000001'
 const DEMO_DISBURSAL_PAN = 'ABCDE1234F'
 const DEMO_DISBURSAL_AMOUNT = 50000
@@ -1126,12 +1138,26 @@ function registerSupportRoutes(app, deps) {
           getLatestCamsSalaryProfile: async () => latestCamsProfile,
           parseJsonObject
         })
+        const latestOfferSalaryRows = await db.query(
+          `SELECT salary_amount, salary_source, salary_detection_mode, created_at
+           FROM offer_decision_audit_logs
+           WHERE (user_id = ? OR mobile_number = ?)
+             AND salary_amount IS NOT NULL
+             AND salary_amount > 0
+           ORDER BY created_at DESC, id DESC
+           LIMIT 1`,
+          [user.id || null, mobile]
+        )
+        const offerDecisionSalarySignal = resolveOfferDecisionSalarySignal(latestOfferSalaryRows[0] || null)
+        const resolvedAaSignals = aaSignals?.monthlySalary != null || aaSignals?.totalSalary != null
+          ? aaSignals
+          : offerDecisionSalarySignal
         const crifSignals = deriveCrifUnderwritingSignals(breInput)
         const underwritingSnapshot = buildFinncubeUnderwritingSnapshot({
           creditReport: breInput,
           extra: {
             ...crifSignals,
-            ...aaSignals,
+            ...(resolvedAaSignals || {}),
             hasProvidedAaAccount: Boolean(latestCamsProfile)
           }
         })
@@ -1156,9 +1182,9 @@ function registerSupportRoutes(app, deps) {
         const currentOfferDecision = normalizeFinalOfferDecision(applyBrePassToDecision(rawCurrentOfferDecision, brePassRow), {
           underwritingSnapshot: effectiveUnderwritingSnapshot,
           creditScore: latestCreditReport?.creditScore ?? resolvedCibilScore ?? null,
-          salaryAmount: aaSignals?.monthlySalary ?? effectiveUnderwritingSnapshot?.monthlySalary ?? effectiveUnderwritingSnapshot?.totalSalary ?? null,
-          salarySource: aaSignals?.salarySource || effectiveUnderwritingSnapshot?.salarySource || null,
-          salaryDetectionMode: aaSignals?.salaryDetectionMode || effectiveUnderwritingSnapshot?.salaryDetectionMode || null
+          salaryAmount: resolvedAaSignals?.monthlySalary ?? effectiveUnderwritingSnapshot?.monthlySalary ?? effectiveUnderwritingSnapshot?.totalSalary ?? null,
+          salarySource: resolvedAaSignals?.salarySource || effectiveUnderwritingSnapshot?.salarySource || null,
+          salaryDetectionMode: resolvedAaSignals?.salaryDetectionMode || effectiveUnderwritingSnapshot?.salaryDetectionMode || null
         })
         const currentOfferedAmount = Number(currentOfferDecision?.offeredAmount || currentOfferDecision?.amount || 0)
         await insertOfferDecisionAuditLog({
@@ -1175,9 +1201,9 @@ function registerSupportRoutes(app, deps) {
           segmentCode: currentOfferDecision?.segment || currentOfferDecision?.segmentCode || null,
           productCode: currentOfferDecision?.product || currentOfferDecision?.productCode || null,
           creditScore: latestCreditReport?.creditScore ?? null,
-          salaryAmount: aaSignals?.monthlySalary ?? effectiveUnderwritingSnapshot?.salaryAmount ?? null,
-          salarySource: aaSignals?.salarySource || effectiveUnderwritingSnapshot?.salarySource || null,
-          salaryDetectionMode: aaSignals?.salaryDetectionMode || null,
+          salaryAmount: resolvedAaSignals?.monthlySalary ?? effectiveUnderwritingSnapshot?.salaryAmount ?? null,
+          salarySource: resolvedAaSignals?.salarySource || effectiveUnderwritingSnapshot?.salarySource || null,
+          salaryDetectionMode: resolvedAaSignals?.salaryDetectionMode || null,
           underwritingSnapshot: effectiveUnderwritingSnapshot,
           decisionPayload: currentOfferDecision,
           metadata: {
@@ -1210,6 +1236,9 @@ function registerSupportRoutes(app, deps) {
               amount: currentOfferDecision?.approved ? currentOfferedAmount : 0,
               offeredAmount: currentOfferDecision?.approved ? currentOfferedAmount : 0,
               isEligible: Boolean(currentOfferDecision?.approved),
+              salaryAmount: resolvedAaSignals?.monthlySalary ?? null,
+              salarySource: resolvedAaSignals?.salarySource || null,
+              salaryDetectionMode: resolvedAaSignals?.salaryDetectionMode || null,
               productCode: currentOfferDecision?.product || currentOfferDecision?.productCode || null,
               decisionStatus: currentOfferDecision?.decisionStatus || null,
               ruleCode: currentOfferDecision?.ruleCode || null,

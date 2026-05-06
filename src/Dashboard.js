@@ -549,6 +549,11 @@ function Dashboard() {
 
     const resolvedSanctionLetterPreviewDocument = sanctionLetterPreviewDocument || sanctionLetterPreviewHtml;
     const hasRenderableSanctionLetter = hasDisbursedLoan && Boolean(sanctionLetterPreviewText || resolvedSanctionLetterPreviewDocument || sanctionLetterPreviewUrl);
+    const shouldShowSanctionLetterTab = Boolean(
+        latestSanctionLetter?.loanId
+        || latestLoanJourney?.loan_id
+        || hasDisbursedLoan
+    );
     const hasCurrentOffer = Number(user.currentOfferAmount || 0) > 0 && user.currentOfferEligible;
     const displayedOfferAmount = DASHBOARD_PREVIEW_OFFER_AMOUNT;
     const displayedJourneyEntryAmount = DASHBOARD_PREVIEW_OFFER_AMOUNT;
@@ -658,7 +663,7 @@ function Dashboard() {
             { key: 'repayment', label: isHindi ? 'रीपेमेंट सेवा' : 'Repayment Service', icon: 'payments' }
         );
     }
-    if (hasRenderableSanctionLetter) {
+    if (shouldShowSanctionLetterTab) {
         sidebarItems.splice(2, 0, { key: 'sanction-letter', label: isHindi ? 'स्वीकृति पत्र' : 'Sanction Letter', icon: 'statement' });
     }
 

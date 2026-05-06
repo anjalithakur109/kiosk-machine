@@ -33,7 +33,6 @@ const JOURNEY_AUTOSAVE_DEBOUNCE_MS = 800;
 const DEFAULT_LOAN_PROGRESS_SAVE_ENABLED = false;
 const LOAN_PROGRESS_STORAGE_KEY = 'loan_application_saved_state';
 const DEMO_DISBURSAL_MOBILE = '9000000001';
-const FIXED_LOAN_LIMIT_UPTO_AMOUNT = 100000;
 const JOURNEY_COMPLETION_STORAGE_PREFIX = 'loanJourneyCompleted:';
 const JOURNEY_STAGES = [
     { id: 1, title: 'Offer Details',       icon: '📋' },
@@ -158,7 +157,6 @@ const escapeSanctionHtml = (value) => String(value || '')
 
 const formatSanctionAmount = (amount) => `₹${Math.round(Number(amount || 0)).toLocaleString('en-IN')}`;
 const DEFAULT_LOAN_PRINCIPAL_AMOUNT = 10000;
-const DEFAULT_LOAN_MAX_AMOUNT = 100000;
 
 const shouldSuppressAaPopupMessage = (message) => {
     const normalized = String(message || '').trim().toLowerCase();
@@ -972,7 +970,7 @@ function LoanApplication() {
         || fetchedData?.currentOffer?.amount
         || storedUserSnapshotCurrentOfferAmount
         || 0
-    ) || DEFAULT_LOAN_MAX_AMOUNT;
+    ) || 0;
     const currentOfferAmountSource = fetchedData?.currentOffer?.offeredAmount ?? fetchedData?.currentOffer?.amount ?? 0;
     const approvedOfferAmount = Number(currentOfferAmountSource || 0);
     const isCurrentOfferApproved = fetchedData?.currentOffer?.isEligible ?? fetchedData?.currentOffer?.approved;

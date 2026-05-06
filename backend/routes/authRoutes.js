@@ -68,7 +68,6 @@ function registerAuthRoutes(app, deps) {
     insertOfferDecisionAuditLog,
     getFriendlyDecisionReason,
     issueUserAccessToken,
-    PRE_APPROVED_LOAN_AMOUNT,
     DIGITAP_PAN_CACHE_HOURS
   } = deps
   let otpUsageCountSupported = null
@@ -1063,7 +1062,11 @@ function registerAuthRoutes(app, deps) {
           }
         })
 
-        const marketingLimit = Number(PRE_APPROVED_LOAN_AMOUNT || 100000)
+        const loginOfferAmount = Number(
+          offerDecision?.approved
+            ? (offerDecision?.offeredAmount || offerDecision?.amount || 0)
+            : 0
+        )
         const updatedUser = {
           ...targetUser,
           full_name: resolvedExistingUserName || targetUser.full_name,
@@ -1071,8 +1074,8 @@ function registerAuthRoutes(app, deps) {
           mobile_number: loginMobileForDb || targetUser.mobile_number,
           pan_address: panAddress || targetUser.pan_address || null,
           dob: panVerification.responseJson.result?.dob || targetUser.dob || null,
-          loan_target: marketingLimit,
-          marketing_limit: marketingLimit,
+          loan_target: loginOfferAmount,
+          marketing_limit: loginOfferAmount,
           cibil_score: creditReport?.creditScore ?? null,
           credit_report: creditReport || null,
           current_offer: {
@@ -1083,9 +1086,11 @@ function registerAuthRoutes(app, deps) {
 
         res.json({
           success: true,
-          message: `Congratulations ${updatedUser.full_name}, you are eligible for up to Rs.${marketingLimit.toLocaleString('en-IN')} pre-approved loan`,
+          message: offerDecision?.approved && loginOfferAmount > 0
+            ? `Congratulations ${updatedUser.full_name}, you are eligible for up to Rs.${loginOfferAmount.toLocaleString('en-IN')} pre-approved loan`
+            : `Thanks ${updatedUser.full_name}, we are reviewing your offer eligibility right now.`,
           user: updatedUser,
-          offeredAmount: marketingLimit,
+          offeredAmount: loginOfferAmount,
           offerRule: currentOffer,
           shadowOfferRule: shadowDecision || undefined,
           isNewUser: false,
@@ -1280,7 +1285,11 @@ function registerAuthRoutes(app, deps) {
           }
         })
 
-        const marketingLimit = Number(PRE_APPROVED_LOAN_AMOUNT || 100000)
+        const loginOfferAmount = Number(
+          offerDecision?.approved
+            ? (offerDecision?.offeredAmount || offerDecision?.amount || 0)
+            : 0
+        )
         const newUser = {
           id: insertResult.insertId,
           full_name: fullName,
@@ -1289,8 +1298,8 @@ function registerAuthRoutes(app, deps) {
           pan_number: panNumber,
           pan_address: panAddress,
           dob: panVerification.responseJson.result?.dob || null,
-          loan_target: marketingLimit,
-          marketing_limit: marketingLimit,
+          loan_target: loginOfferAmount,
+          marketing_limit: loginOfferAmount,
           cibil_score: creditReport?.creditScore ?? null,
           credit_report: creditReport || null,
           current_offer: {
@@ -1301,9 +1310,11 @@ function registerAuthRoutes(app, deps) {
 
         res.json({
           success: true,
-          message: `Congratulations ${fullName}, you are eligible for up to Rs.${marketingLimit.toLocaleString('en-IN')} pre-approved loan`,
+          message: offerDecision?.approved && loginOfferAmount > 0
+            ? `Congratulations ${fullName}, you are eligible for up to Rs.${loginOfferAmount.toLocaleString('en-IN')} pre-approved loan`
+            : `Thanks ${fullName}, we are reviewing your offer eligibility right now.`,
           user: newUser,
-          offeredAmount: marketingLimit,
+          offeredAmount: loginOfferAmount,
           offerRule: currentOffer,
           shadowOfferRule: shadowDecision || undefined,
           isNewUser: true,

@@ -480,8 +480,8 @@ function Dashboard() {
     const sanctionLetterPreviewUrl = latestSanctionLetter?.viewUrl || null;
     const hasCurrentOffer = Number(user.currentOfferAmount || 0) > 0 && user.currentOfferEligible;
     const displayedOfferAmount = hasCurrentOffer ? Number(user.currentOfferAmount || 0) : 0;
-    const displayedJourneyEntryAmount = Number(user.marketingLimit || user.loanTarget || 100000) || 100000;
-    const displayedCongratsAmount = Number(user.marketingLimit || user.loanTarget || user.currentOfferAmount || 100000) || 100000;
+    const displayedJourneyEntryAmount = Number(user.marketingLimit || user.loanTarget || user.currentOfferAmount || 0) || 0;
+    const displayedCongratsAmount = Number(user.marketingLimit || user.loanTarget || user.currentOfferAmount || 0) || 0;
     const journeyCompletionStorageKey = getJourneyCompletionStorageKey(user.mobile);
     const dashboardCongratsDismissedKey = getDashboardCongratsDismissedKey(user.mobile);
     const hasJourneyCompletionFlag = Boolean(

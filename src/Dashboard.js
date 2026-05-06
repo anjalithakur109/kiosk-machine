@@ -466,6 +466,30 @@ function Dashboard() {
         const loadSanctionLetterIframeHtml = async () => {
             if (activeTab !== 'sanction-letter') return;
 
+            if (sanctionLetterPreviewUrl) {
+                try {
+                    const response = await fetch(sanctionLetterPreviewUrl, {
+                        cache: 'no-store',
+                        headers: {
+                            'Cache-Control': 'no-cache',
+                            Pragma: 'no-cache'
+                        }
+                    });
+
+                    if (!response.ok) {
+                        throw new Error(`Failed to load sanction letter preview (${response.status})`);
+                    }
+
+                    const html = (await response.text()).trim();
+                    if (!cancelled) {
+                        setPreviewDocument(html);
+                    }
+                    return;
+                } catch (_error) {
+                    // Fall back to the stored HTML below.
+                }
+            }
+
             if (sanctionLetterPreviewHtml) {
                 setPreviewDocument(sanctionLetterPreviewHtml);
                 return;
@@ -477,30 +501,6 @@ function Dashboard() {
                     setSanctionLetterPreviewText('');
                 }
                 return;
-            }
-
-            try {
-                const response = await fetch(sanctionLetterPreviewUrl, {
-                    cache: 'no-store',
-                    headers: {
-                        'Cache-Control': 'no-cache',
-                        Pragma: 'no-cache'
-                    }
-                });
-
-                if (!response.ok) {
-                    throw new Error(`Failed to load sanction letter preview (${response.status})`);
-                }
-
-                const html = (await response.text()).trim();
-                if (!cancelled) {
-                    setPreviewDocument(html);
-                }
-            } catch (_error) {
-                if (!cancelled) {
-                    setSanctionLetterPreviewDocument('');
-                    setSanctionLetterPreviewText('');
-                }
             }
         };
 
@@ -589,11 +589,16 @@ function Dashboard() {
     };
 
     const handleSanctionHtmlPreview = (event) => {
-        if (!latestSanctionLetter?.html && !sanctionLetterPreviewUrl) {
+        if (!sanctionLetterPreviewUrl && !latestSanctionLetter?.html) {
             return;
         }
 
         event.preventDefault();
+
+        if (sanctionLetterPreviewUrl) {
+            window.open(sanctionLetterPreviewUrl, '_blank', 'noopener,noreferrer');
+            return;
+        }
 
         if (sanctionLetterPreviewHtml) {
             const previewBlob = new Blob([sanctionLetterPreviewHtml], { type: 'text/html;charset=utf-8' });
@@ -608,10 +613,6 @@ function Dashboard() {
 
             setTimeout(() => URL.revokeObjectURL(previewUrl), 60000);
             return;
-        }
-
-        if (sanctionLetterPreviewUrl) {
-            window.open(sanctionLetterPreviewUrl, '_blank', 'noopener,noreferrer');
         }
     };
 

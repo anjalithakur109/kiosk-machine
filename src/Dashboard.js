@@ -416,6 +416,7 @@ function Dashboard() {
         error: ''
     });
     const [sanctionDownloadBusy, setSanctionDownloadBusy] = useState(false);
+    const [sanctionLetterIframeHtml, setSanctionLetterIframeHtml] = useState('');
     const creditScoreMetaBase = getCreditScoreMeta(user.cibilScore);
     const creditScoreMeta = {
         ...creditScoreMetaBase,
@@ -472,7 +473,54 @@ function Dashboard() {
             : (isHindi ? 'कोई सक्रिय देनदारी नहीं' : 'No active liabilities');
     const sanctionLetterPreviewHtml = hasDisbursedLoan ? latestSanctionLetterHtml : '';
     const sanctionLetterPreviewUrl = latestSanctionLetter?.viewUrl || null;
-    const hasRenderableSanctionLetter = hasDisbursedLoan && Boolean(sanctionLetterPreviewHtml || sanctionLetterPreviewUrl);
+    useEffect(() => {
+        let cancelled = false;
+
+        const loadSanctionLetterIframeHtml = async () => {
+            if (activeTab !== 'sanction-letter') return;
+
+            if (sanctionLetterPreviewHtml) {
+                setSanctionLetterIframeHtml('');
+                return;
+            }
+
+            if (!sanctionLetterPreviewUrl) {
+                setSanctionLetterIframeHtml('');
+                return;
+            }
+
+            try {
+                const response = await fetch(sanctionLetterPreviewUrl, {
+                    cache: 'no-store',
+                    headers: {
+                        'Cache-Control': 'no-cache',
+                        Pragma: 'no-cache'
+                    }
+                });
+
+                if (!response.ok) {
+                    throw new Error(`Failed to load sanction letter preview (${response.status})`);
+                }
+
+                const html = (await response.text()).trim();
+                if (!cancelled) {
+                    setSanctionLetterIframeHtml(html);
+                }
+            } catch (_error) {
+                if (!cancelled) {
+                    setSanctionLetterIframeHtml('');
+                }
+            }
+        };
+
+        loadSanctionLetterIframeHtml();
+        return () => {
+            cancelled = true;
+        };
+    }, [activeTab, sanctionLetterPreviewHtml, sanctionLetterPreviewUrl, latestSanctionLetter?.loanId]);
+
+    const resolvedSanctionLetterIframeHtml = sanctionLetterPreviewHtml || sanctionLetterIframeHtml;
+    const hasRenderableSanctionLetter = hasDisbursedLoan && Boolean(resolvedSanctionLetterIframeHtml || sanctionLetterPreviewUrl);
     const hasCurrentOffer = Number(user.currentOfferAmount || 0) > 0 && user.currentOfferEligible;
     const displayedOfferAmount = DASHBOARD_PREVIEW_OFFER_AMOUNT;
     const displayedJourneyEntryAmount = DASHBOARD_PREVIEW_OFFER_AMOUNT;
@@ -570,6 +618,7 @@ function Dashboard() {
             window.open(sanctionLetterPreviewUrl, '_blank', 'noopener,noreferrer');
         }
     };
+
     const sidebarItems = [
         { key: 'dashboard', label: isHindi ? 'डैशबोर्ड' : 'Dashboard', icon: 'home' },
         { key: 'profile', label: isHindi ? 'प्रोफाइल' : 'Profile', icon: 'profile' },
@@ -1456,8 +1505,8 @@ function Dashboard() {
                                 </div>
                                 <iframe
                                     title="Sanction Letter Preview"
-                                    src={sanctionLetterPreviewHtml ? undefined : sanctionLetterPreviewUrl || undefined}
-                                    srcDoc={sanctionLetterPreviewHtml || undefined}
+                                    src={resolvedSanctionLetterIframeHtml ? undefined : sanctionLetterPreviewUrl || undefined}
+                                    srcDoc={resolvedSanctionLetterIframeHtml || undefined}
                                     style={{
                                         width: '100%',
                                         minHeight: '1200px',

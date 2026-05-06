@@ -64,6 +64,7 @@ function resolveLoanJourneyPrincipalAmount(row = {}) {
 const DEMO_DISBURSAL_MOBILE = '9000000001'
 const DEMO_DISBURSAL_PAN = 'ABCDE1234F'
 const DEMO_DISBURSAL_AMOUNT = 50000
+const DEFAULT_LOAN_PRINCIPAL_AMOUNT = 10000
 
 function buildDemoDisbursalUserPayload() {
   return {
@@ -509,8 +510,8 @@ function registerSupportRoutes(app, deps) {
       })
       return String(rendered?.html || '').trim() || null
     } catch (_error) {
-      return null
-    }
+  return DEFAULT_LOAN_PRINCIPAL_AMOUNT
+}
   }
 
   const resolveJourneyTenureDays = (row = {}) => {

@@ -157,6 +157,7 @@ const escapeSanctionHtml = (value) => String(value || '')
     .replace(/'/g, '&#39;');
 
 const formatSanctionAmount = (amount) => `₹${Math.round(Number(amount || 0)).toLocaleString('en-IN')}`;
+const DEFAULT_LOAN_PRINCIPAL_AMOUNT = 10000;
 
 const toPositiveNumber = (value) => {
     const numeric = Number(value);
@@ -174,7 +175,7 @@ const resolveLoanJourneyPrincipalAmount = (loanJourney, { requestedAmount = 0, a
         return finalDisbursement + processingFee + gstAmount;
     }
 
-    return toPositiveNumber(approvedLimitAmount) || toPositiveNumber(requestedAmount) || 0;
+    return toPositiveNumber(approvedLimitAmount) || toPositiveNumber(requestedAmount) || DEFAULT_LOAN_PRINCIPAL_AMOUNT;
 };
 
 const formatSanctionDateText = (value) => {
@@ -1058,8 +1059,8 @@ function LoanApplication() {
 
             if (!hasBackendApprovedOffer) {
                 if (resolvedLoanPrincipalAmount > 0) return resolvedLoanPrincipalAmount;
-                if (loanJourney?.loanId) return current > 0 ? current : (requestedAmount > 0 ? requestedAmount : 0);
-                return 0;
+                if (loanJourney?.loanId) return current > 0 ? current : (requestedAmount > 0 ? requestedAmount : DEFAULT_LOAN_PRINCIPAL_AMOUNT);
+                return DEFAULT_LOAN_PRINCIPAL_AMOUNT;
             }
 
             if (!(current > 0)) {

@@ -24,7 +24,7 @@ const formatCurrentOfferReason = (offer) => {
     return [ruleCode, reason].filter(Boolean).join(': ');
 };
 
-const DECLINED_OFFER_MESSAGE = 'Your salary-based offer was declined, so we cannot show a loan amount right now.';
+const DECLINED_OFFER_MESSAGE = 'We are unable to show a loan amount right now based on the information available.';
 
 const getCreditScoreMeta = (score) => {
     const numericScore = Number(score);

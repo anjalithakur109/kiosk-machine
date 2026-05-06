@@ -400,7 +400,7 @@ const buildAaCrifFallbackPopupMessage = (currentOffer) => {
 };
 
 const buildDeclinedOfferPopupMessage = (currentOffer) => {
-    return 'Your salary-based offer was declined, so we cannot show a loan amount right now.';
+    return 'We are unable to show a loan amount right now based on the information available.';
 };
 
 const AA_CRIF_LOADER_MESSAGE = 'No salary found in the provided account. Checking your eligibility from the CRIF report...';

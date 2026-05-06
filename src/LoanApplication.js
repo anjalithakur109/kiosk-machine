@@ -3487,7 +3487,7 @@ function LoanApplication() {
             const aaCrifFallbackMessage = buildAaCrifFallbackPopupMessage(latestData?.currentOffer);
             const nextStageAmount = refreshedEligible && refreshedOfferAmount > 0
                 ? refreshedOfferAmount
-                : approvedLimitAmount || requestedAmount || 0;
+                : (selectedAmount > 0 ? selectedAmount : (requestedAmount || DEFAULT_LOAN_PRINCIPAL_AMOUNT));
 
             setSelectedOffer(null);
             setSelectedAmount(nextStageAmount);

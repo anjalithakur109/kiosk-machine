@@ -424,25 +424,40 @@ function registerWebhookRoutes(app, deps) {
           headersJson
         })
 
-        await syncMoneyoneSessionFromCamsWebhook(normalizedCams, payload, headersJson)
-        await ingestCamsPushData(payload, normalizedCams, {
-          generalWebhookLogId,
-          camsWebhookEventId,
-          source: 'general-ingest'
-        })
-        let batchId = await ingestCamsProcessedData(payload, normalizedCams, {
-          generalWebhookLogId,
-          camsWebhookEventId,
-          source: 'general-ingest'
-        })
-        if (!batchId && normalizedCams.purpose === 'Processed_Data' && generalWebhookLogId) {
-          const retryResult = await reprocessGeneralWebhookLogIntoCamsProcessedData(generalWebhookLogId, { force: true })
-          if (retryResult?.success && retryResult.batchId) {
-            batchId = retryResult.batchId
+        try {
+          await syncMoneyoneSessionFromCamsWebhook(normalizedCams, payload, headersJson)
+          await ingestCamsPushData(payload, normalizedCams, {
+            generalWebhookLogId,
+            camsWebhookEventId,
+            source: 'general-ingest'
+          })
+          let batchId = await ingestCamsProcessedData(payload, normalizedCams, {
+            generalWebhookLogId,
+            camsWebhookEventId,
+            source: 'general-ingest'
+          })
+          if (!batchId && normalizedCams.purpose === 'Processed_Data' && generalWebhookLogId) {
+            const retryResult = await reprocessGeneralWebhookLogIntoCamsProcessedData(generalWebhookLogId, { force: true })
+            if (retryResult?.success && retryResult.batchId) {
+              batchId = retryResult.batchId
+            }
           }
-        }
-        if (!batchId && normalizedCams.purpose === 'Processed_Data') {
-          console.error('CAMS general-ingest processing failed after raw log insert', {
+          if (!batchId && normalizedCams.purpose === 'Processed_Data') {
+            console.error('CAMS general-ingest processing failed after raw log insert', {
+              generalWebhookLogId,
+              camsWebhookEventId,
+              source,
+              referenceId,
+              customerId: normalizedCams.customerId || null,
+              consentId: normalizedCams.consentId || null,
+              consentHandle: normalizedCams.consentHandle || null,
+              sessionId: normalizedCams.sessionId || null,
+              mobileNumber: normalizedCams.mobileNumber || null
+            })
+          }
+        } catch (processingError) {
+          console.error('CAMS general-ingest post-log processing error:', {
+            message: processingError.message,
             generalWebhookLogId,
             camsWebhookEventId,
             source,

@@ -148,6 +148,58 @@ function registerAuthRoutes(app, deps) {
     return parts.length ? parts.join(', ') : null
   }
 
+  function hasMeaningfulSanctionLetterHtml(html) {
+    return Boolean(String(html || '').trim())
+  }
+
+  async function getLatestSanctionLetterSummary({ userId, mobile }) {
+    const rows = await db.query(
+      `SELECT loan_id, customer_name, customer_address, date_of_birth, email, mobile_number, pan_number, aadhaar_last4,
+              sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days, selected_tenure_days, disbursed_at,
+              total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code,
+              sanction_letter_html, sanction_letter_sent_at, created_at
+       FROM loan_journeys
+       WHERE (user_id = ? OR mobile_number = ?)
+         AND UPPER(COALESCE(stage, '')) = 'DISBURSED'
+       ORDER BY created_at DESC, id DESC
+       LIMIT 10`,
+      [userId || null, mobile]
+    )
+
+    const latestJourney = rows.find((row) => hasMeaningfulSanctionLetterHtml(row?.sanction_letter_html)) || rows[0] || null
+    if (!latestJourney) return null
+
+    let html = String(latestJourney.sanction_letter_html || '').trim()
+    if (!html) {
+      const documentRows = await db.query(
+        `SELECT sld.loan_id, sld.sanction_letter_html, sld.generated_at AS sanction_letter_sent_at
+         FROM sanction_letter_documents sld
+         INNER JOIN loan_journeys lj ON lj.loan_id = sld.loan_id
+         WHERE (sld.user_id = ? OR lj.user_id = ?)
+           AND UPPER(COALESCE(lj.stage, '')) = 'DISBURSED'
+         ORDER BY sld.updated_at DESC, sld.id DESC
+         LIMIT 1`,
+        [userId || null, userId || null]
+      )
+      const docRow = documentRows[0] || null
+      if (docRow && hasMeaningfulSanctionLetterHtml(docRow.sanction_letter_html)) {
+        html = String(docRow.sanction_letter_html || '').trim()
+      }
+    }
+
+    return {
+      loanId: latestJourney.loan_id || null,
+      customerName: latestJourney.customer_name || null,
+      sanctionedAmount: latestJourney.sanctioned_amount ?? null,
+      finalDisbursement: latestJourney.final_disbursement ?? null,
+      repaymentDate: latestJourney.repayment_date || null,
+      html: html || null,
+      sentAt: latestJourney.sanction_letter_sent_at || null,
+      viewUrl: latestJourney.loan_id || null,
+      downloadUrl: latestJourney.loan_id || null
+    }
+  }
+
   function buildPanVerificationFromStoredRow(row = {}, fallbackPan = null) {
     const panNumber = normalizePan(row.pan || fallbackPan || '')
     if (!panNumber) return null
@@ -1007,6 +1059,11 @@ function registerAuthRoutes(app, deps) {
             approved: Boolean(offerDecision?.approved) && offerDecision?.ruleCode !== 'AGE_ABOVE_LIMIT'
           })
         };
+        const latestSanctionLetter = await getLatestSanctionLetterSummary({
+          userId: targetUser.id,
+          mobile: loginMobileForDb
+        })
+        const hasDisbursedLoan = Boolean(latestSanctionLetter)
         if (offerDecision.ruleCode === 'AGE_ABOVE_LIMIT') {
           return res.status(400).json({
             success: false,
@@ -1078,6 +1135,8 @@ function registerAuthRoutes(app, deps) {
           marketing_limit: loginOfferAmount,
           cibil_score: creditReport?.creditScore ?? null,
           credit_report: creditReport || null,
+          has_disbursed_loan: hasDisbursedLoan,
+          latest_sanction_letter: latestSanctionLetter,
           current_offer: {
             ...currentOffer,
             productCode: currentOffer?.product || currentOffer?.productCode || null
@@ -1230,6 +1289,11 @@ function registerAuthRoutes(app, deps) {
             approved: Boolean(offerDecision?.approved) && offerDecision?.ruleCode !== 'AGE_ABOVE_LIMIT'
           })
         };
+        const latestSanctionLetter = await getLatestSanctionLetterSummary({
+          userId: insertResult.insertId,
+          mobile: loginMobileForDb
+        })
+        const hasDisbursedLoan = Boolean(latestSanctionLetter)
         if (offerDecision.ruleCode === 'AGE_ABOVE_LIMIT') {
           return res.status(400).json({
             success: false,
@@ -1302,6 +1366,8 @@ function registerAuthRoutes(app, deps) {
           marketing_limit: loginOfferAmount,
           cibil_score: creditReport?.creditScore ?? null,
           credit_report: creditReport || null,
+          has_disbursed_loan: hasDisbursedLoan,
+          latest_sanction_letter: latestSanctionLetter,
           current_offer: {
             ...currentOffer,
             productCode: currentOffer?.product || currentOffer?.productCode || null

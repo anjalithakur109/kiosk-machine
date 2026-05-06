@@ -276,21 +276,19 @@ async function getLatestCamsSalaryProfileFromWebhookLogs({
   if (!normalizedMobile && !normalizedPan) return null
 
   try {
-    const conditions = [`JSON_UNQUOTE(JSON_EXTRACT(payload, '$.purpose')) = 'Processed_Data'`]
+    const conditions = [`payload LIKE ?`]
     const params = []
     const identityClauses = []
 
     if (normalizedMobile) {
-      identityClauses.push(`JSON_UNQUOTE(JSON_EXTRACT(payload, '$.customerId')) LIKE ?`)
-      params.push(`${normalizedMobile}@%`)
+      identityClauses.push(normalizedMobile)
     }
     if (normalizedPan) {
-      identityClauses.push(`UPPER(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.pan'))) = ?`)
-      params.push(normalizedPan)
+      identityClauses.push(normalizedPan)
     }
 
     if (!identityClauses.length) return null
-    conditions.push(`(${identityClauses.join(' OR ')})`)
+    params.push(`%${identityClauses.join('%')}%`)
 
     const rows = await queryWebhookDb(
       `SELECT id, source, payload, status, created_at
@@ -304,6 +302,7 @@ async function getLatestCamsSalaryProfileFromWebhookLogs({
     for (const row of rows) {
       const payload = parseJsonObject(row.payload) || row.payload
       if (!payload || typeof payload !== 'object') continue
+      if (String(payload?.purpose || '').trim() !== 'Processed_Data') continue
 
       const customerId = String(payload?.customerId || '').trim() || null
       const derivedMobile = customerId && customerId.includes('@')
@@ -356,19 +355,31 @@ async function getLatestCamsSalaryProfileFromWebhookLogs({
       }
     }
 
-    const sessionRows = await queryWebhookDb(
-      `SELECT id, response_payload AS payload, status, created_at
-       FROM moneyone_sessions
-       WHERE JSON_UNQUOTE(JSON_EXTRACT(response_payload, '$.purpose')) = 'Processed_Data'
-         AND (${identityClauses.join(' OR ')})
-       ORDER BY updated_at DESC, id DESC
-       LIMIT 5`,
-      params
-    )
+    const sessionConditions = []
+    const sessionParams = []
+    if (normalizedMobile) {
+      sessionConditions.push(`mobile_number = ?`)
+      sessionParams.push(normalizedMobile)
+    }
+    if (normalizedPan) {
+      sessionConditions.push(`UPPER(pan_number) = ?`)
+      sessionParams.push(normalizedPan)
+    }
+    const sessionRows = sessionConditions.length
+      ? await queryWebhookDb(
+          `SELECT id, response_payload AS payload, status, created_at
+           FROM moneyone_sessions
+           WHERE ${sessionConditions.join(' OR ')}
+           ORDER BY updated_at DESC, id DESC
+           LIMIT 5`,
+          sessionParams
+        )
+      : []
 
     for (const row of sessionRows) {
       const payload = parseJsonObject(row.payload) || row.payload
       if (!payload || typeof payload !== 'object') continue
+      if (String(payload?.purpose || '').trim() !== 'Processed_Data') continue
 
       const customerId = String(payload?.customerId || '').trim() || null
       const derivedMobile = customerId && customerId.includes('@')
@@ -531,21 +542,19 @@ async function getLatestCamsPushDataRecord({ mobileNumber, panNumber, queryWebho
 
     if (rows[0]) return rows[0]
 
-    const fallbackConditions = [`JSON_UNQUOTE(JSON_EXTRACT(payload, '$.purpose')) IN ('Push_Data', 'Processed_Data')`]
+    const fallbackConditions = [`payload LIKE ?`]
     const fallbackParams = []
     const identityClauses = []
 
     if (normalizedMobile) {
-      identityClauses.push(`JSON_UNQUOTE(JSON_EXTRACT(payload, '$.customerId')) LIKE ?`)
-      fallbackParams.push(`${normalizedMobile}@%`)
+      identityClauses.push(normalizedMobile)
     }
     if (normalizedPan) {
-      identityClauses.push(`UPPER(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.pan'))) = ?`)
-      fallbackParams.push(normalizedPan)
+      identityClauses.push(normalizedPan)
     }
 
     if (!identityClauses.length) return null
-    fallbackConditions.push(`(${identityClauses.join(' OR ')})`)
+    fallbackParams.push(`%${identityClauses.join('%')}%`)
 
     const webhookRows = await queryWebhookDb(
       `SELECT id, source, payload, created_at
@@ -558,6 +567,9 @@ async function getLatestCamsPushDataRecord({ mobileNumber, panNumber, queryWebho
 
     for (const row of webhookRows) {
       const payload = parseJsonObjectSafely(row.payload)
+      if (!payload || typeof payload !== 'object') continue
+      const purpose = String(payload?.purpose || '').trim()
+      if (!['Push_Data', 'Processed_Data'].includes(purpose)) continue
       const dataDetail = payload?.dataDetail && typeof payload.dataDetail === 'object'
         ? payload.dataDetail
         : {}

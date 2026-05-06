@@ -319,51 +319,60 @@ async function getRawProcessedDataSalarySignal({
   const normalizedPan = String(panNumber || '').trim().toUpperCase()
   if ((!normalizedMobile && !normalizedPan) || typeof queryWebhookDb !== 'function') return null
 
-  const conditions = [`JSON_UNQUOTE(JSON_EXTRACT(payload, '$.purpose')) = 'Processed_Data'`]
-  const params = []
-  const identityClauses = []
-
-  if (normalizedMobile) {
-    identityClauses.push(`JSON_UNQUOTE(JSON_EXTRACT(payload, '$.customerId')) LIKE ?`)
-    params.push(`${normalizedMobile}@%`)
-  }
-  if (normalizedPan) {
-    identityClauses.push(`UPPER(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.pan'))) = ?`)
-    params.push(normalizedPan)
-  }
-
-  if (!identityClauses.length) return null
-  conditions.push(`(${identityClauses.join(' OR ')})`)
-
   try {
+    const searchTerms = []
+    if (normalizedMobile) searchTerms.push(normalizedMobile)
+    if (normalizedPan) searchTerms.push(normalizedPan)
+    if (!searchTerms.length) return null
+
     const sources = [
       {
         label: 'general_webhook_logs',
         sql: `SELECT id, payload
               FROM general_webhook_logs
-              WHERE ${conditions.join(' AND ')}
+              WHERE payload LIKE ?
               ORDER BY created_at DESC, id DESC
               LIMIT 5`
       },
       {
         label: 'moneyone_sessions',
-        sql: `SELECT id, response_payload AS payload
-              FROM moneyone_sessions
-              WHERE JSON_UNQUOTE(JSON_EXTRACT(response_payload, '$.purpose')) = 'Processed_Data'
-                AND (${identityClauses.join(' OR ')})
-              ORDER BY updated_at DESC, id DESC
-              LIMIT 5`
+        sql: null
       }
     ]
 
+    const sessionConditions = []
+    const sessionParams = []
+    if (normalizedMobile) {
+      sessionConditions.push('mobile_number = ?')
+      sessionParams.push(normalizedMobile)
+    }
+    if (normalizedPan) {
+      sessionConditions.push('UPPER(pan_number) = ?')
+      sessionParams.push(normalizedPan)
+    }
+    if (sessionConditions.length) {
+      sources[1].sql = `SELECT id, response_payload AS payload
+                        FROM moneyone_sessions
+                        WHERE ${sessionConditions.join(' OR ')}
+                        ORDER BY updated_at DESC, id DESC
+                        LIMIT 5`
+    }
+
     for (const source of sources) {
-      const rows = await queryWebhookDb(source.sql, params)
+      if (!source.sql) continue
+      const rows = await queryWebhookDb(
+        source.sql,
+        source.label === 'moneyone_sessions'
+          ? sessionParams
+          : [`%${searchTerms.join('%')}%`]
+      )
 
       for (const row of rows || []) {
         const payload = typeof parseJsonObject === 'function'
           ? (parseJsonObject(row.payload) || row.payload)
           : parseJsonObjectSafely(row.payload)
         if (!payload || typeof payload !== 'object') continue
+        if (String(payload?.purpose || '').trim() !== 'Processed_Data') continue
 
         const transactions = normalizeProcessedDataTransactionsFromPayload(payload)
         const signal = buildAaCompositeSignal(transactions, null)

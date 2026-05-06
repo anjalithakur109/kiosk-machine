@@ -539,9 +539,45 @@ function registerLoanRoutes(app, deps) {
     const loanId = String(row.loan_id || '').trim()
     if (!loanId) return row
 
+    const toPositiveNumber = (value) => {
+      const parsed = Number(value)
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : 0
+    }
+
     const ledgerSnapshot = await loanLedgerService.loadLedgerSnapshot(loanId)
     const collectionMeta = ledgerSnapshot?.latestCollection?.metadata || {}
     const latestDisbursal = ledgerSnapshot?.latestDisbursal || null
+    const collectionCaseRows = await db.query(
+      `SELECT
+          cc.id,
+          cc.amount,
+          cc.sanctioned_amount,
+          cc.disbursed_amount,
+          cc.interest_amount,
+          cc.penalty_amount,
+          cc.due_date,
+          cc.disbursed_at,
+          cc.customer_name,
+          cc.mobile_number,
+          cc.pan_number,
+          cc.aadhaar_last4,
+          cc.metadata_json
+       FROM collection_cases cc
+       WHERE cc.loan_id = ?
+       ORDER BY cc.updated_at DESC, cc.id DESC
+       LIMIT 1`,
+      [loanId]
+    )
+    const collectionCaseRow = collectionCaseRows[0] || null
+    const collectionCaseMeta = collectionCaseRow?.metadata_json
+      ? (() => {
+          try {
+            return JSON.parse(collectionCaseRow.metadata_json || '{}')
+          } catch (_error) {
+            return {}
+          }
+        })()
+      : {}
     const explicitTenureDays = Number.isFinite(Number(row.selected_tenure_days)) && Number(row.selected_tenure_days) > 0
       ? Number(row.selected_tenure_days)
       : (Number.isFinite(Number(row.tenure_days)) && Number(row.tenure_days) > 0
@@ -593,23 +629,41 @@ function registerLoanRoutes(app, deps) {
     const fallbackSanctionedAmount = Number(
       collectionMeta.sanctionedAmount
       || collectionMeta.disbursedAmount
+      || collectionCaseMeta.sanctionedAmount
+      || collectionCaseMeta.disbursedAmount
+      || collectionCaseRow?.sanctioned_amount
+      || collectionCaseRow?.disbursed_amount
+      || collectionCaseRow?.amount
+      || latestDisbursal?.amount
       || row.sanctioned_amount
       || 0
     )
     const fallbackTenureDays = resolveTenureDays()
     const fallbackProcessingFee = Number.isFinite(Number(row.processing_fee)) && Number(row.processing_fee) > 0
       ? Number(row.processing_fee)
-      : Math.round(fallbackSanctionedAmount * 0.10)
+      : (Number.isFinite(Number(collectionCaseMeta.processingFee)) && Number(collectionCaseMeta.processingFee) > 0
+        ? Number(collectionCaseMeta.processingFee)
+        : Math.round(fallbackSanctionedAmount * 0.10))
     const fallbackGstAmount = Number.isFinite(Number(row.gst_amount)) && Number(row.gst_amount) > 0
       ? Number(row.gst_amount)
-      : Math.round(fallbackProcessingFee * 0.18)
-    const fallbackTotalInterestCharge = explicitTenureDays === fallbackTenureDays && Number.isFinite(Number(row.total_interest_charge)) && Number(row.total_interest_charge) > 0
-      ? Number(row.total_interest_charge)
-      : 0
+      : (Number.isFinite(Number(collectionCaseMeta.gstAmount)) && Number(collectionCaseMeta.gstAmount) > 0
+        ? Number(collectionCaseMeta.gstAmount)
+        : Math.round(fallbackProcessingFee * 0.18))
+    let fallbackTotalInterestCharge = 0
+    if (explicitTenureDays === fallbackTenureDays && Number.isFinite(Number(row.total_interest_charge)) && Number(row.total_interest_charge) > 0) {
+      fallbackTotalInterestCharge = Number(row.total_interest_charge)
+    } else if (Number.isFinite(Number(collectionCaseMeta.totalInterestCharge)) && Number(collectionCaseMeta.totalInterestCharge) > 0) {
+      fallbackTotalInterestCharge = Number(collectionCaseMeta.totalInterestCharge)
+    } else {
+      fallbackTotalInterestCharge = toPositiveNumber(collectionCaseRow?.interest_amount)
+    }
     const fallbackFinalDisbursement = Number(
       row.final_disbursement
       || collectionMeta.disbursedAmount
+      || collectionCaseMeta.disbursedAmount
+      || collectionCaseRow?.disbursed_amount
       || latestDisbursal?.amount
+      || collectionCaseRow?.amount
       || (fallbackSanctionedAmount - fallbackProcessingFee - fallbackGstAmount)
       || 0
     )
@@ -624,8 +678,10 @@ function registerLoanRoutes(app, deps) {
       total_interest_charge: fallbackTotalInterestCharge,
       total_repayment_amount: Number.isFinite(Number(row.total_repayment_amount)) && Number(row.total_repayment_amount) > 0
         ? Number(row.total_repayment_amount)
-        : Math.round(fallbackSanctionedAmount + fallbackTotalInterestCharge),
-      repayment_date: row.repayment_date || collectionMeta.dueDate || null,
+        : (Number.isFinite(Number(collectionCaseMeta.totalRepaymentAmount)) && Number(collectionCaseMeta.totalRepaymentAmount) > 0
+          ? Number(collectionCaseMeta.totalRepaymentAmount)
+          : Math.max(toPositiveNumber(collectionCaseRow?.amount), Math.round(fallbackSanctionedAmount + fallbackTotalInterestCharge))),
+      repayment_date: row.repayment_date || collectionMeta.dueDate || collectionCaseMeta.dueDate || collectionCaseRow?.due_date || null,
       disbursed_at: row.disbursed_at || latestDisbursal?.createdAt || collectionMeta.disbursedAt || null
     }
   }

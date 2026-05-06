@@ -254,6 +254,7 @@ function Dashboard() {
     const payuPopupRef = useRef(null);
     const entryLoaderMessage = useRouteEntryLoader('Opening your dashboard...');
     const [confetti, setConfetti] = useState([]);
+    const declinedOfferLogoutHandledRef = useRef(false);
     const [user, setUser] = useState(() => {
         const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
         return {
@@ -264,6 +265,7 @@ function Dashboard() {
             marketingLimit: Number(storedUser.marketing_limit) || Number(storedUser.loan_target) || Number(storedUser.current_offer?.offeredAmount) || Number(storedUser.current_offer?.amount) || 0,
             currentOfferAmount: Number(storedUser.current_offer?.offeredAmount) || Number(storedUser.current_offer?.amount) || 0,
             currentOfferEligible: Boolean(storedUser.current_offer?.isEligible) || (Number(storedUser.current_offer?.offeredAmount) || Number(storedUser.current_offer?.amount) || 0) > 0,
+            currentOfferDecisionStatus: String(storedUser.current_offer?.decisionStatus || '').trim().toUpperCase(),
             currentOfferReason: formatCurrentOfferReason(storedUser.current_offer),
             profilePic: storedUser.profile_pic_url || null,
             panNumber: storedUser.pan_number || '--',
@@ -298,7 +300,8 @@ function Dashboard() {
                         setUser(prev => {
                             const backendOfferAmount = Number(mergedUser.current_offer?.offeredAmount) || 0;
                             const backendOfferEligible = Boolean(mergedUser.current_offer?.isEligible) && backendOfferAmount > 0;
-                                const nextUserState = {
+                            const backendOfferDecisionStatus = String(mergedUser.current_offer?.decisionStatus || '').trim().toUpperCase();
+                            const nextUserState = {
                                 ...prev,
                                 name: mergedUser.full_name,
                                 profilePic: mergedUser.profile_pic_url,
@@ -309,6 +312,7 @@ function Dashboard() {
                                 marketingLimit: Number(prev.marketingLimit) || Number(mergedUser.marketing_limit) || Number(mergedUser.loan_target) || Number(mergedUser.current_offer?.offeredAmount) || 0,
                                 currentOfferAmount: backendOfferAmount,
                                 currentOfferEligible: backendOfferEligible,
+                                currentOfferDecisionStatus: backendOfferDecisionStatus,
                                 currentOfferReason: formatCurrentOfferReason(mergedUser.current_offer),
                                 aadhaarLast4: mergedUser.aadhaar_last4 || null,
                                 aadhaarMaskedUid: mergedUser.aadhaar_verification?.maskedUid || mergedUser.aadhaarMaskedUid || prev.aadhaarMaskedUid || null,
@@ -331,6 +335,36 @@ function Dashboard() {
         };
         fetchUserData();
     }, [navigate, user.mobile]);
+
+    useEffect(() => {
+        const decisionStatus = String(user.currentOfferDecisionStatus || '').trim().toUpperCase();
+        const offerAmount = Number(user.currentOfferAmount || 0);
+        const offerReason = String(user.currentOfferReason || '').trim();
+        const shouldLogoutForDeclinedOffer = Boolean(
+            decisionStatus === 'DECLINED'
+            || (
+                offerAmount === 0
+                && !user.currentOfferEligible
+                && offerReason
+                && offerReason !== '--'
+            )
+        );
+
+        if (!shouldLogoutForDeclinedOffer || declinedOfferLogoutHandledRef.current) {
+            return;
+        }
+
+        declinedOfferLogoutHandledRef.current = true;
+        window.alert(offerReason || 'Your salary-based offer was declined. You will now be signed out.');
+        clearUserSession();
+        navigate('/login', { replace: true });
+    }, [
+        navigate,
+        user.currentOfferAmount,
+        user.currentOfferEligible,
+        user.currentOfferDecisionStatus,
+        user.currentOfferReason
+    ]);
 
     const [activeTab, setActiveTab] = useState('dashboard');
     const [isSidebarExpanded, setIsSidebarExpanded] = useState(() => {

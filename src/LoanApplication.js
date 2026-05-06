@@ -977,6 +977,7 @@ function LoanApplication() {
     const [isProgressHydrated, setIsProgressHydrated] = useState(false);
     const autoSaveTimeoutRef = useRef(null);
     const lastAutoSavedSnapshotRef = useRef('');
+    const declinedOfferLogoutHandledRef = useRef(false);
     const storedUserSnapshotCurrentOfferAmount = Number(
         storedUserSnapshot.current_offer?.offeredAmount
         || storedUserSnapshot.current_offer?.amount
@@ -1026,6 +1027,17 @@ function LoanApplication() {
     const gstApplicableOnProcessingFee = currentOfferPricing?.gstApplicable !== false;
     const processingFeePercentLabel = `${Math.round(processingFeeRate * 100)}%`;
     const interestPerDayLabel = `${interestPerDayRate >= 1 ? interestPerDayRate : interestPerDayRate * 100}%`;
+    const logoutDueToDeclinedOffer = useCallback((offer) => {
+        if (declinedOfferLogoutHandledRef.current) return;
+        declinedOfferLogoutHandledRef.current = true;
+
+        showPopup(buildDeclinedOfferPopupMessage(offer), 'error');
+        window.setTimeout(() => {
+            clearPersistedLoanApplicationState();
+            clearUserSession();
+            navigate('/login', { replace: true });
+        }, 2200);
+    }, [navigate, showPopup]);
     const resolvedDisbursementBankName = String(
         loanJourney?.bankName ||
         moneyOneState.selectedAccount?.bank ||
@@ -1033,6 +1045,14 @@ function LoanApplication() {
         selectedOffer?.bank ||
         ''
     ).trim();
+
+    useEffect(() => {
+        if (!shouldShowDeclinedOfferState || !fetchedData?.currentOffer) {
+            return;
+        }
+        logoutDueToDeclinedOffer(fetchedData.currentOffer);
+    }, [shouldShowDeclinedOfferState, fetchedData?.currentOffer, logoutDueToDeclinedOffer]);
+
     const calculationAnchorDate = new Date();
     const loanDate = new Date(calculationAnchorDate);
     loanDate.setHours(0, 0, 0, 0);

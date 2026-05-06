@@ -1569,7 +1569,7 @@ function Dashboard() {
                             </div>
                             <div className="profile-stat-divider" />
                             <div className="profile-stat">
-                                <div className="profile-stat-value" style={{ color: '#3b82f6' }}>₹{user.marketingLimit.toLocaleString('en-IN')}</div>
+                                <div className="profile-stat-value" style={{ color: '#3b82f6' }}>{`₹${displayedJourneyEntryAmount.toLocaleString('en-IN')}`}</div>
                                 <div className="profile-stat-label">{isHindi ? 'अधिकतम ऋण सीमा' : 'Max Loan Limit'}</div>
                                 <div className="profile-stat-sub">{isHindi ? 'वास्तविक ऑफर नहीं' : 'Not the live offer'}</div>
                             </div>

@@ -565,7 +565,7 @@ function registerLoanRoutes(app, deps) {
     const ledgerSnapshot = await loanLedgerService.loadLedgerSnapshot(loanId)
     const collectionMeta = ledgerSnapshot?.latestCollection?.metadata || {}
     const latestDisbursal = ledgerSnapshot?.latestDisbursal || null
-      const collectionCaseRows = await db.query(
+    const collectionCaseRows = await db.query(
         `SELECT
           cc.id,
           cc.total_outstanding AS amount,
@@ -578,8 +578,7 @@ function registerLoanRoutes(app, deps) {
           cc.customer_name,
           cc.mobile_number,
           cc.pan_number,
-          cc.aadhaar_last4,
-          cc.metadata_json
+          cc.aadhaar_last4
        FROM collection_cases cc
        WHERE cc.loan_id = ?
        ORDER BY cc.updated_at DESC, cc.id DESC
@@ -587,15 +586,7 @@ function registerLoanRoutes(app, deps) {
       [loanId]
     )
     const collectionCaseRow = collectionCaseRows[0] || null
-    const collectionCaseMeta = collectionCaseRow?.metadata_json
-      ? (() => {
-          try {
-            return JSON.parse(collectionCaseRow.metadata_json || '{}')
-          } catch (_error) {
-            return {}
-          }
-        })()
-      : {}
+    const collectionCaseMeta = {}
     const explicitTenureDays = Number.isFinite(Number(row.selected_tenure_days)) && Number(row.selected_tenure_days) > 0
       ? Number(row.selected_tenure_days)
       : (Number.isFinite(Number(row.tenure_days)) && Number(row.tenure_days) > 0
@@ -777,80 +768,97 @@ function registerLoanRoutes(app, deps) {
         `UPDATE loan_journeys
          SET borrower_signature_data = ?,
              borrower_signature_signed_at = ?,
-             borrower_signature_ip_address = ?,
-             borrower_signature_user_agent = ?,
-             stage = 'SUMMARY_CONFIRMED',
-             sanction_letter_sent_at = COALESCE(sanction_letter_sent_at, NOW()),
              updated_at = NOW()
          WHERE loan_id = ?`,
         [
           signatureDataUrl,
           signedAt,
-          req.ip || null,
-          String(req.headers?.['user-agent'] || '').trim() || null,
           loanId
         ]
       )
 
-      const renderRow = await resolveSanctionLetterRenderRow({
-        ...row,
-        borrower_signature_data: signatureDataUrl,
-        borrower_signature_signed_at: signedAt
-      })
-
-      const sanctionLetter = buildSanctionLetterContent({
-        loanId: renderRow.loan_id,
-        customerName: renderRow.customer_name,
-        customerAddress: renderRow.customer_address,
-        dateOfBirth: renderRow.date_of_birth,
-        disbursedAt: renderRow.disbursed_at,
-        borrowerSignatureDataUri: signatureDataUrl,
-        borrowerSignatureSignedAt: signedAt,
-        email: renderRow.email,
-        mobile: renderRow.mobile_number,
-        panNumber: renderRow.pan_number,
-        aadhaarLast4: renderRow.aadhaar_last4,
-        sanctionedAmount: renderRow.sanctioned_amount,
-        processingFee: renderRow.processing_fee,
-        gstAmount: renderRow.gst_amount,
-        finalDisbursement: renderRow.final_disbursement,
-        tenureDays: renderRow.tenure_days,
-        totalInterestCharge: renderRow.total_interest_charge,
-        totalRepaymentAmount: renderRow.total_repayment_amount,
-        repaymentDate: renderRow.repayment_date,
-        bankName: renderRow.bank_name,
-        accountLast4: renderRow.account_last4,
-        ifscCode: renderRow.ifsc_code
-      })
-
-      const html = String(sanctionLetter?.html || '').trim()
-      if (html) {
+      try {
         await db.execute(
           `UPDATE loan_journeys
-           SET sanction_letter_html = ?, updated_at = NOW()
+           SET borrower_signature_ip_address = ?,
+               borrower_signature_user_agent = ?,
+               stage = COALESCE(stage, 'SUMMARY_CONFIRMED'),
+               sanction_letter_sent_at = COALESCE(sanction_letter_sent_at, NOW()),
+               updated_at = NOW()
            WHERE loan_id = ?`,
-          [html, loanId]
+          [
+            req.ip || null,
+            String(req.headers?.['user-agent'] || '').trim() || null,
+            loanId
+          ]
         )
+      } catch (_metadataError) {
+        // Best-effort metadata update. Signature save should not fail here.
+      }
 
-        await db.execute(
-          `INSERT INTO sanction_letter_documents
-           (loan_id, user_id, document_status, sanction_letter_html, generated_source, generated_at, updated_at)
-           VALUES (?, ?, 'AVAILABLE', ?, 'BORROWER_SIGNATURE', NOW(), NOW())
-           ON DUPLICATE KEY UPDATE
-             user_id = VALUES(user_id),
-             document_status = 'AVAILABLE',
-             sanction_letter_html = VALUES(sanction_letter_html),
-             generated_source = VALUES(generated_source),
-             generated_at = NOW(),
-             updated_at = NOW()`,
-          [loanId, row.user_id ?? null, html]
-        )
-
-        await persistSanctionLetterLinks({
-          loanId,
-          userId: row.user_id ?? null,
-          generatedSource: 'BORROWER_SIGNATURE'
+      try {
+        const renderRow = await resolveSanctionLetterRenderRow({
+          ...row,
+          borrower_signature_data: signatureDataUrl,
+          borrower_signature_signed_at: signedAt
         })
+
+        const sanctionLetter = buildSanctionLetterContent({
+          loanId: renderRow.loan_id,
+          customerName: renderRow.customer_name,
+          customerAddress: renderRow.customer_address,
+          dateOfBirth: renderRow.date_of_birth,
+          disbursedAt: renderRow.disbursed_at,
+          borrowerSignatureDataUri: signatureDataUrl,
+          borrowerSignatureSignedAt: signedAt,
+          email: renderRow.email,
+          mobile: renderRow.mobile_number,
+          panNumber: renderRow.pan_number,
+          aadhaarLast4: renderRow.aadhaar_last4,
+          sanctionedAmount: renderRow.sanctioned_amount,
+          processingFee: renderRow.processing_fee,
+          gstAmount: renderRow.gst_amount,
+          finalDisbursement: renderRow.final_disbursement,
+          tenureDays: renderRow.tenure_days,
+          totalInterestCharge: renderRow.total_interest_charge,
+          totalRepaymentAmount: renderRow.total_repayment_amount,
+          repaymentDate: renderRow.repayment_date,
+          bankName: renderRow.bank_name,
+          accountLast4: renderRow.account_last4,
+          ifscCode: renderRow.ifsc_code
+        })
+
+        const html = String(sanctionLetter?.html || '').trim()
+        if (html) {
+          await db.execute(
+            `UPDATE loan_journeys
+             SET sanction_letter_html = ?, updated_at = NOW()
+             WHERE loan_id = ?`,
+            [html, loanId]
+          )
+
+          await db.execute(
+            `INSERT INTO sanction_letter_documents
+             (loan_id, user_id, document_status, sanction_letter_html, generated_source, generated_at, updated_at)
+             VALUES (?, ?, 'AVAILABLE', ?, 'BORROWER_SIGNATURE', NOW(), NOW())
+             ON DUPLICATE KEY UPDATE
+               user_id = VALUES(user_id),
+               document_status = 'AVAILABLE',
+               sanction_letter_html = VALUES(sanction_letter_html),
+               generated_source = VALUES(generated_source),
+               generated_at = NOW(),
+               updated_at = NOW()`,
+            [loanId, row.user_id ?? null, html]
+          )
+
+          await persistSanctionLetterLinks({
+            loanId,
+            userId: row.user_id ?? null,
+            generatedSource: 'BORROWER_SIGNATURE'
+          })
+        }
+      } catch (_regenerationError) {
+        // Best-effort regeneration. Signature save remains successful even if the preview rebuild fails.
       }
 
       return res.json({

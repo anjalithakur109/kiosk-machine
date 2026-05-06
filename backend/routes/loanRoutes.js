@@ -284,8 +284,9 @@ function registerLoanRoutes(app, deps) {
   const buildSanctionLetterHtmlDocument = (html, loanId) => {
     const body = String(html || '').trim()
     const safeLoanId = String(loanId || '').trim() || 'sanction-letter'
+    const previewBody = stripLargeSanctionLetterEmbeddedAssets(body)
     if (/^<!doctype/i.test(body) || /^<html[\s>]/i.test(body)) {
-      return body
+      return previewBody || body
     }
     return `<!doctype html>
 <html lang="en">
@@ -310,8 +311,19 @@ function registerLoanRoutes(app, deps) {
     }
   </style>
 </head>
-<body>${body}</body>
+<body>${previewBody || body}</body>
 </html>`
+  }
+
+  const stripLargeSanctionLetterEmbeddedAssets = (html = '') => {
+    const body = String(html || '').trim()
+    if (!body) return ''
+
+    return body
+      .replace(/url\(\s*(['"]?)data:image\/[^'")]+\1\s*\)/gi, 'none')
+      .replace(/<img\b[^>]*src=(["'])data:image\/[^"']+\1[^>]*>/gi, '')
+      .replace(/<img\b[^>]*data:image\/[^>]*>/gi, '')
+      .replace(/\s+src=(["'])data:image\/[^"']+\1/gi, '')
   }
 
   const hasMeaningfulSanctionLetterHtml = (html) => {

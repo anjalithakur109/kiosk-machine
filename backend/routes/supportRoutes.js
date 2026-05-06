@@ -549,8 +549,8 @@ function registerSupportRoutes(app, deps) {
       })
       return String(rendered?.html || '').trim() || null
     } catch (_error) {
-  return DEFAULT_LOAN_PRINCIPAL_AMOUNT
-}
+      return null
+    }
   }
 
   const resolveJourneyTenureDays = (row = {}) => {

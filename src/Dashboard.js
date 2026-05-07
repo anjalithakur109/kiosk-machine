@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import './Dashboard.css';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
 import { clearUserSession, compactUserForStorage, fetchUserDataWithAuth } from './authSession';
 import {
@@ -158,6 +158,58 @@ const getRepaymentDisplayState = (loan) => {
     return 'PAID';
 };
 
+const buildLoanRowFromJourney = (journey) => {
+    if (!journey?.loanId) return null;
+
+    const sanctionedAmount = Number(journey.sanctionedAmount || journey.sanctioned_amount || journey.finalDisbursement || journey.final_disbursement || 0);
+    const totalRepaymentAmount = Number(journey.totalRepaymentAmount || journey.total_repayment_amount || 0);
+    const repaymentDate = journey.repaymentDate || journey.repayment_date || null;
+    const paymentStatus = String(journey.paymentStatus || journey.payment_status || '').trim().toUpperCase();
+    const stage = String(journey.stage || '').trim().toUpperCase();
+    const isClosed = ['PAID', 'OVERPAID', 'CLOSED'].includes(paymentStatus);
+    const dueAmount = isClosed
+        ? 0
+        : Math.max(0, totalRepaymentAmount || sanctionedAmount);
+
+    return {
+        loanId: journey.loanId,
+        userId: journey.userId || null,
+        mobile: journey.mobileNumber || journey.mobile_number || '',
+        email: journey.email || '',
+        customerName: journey.customerName || journey.customer_name || '',
+        panNumber: journey.panNumber || journey.pan_number || null,
+        aadhaarLast4: journey.aadhaarLast4 || journey.aadhaar_last4 || null,
+        sanctionedAmount,
+        disbursedAmount: Number(journey.finalDisbursement || journey.final_disbursement || sanctionedAmount || 0),
+        totalRepaymentAmount,
+        baseRepaymentDue: dueAmount,
+        collectionDueAmount: dueAmount,
+        penaltyLateInterest: 0,
+        totalPaid: 0,
+        dueAmount,
+        overpaidAmount: 0,
+        repaymentDate,
+        dueDate: repaymentDate,
+        stage,
+        collectionStatus: stage,
+        collectionCaseId: null,
+        bucketCode: null,
+        daysPastDue: 0,
+        principalOutstanding: 0,
+        interestOutstanding: 0,
+        chargesOutstanding: 0,
+        interestRateValue: null,
+        interestRateUnit: null,
+        interestAmount: Number(journey.totalInterestCharge || journey.total_interest_charge || 0),
+        penaltyRateValue: null,
+        penaltyRateUnit: null,
+        penaltyAmount: 0,
+        createdAt: journey.createdAt || journey.created_at || null,
+        latestPaymentAt: journey.latestPaymentAt || journey.last_payment_at || journey.disbursedAt || journey.disbursed_at || null,
+        paymentStatus: isClosed ? paymentStatus : (dueAmount > 0 ? 'PENDING' : 'PAID')
+    };
+};
+
 const formatDobDisplayValue = (dob) => {
     const raw = String(dob || '').trim();
     if (!raw) return '--';
@@ -251,6 +303,7 @@ const preserveFirstProfilePic = (nextUser) => {
 
 function Dashboard() {
     const navigate = useNavigate();
+    const location = useLocation();
     const { language } = useLanguage();
     const isHindi = language === 'hi';
     const payuPopupRef = useRef(null);
@@ -347,7 +400,10 @@ function Dashboard() {
         fetchUserData();
     }, [navigate, user.mobile]);
 
-    const [activeTab, setActiveTab] = useState('dashboard');
+    const [activeTab, setActiveTab] = useState(() => {
+        const requestedTab = String(location.state?.tab || '').trim();
+        return requestedTab || 'dashboard';
+    });
     const [isSidebarExpanded, setIsSidebarExpanded] = useState(() => {
         try {
             return localStorage.getItem(DASHBOARD_SIDEBAR_EXPANDED_STORAGE_KEY) === '1';
@@ -397,8 +453,17 @@ function Dashboard() {
     const latestSanctionLetter = user.latestSanctionLetter || null;
     const latestLoanJourney = user.latestLoanJourney || null;
     const latestSanctionLetterHtml = String(latestSanctionLetter?.html || '').trim();
-    const hasDisbursedLoan = Boolean(user.hasDisbursedLoan) || repaymentState.loans.length > 0;
-    const activeLoanCount = repaymentState.loans.filter((loan) => Number(loan.dueAmount || 0) > 0).length;
+    const fallbackRepaymentLoan = buildLoanRowFromJourney(
+        user.hasDisbursedLoan && latestLoanJourney?.loanId
+            ? latestLoanJourney
+            : null
+    );
+    const displayRepaymentLoans = repaymentState.loans.length
+        ? repaymentState.loans
+        : (fallbackRepaymentLoan ? [fallbackRepaymentLoan] : []);
+    const hasDisbursedLoan = Boolean(user.hasDisbursedLoan) || displayRepaymentLoans.length > 0;
+    const activeLoanCount = displayRepaymentLoans.length;
+    const outstandingLoanCount = displayRepaymentLoans.filter((loan) => Number(loan.dueAmount || 0) > 0).length;
     const latestLoanJourneyStage = String(latestLoanJourney?.stage || '').trim().toUpperCase();
     const latestLoanJourneyPaymentStatus = String(latestLoanJourney?.paymentStatus || '').trim().toUpperCase();
     const hasPendingLoanJourney = Boolean(
@@ -414,7 +479,7 @@ function Dashboard() {
         ? activeLoanCount
         : (hasPendingLoanJourney ? 1 : 0);
     const visibleLoanSubtitle = hasDisbursedLoan
-        ? (activeLoanCount ? (isHindi ? 'पुनर्भुगतान उपलब्ध' : 'Repayment available') : (isHindi ? 'कोई बकाया नहीं' : 'No outstanding dues'))
+        ? (outstandingLoanCount ? (isHindi ? 'पुनर्भुगतान उपलब्ध' : 'Repayment available') : (isHindi ? 'कोई बकाया नहीं' : 'No outstanding dues'))
         : hasPendingLoanJourney
             ? (isHindi ? 'डिस्बर्समेंट से पहले' : 'Before disbursement')
             : (isHindi ? 'कोई सक्रिय देनदारी नहीं' : 'No active liabilities');
@@ -513,7 +578,7 @@ function Dashboard() {
     const journeyProgressMeta = getJourneyProgressMeta({
         user,
         hasCurrentOffer,
-        loanCount: repaymentState.loans.length,
+        loanCount: activeLoanCount,
         hasJourneyCompletionFlag,
         hasPendingJourney: hasPendingLoanJourney
     });
@@ -1142,9 +1207,9 @@ function Dashboard() {
                             </div>
                         </div>
 
-                        {repaymentState.loans.length ? (
+                        {displayRepaymentLoans.length ? (
                             <div className="repayment-loan-grid">
-                                {repaymentState.loans.map((loan) => (
+                                {displayRepaymentLoans.map((loan) => (
                                     <div key={loan.loanId} className="repayment-loan-card">
                                         <div className="repayment-loan-head">
                                             <div>
@@ -1201,14 +1266,14 @@ function Dashboard() {
 
                         <div className="profile-stats-row">
                             <div className="profile-stat">
-                                <div className="profile-stat-value" style={{ color: '#3b82f6' }}>{repaymentState.loans.length}</div>
+                                <div className="profile-stat-value" style={{ color: '#3b82f6' }}>{displayRepaymentLoans.length}</div>
                                 <div className="profile-stat-label">{isHindi ? 'कुल लोन' : 'Total Loans'}</div>
                                 <div className="profile-stat-sub">{isHindi ? 'लाइफटाइम' : 'Lifetime'}</div>
                             </div>
                             <div className="profile-stat-divider" />
                             <div className="profile-stat">
                                 <div className="profile-stat-value" style={{ color: '#10b981' }}>
-                                    ₹{repaymentState.loans.reduce((sum, loan) => sum + Math.max(0, Number(loan.totalRepaymentAmount || 0) - Number(loan.dueAmount || 0)), 0).toLocaleString('en-IN')}
+                                    ₹{displayRepaymentLoans.reduce((sum, loan) => sum + Math.max(0, Number(loan.totalRepaymentAmount || 0) - Number(loan.dueAmount || 0)), 0).toLocaleString('en-IN')}
                                 </div>
                                 <div className="profile-stat-label">{isHindi ? 'चुकाई गई राशि' : 'Amount Repaid'}</div>
                                 <div className="profile-stat-sub">{isHindi ? 'दिख रहे लोन' : 'Visible loans'}</div>
@@ -1266,7 +1331,7 @@ function Dashboard() {
                         <div className="profile-stats-row">
                             <div className="profile-stat">
                                 <div className="profile-stat-value" style={{ color: '#10b981' }}>
-                                    ₹{repaymentState.loans.reduce((sum, loan) => sum + Number(loan.totalRepaymentAmount || 0), 0).toLocaleString('en-IN')}
+                                    ₹{displayRepaymentLoans.reduce((sum, loan) => sum + Number(loan.totalRepaymentAmount || 0), 0).toLocaleString('en-IN')}
                                 </div>
                                 <div className="profile-stat-label">{isHindi ? 'कुल पुनर्भुगतान बुक' : 'Total Repayment Book'}</div>
                                 <div className="profile-stat-sub">{isHindi ? 'दिख रहे लोन में' : 'Across visible loans'}</div>
@@ -1274,7 +1339,7 @@ function Dashboard() {
                             <div className="profile-stat-divider" />
                             <div className="profile-stat">
                                 <div className="profile-stat-value" style={{ color: '#3b82f6' }}>
-                                    ₹{repaymentState.loans.reduce((sum, loan) => sum + Number(loan.dueAmount || 0), 0).toLocaleString('en-IN')}
+                                    ₹{displayRepaymentLoans.reduce((sum, loan) => sum + Number(loan.dueAmount || 0), 0).toLocaleString('en-IN')}
                                 </div>
                                 <div className="profile-stat-label">{isHindi ? 'अभी देय भुगतान' : 'Payable Now'}</div>
                                 <div className="profile-stat-sub">{isHindi ? 'कलेक्शन/पेनल्टी सहित' : 'Includes collection / penalty if any'}</div>
@@ -1297,9 +1362,9 @@ function Dashboard() {
                                 <h3>{isHindi ? 'पुनर्भुगतान विवरण लोड हो रहा है' : 'Loading repayment details'}</h3>
                                 <p>{isHindi ? 'कृपया प्रतीक्षा करें, हम आपके लोन और देय राशि ला रहे हैं।' : 'Please wait while we fetch your loans and payable amount.'}</p>
                             </div>
-                        ) : repaymentState.loans.length ? (
+                        ) : displayRepaymentLoans.length ? (
                             <div className="repayment-loan-grid">
-                                {repaymentState.loans.map((loan) => (
+                                {displayRepaymentLoans.map((loan) => (
                                     <div key={loan.loanId} className="repayment-loan-card">
                                         <div className="repayment-loan-head">
                                             <div>

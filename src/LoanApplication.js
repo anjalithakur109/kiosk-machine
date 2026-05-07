@@ -1500,6 +1500,7 @@ function LoanApplication() {
     const digilockerPopupRef = useRef(null);
     const digilockerPopupCloseTimerRef = useRef(null);
     const digilockerPollingRequestRef = useRef('');
+    const salaryNotFoundLogoutTimerRef = useRef(null);
     const borrowerSignatureCanvasRef = useRef(null);
     const borrowerSignatureStrokeRef = useRef({ drawing: false, lastX: 0, lastY: 0 });
     // Persists drawn strokes as a data URL so re-renders (e.g. consent checkbox toggle) don't wipe the canvas
@@ -1549,6 +1550,21 @@ function LoanApplication() {
         setPopup({ show: true, message: getDisplayMessage(message), type });
     };
     const closePopup = () => setPopup((p) => (p.type === 'loading' ? p : { ...p, show: false }));
+    const clearSalaryNotFoundLogoutTimer = () => {
+        if (salaryNotFoundLogoutTimerRef.current) {
+            window.clearTimeout(salaryNotFoundLogoutTimerRef.current);
+            salaryNotFoundLogoutTimerRef.current = null;
+        }
+    };
+    const logoutAfterSalaryNotFound = (message) => {
+        clearSalaryNotFoundLogoutTimer();
+        setLoading(false);
+        showPopup(message, 'error');
+        salaryNotFoundLogoutTimerRef.current = window.setTimeout(() => {
+            clearUserSession();
+            navigate('/login', { replace: true });
+        }, 5000);
+    };
     const closeMoneyOneModal = () => {
         setMoneyOneModal({ open: false, url: '' });
         setMoneyOneState((prev) => ({
@@ -3061,7 +3077,11 @@ function LoanApplication() {
             });
             const data = await response.json();
             if (!response.ok || !data.success) {
-                showPopup(data.message || "We could not fetch the salary details with the given information. Please try again.", "error");
+                logoutAfterSalaryNotFound(
+                    data?.errorCode === 'SALARY_NOT_FOUND'
+                        ? "We can't find your salary with the provided data. Our team will reach you soon."
+                        : (data.message || "We could not fetch the salary details with the given information. Please try again.")
+                );
                 setMoneyOneState((prev) => ({
                     ...prev,
                     fetchingData: false,
@@ -3092,7 +3112,7 @@ function LoanApplication() {
             refreshAaStatus();
 
             if (!accounts.length) {
-                showPopup("We could not fetch the salary details with the given information. Please try again.", "error");
+                logoutAfterSalaryNotFound("We can't find your salary with the provided data. Our team will reach you soon.");
                 console.warn('No accounts were returned for this consent.', {
                     userId: storedUser.id || null,
                     mobile: storedUser.mobile_number || fetchedData?.mobile || '',
@@ -3346,6 +3366,13 @@ function LoanApplication() {
         }
     }, [step, navigate]);
 
+    useEffect(() => () => {
+        if (salaryNotFoundLogoutTimerRef.current) {
+            window.clearTimeout(salaryNotFoundLogoutTimerRef.current);
+            salaryNotFoundLogoutTimerRef.current = null;
+        }
+    }, []);
+
     const handleProceedFromDetails = async () => {
         const activeLoan = await fetchActiveRepaymentLoan();
         if (activeLoan) {
@@ -3360,7 +3387,7 @@ function LoanApplication() {
                 "error"
             );
             window.setTimeout(() => {
-                navigate('/dashboard');
+                navigate('/dashboard', { replace: true, state: { tab: 'repayment' } });
             }, 800);
             return;
         }
@@ -3469,6 +3496,13 @@ function LoanApplication() {
                 verifiedAt: new Date().toISOString()
             });
 
+            const hasSalaryData = moneyOneState.accounts.length > 0
+                || Number(fetchedData?.currentOffer?.salaryAmount || fetchedData?.currentOffer?.monthlySalary || 0) > 0;
+            if (moneyOneState.accountFetchBlocked || (moneyOneState.accountFetchComplete && !hasSalaryData)) {
+                logoutAfterSalaryNotFound("We can't find your salary with the provided data. Our team will reach you soon.");
+                return;
+            }
+
             showPopup(AA_CRIF_LOADER_MESSAGE, "loading");
             await new Promise((resolve) => window.setTimeout(resolve, AA_CRIF_LOADER_MIN_MS));
             let latestData = null;
@@ -3492,6 +3526,16 @@ function LoanApplication() {
             const latestCurrentOffer = latestData?.currentOffer || null;
             const aaCrifFallbackMessage = buildAaCrifFallbackPopupMessage(latestCurrentOffer);
             const aaLowSalaryMessage = buildAaLowSalaryPopupMessage(latestCurrentOffer);
+            const refreshedSalaryAmount = Number(
+                latestCurrentOffer?.salaryAmount
+                || latestCurrentOffer?.monthlySalary
+                || latestCurrentOffer?.salary_amount
+                || 0
+            );
+            if (!refreshedSalaryAmount) {
+                logoutAfterSalaryNotFound("We can't find your salary with the provided data. Our team will reach you soon.");
+                return;
+            }
             const nextStageAmount = refreshedEligible && refreshedOfferAmount > 0
                 ? refreshedOfferAmount
                 : (selectedAmount > 0 ? selectedAmount : (requestedAmount || DEFAULT_LOAN_PRINCIPAL_AMOUNT));

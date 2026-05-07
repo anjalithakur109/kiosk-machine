@@ -210,6 +210,29 @@ const buildLoanRowFromJourney = (journey) => {
     };
 };
 
+const buildLoanJourneyFromRepaymentLoan = (loan) => {
+    if (!loan?.loanId) return null;
+
+    return {
+        loanId: loan.loanId,
+        userId: loan.userId || null,
+        mobileNumber: loan.mobile || loan.mobileNumber || '',
+        email: loan.email || '',
+        customerName: loan.customerName || '',
+        panNumber: loan.panNumber || null,
+        aadhaarLast4: loan.aadhaarLast4 || null,
+        sanctionedAmount: loan.sanctionedAmount || loan.totalRepaymentAmount || 0,
+        finalDisbursement: loan.disbursedAmount || loan.sanctionedAmount || 0,
+        totalInterestCharge: loan.interestAmount || 0,
+        totalRepaymentAmount: loan.totalRepaymentAmount || loan.sanctionedAmount || 0,
+        repaymentDate: loan.repaymentDate || loan.dueDate || null,
+        stage: loan.stage || 'DISBURSED',
+        paymentStatus: loan.paymentStatus || 'PENDING',
+        createdAt: loan.createdAt || null,
+        updatedAt: loan.updatedAt || loan.latestPaymentAt || null
+    };
+};
+
 const formatDobDisplayValue = (dob) => {
     const raw = String(dob || '').trim();
     if (!raw) return '--';
@@ -729,6 +752,34 @@ function Dashboard() {
                     loans: Array.isArray(data.loans) ? data.loans : [],
                     error: ''
                 }));
+
+                const activeLoan = Array.isArray(data.loans)
+                    ? data.loans.find((loan) => String(loan?.stage || '').trim().toUpperCase() === 'DISBURSED')
+                    : null;
+                if (activeLoan) {
+                    const nextJourney = buildLoanJourneyFromRepaymentLoan(activeLoan);
+                    if (nextJourney) {
+                        setUser((prev) => {
+                            const nextUserState = {
+                                ...prev,
+                                hasDisbursedLoan: true,
+                                latestLoanJourney: nextJourney,
+                                hasPendingLoanJourney: Boolean(prev.hasPendingLoanJourney)
+                            };
+                            try {
+                                const currentStoredUser = JSON.parse(localStorage.getItem('user') || '{}');
+                                localStorage.setItem('user', JSON.stringify(compactUserForStorage({
+                                    ...currentStoredUser,
+                                    has_disbursed_loan: true,
+                                    latest_loan_journey: nextJourney
+                                })));
+                            } catch (_error) {
+                                // Best-effort sync only.
+                            }
+                            return nextUserState;
+                        });
+                    }
+                }
             } catch (error) {
                 console.error('Failed to fetch repayment data:', error);
                 setRepaymentState((prev) => ({

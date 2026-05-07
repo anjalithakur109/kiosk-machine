@@ -88,16 +88,6 @@ const DEFAULT_MONEYONE_STATE = {
     session: null
 };
 
-const getRepaymentDisplayState = (loan) => {
-    const dueAmount = Math.max(0, Number(loan?.dueAmount || 0));
-    const overpaidAmount = Math.max(0, Number(loan?.overpaidAmount || 0));
-    const paymentStatus = String(loan?.paymentStatus || '').trim().toUpperCase();
-
-    if (paymentStatus === 'OVERPAID' || overpaidAmount > 0) return 'OVERPAID';
-    if (paymentStatus === 'PENDING' || dueAmount > 0) return 'PENDING';
-    return 'PAID';
-};
-
 const MIN_LOAN_TENURE_DAYS = 7;
 const MAX_LOAN_TENURE_DAYS = 45;
 
@@ -2370,6 +2360,38 @@ function LoanApplication() {
     });
     const fetchActiveRepaymentLoan = useEffectEvent(async () => {
         const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+        const latestLoanJourney = fetchedData?.latestLoanJourney || storedUser.latest_loan_journey || null;
+        const latestLoanJourneyId = String(latestLoanJourney?.loanId || latestLoanJourney?.loan_id || '').trim();
+        const latestLoanJourneyStage = String(latestLoanJourney?.stage || '').trim().toUpperCase();
+        const latestLoanJourneyPaymentStatus = String(latestLoanJourney?.paymentStatus || latestLoanJourney?.payment_status || '').trim().toUpperCase();
+        const isOpenLoanJourney = Boolean(
+            latestLoanJourneyId
+            && latestLoanJourneyStage
+            && !['PAID', 'OVERPAID', 'CLOSED'].includes(latestLoanJourneyPaymentStatus)
+        );
+        if (isOpenLoanJourney) {
+            const sanctionedAmount = Number(
+                latestLoanJourney?.sanctionedAmount
+                || latestLoanJourney?.sanctioned_amount
+                || latestLoanJourney?.finalDisbursement
+                || latestLoanJourney?.final_disbursement
+                || 0
+            );
+            const totalRepaymentAmount = Number(latestLoanJourney?.totalRepaymentAmount || latestLoanJourney?.total_repayment_amount || sanctionedAmount || 0);
+            const dueAmount = Math.max(0, totalRepaymentAmount || sanctionedAmount);
+            return {
+                loanId: latestLoanJourneyId,
+                stage: latestLoanJourneyStage || 'DISBURSED',
+                paymentStatus: dueAmount > 0 ? 'PENDING' : 'PAID',
+                dueAmount,
+                baseRepaymentDue: dueAmount,
+                collectionDueAmount: dueAmount,
+                penaltyLateInterest: 0,
+                totalRepaymentAmount,
+                totalPaid: 0
+            };
+        }
+
         const query = new URLSearchParams();
         if (storedUser.id) {
             query.set('userId', String(storedUser.id));
@@ -2390,7 +2412,11 @@ function LoanApplication() {
             });
             const data = await response.json().catch(() => ({}));
             if (!response.ok || !data.success) return null;
-            return (Array.isArray(data.loans) ? data.loans : []).find((loan) => getRepaymentDisplayState(loan) === 'PENDING') || null;
+            return (Array.isArray(data.loans) ? data.loans : []).find((loan) => {
+                const stage = String(loan?.stage || '').trim().toUpperCase();
+                const paymentStatus = String(loan?.paymentStatus || '').trim().toUpperCase();
+                return stage === 'DISBURSED' && !['PAID', 'OVERPAID', 'CLOSED'].includes(paymentStatus);
+            }) || null;
         } catch (_error) {
             return null;
         }

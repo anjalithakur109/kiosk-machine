@@ -74,6 +74,39 @@ function resolveOfferDecisionSalarySignal(row = {}) {
   }
 }
 
+function safeNormalizeCurrentOfferDecision(decision = {}, context = {}) {
+  const normalizedDecision = decision && typeof decision === 'object' ? decision : {}
+  try {
+    return normalizeFinalOfferDecision(normalizedDecision, context)
+  } catch (error) {
+    console.error('Current offer normalization error:', error.message)
+    const rawAmount = Number(normalizedDecision?.amount ?? normalizedDecision?.offeredAmount ?? 0)
+    const amount = Number.isFinite(rawAmount) && rawAmount > 0 ? rawAmount : 0
+    const approved = Boolean(normalizedDecision?.approved) && amount > 0
+    const decisionStatus = approved
+      ? 'APPROVED'
+      : (String(normalizedDecision?.decisionStatus || '').trim().toUpperCase() || 'DECLINED')
+
+    return {
+      ...normalizedDecision,
+      approved,
+      isEligible: approved,
+      amount,
+      offeredAmount: amount,
+      decisionStatus,
+      decisionExplanationTitle: normalizedDecision.decisionExplanationTitle || null,
+      decisionExplanation: normalizedDecision.decisionExplanation
+        || normalizedDecision.reason
+        || 'Could not evaluate current offer right now',
+      decisionMethod: normalizedDecision.decisionMethod || 'RULE_EVALUATION',
+      decisionSignalSummary: normalizedDecision.decisionSignalSummary || null,
+      manualSalaryAccountMessage: String(context?.underwritingSnapshot?.manualSalaryAccountMessage || '').trim() || null,
+      fallbackFromAaToCrif: Boolean(context?.underwritingSnapshot?.fallbackFromAaToCrif),
+      maxAllowedLoanAmount: normalizedDecision.maxAllowedLoanAmount || null
+    }
+  }
+}
+
 function buildDefaultAaStatusPayload(sourceDb = null) {
   return {
     status: 'NOT_VERIFIED',
@@ -1227,6 +1260,12 @@ function registerSupportRoutes(app, deps) {
         }
         try {
           breConfig = await getBreRuleConfigFromDb()
+        } catch (error) {
+          console.error('BRE config load error:', error.message)
+          breConfig = null
+        }
+
+        try {
           brePassRow = await findActiveBrePass({
             userId: user.id || null,
             mobileNumber: mobile,
@@ -1234,28 +1273,46 @@ function registerSupportRoutes(app, deps) {
             sourceContext: 'user_data_current_offer',
             engineVersion: ACTIVE_BRE_ENGINE_VERSION
           })
+        } catch (error) {
+          console.error('BRE pass lookup error:', error.message)
+          brePassRow = null
+        }
+
+        try {
           ({
             underwritingSnapshot: effectiveUnderwritingSnapshot,
             appliedOverrides: brePassFeatureOverrides
           } = applyBrePassToUnderwritingSnapshot(underwritingSnapshot, brePassRow))
+        } catch (error) {
+          console.error('BRE pass application error:', error.message)
+          effectiveUnderwritingSnapshot = underwritingSnapshot
+          brePassFeatureOverrides = {}
+        }
+
+        try {
           ({
             decision: rawCurrentOfferDecision,
             activeEngineVersion
           } = evaluateEligibilityDecision({
             creditReport: breInput,
-            legacyConfig: breConfig,
+            legacyConfig: breConfig || undefined,
             underwritingSnapshot: effectiveUnderwritingSnapshot,
             fallbackToLegacyOnInsufficientData: false
           }))
-          currentOfferDecision = normalizeFinalOfferDecision(applyBrePassToDecision(rawCurrentOfferDecision, brePassRow), {
-            underwritingSnapshot: effectiveUnderwritingSnapshot,
-            creditScore: latestCreditReport?.creditScore ?? resolvedCibilScore ?? null,
-            salaryAmount: resolvedAaSignals?.monthlySalary ?? effectiveUnderwritingSnapshot?.monthlySalary ?? effectiveUnderwritingSnapshot?.totalSalary ?? null,
-            salarySource: resolvedAaSignals?.salarySource || effectiveUnderwritingSnapshot?.salarySource || null,
-            salaryDetectionMode: resolvedAaSignals?.salaryDetectionMode || effectiveUnderwritingSnapshot?.salaryDetectionMode || null
-          })
         } catch (error) {
           console.error('Current offer evaluation error:', error.message)
+          rawCurrentOfferDecision = null
+        }
+
+        currentOfferDecision = safeNormalizeCurrentOfferDecision(applyBrePassToDecision(rawCurrentOfferDecision || {}, brePassRow), {
+          underwritingSnapshot: effectiveUnderwritingSnapshot,
+          creditScore: latestCreditReport?.creditScore ?? resolvedCibilScore ?? null,
+          salaryAmount: resolvedAaSignals?.monthlySalary ?? effectiveUnderwritingSnapshot?.monthlySalary ?? effectiveUnderwritingSnapshot?.totalSalary ?? null,
+          salarySource: resolvedAaSignals?.salarySource || effectiveUnderwritingSnapshot?.salarySource || null,
+          salaryDetectionMode: resolvedAaSignals?.salaryDetectionMode || effectiveUnderwritingSnapshot?.salaryDetectionMode || null
+        })
+        if (!currentOfferDecision.engineVersion && activeEngineVersion) {
+          currentOfferDecision.engineVersion = activeEngineVersion
         }
         const currentOfferedAmount = Number(currentOfferDecision?.offeredAmount || currentOfferDecision?.amount || 0)
         try {

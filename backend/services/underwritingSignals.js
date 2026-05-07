@@ -80,6 +80,67 @@ function diffDays(laterDate, earlierDate) {
   return Number.isFinite(ms) ? Math.round(ms / (1000 * 60 * 60 * 24)) : null
 }
 
+function collectNestedTransactions(node) {
+  if (!node || typeof node !== 'object') return []
+  if (Array.isArray(node)) return node.flatMap((item) => collectNestedTransactions(item))
+
+  const directTransactions = []
+  if (Array.isArray(node.Transaction)) directTransactions.push(...node.Transaction)
+  if (node.Transaction && typeof node.Transaction === 'object') directTransactions.push(node.Transaction)
+  if (Array.isArray(node.transactions)) directTransactions.push(...node.transactions)
+  if (node.transactions && typeof node.transactions === 'object') directTransactions.push(node.transactions)
+
+  const nested = Object.values(node).flatMap((value) => collectNestedTransactions(value))
+  return [...directTransactions, ...nested]
+}
+
+function inferTransactionType(txn = {}, defaultTxnType = 'CREDIT') {
+  const candidate = String(
+    txn.type
+    || txn.txnType
+    || txn.creditDebitIndicator
+    || txn.credit_debit_indicator
+    || txn.drCr
+    || txn.dr_cr
+    || txn.direction
+    || defaultTxnType
+  ).trim().toUpperCase()
+
+  if (!candidate) return defaultTxnType
+  if (candidate.includes('CREDIT') || candidate === 'CR' || candidate === 'CRD' || candidate === 'C') return 'CREDIT'
+  if (candidate.includes('DEBIT') || candidate === 'DR' || candidate === 'DBT' || candidate === 'D') return 'DEBIT'
+  return candidate
+}
+
+function normalizeTransactionRecord(txn = {}, defaultTxnType = 'CREDIT') {
+  const amount = toNumber(
+    txn.amount
+    ?? txn.Amount
+    ?? txn.txnAmount
+    ?? txn.transactionAmount
+    ?? txn.creditAmount
+    ?? txn.debitAmount
+    ?? txn.value
+  )
+  const transactionTimestamp = txn.transactionTimestamp
+    || txn.transactionDateTime
+    || txn.valueDate
+    || txn.bookingDate
+    || txn.date
+    || txn.txnDate
+    || txn.postingDate
+    || null
+  return {
+    transactionTimestamp,
+    txnType: inferTransactionType(txn, defaultTxnType),
+    amount,
+    classification: txn.classification || txn.category || txn.type || null,
+    counterParty: txn.counterParty || txn.counterparty || txn.counter_party || txn.remitter || txn.payee || null,
+    narration: txn.narration || txn.description || txn.remark || txn.details || txn.memo || null,
+    purpose: txn.purpose || txn.category || txn.description || null
+  }
+}
+
 function normalizeProcessedDataTransactionsFromPayload(payload = {}) {
   const txnData = parseJsonObjectSafely(payload?.dataDetail?.txnData)
   const entities = Array.isArray(txnData?.data?.entity) ? txnData.data.entity : []
@@ -105,9 +166,9 @@ function normalizeProcessedDataTransactionsFromPayload(payload = {}) {
         for (const txn of bucketTransactions) {
           if (!txn || typeof txn !== 'object') continue
           transactions.push({
-            transactionTimestamp: txn.transactionTimestamp || null,
-            txnType: String(txn.type || defaultTxnType).trim().toUpperCase() || defaultTxnType,
-            amount: txn.amount,
+            transactionTimestamp: txn.transactionTimestamp || txn.transactionDateTime || txn.valueDate || txn.date || null,
+            txnType: inferTransactionType(txn, defaultTxnType),
+            amount: toNumber(txn.amount ?? txn.Amount ?? txn.value ?? null),
             classification: txn.classification || categoryName || null,
             counterParty: txn.counterParty || null,
             narration: txn.narration || null,
@@ -119,6 +180,32 @@ function normalizeProcessedDataTransactionsFromPayload(payload = {}) {
   }
 
   return transactions
+}
+
+function normalizePushDataTransactionsFromPayload(payload = {}) {
+  const jsonData = parseJsonObjectSafely(payload?.dataDetail?.jsonData)
+  const accountNode = jsonData?.Account || jsonData?.account || jsonData || null
+  const transactionRoot = accountNode?.Transactions || accountNode?.transactions || accountNode
+
+  const transactions = collectNestedTransactions(transactionRoot).map((txn) => normalizeTransactionRecord(txn, 'CREDIT'))
+
+  return transactions.filter((txn) => txn.amount != null && txn.amount > 0)
+}
+
+function normalizeCamsTransactionsFromPayload(payload = {}) {
+  const purpose = String(payload?.purpose || '').trim()
+  const processedTransactions = normalizeProcessedDataTransactionsFromPayload(payload)
+  const pushTransactions = normalizePushDataTransactionsFromPayload(payload)
+
+  if (purpose === 'Processed_Data') {
+    return processedTransactions.length ? processedTransactions : pushTransactions
+  }
+
+  if (purpose === 'Push_Data') {
+    return pushTransactions.length ? pushTransactions : processedTransactions
+  }
+
+  return processedTransactions.length ? processedTransactions : pushTransactions
 }
 
 function normalizeAaTransactions(transactions = []) {
@@ -331,7 +418,13 @@ async function getRawProcessedDataSalarySignal({
         sql: `SELECT id, payload
               FROM general_webhook_logs
               WHERE payload LIKE ?
-              ORDER BY created_at DESC, id DESC
+                AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.purpose')) IN ('Push_Data', 'Processed_Data')
+              ORDER BY CASE JSON_UNQUOTE(JSON_EXTRACT(payload, '$.purpose'))
+                         WHEN 'Processed_Data' THEN 0
+                         WHEN 'Push_Data' THEN 1
+                         ELSE 2
+                       END,
+                       created_at DESC, id DESC
               LIMIT 5`
       },
       {
@@ -372,14 +465,16 @@ async function getRawProcessedDataSalarySignal({
           ? (parseJsonObject(row.payload) || row.payload)
           : parseJsonObjectSafely(row.payload)
         if (!payload || typeof payload !== 'object') continue
-        if (String(payload?.purpose || '').trim() !== 'Processed_Data') continue
 
-        const transactions = normalizeProcessedDataTransactionsFromPayload(payload)
+        const transactions = normalizeCamsTransactionsFromPayload(payload)
         const signal = buildAaCompositeSignal(transactions, null)
         if (signal.monthlySalary != null || signal.averageEligibleAaCreditsLast6Months != null) {
+          const purpose = String(payload?.purpose || '').trim().toUpperCase()
           return {
             ...signal,
-            salaryDetectionMode: signal.salaryDetectionMode ? `${signal.salaryDetectionMode}_RAW_WEBHOOK` : null,
+            salaryDetectionMode: signal.salaryDetectionMode
+              ? `${signal.salaryDetectionMode}_${purpose === 'PUSH_DATA' ? 'RAW_PUSH_WEBHOOK' : 'RAW_WEBHOOK'}`
+              : null,
             confidence: signal.confidence === 'HIGH' ? 'HIGH' : (signal.monthlySalary != null ? 'MEDIUM' : 'LOW')
           }
         }

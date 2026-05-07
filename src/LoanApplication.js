@@ -410,10 +410,10 @@ const buildAaLowSalaryPopupMessage = (currentOffer) => {
     return 'We verified your account, but the salary is below the minimum eligibility requirement right now.';
 };
 
-const AA_CRIF_LOADER_MESSAGE = 'No salary found in the provided account. Checking your eligibility from the CRIF report...';
+const AA_CRIF_LOADER_MESSAGE = 'Processing your eligibility...';
 const AA_CRIF_LOADER_MIN_MS = 3000;
-const AA_OFFER_REFRESH_ATTEMPTS = 4;
-const AA_OFFER_REFRESH_INTERVAL_MS = 2000;
+const AA_OFFER_REFRESH_TOTAL_MS = 30000;
+const AA_OFFER_REFRESH_INTERVAL_MS = 5000;
 const AA_NEXT_STAGE_MESSAGE = 'AA verification is complete. Moving you to loan details.';
 
 const buildMoneyoneAccountFromCamsProfile = (camsProfile) => {
@@ -3522,20 +3522,19 @@ function LoanApplication() {
                 verifiedAt: new Date().toISOString()
             });
 
-            const hasSalaryData = moneyOneState.accounts.length > 0
-                || Number(fetchedData?.currentOffer?.salaryAmount || fetchedData?.currentOffer?.monthlySalary || 0) > 0;
-            if (moneyOneState.accountFetchBlocked || (moneyOneState.accountFetchComplete && !hasSalaryData)) {
+            if (moneyOneState.accountFetchBlocked) {
                 logoutAfterSalaryNotFound("We can't find your salary with the provided data. Our team will reach you soon.");
                 return;
             }
 
             showPopup(AA_CRIF_LOADER_MESSAGE, "loading");
             await new Promise((resolve) => window.setTimeout(resolve, AA_CRIF_LOADER_MIN_MS));
+            const refreshDeadline = Date.now() + AA_OFFER_REFRESH_TOTAL_MS;
             let latestData = null;
             let refreshedOfferAmount = 0;
             let refreshedEligible = false;
 
-            for (let attempt = 0; attempt < AA_OFFER_REFRESH_ATTEMPTS; attempt += 1) {
+            while (Date.now() < refreshDeadline) {
                 latestData = await refreshUserData({ withLoading: false });
                 refreshedOfferAmount = Number(latestData?.currentOffer?.offeredAmount || 0);
                 refreshedEligible = Boolean(latestData?.currentOffer?.isEligible && refreshedOfferAmount > 0);
@@ -3544,9 +3543,9 @@ function LoanApplication() {
                     break;
                 }
 
-                if (attempt < AA_OFFER_REFRESH_ATTEMPTS - 1) {
-                    await waitForMs(AA_OFFER_REFRESH_INTERVAL_MS);
-                }
+                const remainingMs = refreshDeadline - Date.now();
+                if (remainingMs <= 0) break;
+                await waitForMs(Math.min(AA_OFFER_REFRESH_INTERVAL_MS, remainingMs));
             }
 
             const latestCurrentOffer = latestData?.currentOffer || null;

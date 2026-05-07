@@ -453,8 +453,13 @@ function Dashboard() {
     const latestSanctionLetter = user.latestSanctionLetter || null;
     const latestLoanJourney = user.latestLoanJourney || null;
     const latestSanctionLetterHtml = String(latestSanctionLetter?.html || '').trim();
+    const hasCurrentLoanJourney = Boolean(
+        user.hasDisbursedLoan
+        || user.hasPendingLoanJourney
+        || latestLoanJourney?.loanId
+    );
     const fallbackRepaymentLoan = buildLoanRowFromJourney(
-        user.hasDisbursedLoan && latestLoanJourney?.loanId
+        hasCurrentLoanJourney && latestLoanJourney?.loanId
             ? latestLoanJourney
             : null
     );
@@ -668,7 +673,7 @@ function Dashboard() {
         { key: 'profile', label: isHindi ? 'प्रोफाइल' : 'Profile', icon: 'profile' },
         { key: 'settings', label: isHindi ? 'सेटिंग्स' : 'Settings', icon: 'settings' }
     ];
-    if (hasDisbursedLoan) {
+    if (hasCurrentLoanJourney || hasDisbursedLoan) {
         sidebarItems.splice(1, 0,
             { key: 'loans', label: isHindi ? 'मेरे लोन' : 'My Loans', icon: 'loans' },
             { key: 'repayment', label: isHindi ? 'रीपेमेंट सेवा' : 'Repayment Service', icon: 'payments' }
@@ -791,7 +796,7 @@ function Dashboard() {
     };
 
     const handleApplyLoan = () => {
-        if (activeLoanCount > 0) {
+        if (hasCurrentLoanJourney || activeLoanCount > 0) {
             setActiveTab('repayment');
             setSupportToast({
                 show: true,

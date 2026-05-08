@@ -476,10 +476,19 @@ function Dashboard() {
     const latestSanctionLetter = user.latestSanctionLetter || null;
     const latestLoanJourney = user.latestLoanJourney || null;
     const latestSanctionLetterHtml = String(latestSanctionLetter?.html || '').trim();
+    const latestLoanJourneyStage = String(latestLoanJourney?.stage || '').trim().toUpperCase();
+    const latestLoanJourneyPaymentStatus = String(latestLoanJourney?.paymentStatus || '').trim().toUpperCase();
+    const latestLoanJourneyIsTerminal = Boolean(
+        latestLoanJourney?.loanId
+        && (
+            latestLoanJourneyStage === 'CLOSED'
+            || ['PAID', 'OVERPAID', 'CLOSED'].includes(latestLoanJourneyPaymentStatus)
+        )
+    );
     const hasCurrentLoanJourney = Boolean(
         user.hasDisbursedLoan
         || user.hasPendingLoanJourney
-        || latestLoanJourney?.loanId
+        || (latestLoanJourney?.loanId && !latestLoanJourneyIsTerminal)
     );
     const fallbackRepaymentLoan = buildLoanRowFromJourney(
         hasCurrentLoanJourney && latestLoanJourney?.loanId
@@ -492,8 +501,6 @@ function Dashboard() {
     const hasDisbursedLoan = Boolean(user.hasDisbursedLoan) || displayRepaymentLoans.length > 0;
     const activeLoanCount = displayRepaymentLoans.length;
     const outstandingLoanCount = displayRepaymentLoans.filter((loan) => Number(loan.dueAmount || 0) > 0).length;
-    const latestLoanJourneyStage = String(latestLoanJourney?.stage || '').trim().toUpperCase();
-    const latestLoanJourneyPaymentStatus = String(latestLoanJourney?.paymentStatus || '').trim().toUpperCase();
     const hasPendingLoanJourney = Boolean(
         user.hasPendingLoanJourney
         || (

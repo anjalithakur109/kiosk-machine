@@ -1548,7 +1548,7 @@ function LoanApplication() {
             salaryNotFoundLogoutTimerRef.current = null;
         }
     };
-    const logoutAfterSalaryNotFound = (message) => {
+    const logoutAfterSessionEnd = (message) => {
         clearSalaryNotFoundLogoutTimer();
         setLoading(false);
         showPopup(message, 'error');
@@ -1556,6 +1556,9 @@ function LoanApplication() {
             clearUserSession();
             navigate('/login', { replace: true });
         }, 5000);
+    };
+    const logoutAfterSalaryNotFound = (message) => {
+        logoutAfterSessionEnd(message);
     };
     const closeMoneyOneModal = () => {
         setMoneyOneModal({ open: false, url: '' });
@@ -3592,11 +3595,31 @@ function LoanApplication() {
                 logoutAfterSalaryNotFound("We can't find your salary with the provided data. Our team will reach you soon.");
                 return;
             }
-            const nextStageAmount = refreshedEligible && refreshedOfferAmount > 0
+            if (!refreshedEligible) {
+                logoutAfterSessionEnd(
+                    'We are unable to offer a loan right now. Our team will reach out to you soon.'
+                );
+                setMoneyOneState((prev) => ({
+                    ...prev,
+                    consentHandle: '',
+                    consentId: '',
+                    redirectUrl: '',
+                    status: 'FAILED',
+                    polling: false,
+                    consentWindowOpen: false,
+                    accountFetchBlocked: true,
+                    accountFetchComplete: true,
+                    accounts: [],
+                    selectedLinkRefNumber: '',
+                    selectedAccount: null,
+                    session: null
+                }));
+                return;
+            }
+
+            const nextStageAmount = refreshedOfferAmount > 0
                 ? refreshedOfferAmount
                 : (selectedAmount > 0 ? selectedAmount : (requestedAmount || DEFAULT_LOAN_PRINCIPAL_AMOUNT));
-
-            // Do not block the journey on declined/zero offer here; continue to the loan details step.
 
             setSelectedOffer(null);
             setSelectedAmount(nextStageAmount);

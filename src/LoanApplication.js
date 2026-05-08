@@ -1454,9 +1454,9 @@ function LoanApplication() {
         hasFreshAaProfile,
         moneyOneState
     }) || hasRecoveredSalarySignal;
-    const offerDetailsPreviewAmount = approvedLimitAmount > 0
-        ? approvedLimitAmount
-        : OFFER_DETAILS_PREVIEW_MAX_AMOUNT;
+    // Step 1 is a demo/indicative screen. Keep it fixed so backend offer decisions
+    // only appear after AA verification on the later step.
+    const offerDetailsPreviewAmount = OFFER_DETAILS_PREVIEW_MAX_AMOUNT;
 
     useEffect(() => {
         const camsAccount = buildMoneyoneAccountFromCamsProfile(fetchedData?.camsProfile);

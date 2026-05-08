@@ -116,6 +116,41 @@ const getDashboardCongratsDismissedKey = (mobile) => {
     return normalizedMobile ? `${DASHBOARD_CONGRATS_DISMISSED_PREFIX}${normalizedMobile}` : '';
 };
 
+const clearJourneyCompletionStorage = (mobile) => {
+    const completionKey = getJourneyCompletionStorageKey(mobile);
+    if (!completionKey) return;
+    try {
+        localStorage.removeItem(completionKey);
+    } catch (_error) {
+        // Best effort only.
+    }
+};
+
+const clearLoanProgressRecord = async ({ mobile, userId, panNumber, loanId }) => {
+    const payload = {};
+    const normalizedMobile = String(mobile || '').trim();
+    const normalizedPan = String(panNumber || '').trim();
+    const normalizedLoanId = String(loanId || '').trim();
+
+    if (normalizedMobile) payload.mobile = normalizedMobile;
+    if (Number.isFinite(Number(userId)) && Number(userId) > 0) payload.userId = Number(userId);
+    if (normalizedPan) payload.panNumber = normalizedPan;
+    if (normalizedLoanId) payload.loanId = normalizedLoanId;
+
+    if (!Object.keys(payload).length) return false;
+
+    const response = await fetch(`${getApiBaseUrl()}/api/loan-progress/clear`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data?.success) {
+        throw new Error(data?.message || data?.error || 'Unable to clear journey progress.')
+    }
+    return true;
+};
+
 const formatAddressDisplayValue = (value) => {
     if (!value) return '--';
     if (typeof value === 'string') {
@@ -393,6 +428,19 @@ function Dashboard() {
                     const data = await response.json();
                     if (data.user) {
                         const mergedUser = preserveFirstProfilePic(data.user);
+                        const mergedLatestLoanJourney = mergedUser.latest_loan_journey || null;
+                        const mergedLatestLoanJourneyIsTerminal = isTerminalLoanJourney(mergedLatestLoanJourney);
+                        if (mergedLatestLoanJourneyIsTerminal) {
+                            clearJourneyCompletionStorage(user.mobile);
+                            clearLoanProgressRecord({
+                                mobile: mergedUser.mobile_number || user.mobile,
+                                userId: mergedUser.id || user.id || null,
+                                panNumber: mergedUser.pan_number || '',
+                                loanId: mergedLatestLoanJourney?.loanId || mergedLatestLoanJourney?.loan_id || ''
+                            }).catch((error) => {
+                                console.error('Failed to clear completed journey progress:', error);
+                            });
+                        }
                         setUser(prev => {
                             const backendOfferAmount = Number(mergedUser.current_offer?.offeredAmount) || 0;
                             const backendOfferEligible = Boolean(mergedUser.current_offer?.isEligible) && backendOfferAmount > 0;

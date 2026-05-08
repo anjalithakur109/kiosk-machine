@@ -2200,6 +2200,37 @@ function LoanApplication() {
                     officialEmail: prev.officialEmail || d.user.email || storedUser.email || '',
                     aadhaarRequestId: prev.aadhaarRequestId || savedAadhaar?.requestId || ''
                 }));
+                const latestLoanJourneyStage = String(latestLoanJourney?.stage || latestLoanJourney?.loanStage || '').trim().toUpperCase();
+                const latestLoanJourneyPaymentStatus = String(latestLoanJourney?.paymentStatus || latestLoanJourney?.payment_status || '').trim().toUpperCase();
+                const isTerminalJourney = Boolean(latestLoanJourneyId) && (
+                    latestLoanJourneyStage === 'CLOSED'
+                    || ['PAID', 'OVERPAID', 'CLOSED'].includes(latestLoanJourneyPaymentStatus)
+                );
+                if (isTerminalJourney) {
+                    const completionKey = getJourneyCompletionStorageKey(mobile);
+                    if (completionKey) {
+                        try {
+                            localStorage.removeItem(completionKey);
+                        } catch (_error) {
+                        }
+                    }
+                    clearPersistedLoanApplicationState();
+                    clearLoanApplicationProgress({
+                        mobile,
+                        id: d.user.id || storedUser.id || null,
+                        panNumber: d.user.pan_number || storedUser.pan_number || '',
+                        loanId: latestLoanJourneyId
+                    }).catch((error) => {
+                        console.error('Failed to clear terminal journey progress:', error);
+                    });
+                    setLoanJourney(null);
+                    setSelectedOffer(null);
+                    setSelectedAmount(requestedAmount || DEFAULT_LOAN_PRINCIPAL_AMOUNT);
+                    setSelectedTenure(clampLoanTenureDays(30));
+                    setStep(1);
+                    lastAutoSavedSnapshotRef.current = '';
+                    return;
+                }
                 if (hasPendingLoanJourney && (!resumeLoanJourneyId || latestLoanJourneyId === resumeLoanJourneyId)) {
                     const resolvedJourneyTenureDays = clampLoanTenureDays(
                         Number(

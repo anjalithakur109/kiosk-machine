@@ -146,7 +146,7 @@ const escapeSanctionHtml = (value) => String(value || '')
     .replace(/'/g, '&#39;');
 
 const formatSanctionAmount = (amount) => `₹${Math.round(Number(amount || 0)).toLocaleString('en-IN')}`;
-const DEFAULT_LOAN_PRINCIPAL_AMOUNT = 10000;
+const DEFAULT_LOAN_PRINCIPAL_AMOUNT = 5000;
 const OFFER_DETAILS_PREVIEW_MAX_AMOUNT = 100000;
 
 const shouldSuppressAaPopupMessage = (message) => {
@@ -977,7 +977,9 @@ function LoanApplication() {
     );
     const approvedLimitAmount = hasBackendApprovedOffer ? approvedOfferAmount : 0;
     const requestedAmount = approvedLimitAmount > 0
-        ? Math.min(requestedAmountFromState > 0 ? requestedAmountFromState : DEFAULT_LOAN_PRINCIPAL_AMOUNT, approvedLimitAmount)
+        ? (requestedAmountFromState > 0
+            ? Math.min(requestedAmountFromState, approvedLimitAmount)
+            : approvedLimitAmount)
         : DEFAULT_LOAN_PRINCIPAL_AMOUNT;
     const currentOfferPricing = fetchedData?.currentOffer?.pricing || null;
     const interestPerDayRate = normalizeRate(currentOfferPricing?.interestPerDay, DAILY_INTEREST_RATE, {

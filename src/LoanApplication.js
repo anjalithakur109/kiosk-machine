@@ -2202,13 +2202,45 @@ function LoanApplication() {
                 setAadhaarFetchState(normalizedAadhaarState);
                 setVerificationData((prev) => ({
                     ...prev,
-                    officialEmail: prev.officialEmail || d.user.email || storedUser.email || '',
-                    aadhaarRequestId: prev.aadhaarRequestId || savedAadhaar?.requestId || ''
-                }));
+                        officialEmail: prev.officialEmail || d.user.email || storedUser.email || '',
+                        aadhaarRequestId: prev.aadhaarRequestId || savedAadhaar?.requestId || ''
+                    }));
+                const nextCurrentOfferAmount = Number(
+                    nextCurrentOffer?.offeredAmount
+                    || nextCurrentOffer?.amount
+                    || 0
+                );
+                const nextCurrentOfferApproved = Boolean(
+                    nextCurrentOffer?.isEligible
+                    || nextCurrentOffer?.approved
+                ) && nextCurrentOfferAmount > 0;
                 const isTerminalJourney = Boolean(latestLoanJourneyId) && (
                     latestLoanJourneyStage === 'CLOSED'
                     || ['PAID', 'OVERPAID', 'CLOSED'].includes(latestLoanJourneyPaymentStatus)
                 );
+                if (nextCurrentOffer && !nextCurrentOfferApproved) {
+                    clearPersistedLoanApplicationState();
+                    const completionKey = getJourneyCompletionStorageKey(mobile);
+                    if (completionKey) {
+                        try {
+                            localStorage.removeItem(completionKey);
+                        } catch (_error) {
+                        }
+                    }
+                    clearLoanApplicationProgress({
+                        mobile,
+                        userId: d.user.id || storedUser.id || null,
+                        panNumber: d.user.pan_number || storedUser.pan_number || ''
+                    }).catch((error) => {
+                        console.error('Failed to clear declined-offer progress:', error);
+                    });
+                    setLoanJourney(null);
+                    setSelectedOffer(null);
+                    setSelectedAmount(DEFAULT_LOAN_PRINCIPAL_AMOUNT);
+                    setSelectedTenure(clampLoanTenureDays(30));
+                    logoutAfterSessionEnd('We are unable to offer a loan right now. Our team will reach out to you soon.');
+                    return nextFetchedData;
+                }
                 if (isTerminalJourney) {
                     const completionKey = getJourneyCompletionStorageKey(mobile);
                     if (completionKey) {
@@ -2577,6 +2609,12 @@ function LoanApplication() {
         profileStepFetchRef.current = true;
         refreshUserData({ withLoading: true });
     }, [refreshUserData, step]);
+
+    useEffect(() => {
+        if (!isProgressHydrated) return;
+        if (step === 1) return;
+        refreshUserData({ withLoading: false });
+    }, [isProgressHydrated, step, refreshUserData]);
 
     useEffect(() => {
         if (step !== 2) {

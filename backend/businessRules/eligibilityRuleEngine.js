@@ -360,6 +360,26 @@ function resolveApprovedAmount(segment, snapshot, schema) {
   if (type === 'MULTI_METHOD_DYNAMIC') {
     const methods = Array.isArray(segment.amountMethods) ? segment.amountMethods : []
     const methodOutcomes = methods.map((method) => evaluateAmountMethod(method, snapshot, schema))
+    const eligibleSalaryAmounts = methods
+      .map((method, index) => ({
+        method,
+        outcome: methodOutcomes[index]
+      }))
+      .filter(({ method, outcome }) => {
+        if (!outcome?.eligible || !Number.isFinite(Number(outcome.amount))) return false
+        const field = String(method?.field || '').trim().toLowerCase()
+        return field === 'monthlysalary' || field === 'totalsalary'
+      })
+      .map(({ outcome }) => Number(outcome.amount))
+
+    if (selection === 'PREFER_SALARY_ELIGIBLE_AMOUNT' && eligibleSalaryAmounts.length) {
+      return {
+        amount: applyLoanAmountConstraints(eligibleSalaryAmounts[0], approvalPolicy, schema),
+        calculation: 'MULTI_METHOD_DYNAMIC',
+        reasons: methodOutcomes.flatMap((item) => item.reasons || [])
+      }
+    }
+
     const eligibleAmounts = methodOutcomes
       .filter((item) => item.eligible && Number.isFinite(Number(item.amount)))
       .map((item) => Number(item.amount))
@@ -378,9 +398,12 @@ function resolveApprovedAmount(segment, snapshot, schema) {
       }
     }
 
-    const selectedAmount = selection === 'AVERAGE_POSITIVE_ELIGIBLE_AMOUNT'
-      ? eligibleAmounts.reduce((sum, amount) => sum + amount, 0) / eligibleAmounts.length
-      : Math.min(...eligibleAmounts)
+    let selectedAmount
+    if (selection === 'AVERAGE_POSITIVE_ELIGIBLE_AMOUNT') {
+      selectedAmount = eligibleAmounts.reduce((sum, amount) => sum + amount, 0) / eligibleAmounts.length
+    } else {
+      selectedAmount = Math.min(...eligibleAmounts)
+    }
     const rawAmount = Math.min(
       selectedAmount,
       Number(approvalPolicy.maxLoanAmount || Number.MAX_SAFE_INTEGER)

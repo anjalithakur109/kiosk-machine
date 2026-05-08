@@ -188,7 +188,7 @@
       },
       "approvalPolicy": {
         "type": "MULTI_METHOD_DYNAMIC",
-        "selection": "AVERAGE_POSITIVE_ELIGIBLE_AMOUNT",
+        "selection": "PREFER_SALARY_ELIGIBLE_AMOUNT",
         "minLoanAmount": 10000,
         "maxLoanAmount": 50000,
         "maxTenureDays": 45
@@ -345,7 +345,7 @@
       },
       "approvalPolicy": {
         "type": "MULTI_METHOD_DYNAMIC",
-        "selection": "AVERAGE_POSITIVE_ELIGIBLE_AMOUNT",
+        "selection": "PREFER_SALARY_ELIGIBLE_AMOUNT",
         "minLoanAmount": 10000,
         "maxLoanAmount": 80000,
         "maxTenureDays": 45

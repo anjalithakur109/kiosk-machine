@@ -960,6 +960,7 @@ function registerSupportRoutes(app, deps) {
           latestLoanJourneyRow
           && latestLoanJourneyStage
           && latestLoanJourneyStage !== 'DISBURSED'
+          && latestLoanJourneyStage !== 'CLOSED'
           && !['PAID', 'OVERPAID', 'CLOSED'].includes(latestLoanJourneyPaymentStatus)
         )
         let latestSanctionLetter = null

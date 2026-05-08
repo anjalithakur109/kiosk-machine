@@ -175,7 +175,7 @@ const buildLoanRowFromJourney = (journey) => {
     const repaymentDate = journey.repaymentDate || journey.repayment_date || null;
     const paymentStatus = String(journey.paymentStatus || journey.payment_status || '').trim().toUpperCase();
     const stage = String(journey.stage || '').trim().toUpperCase();
-    const isClosed = ['PAID', 'OVERPAID', 'CLOSED'].includes(paymentStatus);
+    const isClosed = stage === 'CLOSED' || ['PAID', 'OVERPAID', 'CLOSED'].includes(paymentStatus);
     const dueAmount = isClosed
         ? 0
         : Math.max(0, totalRepaymentAmount || sanctionedAmount);
@@ -346,10 +346,11 @@ function Dashboard() {
         const storedLatestSanctionLetter = storedUser.latest_sanction_letter || null;
         const storedLatestLoanJourney = storedUser.latest_loan_journey || null;
         const storedLatestLoanJourneyIsTerminal = isTerminalLoanJourney(storedLatestLoanJourney);
+        const storedLatestLoanJourneyStage = String(storedLatestLoanJourney?.stage || '').trim().toUpperCase();
         const storedHasDisbursedLoan = !storedLatestLoanJourneyIsTerminal && (
             Boolean(storedUser.has_disbursed_loan)
             || Boolean(storedLatestSanctionLetter)
-            || String(storedLatestLoanJourney?.stage || '').trim().toUpperCase() === 'DISBURSED'
+            || storedLatestLoanJourneyStage === 'DISBURSED'
         );
         return {
             id: storedUser.id || null,
@@ -421,7 +422,7 @@ function Dashboard() {
                                 ) && !isTerminalLoanJourney(mergedUser.latest_loan_journey),
                                 latestSanctionLetter: mergedUser.latest_sanction_letter || null,
                                 latestLoanJourney: mergedUser.latest_loan_journey || null,
-                                hasPendingLoanJourney: Boolean(mergedUser.has_pending_loan_journey)
+                                hasPendingLoanJourney: Boolean(mergedUser.has_pending_loan_journey) && !isTerminalLoanJourney(mergedUser.latest_loan_journey)
                             };
                             localStorage.setItem('user', JSON.stringify(compactUserForStorage(mergedUser)));
 

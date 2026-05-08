@@ -2200,8 +2200,6 @@ function LoanApplication() {
                     officialEmail: prev.officialEmail || d.user.email || storedUser.email || '',
                     aadhaarRequestId: prev.aadhaarRequestId || savedAadhaar?.requestId || ''
                 }));
-                const latestLoanJourneyStage = String(latestLoanJourney?.stage || latestLoanJourney?.loanStage || '').trim().toUpperCase();
-                const latestLoanJourneyPaymentStatus = String(latestLoanJourney?.paymentStatus || latestLoanJourney?.payment_status || '').trim().toUpperCase();
                 const isTerminalJourney = Boolean(latestLoanJourneyId) && (
                     latestLoanJourneyStage === 'CLOSED'
                     || ['PAID', 'OVERPAID', 'CLOSED'].includes(latestLoanJourneyPaymentStatus)

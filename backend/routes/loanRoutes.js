@@ -105,6 +105,31 @@ function registerLoanRoutes(app, deps) {
     return Boolean(normalizedLeft && normalizedRight && normalizedLeft === normalizedRight)
   }
 
+  const toPositiveNumber = (value) => {
+    const parsed = Number(value)
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0
+  }
+
+  const resolveRepaymentCollectionOutstanding = (loan = {}, ledgerSnapshot = null) => {
+    const snapshotAmount = ledgerSnapshot?.latestCollection?.amount != null
+      ? toPositiveNumber(ledgerSnapshot.latestCollection.amount)
+      : 0
+    if (snapshotAmount > 0) return snapshotAmount
+
+    const loanAmount = toPositiveNumber(loan.collection_total_outstanding)
+    if (loanAmount > 0) return loanAmount
+
+    const metadata = ledgerSnapshot?.latestCollection?.metadata || {}
+    const metadataAmount = toPositiveNumber(
+      metadata.dueAmount
+      || metadata.due_amount
+      || metadata.totalOutstanding
+      || metadata.total_outstanding
+      || metadata.principalOutstanding
+    )
+    return metadataAmount > 0 ? metadataAmount : 0
+  }
+
   const PAN_BLACKLIST_REJECTION_MESSAGE = 'Thank you. We are unable to continue with this application at the moment.'
 
   const persistSanctionLetterLinks = async ({ loanId, userId = null, generatedSource = 'JOURNEY_HTML' }) => {
@@ -1421,7 +1446,11 @@ function registerLoanRoutes(app, deps) {
           cc.status AS collection_status,
           JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.bucketCode')) AS bucket_code,
           JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.daysPastDue')) AS days_past_due,
-          cc.total_outstanding AS collection_total_outstanding,
+          COALESCE(
+            cc.amount,
+            JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.dueAmount')),
+            JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.due_amount'))
+          ) AS collection_total_outstanding,
           JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.principalOutstanding')) AS collection_principal_outstanding,
           JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.interestOutstanding')) AS collection_interest_outstanding,
           JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.chargesOutstanding')) AS collection_charges_outstanding,
@@ -1447,7 +1476,7 @@ function registerLoanRoutes(app, deps) {
            ) latest ON latest.loan_id = l1.loan_id AND latest.latest_id = l1.id
            WHERE l1.entry_type = 'COLLECTION_SNAPSHOT'
          ) cc ON cc.loan_id = lj.loan_id
-         WHERE ${conditions.join(' OR ')}
+         WHERE (${conditions.join(' OR ')})
            AND lj.stage = 'DISBURSED'
          ORDER BY lj.created_at DESC, lj.id DESC`,
         params
@@ -1486,11 +1515,7 @@ function registerLoanRoutes(app, deps) {
         const ledgerSnapshot = snapshotMap.get(String(loan.loan_id || '')) || null
         const totalPaid = ledgerSnapshot ? Math.max(0, Number(ledgerSnapshot.totalPaid || 0)) : 0
         const baseRepaymentDue = Math.max(0, expectedRepaymentAmount - totalPaid)
-        const collectionOutstanding = ledgerSnapshot?.latestCollection?.amount != null
-          ? Math.max(0, Number(ledgerSnapshot.latestCollection.amount || 0))
-          : (loan.collection_total_outstanding != null
-            ? Math.max(0, Number(loan.collection_total_outstanding || 0))
-            : null)
+        const collectionOutstanding = resolveRepaymentCollectionOutstanding(loan, ledgerSnapshot) || null
         const calculatedDueAmount = collectionOutstanding == null ? baseRepaymentDue : collectionOutstanding
         const penaltyLateInterest = Math.max(0, calculatedDueAmount - baseRepaymentDue)
         const overpaidAmount = Math.max(0, totalPaid - calculatedDueAmount)

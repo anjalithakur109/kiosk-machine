@@ -425,17 +425,21 @@ async function getRawProcessedDataSalarySignal({
 
     const sources = [
       {
-        label: 'general_webhook_logs',
-        sql: `SELECT id, payload
+        label: 'general_webhook_logs_processed',
+        sql: `SELECT id, payload, event_type
               FROM general_webhook_logs
-              WHERE payload LIKE ?
-                AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.purpose')) IN ('Push_Data', 'Processed_Data')
-              ORDER BY CASE JSON_UNQUOTE(JSON_EXTRACT(payload, '$.purpose'))
-                         WHEN 'Processed_Data' THEN 0
-                         WHEN 'Push_Data' THEN 1
-                         ELSE 2
-                       END,
-                       created_at DESC, id DESC
+              WHERE event_type = 'Processed_Data'
+                AND payload LIKE ?
+              ORDER BY created_at DESC, id DESC
+              LIMIT 5`
+      },
+      {
+        label: 'general_webhook_logs_push',
+        sql: `SELECT id, payload, event_type
+              FROM general_webhook_logs
+              WHERE event_type = 'Push_Data'
+                AND payload LIKE ?
+              ORDER BY created_at DESC, id DESC
               LIMIT 5`
       },
       {

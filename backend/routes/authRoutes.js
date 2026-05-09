@@ -111,6 +111,52 @@ function registerAuthRoutes(app, deps) {
     }
   }
 
+  function normalizeOfferDecisionSafely(decision = {}, context = {}) {
+    const normalizedDecision = decision && typeof decision === 'object' ? decision : {}
+    try {
+      if (typeof normalizeFinalOfferDecision === 'function') {
+        return normalizeFinalOfferDecision(normalizedDecision, context)
+      }
+      const rawAmount = Number(normalizedDecision?.amount ?? normalizedDecision?.offeredAmount ?? 0)
+      const amount = Number.isFinite(rawAmount) && rawAmount > 0 ? rawAmount : 0
+      const approved = Boolean(normalizedDecision?.approved) && amount > 0
+      return {
+        ...normalizedDecision,
+        approved,
+        isEligible: approved,
+        amount,
+        offeredAmount: amount,
+        decisionStatus: approved
+          ? 'APPROVED'
+          : (String(normalizedDecision?.decisionStatus || '').trim().toUpperCase() || 'DECLINED'),
+        decisionExplanationTitle: normalizedDecision.decisionExplanationTitle || null,
+        decisionExplanation: normalizedDecision.decisionExplanation
+          || normalizedDecision.reason
+          || 'Could not evaluate current offer right now',
+        decisionMethod: normalizedDecision.decisionMethod || 'RULE_EVALUATION',
+        decisionSignalSummary: normalizedDecision.decisionSignalSummary || null,
+        manualSalaryAccountMessage: String(context?.underwritingSnapshot?.manualSalaryAccountMessage || '').trim() || null,
+        fallbackFromAaToCrif: Boolean(context?.underwritingSnapshot?.fallbackFromAaToCrif),
+        maxAllowedLoanAmount: normalizedDecision.maxAllowedLoanAmount || null
+      }
+    } catch (error) {
+      console.error('Current offer normalization error:', error.message)
+      const rawAmount = Number(normalizedDecision?.amount ?? normalizedDecision?.offeredAmount ?? 0)
+      const amount = Number.isFinite(rawAmount) && rawAmount > 0 ? rawAmount : 0
+      const approved = Boolean(normalizedDecision?.approved) && amount > 0
+      return {
+        ...normalizedDecision,
+        approved,
+        isEligible: approved,
+        amount,
+        offeredAmount: amount,
+        decisionStatus: approved
+          ? 'APPROVED'
+          : (String(normalizedDecision?.decisionStatus || '').trim().toUpperCase() || 'DECLINED')
+      }
+    }
+  }
+
   function isDemoDisbursalCredential({ mobile, otp }) {
     return String(mobile || '').trim() === DEMO_DISBURSAL_MOBILE
       && String(otp || '').trim() === DEMO_DISBURSAL_OTP
@@ -549,7 +595,7 @@ function registerAuthRoutes(app, deps) {
 
     if (shouldWaitForAa) {
       decision = buildAaPendingCurrentOfferDecision({ sourceContext: 'auth_login' })
-      effectiveDecision = normalizeFinalOfferDecision(decision, {
+      effectiveDecision = normalizeOfferDecisionSafely(decision, {
         underwritingSnapshot: effectiveUnderwritingSnapshot,
         creditScore: breInput?.creditScore ?? null,
         salaryAmount: null,
@@ -562,7 +608,7 @@ function registerAuthRoutes(app, deps) {
         legacyConfig: breConfig,
         underwritingSnapshot: effectiveUnderwritingSnapshot
       }))
-      effectiveDecision = normalizeFinalOfferDecision(decision, {
+      effectiveDecision = normalizeOfferDecisionSafely(decision, {
         underwritingSnapshot: effectiveUnderwritingSnapshot,
         creditScore: breInput?.creditScore ?? null,
         salaryAmount: aaSignals?.monthlySalary ?? effectiveUnderwritingSnapshot?.monthlySalary ?? effectiveUnderwritingSnapshot?.totalSalary ?? null,

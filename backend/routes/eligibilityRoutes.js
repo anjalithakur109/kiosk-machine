@@ -78,6 +78,52 @@ function registerEligibilityRoutes(app, deps) {
     }
   }
 
+  function normalizeOfferDecisionSafely(decision = {}, context = {}) {
+    const normalizedDecision = decision && typeof decision === 'object' ? decision : {}
+    try {
+      if (typeof normalizeFinalOfferDecision === 'function') {
+        return normalizeFinalOfferDecision(normalizedDecision, context)
+      }
+      const rawAmount = Number(normalizedDecision?.amount ?? normalizedDecision?.offeredAmount ?? 0)
+      const amount = Number.isFinite(rawAmount) && rawAmount > 0 ? rawAmount : 0
+      const approved = Boolean(normalizedDecision?.approved) && amount > 0
+      return {
+        ...normalizedDecision,
+        approved,
+        isEligible: approved,
+        amount,
+        offeredAmount: amount,
+        decisionStatus: approved
+          ? 'APPROVED'
+          : (String(normalizedDecision?.decisionStatus || '').trim().toUpperCase() || 'DECLINED'),
+        decisionExplanationTitle: normalizedDecision.decisionExplanationTitle || null,
+        decisionExplanation: normalizedDecision.decisionExplanation
+          || normalizedDecision.reason
+          || 'Could not evaluate current offer right now',
+        decisionMethod: normalizedDecision.decisionMethod || 'RULE_EVALUATION',
+        decisionSignalSummary: normalizedDecision.decisionSignalSummary || null,
+        manualSalaryAccountMessage: String(context?.underwritingSnapshot?.manualSalaryAccountMessage || '').trim() || null,
+        fallbackFromAaToCrif: Boolean(context?.underwritingSnapshot?.fallbackFromAaToCrif),
+        maxAllowedLoanAmount: normalizedDecision.maxAllowedLoanAmount || null
+      }
+    } catch (error) {
+      console.error('Current offer normalization error:', error.message)
+      const rawAmount = Number(normalizedDecision?.amount ?? normalizedDecision?.offeredAmount ?? 0)
+      const amount = Number.isFinite(rawAmount) && rawAmount > 0 ? rawAmount : 0
+      const approved = Boolean(normalizedDecision?.approved) && amount > 0
+      return {
+        ...normalizedDecision,
+        approved,
+        isEligible: approved,
+        amount,
+        offeredAmount: amount,
+        decisionStatus: approved
+          ? 'APPROVED'
+          : (String(normalizedDecision?.decisionStatus || '').trim().toUpperCase() || 'DECLINED')
+      }
+    }
+  }
+
   async function rejectIfPanBlacklisted(panNumber, res) {
     const status = await getPanBlacklistStatus(db, panNumber)
     if (status.exists && status.isBlacklisted) {
@@ -266,7 +312,7 @@ function registerEligibilityRoutes(app, deps) {
 
       if (shouldWaitForAa) {
         rawOfferDecision = buildAaPendingCurrentOfferDecision({ sourceContext: 'check_eligibility' })
-        offerDecision = normalizeFinalOfferDecision(applyBrePassToDecision(rawOfferDecision, brePassRow), {
+        offerDecision = normalizeOfferDecisionSafely(applyBrePassToDecision(rawOfferDecision, brePassRow), {
           underwritingSnapshot: effectiveUnderwritingSnapshot,
           creditScore: creditReport?.creditScore ?? null,
           salaryAmount: null,
@@ -280,7 +326,7 @@ function registerEligibilityRoutes(app, deps) {
           underwritingSnapshot: effectiveUnderwritingSnapshot,
           fallbackToLegacyOnInsufficientData: false
         }))
-        offerDecision = normalizeFinalOfferDecision(applyBrePassToDecision(rawOfferDecision, brePassRow), {
+        offerDecision = normalizeOfferDecisionSafely(applyBrePassToDecision(rawOfferDecision, brePassRow), {
           underwritingSnapshot: effectiveUnderwritingSnapshot,
           creditScore: creditReport?.creditScore ?? null,
           salaryAmount: aaSignals?.monthlySalary ?? effectiveUnderwritingSnapshot?.monthlySalary ?? effectiveUnderwritingSnapshot?.totalSalary ?? null,

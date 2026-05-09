@@ -1,5 +1,41 @@
 import { getApiBaseUrl } from './apiBaseUrl';
 
+const USER_DATA_CACHE_TTL_MS = 3000;
+const userDataResponseCache = new Map();
+const userDataRequestInflight = new Map();
+
+const buildUserDataCacheKey = (mobile) => {
+    const normalizedMobile = String(mobile || '').trim();
+    const token = getUserAccessToken();
+    return `${normalizedMobile}::${token}`;
+};
+
+const buildJsonResponse = (status, body, headers = {}) => {
+    const responseBody = typeof body === 'string' ? body : JSON.stringify(body || {});
+    return new Response(responseBody, {
+        status,
+        headers: {
+            'Content-Type': 'application/json',
+            ...headers
+        }
+    });
+};
+
+const cloneResponsePayload = async (response) => {
+    const contentType = response.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+        return {
+            kind: 'json',
+            value: await response.json()
+        };
+    }
+
+    return {
+        kind: 'text',
+        value: await response.text()
+    };
+};
+
 export function compactUserForStorage(user) {
     if (!user || typeof user !== 'object') return user;
 
@@ -43,8 +79,52 @@ export function buildAuthHeaders(extraHeaders = {}) {
 }
 
 export async function fetchUserDataWithAuth(mobile) {
+    const cacheKey = buildUserDataCacheKey(mobile);
+    const cached = userDataResponseCache.get(cacheKey);
+    if (cached && (Date.now() - cached.cachedAt) < USER_DATA_CACHE_TTL_MS) {
+        return buildJsonResponse(cached.status, cached.body, cached.headers);
+    }
+
+    if (userDataRequestInflight.has(cacheKey)) {
+        const inflight = await userDataRequestInflight.get(cacheKey);
+        return buildJsonResponse(inflight.status, inflight.body, inflight.headers);
+    }
+
     const baseUrl = getApiBaseUrl();
-    return fetch(`${baseUrl}/api/user-data?mobile=${encodeURIComponent(mobile)}`, {
+    const requestPromise = (async () => {
+        const response = await fetch(`${baseUrl}/api/user-data?mobile=${encodeURIComponent(mobile)}`, {
         headers: buildAuthHeaders()
-    });
+        });
+
+        const payload = await cloneResponsePayload(response);
+        const headers = {
+            'Content-Type': response.headers.get('content-type') || 'application/json'
+        };
+        const result = {
+            status: response.status,
+            ok: response.ok,
+            body: payload.kind === 'json' ? payload.value : payload.value,
+            headers
+        };
+
+        if (response.ok) {
+            userDataResponseCache.set(cacheKey, {
+                cachedAt: Date.now(),
+                status: response.status,
+                body: payload.kind === 'json' ? payload.value : payload.value,
+                headers
+            });
+        }
+
+        return result;
+    })();
+
+    userDataRequestInflight.set(cacheKey, requestPromise);
+
+    try {
+        const result = await requestPromise;
+        return buildJsonResponse(result.status, result.body, result.headers);
+    } finally {
+        userDataRequestInflight.delete(cacheKey);
+    }
 }

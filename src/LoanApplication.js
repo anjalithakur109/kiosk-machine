@@ -1598,7 +1598,7 @@ function LoanApplication() {
         showPopup(message, type, { dismissible });
         salaryNotFoundLogoutTimerRef.current = window.setTimeout(() => {
             clearUserSession();
-            navigate('/login', { replace: true });
+            window.location.replace('/login');
         }, delayMs);
     };
     const logoutAfterSalaryNotFound = (message) => {
@@ -3240,7 +3240,7 @@ function LoanApplication() {
         const consentId = String(moneyOneState.consentId || '').trim();
 
         if (!consentId) {
-            logoutAfterSessionEnd("Our team will get back to you soon.", 3000, 'info', false);
+            logoutAfterSessionEnd("We are currently unable to process this request. Our team will reach out to you soon.", 3000, 'info', false);
             return;
         }
 

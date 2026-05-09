@@ -430,7 +430,6 @@ async function getRawProcessedDataSalarySignal({
               FROM general_webhook_logs
               WHERE event_type = 'Processed_Data'
                 AND payload LIKE ?
-              ORDER BY created_at DESC, id DESC
               LIMIT 5`
       },
       {
@@ -439,7 +438,6 @@ async function getRawProcessedDataSalarySignal({
               FROM general_webhook_logs
               WHERE event_type = 'Push_Data'
                 AND payload LIKE ?
-              ORDER BY created_at DESC, id DESC
               LIMIT 5`
       },
       {

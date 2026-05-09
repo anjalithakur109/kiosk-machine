@@ -2218,7 +2218,11 @@ function LoanApplication() {
                     latestLoanJourneyStage === 'CLOSED'
                     || ['PAID', 'OVERPAID', 'CLOSED'].includes(latestLoanJourneyPaymentStatus)
                 );
-                if (nextCurrentOffer && !nextCurrentOfferApproved) {
+                const shouldForceDeclinedOfferExit = step >= 3
+                    || moneyOneState.accountFetchComplete
+                    || moneyOneState.accountFetchBlocked
+                    || Boolean(moneyOneState.consentId);
+                if (nextCurrentOffer && !nextCurrentOfferApproved && shouldForceDeclinedOfferExit) {
                     clearPersistedLoanApplicationState();
                     const completionKey = getJourneyCompletionStorageKey(mobile);
                     if (completionKey) {

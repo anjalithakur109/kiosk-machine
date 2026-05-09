@@ -490,7 +490,10 @@ function buildClientFacingOfferMessage({
   }
 
   if (salaryKnown) {
-  return `Client saw a salary signal of Rs.${salaryAmount.toLocaleString('en-IN')} but the offer was not approved.`
+    return `Client saw a salary signal of Rs.${salaryAmount.toLocaleString('en-IN')} but the offer was not approved.`
+  }
+
+  return 'Client did not receive a verified salary signal in the current offer refresh.'
 }
 
 function buildAaPendingCurrentOfferDecision({ sourceContext = 'unknown' } = {}) {
@@ -515,9 +518,6 @@ function buildAaPendingCurrentOfferDecision({ sourceContext = 'unknown' } = {}) 
     salarySource: null,
     salaryDetectionMode: null
   }
-}
-
-  return 'Client did not receive a verified salary signal in the current offer refresh.'
 }
 
 function registerSupportRoutes(app, deps) {

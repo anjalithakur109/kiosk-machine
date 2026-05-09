@@ -2912,26 +2912,65 @@ function extractNameFromPayload(payload = {}) {
 }
 
 function extractSalaryFromTransactions(accounts = []) {
-    const allTransactions = accounts.flatMap((account) => Array.isArray(account.transactions) ? account.transactions : []);
-    const inferredSalary = analyzeAaSalaryTransactions(allTransactions);
-    if (!inferredSalary) {
+    const accountCandidates = (Array.isArray(accounts) ? accounts : [])
+        .map((account, accountIndex) => {
+            const transactions = Array.isArray(account?.transactions) ? account.transactions : [];
+            const inferredSalary = analyzeAaSalaryTransactions(transactions);
+            if (!inferredSalary) return null;
+
+            const latestSalaryDateMs = inferredSalary.latestSalaryDate
+                ? new Date(inferredSalary.latestSalaryDate).getTime()
+                : 0;
+
+            return {
+                accountIndex,
+                account,
+                inferredSalary,
+                latestSalaryDateMs: Number.isFinite(latestSalaryDateMs) ? latestSalaryDateMs : 0,
+                salaryCreditCount: Number(
+                    inferredSalary.salaryCreditCountLastWindowMonths
+                    || inferredSalary.salaryCreditCountLast3Months
+                    || 0
+                ),
+                salaryWindowMonths: Number(inferredSalary.salaryWindowMonths || inferredSalary.matchedMonthCount || 0)
+            };
+        })
+        .filter(Boolean);
+
+    if (!accountCandidates.length) {
         return {
             salaryAmount: null,
             latestSalaryAmount: null,
             latestSalaryDate: null,
             latestSalaryNarration: null,
             salaryWindowMonths: 0,
-            salaryCreditCount: 0
+            salaryCreditCount: 0,
+            salaryAccount: null
         };
     }
 
+    const bestCandidate = accountCandidates
+        .sort((left, right) => {
+            if ((right.salaryWindowMonths || 0) !== (left.salaryWindowMonths || 0)) {
+                return (right.salaryWindowMonths || 0) - (left.salaryWindowMonths || 0);
+            }
+            if ((right.salaryCreditCount || 0) !== (left.salaryCreditCount || 0)) {
+                return (right.salaryCreditCount || 0) - (left.salaryCreditCount || 0);
+            }
+            if ((right.latestSalaryDateMs || 0) !== (left.latestSalaryDateMs || 0)) {
+                return (right.latestSalaryDateMs || 0) - (left.latestSalaryDateMs || 0);
+            }
+            return (right.inferredSalary.monthlySalary || 0) - (left.inferredSalary.monthlySalary || 0);
+        })[0];
+
     return {
-        salaryAmount: inferredSalary.monthlySalary,
-        latestSalaryAmount: inferredSalary.latestSalaryAmount,
-        latestSalaryDate: inferredSalary.latestSalaryDate,
-        latestSalaryNarration: inferredSalary.latestSalaryNarration,
-        salaryWindowMonths: inferredSalary.salaryWindowMonths || inferredSalary.matchedMonthCount || 0,
-        salaryCreditCount: inferredSalary.salaryCreditCountLastWindowMonths || inferredSalary.salaryCreditCountLast3Months || 0
+        salaryAmount: bestCandidate.inferredSalary.monthlySalary,
+        latestSalaryAmount: bestCandidate.inferredSalary.latestSalaryAmount,
+        latestSalaryDate: bestCandidate.inferredSalary.latestSalaryDate,
+        latestSalaryNarration: bestCandidate.inferredSalary.latestSalaryNarration,
+        salaryWindowMonths: bestCandidate.inferredSalary.salaryWindowMonths || bestCandidate.inferredSalary.matchedMonthCount || 0,
+        salaryCreditCount: bestCandidate.inferredSalary.salaryCreditCountLastWindowMonths || bestCandidate.inferredSalary.salaryCreditCountLast3Months || 0,
+        salaryAccount: bestCandidate.account || null
     };
 }
 
@@ -2954,12 +2993,15 @@ function buildCamsSalaryProfile(payload = {}, normalized = {}, model = null) {
     if (!model?.accounts?.length) return null;
 
     const accounts = model.accounts;
-    const primaryAccount = accounts[0] || null;
     const txnSalary = extractSalaryFromTransactions(accounts);
+    const salaryAccount = txnSalary.salaryAccount || accounts[0] || null;
     const salaryHintAmount = extractSalaryHintFromPayload(payload);
     const ifscCode = extractIfscCodeFromPayload(payload);
     const mobileNumber = normalized?.mobileNumber || null;
-    const accountLast4 = getMaskedAccountLast4(primaryAccount?.accountNumberMasked);
+    const accountLast4 = getMaskedAccountLast4(
+        salaryAccount?.accountNumberMasked
+        || accounts[0]?.accountNumberMasked
+    );
 
     return {
         consentId: normalized?.consentId || null,
@@ -2971,9 +3013,9 @@ function buildCamsSalaryProfile(payload = {}, normalized = {}, model = null) {
         panNumber: String(payload?.pan || '').trim().toUpperCase() || null,
         aadhaarLast4: extractAadhaarLast4FromPayload(payload),
         fullName: extractNameFromPayload(payload),
-        bankName: primaryAccount?.bankName || null,
-        accountType: primaryAccount?.accType || null,
-        accountNumberMasked: primaryAccount?.accountNumberMasked || normalized?.maskedAccountNumber || null,
+        bankName: salaryAccount?.bankName || accounts[0]?.bankName || null,
+        accountType: salaryAccount?.accType || accounts[0]?.accType || null,
+        accountNumberMasked: salaryAccount?.accountNumberMasked || accounts[0]?.accountNumberMasked || normalized?.maskedAccountNumber || null,
         accountLast4,
         ifscCode,
         salaryAmount: txnSalary.salaryAmount != null ? txnSalary.salaryAmount : salaryHintAmount,

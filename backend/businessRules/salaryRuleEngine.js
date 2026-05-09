@@ -157,17 +157,37 @@ function normalizeSalarySourceText(value) {
     .trim()
 }
 
+// Curated from recurring labels observed in processed AA/CAMS transactions.
+const KNOWN_SALARY_EMPLOYER_PATTERNS = [
+  'naman finlease',
+  'brandloom consulting',
+  'aint sterling software',
+  'works llp',
+  'fintech cloud',
+  'dreampurse technologies',
+  'idfbn fintech',
+  'digitos sal',
+  'salary adda',
+  'salary naman finlease',
+  'salary stering software',
+  'salary sterling software',
+  'salary pay',
+  'salary payroll'
+]
+
 function looksLikeCompanySource(text = '') {
   const normalized = normalizeSalarySourceText(text)
   if (!normalized) return false
+  if (KNOWN_SALARY_EMPLOYER_PATTERNS.some((pattern) => normalized.includes(pattern))) return true
   const companyTerms = [
     'pvt ltd', 'private limited', 'limited', 'ltd', 'llp', 'technologies', 'technology',
     'solutions', 'services', 'industries', 'enterprise', 'enterprises', 'software',
     'systems', 'consulting', 'consultants', 'corp', 'corporation', 'company', 'co',
-    'labs', 'ventures', 'logistics', 'finance', 'fintech', 'media', 'network',
-    'group', 'infra', 'developers', 'motors', 'manufacturing', 'holdings',
-    'international', 'retail', 'telecom', 'foods', 'hospital', 'healthcare',
-    'engineering', 'innovision'
+    'labs', 'ventures', 'logistics', 'finance', 'financial', 'fintech', 'finlease',
+    'lending', 'loan', 'nbfc', 'microfinance', 'capital', 'banking', 'payments',
+    'media', 'network', 'group', 'infra', 'developers', 'motors', 'manufacturing',
+    'holdings', 'international', 'retail', 'telecom', 'foods', 'hospital',
+    'healthcare', 'engineering', 'innovision'
   ]
   return companyTerms.some((term) => normalized.includes(term))
 }
@@ -194,8 +214,66 @@ function amountVarianceRatio(values = []) {
   return (max - min) / min
 }
 
+function median(values = []) {
+  const numbers = values
+    .map((value) => normalizeDecimal(value))
+    .filter((value) => value != null)
+    .sort((a, b) => a - b)
+
+  if (!numbers.length) return null
+
+  const mid = Math.floor(numbers.length / 2)
+  if (numbers.length % 2 === 1) {
+    return numbers[mid]
+  }
+
+  return Number(((numbers[mid - 1] + numbers[mid]) / 2).toFixed(2))
+}
+
 function getSourceLabel(txn = {}) {
   return String(txn.counterParty || txn.narration || txn.classification || txn.purpose || '').trim()
+}
+
+function buildExplicitSalaryFallback(transactions = []) {
+  const explicitSalaryCredits = transactions
+    .filter((txn) => {
+      const amount = normalizeDecimal(txn.amount)
+      const transactionDate = parseFlexibleTimestamp(txn.transactionTimestamp)
+      const narration = String(txn.narration || '').trim()
+      const counterParty = String(txn.counterParty || '').trim()
+      const classification = String(txn.classification || '').trim()
+      const purpose = String(txn.purpose || '').trim()
+      const combinedText = [narration, counterParty, classification, purpose].join(' ').toLowerCase()
+      return String(txn.txnType || '').trim().toUpperCase() === 'CREDIT'
+        && amount != null
+        && amount > 0
+        && transactionDate
+        && hasExplicitSalaryKeyword(combinedText)
+    })
+    .sort((a, b) => parseFlexibleTimestamp(b.transactionTimestamp).getTime() - parseFlexibleTimestamp(a.transactionTimestamp).getTime())
+
+  if (explicitSalaryCredits.length < 3) return null
+
+  const latestThree = explicitSalaryCredits.slice(0, 3)
+  const latest = latestThree[0] || null
+  const monthlySalary = median(latestThree.map((txn) => txn.amount))
+  if (monthlySalary == null) return null
+
+  return {
+    monthlySalary,
+    totalSalary: monthlySalary,
+    salarySource: 'ACCOUNT_AGGREGATOR',
+    salaryDetectionMode: 'AA_3M_SALARY_KEYWORD_FALLBACK',
+    salaryCreditCountLast3Months: explicitSalaryCredits.length,
+    salaryCreditCountLastWindowMonths: explicitSalaryCredits.length,
+    salaryWindowMonths: 3,
+    matchedMonthCount: latestThree.length,
+    inferredEmployerName: normalizeSalarySourceText(latest?.counterParty || latest?.narration || latest?.classification || latest?.purpose || '') || null,
+    latestSalaryAmount: latest?.amount || null,
+    latestSalaryDate: latest?.transactionTimestamp || null,
+    latestSalaryNarration: latest?.narration || latest?.counterParty || null,
+    confidence: 'LOW'
+  }
 }
 
 function analyzeAaSalaryTransactions(transactions = [], options = {}) {
@@ -302,7 +380,8 @@ function analyzeAaSalaryTransactions(transactions = [], options = {}) {
     }
   }
 
-  if (!bestGroup) return null
+  const fallback = buildExplicitSalaryFallback(normalizedTransactions)
+  if (!bestGroup) return fallback
 
   const latest = [...bestGroup.items].sort((a, b) => b.transactionDate.getTime() - a.transactionDate.getTime())[0] || null
   const detectionModePrefix = bestGroup.windowMonths >= 5 ? 'AA_5M' : 'AA_3M'

@@ -45,6 +45,14 @@ function registerWebhookRoutes(app, deps) {
     logAaEvent
   } = deps
 
+  const runWebhookBackgroundTask = (taskName, task) => {
+    Promise.resolve()
+      .then(task)
+      .catch((error) => {
+        console.error(`${taskName} background task failed:`, error.message)
+      })
+  }
+
   app.post('/api/webhooks/hubble/order-status', async (req, res) => {
     const orderId = String(req.body?.id || '').trim()
     const status = normalizeVoucherOrderStatus(req.body?.status)
@@ -413,8 +421,9 @@ function registerWebhookRoutes(app, deps) {
 
       console.log('Webhook received:', req.body)
 
+      let camsWebhookEventId = null
       if (normalizedCams.purpose || normalizedCams.consentId || normalizedCams.consentHandle || normalizedCams.sessionId || normalizedCams.mobileNumber) {
-        const camsWebhookEventId = await insertCamsWebhookEventLog(req, {
+        camsWebhookEventId = await insertCamsWebhookEventLog(req, {
           source: 'general-ingest',
           ...normalizedCams,
           signature,
@@ -423,27 +432,55 @@ function registerWebhookRoutes(app, deps) {
           body: payload,
           headersJson
         })
+      }
 
-        try {
-          await syncMoneyoneSessionFromCamsWebhook(normalizedCams, payload, headersJson)
-          await ingestCamsPushData(payload, normalizedCams, {
-            generalWebhookLogId,
-            camsWebhookEventId,
-            source: 'general-ingest'
-          })
-          let batchId = await ingestCamsProcessedData(payload, normalizedCams, {
-            generalWebhookLogId,
-            camsWebhookEventId,
-            source: 'general-ingest'
-          })
-          if (!batchId && normalizedCams.purpose === 'Processed_Data' && generalWebhookLogId) {
-            const retryResult = await reprocessGeneralWebhookLogIntoCamsProcessedData(generalWebhookLogId, { force: true })
-            if (retryResult?.success && retryResult.batchId) {
-              batchId = retryResult.batchId
+      const responsePayload = {
+        success: true,
+        message: 'General webhook received successfully',
+        signatureRequired: verification.signatureRequired,
+        source,
+        eventType,
+        referenceId
+      }
+
+      res.status(200).json(responsePayload)
+
+      if (normalizedCams.purpose || normalizedCams.consentId || normalizedCams.consentHandle || normalizedCams.sessionId || normalizedCams.mobileNumber) {
+        runWebhookBackgroundTask('CAMS general-ingest', async () => {
+          try {
+            await syncMoneyoneSessionFromCamsWebhook(normalizedCams, payload, headersJson)
+            await ingestCamsPushData(payload, normalizedCams, {
+              generalWebhookLogId,
+              camsWebhookEventId,
+              source: 'general-ingest'
+            })
+            let batchId = await ingestCamsProcessedData(payload, normalizedCams, {
+              generalWebhookLogId,
+              camsWebhookEventId,
+              source: 'general-ingest'
+            })
+            if (!batchId && normalizedCams.purpose === 'Processed_Data' && generalWebhookLogId) {
+              const retryResult = await reprocessGeneralWebhookLogIntoCamsProcessedData(generalWebhookLogId, { force: true })
+              if (retryResult?.success && retryResult.batchId) {
+                batchId = retryResult.batchId
+              }
             }
-          }
-          if (!batchId && normalizedCams.purpose === 'Processed_Data') {
-            console.error('CAMS general-ingest processing failed after raw log insert', {
+            if (!batchId && normalizedCams.purpose === 'Processed_Data') {
+              console.error('CAMS general-ingest processing failed after raw log insert', {
+                generalWebhookLogId,
+                camsWebhookEventId,
+                source,
+                referenceId,
+                customerId: normalizedCams.customerId || null,
+                consentId: normalizedCams.consentId || null,
+                consentHandle: normalizedCams.consentHandle || null,
+                sessionId: normalizedCams.sessionId || null,
+                mobileNumber: normalizedCams.mobileNumber || null
+              })
+            }
+          } catch (processingError) {
+            console.error('CAMS general-ingest post-log processing error:', {
+              message: processingError.message,
               generalWebhookLogId,
               camsWebhookEventId,
               source,
@@ -455,30 +492,8 @@ function registerWebhookRoutes(app, deps) {
               mobileNumber: normalizedCams.mobileNumber || null
             })
           }
-        } catch (processingError) {
-          console.error('CAMS general-ingest post-log processing error:', {
-            message: processingError.message,
-            generalWebhookLogId,
-            camsWebhookEventId,
-            source,
-            referenceId,
-            customerId: normalizedCams.customerId || null,
-            consentId: normalizedCams.consentId || null,
-            consentHandle: normalizedCams.consentHandle || null,
-            sessionId: normalizedCams.sessionId || null,
-            mobileNumber: normalizedCams.mobileNumber || null
-          })
-        }
+        })
       }
-
-      return res.status(200).json({
-        success: true,
-        message: 'General webhook received successfully',
-        signatureRequired: verification.signatureRequired,
-        source,
-        eventType,
-        referenceId
-      })
     } catch (error) {
       console.error('general-ingest webhook error:', error)
       return res.status(500).json({
@@ -636,7 +651,7 @@ function registerWebhookRoutes(app, deps) {
       }
     })
 
-    await upsertMoneyoneSession({
+    const sessionUpsertPromise = upsertMoneyoneSession({
       consentHandle: normalized.consentHandle,
       consentId: normalized.consentId,
       sessionId: normalized.sessionId || normalized.consentHandle,
@@ -649,31 +664,37 @@ function registerWebhookRoutes(app, deps) {
       responsePayload: { acknowledged: true, purpose: normalized.purpose }
     })
 
-    await ingestCamsPushData(payload, normalized, {
-      generalWebhookLogId: null,
-      camsWebhookEventId,
-      source: 'cams-webhook'
-    })
-    const batchId = await ingestCamsProcessedData(payload, normalized, {
-      generalWebhookLogId: null,
-      camsWebhookEventId,
-      source: 'cams-webhook'
-    })
-    if (!batchId && normalized.purpose === 'Processed_Data') {
-      console.error('CAMS direct webhook processing failed after event log insert', {
-        camsWebhookEventId,
-        customerId: normalized.customerId || null,
-        consentId: normalized.consentId || null,
-        consentHandle: normalized.consentHandle || null,
-        mobileNumber: normalized.mobileNumber || null
-      })
-    }
-
-    return res.json({
+    res.json({
       clienttxnid: normalized.clienttxnid || null,
       timestamp: new Date().toISOString(),
       result: 'true',
       message: 'success'
+    })
+
+    sessionUpsertPromise.catch((error) => {
+      console.error('CAMS session upsert failed:', error.message)
+    })
+
+    runWebhookBackgroundTask('CAMS direct webhook', async () => {
+      await ingestCamsPushData(payload, normalized, {
+        generalWebhookLogId: null,
+        camsWebhookEventId,
+        source: 'cams-webhook'
+      })
+      const batchId = await ingestCamsProcessedData(payload, normalized, {
+        generalWebhookLogId: null,
+        camsWebhookEventId,
+        source: 'cams-webhook'
+      })
+      if (!batchId && normalized.purpose === 'Processed_Data') {
+        console.error('CAMS direct webhook processing failed after event log insert', {
+          camsWebhookEventId,
+          customerId: normalized.customerId || null,
+          consentId: normalized.consentId || null,
+          consentHandle: normalized.consentHandle || null,
+          mobileNumber: normalized.mobileNumber || null
+        })
+      }
     })
   })
 

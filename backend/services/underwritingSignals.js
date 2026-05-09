@@ -320,6 +320,21 @@ function buildAaCompositeSignal(transactions = [], fallbackProfile = null) {
   const inferredSalary = analyzeAaSalaryTransactions(transactions)
   const supplementalSignals = buildAaSmallCreditSignals(transactions)
   const bounceSignals = buildAaBounceSignals(transactions)
+  const fallbackSalaryAmount = toNumber(
+    fallbackProfile?.salary_amount
+    ?? fallbackProfile?.salaryAmount
+  )
+  const fallbackSalaryCreditCount = Number(
+    fallbackProfile?.salary_credit_count
+    ?? fallbackProfile?.salaryCreditCount
+    ?? 0
+  )
+  const fallbackSalaryWindowMonths = Number(
+    fallbackProfile?.salary_window_months
+    ?? fallbackProfile?.salaryWindowMonths
+    ?? fallbackSalaryCreditCount
+    ?? 0
+  )
 
   if (inferredSalary) {
     return {
@@ -329,18 +344,10 @@ function buildAaCompositeSignal(transactions = [], fallbackProfile = null) {
     }
   }
 
-  const fallbackSalaryCreditCount = Number(fallbackProfile?.salary_credit_count || 0)
-  const fallbackSalaryWindowMonths = Number(
-    fallbackProfile?.salary_window_months
-    || fallbackProfile?.salaryWindowMonths
-    || fallbackSalaryCreditCount
-    || 0
-  )
-
-  if (fallbackProfile?.salary_amount != null && fallbackSalaryWindowMonths >= 5) {
+  if (fallbackSalaryAmount != null && fallbackSalaryWindowMonths >= 5) {
     return {
-      monthlySalary: Number(fallbackProfile.salary_amount),
-      totalSalary: Number(fallbackProfile.salary_amount),
+      monthlySalary: fallbackSalaryAmount,
+      totalSalary: fallbackSalaryAmount,
       salarySource: 'ACCOUNT_AGGREGATOR',
       salaryDetectionMode: 'AA_PROFILE_STABLE_5M',
       salaryCreditCountLast3Months: fallbackSalaryCreditCount,
@@ -348,19 +355,21 @@ function buildAaCompositeSignal(transactions = [], fallbackProfile = null) {
       salaryWindowMonths: 5,
       matchedMonthCount: null,
       inferredEmployerName: null,
-      latestSalaryAmount: fallbackProfile.latest_salary_amount == null ? null : Number(fallbackProfile.latest_salary_amount),
-      latestSalaryDate: fallbackProfile.latest_salary_date || null,
-      latestSalaryNarration: fallbackProfile.latest_salary_narration || null,
+      latestSalaryAmount: fallbackProfile.latest_salary_amount == null
+        ? (fallbackProfile.latestSalaryAmount == null ? null : Number(fallbackProfile.latestSalaryAmount))
+        : Number(fallbackProfile.latest_salary_amount),
+      latestSalaryDate: fallbackProfile.latest_salary_date || fallbackProfile.latestSalaryDate || null,
+      latestSalaryNarration: fallbackProfile.latest_salary_narration || fallbackProfile.latestSalaryNarration || null,
       confidence: 'LOW',
       ...supplementalSignals,
       ...bounceSignals
     }
   }
 
-  if (fallbackProfile?.salary_amount != null && fallbackSalaryCreditCount >= 3) {
+  if (fallbackSalaryAmount != null && fallbackSalaryCreditCount >= 3) {
     return {
-      monthlySalary: Number(fallbackProfile.salary_amount),
-      totalSalary: Number(fallbackProfile.salary_amount),
+      monthlySalary: fallbackSalaryAmount,
+      totalSalary: fallbackSalaryAmount,
       salarySource: 'ACCOUNT_AGGREGATOR',
       salaryDetectionMode: 'AA_PROFILE_STABLE_3M',
       salaryCreditCountLast3Months: fallbackSalaryCreditCount,
@@ -368,9 +377,11 @@ function buildAaCompositeSignal(transactions = [], fallbackProfile = null) {
       salaryWindowMonths: fallbackSalaryWindowMonths >= 3 ? 3 : fallbackSalaryCreditCount,
       matchedMonthCount: null,
       inferredEmployerName: null,
-      latestSalaryAmount: fallbackProfile.latest_salary_amount == null ? null : Number(fallbackProfile.latest_salary_amount),
-      latestSalaryDate: fallbackProfile.latest_salary_date || null,
-      latestSalaryNarration: fallbackProfile.latest_salary_narration || null,
+      latestSalaryAmount: fallbackProfile.latest_salary_amount == null
+        ? (fallbackProfile.latestSalaryAmount == null ? null : Number(fallbackProfile.latestSalaryAmount))
+        : Number(fallbackProfile.latest_salary_amount),
+      latestSalaryDate: fallbackProfile.latest_salary_date || fallbackProfile.latestSalaryDate || null,
+      latestSalaryNarration: fallbackProfile.latest_salary_narration || fallbackProfile.latestSalaryNarration || null,
       confidence: 'LOW',
       ...supplementalSignals,
       ...bounceSignals

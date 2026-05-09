@@ -3,13 +3,16 @@ import { Navigate, useLocation } from 'react-router-dom';
 
 const ProtectedRoute = ({ children }) => {
     const location = useLocation();
-    
-    // Check for user existence in localStorage
-    const hasUser = !!localStorage.getItem('user');
+    let storedUser = null;
+    try {
+        storedUser = JSON.parse(localStorage.getItem('user') || 'null');
+    } catch (error) {
+        console.warn('ProtectedRoute: invalid stored user session', error);
+    }
+
+    const hasUser = Boolean(storedUser && typeof storedUser === 'object' && Object.keys(storedUser).length > 0);
 
     if (!hasUser) {
-        // Redirect to login if user isn't authenticated yet
-        // Store the attempted URL in state so we could theoretically redirect them back after login
         return <Navigate to="/login" state={{ from: location }} replace />;
     }
 

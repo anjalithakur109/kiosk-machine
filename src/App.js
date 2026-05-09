@@ -74,6 +74,41 @@ function App() {
     };
   }, []);
 
+  useEffect(() => {
+    const recordRuntimeError = (label, error) => {
+      const payload = {
+        label,
+        message: String(error?.message || error?.reason || error || 'Unknown error'),
+        stack: String(error?.stack || ''),
+        at: new Date().toISOString()
+      };
+
+      try {
+        localStorage.setItem('kiosk_last_runtime_error', JSON.stringify(payload));
+      } catch (_storageError) {
+        // Best effort only.
+      }
+
+      console.error(`[${label}]`, payload.message, payload.stack);
+    };
+
+    const handleWindowError = (event) => {
+      recordRuntimeError('window.error', event?.error || event?.message || 'Unknown window error');
+    };
+
+    const handleUnhandledRejection = (event) => {
+      recordRuntimeError('unhandledrejection', event?.reason || 'Unknown rejection');
+    };
+
+    window.addEventListener('error', handleWindowError);
+    window.addEventListener('unhandledrejection', handleUnhandledRejection);
+
+    return () => {
+      window.removeEventListener('error', handleWindowError);
+      window.removeEventListener('unhandledrejection', handleUnhandledRejection);
+    };
+  }, []);
+
   return (
     <ErrorBoundary>
       <LanguageProvider>

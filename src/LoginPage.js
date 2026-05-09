@@ -150,6 +150,15 @@ const LoginPage = () => {
     const navigate = useNavigate();
     const entryLoaderMessage = useRouteEntryLoader('Opening page...');
 
+    const persistLoginSession = (user, token) => {
+        const mergedUser = preserveFirstProfilePic(user || {});
+        localStorage.setItem('user', JSON.stringify(compactUserForStorage(mergedUser)));
+        if (token) {
+            localStorage.setItem('token', token);
+        }
+        return mergedUser;
+    };
+
     useEffect(() => {
         if (navigator.geolocation) {
             navigator.geolocation.getCurrentPosition(
@@ -442,13 +451,9 @@ const LoginPage = () => {
 
             if (response.ok) {
                 setShowPanFallback(false);
-                if (data.user) {
+                if (data.user || data.token || data.isNewUser) {
                     clearUserSession();
-                    const mergedUser = preserveFirstProfilePic(data.user);
-                    localStorage.setItem('user', JSON.stringify(compactUserForStorage(mergedUser)));
-                    if (data.token) {
-                        localStorage.setItem('token', data.token);
-                    }
+                    const mergedUser = persistLoginSession(data.user, data.token);
                     const offeredAmount = Number(
                         data.offeredAmount
                         || mergedUser.current_offer?.offeredAmount
@@ -473,12 +478,6 @@ const LoginPage = () => {
                             state: withRouteLoaderState({}, 'Opening your dashboard...')
                         });
                     }, 1400);
-                    return;
-                } else if (data.isNewUser) {
-                    keepSubmitting = true;
-                    navigate('/dashboard', {
-                        state: withRouteLoaderState({}, 'Opening your dashboard...')
-                    });
                     return;
                 }
             } else if (data?.error === 'PAN_LOOKUP_UNAVAILABLE' || response.status === 503) {

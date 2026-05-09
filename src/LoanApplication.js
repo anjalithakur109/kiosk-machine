@@ -1579,7 +1579,7 @@ function LoanApplication() {
         });
     };
     const closePopup = () => setPopup((p) => (
-        p.type === 'loading' && !p.dismissible
+        !p.dismissible
             ? p
             : { ...p, show: false, dismissible: true }
     ));
@@ -1589,10 +1589,10 @@ function LoanApplication() {
             salaryNotFoundLogoutTimerRef.current = null;
         }
     };
-    const logoutAfterSessionEnd = (message, delayMs = 5000, type = 'error') => {
+    const logoutAfterSessionEnd = (message, delayMs = 5000, type = 'error', dismissible = true) => {
         clearSalaryNotFoundLogoutTimer();
         setLoading(false);
-        showPopup(message, type);
+        showPopup(message, type, { dismissible });
         salaryNotFoundLogoutTimerRef.current = window.setTimeout(() => {
             clearUserSession();
             navigate('/login', { replace: true });
@@ -3237,7 +3237,7 @@ function LoanApplication() {
         const consentId = String(moneyOneState.consentId || '').trim();
 
         if (!consentId) {
-            logoutAfterSessionEnd("Our team will get back to you.", 3000, 'info');
+            logoutAfterSessionEnd("Our team will get back to you soon.", 3000, 'info', false);
             return;
         }
 

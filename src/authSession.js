@@ -1,6 +1,6 @@
 import { getApiBaseUrl } from './apiBaseUrl';
 
-const USER_DATA_CACHE_TTL_MS = 3000;
+const USER_DATA_CACHE_TTL_MS = 15000;
 const userDataResponseCache = new Map();
 const userDataRequestInflight = new Map();
 

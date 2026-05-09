@@ -20,7 +20,7 @@ const DIGILOCKER_MIN_POLL_GAP_MS = 2000;
 const DIGILOCKER_MAX_POLL_DURATION_MS = 15 * 60 * 1000;
 const DIGILOCKER_POPUP_NAME = 'finncube-digilocker-verification';
 const MONEYONE_POLL_INTERVAL_MS = 5000;
-const MONEYONE_MAX_POLL_ATTEMPTS = 18;
+const MONEYONE_MAX_POLL_ATTEMPTS = 6;
 const DEFAULT_MONEYONE_AA_HANDLE = 'onemoney';
 const SIMPLE_AA_STATUS = Object.freeze({
     VERIFIED: 'VERIFIED',
@@ -34,6 +34,8 @@ const DEFAULT_LOAN_PROGRESS_SAVE_ENABLED = false;
 const LOAN_PROGRESS_STORAGE_KEY = 'loan_application_saved_state';
 const DEMO_DISBURSAL_MOBILE = '9000000001';
 const JOURNEY_COMPLETION_STORAGE_PREFIX = 'loanJourneyCompleted:';
+const AA_PENDING_WAIT_MAX_MS = 30 * 1000;
+const AA_OFFER_REFRESH_TOTAL_MS = 30 * 1000;
 const JOURNEY_STAGES = [
     { id: 1, title: 'Offer Details',       icon: '📋' },
     { id: 2, title: 'Account Aggregator',  icon: '🏦' },
@@ -412,7 +414,6 @@ const buildAaLowSalaryPopupMessage = (currentOffer) => {
 
 const AA_CRIF_LOADER_MESSAGE = 'Processing your eligibility...';
 const AA_CRIF_LOADER_MIN_MS = 3000;
-const AA_OFFER_REFRESH_TOTAL_MS = 30000;
 const AA_OFFER_REFRESH_INTERVAL_MS = 5000;
 const AA_NEXT_STAGE_MESSAGE = 'AA verification is complete. Moving you to loan details.';
 
@@ -481,8 +482,8 @@ const getAaStatusViewModel = ({ aaStatus, hasFreshAaProfile, moneyOneState, trac
             tone: 'pending',
             label: 'Consent Active',
             helperMessage: String(aaStatus?.helperMessage || '').trim() || (formattedElapsed
-                ? `Consent is active. We have been checking for ${formattedElapsed}. AA data usually arrives within 30-90 seconds.`
-                : 'Consent is active. AA data usually arrives within 30-90 seconds.')
+            ? `Consent is active. We have been checking for ${formattedElapsed}. AA data usually arrives within 30-90 seconds.`
+                : 'Consent is active. AA data usually arrives within 45 seconds.')
         };
     }
 
@@ -492,7 +493,7 @@ const getAaStatusViewModel = ({ aaStatus, hasFreshAaProfile, moneyOneState, trac
             label: 'Data Pending',
             helperMessage: String(aaStatus?.helperMessage || '').trim() || (trackingElapsedSeconds >= 20
                 ? `Consent is approved. We are still waiting for AA bank data after ${formattedElapsed}. This is taking a little longer than usual, but we will keep checking automatically.`
-                : 'Consent is approved. Waiting for AA bank data to arrive. This usually takes 30-90 seconds.')
+                : 'Consent is approved. Waiting for AA bank data to arrive. This usually takes about 45 seconds.')
         };
     }
 
@@ -1510,7 +1511,7 @@ function LoanApplication() {
         }));
     };
     const [confetti, setConfetti] = useState([]);
-    const [popup, setPopup] = useState({ show: false, message: '', type: 'info' });
+    const [popup, setPopup] = useState({ show: false, message: '', type: 'info', dismissible: true });
     const [moneyOneModal, setMoneyOneModal] = useState({ open: false, url: '' });
     const [digilockerModal, setDigilockerModal] = useState({ open: false, url: '' });
     const [cameraReady, setCameraReady] = useState(false);
@@ -1535,6 +1536,7 @@ function LoanApplication() {
     const moneyOnePollMetaRef = useRef({ attempts: 0 });
     const moneyOneAutoFetchRef = useRef('');
     const moneyOneFetchRetryRef = useRef(null);
+    const moneyOneFetchRetryDeadlineRef = useRef(0);
     const aaCompletionRefreshRef = useRef({ timerId: null, attempts: 0, key: '' });
     const aaStatusPollRef = useRef(null);
     const aaStatusRequestRef = useRef(false);
@@ -1567,11 +1569,20 @@ function LoanApplication() {
         return false;
     };
     const validateEnteredAccountAgainstCamsEvent = useEffectEvent(() => validateEnteredAccountAgainstCams());
-    const showPopup = (message, type = 'info') => {
+    const showPopup = (message, type = 'info', options = {}) => {
         if (shouldSuppressAaPopupMessage(message)) return;
-        setPopup({ show: true, message: getDisplayMessage(message), type });
+        setPopup({
+            show: true,
+            message: getDisplayMessage(message),
+            type,
+            dismissible: options.dismissible !== false
+        });
     };
-    const closePopup = () => setPopup((p) => (p.type === 'loading' ? p : { ...p, show: false }));
+    const closePopup = () => setPopup((p) => (
+        p.type === 'loading' && !p.dismissible
+            ? p
+            : { ...p, show: false, dismissible: true }
+    ));
     const clearSalaryNotFoundLogoutTimer = () => {
         if (salaryNotFoundLogoutTimerRef.current) {
             window.clearTimeout(salaryNotFoundLogoutTimerRef.current);
@@ -1747,6 +1758,34 @@ function LoanApplication() {
             window.clearTimeout(moneyOneFetchRetryRef.current);
             moneyOneFetchRetryRef.current = null;
         }
+    });
+    const resetMoneyoneFetchRetryWait = useEffectEvent(() => {
+        clearMoneyoneFetchRetry();
+        moneyOneFetchRetryDeadlineRef.current = 0;
+    });
+    const scheduleMoneyoneFetchRetry = useEffectEvent((retryFn, waitMessage = 'We are still waiting for your AA data. Please wait a moment.') => {
+        const now = Date.now();
+        const currentDeadline = Number(moneyOneFetchRetryDeadlineRef.current || 0);
+        const deadline = currentDeadline > now ? currentDeadline : (now + AA_PENDING_WAIT_MAX_MS);
+        moneyOneFetchRetryDeadlineRef.current = deadline;
+
+        const remainingMs = deadline - now;
+        if (remainingMs <= 0) {
+            resetMoneyoneFetchRetryWait();
+            showPopup('AA data is taking longer than expected. Please retry.', 'error');
+            return;
+        }
+
+        clearMoneyoneFetchRetry();
+        showPopup(waitMessage, 'loading', { dismissible: true });
+        moneyOneFetchRetryRef.current = window.setTimeout(() => {
+            if (Date.now() >= moneyOneFetchRetryDeadlineRef.current) {
+                resetMoneyoneFetchRetryWait();
+                showPopup('AA data is taking longer than expected. Please retry.', 'error');
+                return;
+            }
+            retryFn();
+        }, Math.min(5000, remainingMs));
     });
     const drawBorrowerSignatureCanvas = useEffectEvent(() => {
         const canvas = borrowerSignatureCanvasRef.current;
@@ -2683,7 +2722,6 @@ function LoanApplication() {
 
         const verificationKey = [
             fetchedData?.aaStatus?.consentId || '',
-            fetchedData?.aaStatus?.updatedAt || '',
             fetchedData?.camsProfile?.createdAt || ''
         ].join('|');
 
@@ -2698,7 +2736,6 @@ function LoanApplication() {
         step,
         hasVerifiedAaData,
         fetchedData?.aaStatus?.consentId,
-        fetchedData?.aaStatus?.updatedAt,
         fetchedData?.camsProfile?.createdAt,
         refreshUserData,
         refreshAaStatus,
@@ -3262,7 +3299,6 @@ function LoanApplication() {
                 });
 
                 if (pendingAaData) {
-                    clearMoneyoneFetchRetry();
                     setMoneyOneState((prev) => ({
                         ...prev,
                         fetchingData: false,
@@ -3275,12 +3311,11 @@ function LoanApplication() {
                         selectedLinkRefNumber: '',
                         selectedAccount: null
                     }));
-                    showPopup('We are still waiting for your AA data. Please wait a moment.', 'loading');
-                    moneyOneFetchRetryRef.current = window.setTimeout(() => {
+                    scheduleMoneyoneFetchRetry(() => {
                         if (step === 2) {
                             handleMoneyoneFetchAccountsEvent();
                         }
-                    }, 5000);
+                    });
                     return;
                 }
 
@@ -3738,19 +3773,17 @@ function LoanApplication() {
             ) || latestOfferRule === 'AA_PENDING'
                 || latestOfferStatus === 'PENDING';
             if (isAaStillPending) {
-                clearMoneyoneFetchRetry();
                 setMoneyOneState((prev) => ({
                     ...prev,
                     accountFetchBlocked: false,
                     accountFetchComplete: false,
                     fetchingData: false
                 }));
-                showPopup('We are still waiting for your AA data. Please wait a moment.', 'loading');
-                moneyOneFetchRetryRef.current = window.setTimeout(() => {
+                scheduleMoneyoneFetchRetry(() => {
                     if (step === 2) {
                         handleMoneyoneFetchAccountsEvent();
                     }
-                }, 5000);
+                });
                 return;
             }
             const refreshedSalaryAmount = Number(
@@ -4606,7 +4639,7 @@ function LoanApplication() {
                                 </div>
                             )}
                             <p>{popup.message}</p>
-                            {popup.type === 'loading' ? null : <button type="button" onClick={closePopup}>OK</button>}
+                            {popup.dismissible ? <button type="button" onClick={closePopup}>OK</button> : null}
                         </div>
                     </div>
                 )}

@@ -294,7 +294,6 @@ async function getLatestCamsSalaryProfileFromWebhookLogs({
       `SELECT id, source, payload, status, created_at
        FROM general_webhook_logs
        WHERE ${conditions.join(' AND ')}
-       ORDER BY created_at DESC, id DESC
        LIMIT 5`,
       params
     )
@@ -560,7 +559,6 @@ async function getLatestCamsPushDataRecord({ mobileNumber, panNumber, queryWebho
       `SELECT id, source, payload, created_at
        FROM general_webhook_logs
        WHERE ${fallbackConditions.join(' AND ')}
-       ORDER BY created_at DESC, id DESC
        LIMIT 10`,
       fallbackParams
     )

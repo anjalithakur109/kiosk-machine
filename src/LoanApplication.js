@@ -482,7 +482,7 @@ const getAaStatusViewModel = ({ aaStatus, hasFreshAaProfile, moneyOneState, trac
             tone: 'pending',
             label: 'Consent Active',
             helperMessage: String(aaStatus?.helperMessage || '').trim() || (formattedElapsed
-            ? `Consent is active. We have been checking for ${formattedElapsed}. AA data usually arrives within 30-90 seconds.`
+                ? `Consent is active. We have been checking for ${formattedElapsed}. AA data usually arrives within 45 seconds.`
                 : 'Consent is active. AA data usually arrives within 45 seconds.')
         };
     }
@@ -1589,14 +1589,14 @@ function LoanApplication() {
             salaryNotFoundLogoutTimerRef.current = null;
         }
     };
-    const logoutAfterSessionEnd = (message) => {
+    const logoutAfterSessionEnd = (message, delayMs = 5000, type = 'error') => {
         clearSalaryNotFoundLogoutTimer();
         setLoading(false);
-        showPopup(message, 'error');
+        showPopup(message, type);
         salaryNotFoundLogoutTimerRef.current = window.setTimeout(() => {
             clearUserSession();
             navigate('/login', { replace: true });
-        }, 5000);
+        }, delayMs);
     };
     const logoutAfterSalaryNotFound = (message) => {
         logoutAfterSessionEnd(message);
@@ -3237,7 +3237,7 @@ function LoanApplication() {
         const consentId = String(moneyOneState.consentId || '').trim();
 
         if (!consentId) {
-            showPopup("Consent ID is not available yet. Complete the consent journey first.", "error");
+            logoutAfterSessionEnd("Our team will get back to you.", 3000, 'info');
             return;
         }
 

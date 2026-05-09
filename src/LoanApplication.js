@@ -416,6 +416,9 @@ const AA_CRIF_LOADER_MESSAGE = 'Processing your eligibility...';
 const AA_CRIF_LOADER_MIN_MS = 3000;
 const AA_OFFER_REFRESH_INTERVAL_MS = 5000;
 const AA_NEXT_STAGE_MESSAGE = 'AA verification is complete. Moving you to loan details.';
+const PLACEHOLDER_IDENTITY_VALUES = new Set(['', '--', 'user', 'customer']);
+
+const isPlaceholderIdentityValue = (value) => PLACEHOLDER_IDENTITY_VALUES.has(String(value || '').trim().toLowerCase());
 
 const buildMoneyoneAccountFromCamsProfile = (camsProfile) => {
     if (!camsProfile?.accountNumberMasked) return null;
@@ -3622,6 +3625,9 @@ function LoanApplication() {
         setBankDetailsError('');
         const accountNumber = String(bankDetails.accountNumber || '').trim();
         const ifscCode = String(bankDetails.ifscCode || '').trim().toUpperCase();
+        const beneficiaryMobile = String(storedUserSnapshot.mobile_number || fetchedData?.mobile || '').trim();
+        const beneficiaryPan = String(storedUserSnapshot.pan_number || fetchedData?.pan || '').trim().toUpperCase();
+        const beneficiaryName = String(fetchedData?.name || storedUserSnapshot.full_name || '').trim();
 
         if (!accountNumber && !ifscCode) {
             setBankDetailsError("Please enter salaried account number and IFSC code.");
@@ -3640,6 +3646,16 @@ function LoanApplication() {
 
         if (accountNumber.length < 10 || accountNumber.length > 20 || ifscCode.length !== 11) {
             setBankDetailsError("Please enter a valid salaried account number of up to 20 digits and an 11-digit IFSC code.");
+            return;
+        }
+        if (
+            isPlaceholderIdentityValue(beneficiaryMobile)
+            || !/^\d{10}$/.test(beneficiaryMobile)
+            || isPlaceholderIdentityValue(beneficiaryPan)
+            || beneficiaryPan.length !== 10
+            || isPlaceholderIdentityValue(beneficiaryName)
+        ) {
+            showPopup("We are still loading your verified profile. Please wait a moment and try again.", "info");
             return;
         }
         const pendingAaData = isAaBankDataPending({
@@ -3709,10 +3725,10 @@ function LoanApplication() {
                 body: JSON.stringify({
                     beneficiaryAccount: bankDetails.accountNumber,
                     beneficiaryIFSC: bankDetails.ifscCode,
-                    beneficiaryMobile: storedUser.mobile_number || fetchedData?.mobile || '',
-                    beneficiaryName: fetchedData?.name || storedUser.full_name || '',
-                    email: storedUser.email || '',
-                    panNumber: storedUser.pan_number || fetchedData?.pan || ''
+                    beneficiaryMobile,
+                    beneficiaryName,
+                    email: String(storedUser.email || '').trim(),
+                    panNumber: beneficiaryPan
                 })
             });
             const data = await response.json();

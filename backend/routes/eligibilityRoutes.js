@@ -54,6 +54,30 @@ function registerEligibilityRoutes(app, deps) {
 
   const PAN_BLACKLIST_REJECTION_MESSAGE = 'Thank you. We are unable to continue with this application at the moment.'
 
+  function buildAaPendingCurrentOfferDecision({ sourceContext = 'unknown' } = {}) {
+    return {
+      approved: false,
+      isEligible: false,
+      amount: 0,
+      offeredAmount: 0,
+      decisionStatus: 'PENDING',
+      ruleCode: 'AA_PENDING',
+      reason: 'Waiting for AA data before final offer',
+      displayReason: 'We are waiting for your AA data to complete before final offer.',
+      decisionExplanationTitle: 'Waiting for AA data',
+      decisionExplanation: 'We are waiting for your AA data to complete before final offer.',
+      decisionMethod: 'PENDING_AA',
+      decisionSignalSummary: `AA salary verification is still pending for ${sourceContext}.`,
+      segmentCode: null,
+      productCode: null,
+      pricing: null,
+      maxTenureDays: null,
+      salaryAmount: null,
+      salarySource: null,
+      salaryDetectionMode: null
+    }
+  }
+
   async function rejectIfPanBlacklisted(panNumber, res) {
     const status = await getPanBlacklistStatus(db, panNumber)
     if (status.exists && status.isBlacklisted) {
@@ -233,19 +257,37 @@ function registerEligibilityRoutes(app, deps) {
         underwritingSnapshot: effectiveUnderwritingSnapshot,
         appliedOverrides: brePassFeatureOverrides
       } = applyBrePassToUnderwritingSnapshot(underwritingSnapshot, brePassRow)
-      const { decision: rawOfferDecision, shadowDecision, activeEngineVersion } = evaluateEligibilityDecision({
-        creditReport: breInput,
-        legacyConfig: breConfig,
-        underwritingSnapshot: effectiveUnderwritingSnapshot,
-        fallbackToLegacyOnInsufficientData: false
-      })
-      const offerDecision = normalizeFinalOfferDecision(applyBrePassToDecision(rawOfferDecision, brePassRow), {
-        underwritingSnapshot: effectiveUnderwritingSnapshot,
-        creditScore: creditReport?.creditScore ?? null,
-        salaryAmount: aaSignals?.monthlySalary ?? effectiveUnderwritingSnapshot?.monthlySalary ?? effectiveUnderwritingSnapshot?.totalSalary ?? null,
-        salarySource: aaSignals?.salarySource || effectiveUnderwritingSnapshot?.salarySource || null,
-        salaryDetectionMode: aaSignals?.salaryDetectionMode || effectiveUnderwritingSnapshot?.salaryDetectionMode || null
-      })
+      const hasAaSalary = Number(aaSignals?.monthlySalary || aaSignals?.totalSalary || 0) > 0
+      const shouldWaitForAa = !hasAaSalary && !latestCamsProfile
+      let rawOfferDecision
+      let shadowDecision = null
+      let activeEngineVersion = ACTIVE_BRE_ENGINE_VERSION
+      let offerDecision
+
+      if (shouldWaitForAa) {
+        rawOfferDecision = buildAaPendingCurrentOfferDecision({ sourceContext: 'check_eligibility' })
+        offerDecision = normalizeFinalOfferDecision(applyBrePassToDecision(rawOfferDecision, brePassRow), {
+          underwritingSnapshot: effectiveUnderwritingSnapshot,
+          creditScore: creditReport?.creditScore ?? null,
+          salaryAmount: null,
+          salarySource: null,
+          salaryDetectionMode: null
+        })
+      } else {
+        ({ decision: rawOfferDecision, shadowDecision, activeEngineVersion } = evaluateEligibilityDecision({
+          creditReport: breInput,
+          legacyConfig: breConfig,
+          underwritingSnapshot: effectiveUnderwritingSnapshot,
+          fallbackToLegacyOnInsufficientData: false
+        }))
+        offerDecision = normalizeFinalOfferDecision(applyBrePassToDecision(rawOfferDecision, brePassRow), {
+          underwritingSnapshot: effectiveUnderwritingSnapshot,
+          creditScore: creditReport?.creditScore ?? null,
+          salaryAmount: aaSignals?.monthlySalary ?? effectiveUnderwritingSnapshot?.monthlySalary ?? effectiveUnderwritingSnapshot?.totalSalary ?? null,
+          salarySource: aaSignals?.salarySource || effectiveUnderwritingSnapshot?.salarySource || null,
+          salaryDetectionMode: aaSignals?.salaryDetectionMode || effectiveUnderwritingSnapshot?.salaryDetectionMode || null
+        })
+      }
       if (brePassRow) {
         await noteBrePassUsage(brePassRow)
       }

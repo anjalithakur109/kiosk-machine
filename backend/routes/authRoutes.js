@@ -87,6 +87,30 @@ function registerAuthRoutes(app, deps) {
     'N/A'
   ])
 
+  function buildAaPendingCurrentOfferDecision({ sourceContext = 'unknown' } = {}) {
+    return {
+      approved: false,
+      isEligible: false,
+      amount: 0,
+      offeredAmount: 0,
+      decisionStatus: 'PENDING',
+      ruleCode: 'AA_PENDING',
+      reason: 'Waiting for AA data before final offer',
+      displayReason: 'We are waiting for your AA data to complete before final offer.',
+      decisionExplanationTitle: 'Waiting for AA data',
+      decisionExplanation: 'We are waiting for your AA data to complete before final offer.',
+      decisionMethod: 'PENDING_AA',
+      decisionSignalSummary: `AA salary verification is still pending for ${sourceContext}.`,
+      segmentCode: null,
+      productCode: null,
+      pricing: null,
+      maxTenureDays: null,
+      salaryAmount: null,
+      salarySource: null,
+      salaryDetectionMode: null
+    }
+  }
+
   function isDemoDisbursalCredential({ mobile, otp }) {
     return String(mobile || '').trim() === DEMO_DISBURSAL_MOBILE
       && String(otp || '').trim() === DEMO_DISBURSAL_OTP
@@ -516,18 +540,36 @@ function registerAuthRoutes(app, deps) {
       underwritingSnapshot: effectiveUnderwritingSnapshot,
       appliedOverrides: brePassFeatureOverrides
     } = applyBrePassToUnderwritingSnapshot(underwritingSnapshot, brePassRow)
-    const { decision, shadowDecision, activeEngineVersion } = evaluateEligibilityDecision({
-      creditReport: breInput,
-      legacyConfig: breConfig,
-      underwritingSnapshot: effectiveUnderwritingSnapshot
-    })
-    const effectiveDecision = normalizeFinalOfferDecision(decision, {
-      underwritingSnapshot: effectiveUnderwritingSnapshot,
-      creditScore: breInput?.creditScore ?? null,
-      salaryAmount: aaSignals?.monthlySalary ?? effectiveUnderwritingSnapshot?.monthlySalary ?? effectiveUnderwritingSnapshot?.totalSalary ?? null,
-      salarySource: aaSignals?.salarySource || effectiveUnderwritingSnapshot?.salarySource || null,
-      salaryDetectionMode: aaSignals?.salaryDetectionMode || effectiveUnderwritingSnapshot?.salaryDetectionMode || null
-    })
+    const hasAaSalary = Number(aaSignals?.monthlySalary || aaSignals?.totalSalary || 0) > 0
+    const shouldWaitForAa = !hasAaSalary && !latestCamsProfile
+    let decision
+    let shadowDecision = null
+    let activeEngineVersion = ACTIVE_BRE_ENGINE_VERSION
+    let effectiveDecision
+
+    if (shouldWaitForAa) {
+      decision = buildAaPendingCurrentOfferDecision({ sourceContext: 'auth_login' })
+      effectiveDecision = normalizeFinalOfferDecision(decision, {
+        underwritingSnapshot: effectiveUnderwritingSnapshot,
+        creditScore: breInput?.creditScore ?? null,
+        salaryAmount: null,
+        salarySource: null,
+        salaryDetectionMode: null
+      })
+    } else {
+      ({ decision, shadowDecision, activeEngineVersion } = evaluateEligibilityDecision({
+        creditReport: breInput,
+        legacyConfig: breConfig,
+        underwritingSnapshot: effectiveUnderwritingSnapshot
+      }))
+      effectiveDecision = normalizeFinalOfferDecision(decision, {
+        underwritingSnapshot: effectiveUnderwritingSnapshot,
+        creditScore: breInput?.creditScore ?? null,
+        salaryAmount: aaSignals?.monthlySalary ?? effectiveUnderwritingSnapshot?.monthlySalary ?? effectiveUnderwritingSnapshot?.totalSalary ?? null,
+        salarySource: aaSignals?.salarySource || effectiveUnderwritingSnapshot?.salarySource || null,
+        salaryDetectionMode: aaSignals?.salaryDetectionMode || effectiveUnderwritingSnapshot?.salaryDetectionMode || null
+      })
+    }
 
     return {
       breInput,

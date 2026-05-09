@@ -443,6 +443,59 @@ async function buildAaStatusPayload({
   }
 }
 
+function buildClientFacingOfferMessage({
+  currentOfferDecision = null,
+  currentOfferAmount = 0,
+  resolvedAaSignals = null,
+  effectiveUnderwritingSnapshot = null
+} = {}) {
+  const approved = Boolean(currentOfferDecision?.approved) && Number(currentOfferAmount || 0) > 0
+  const salaryAmount = Number(
+    resolvedAaSignals?.monthlySalary
+    ?? effectiveUnderwritingSnapshot?.monthlySalary
+    ?? effectiveUnderwritingSnapshot?.totalSalary
+    ?? 0
+  )
+  const salaryKnown = Number.isFinite(salaryAmount) && salaryAmount > 0
+
+  if (approved) {
+    if (salaryKnown) {
+      return `Client saw approved offer of Rs.${Number(currentOfferAmount).toLocaleString('en-IN')} with salary signal Rs.${salaryAmount.toLocaleString('en-IN')}.`
+    }
+    return `Client saw approved offer of Rs.${Number(currentOfferAmount).toLocaleString('en-IN')} but salary signal was missing in the refresh response.`
+  }
+
+  if (salaryKnown) {
+  return `Client saw a salary signal of Rs.${salaryAmount.toLocaleString('en-IN')} but the offer was not approved.`
+}
+
+function buildAaPendingCurrentOfferDecision({ sourceContext = 'unknown' } = {}) {
+  return {
+    approved: false,
+    isEligible: false,
+    amount: 0,
+    offeredAmount: 0,
+    decisionStatus: 'PENDING',
+    ruleCode: 'AA_PENDING',
+    reason: 'Waiting for AA data before final offer',
+    displayReason: 'We are waiting for your AA data to complete before final offer.',
+    decisionExplanationTitle: 'Waiting for AA data',
+    decisionExplanation: 'We are waiting for your AA data to complete before final offer.',
+    decisionMethod: 'PENDING_AA',
+    decisionSignalSummary: `AA salary verification is still pending for ${sourceContext}.`,
+    segmentCode: null,
+    productCode: null,
+    pricing: null,
+    maxTenureDays: null,
+    salaryAmount: null,
+    salarySource: null,
+    salaryDetectionMode: null
+  }
+}
+
+  return 'Client did not receive a verified salary signal in the current offer refresh.'
+}
+
 function registerSupportRoutes(app, deps) {
   const {
     db,
@@ -1290,19 +1343,26 @@ function registerSupportRoutes(app, deps) {
           brePassFeatureOverrides = {}
         }
 
-        try {
-          ({
-            decision: rawCurrentOfferDecision,
-            activeEngineVersion
-          } = evaluateEligibilityDecision({
-            creditReport: breInput,
-            legacyConfig: breConfig || undefined,
-            underwritingSnapshot: effectiveUnderwritingSnapshot,
-            fallbackToLegacyOnInsufficientData: false
-          }))
-        } catch (error) {
-          console.error('Current offer evaluation error:', error.message)
-          rawCurrentOfferDecision = null
+        const aaSalaryAmount = Number(resolvedAaSignals?.monthlySalary || resolvedAaSignals?.totalSalary || 0)
+        const isAaVerified = String(aaStatusPayload?.status || '').trim().toUpperCase() === 'VERIFIED'
+        if (!isAaVerified && aaSalaryAmount <= 0) {
+          rawCurrentOfferDecision = buildAaPendingCurrentOfferDecision({ sourceContext: 'user_data_current_offer' })
+          activeEngineVersion = ACTIVE_BRE_ENGINE_VERSION
+        } else {
+          try {
+            ({
+              decision: rawCurrentOfferDecision,
+              activeEngineVersion
+            } = evaluateEligibilityDecision({
+              creditReport: breInput,
+              legacyConfig: breConfig || undefined,
+              underwritingSnapshot: effectiveUnderwritingSnapshot,
+              fallbackToLegacyOnInsufficientData: false
+            }))
+          } catch (error) {
+            console.error('Current offer evaluation error:', error.message)
+            rawCurrentOfferDecision = null
+          }
         }
 
         currentOfferDecision = safeNormalizeCurrentOfferDecision(applyBrePassToDecision(rawCurrentOfferDecision || {}, brePassRow), {
@@ -1316,6 +1376,12 @@ function registerSupportRoutes(app, deps) {
           currentOfferDecision.engineVersion = activeEngineVersion
         }
         const currentOfferedAmount = Number(currentOfferDecision?.offeredAmount || currentOfferDecision?.amount || 0)
+        const clientFacingMessage = buildClientFacingOfferMessage({
+          currentOfferDecision,
+          currentOfferAmount: currentOfferedAmount,
+          resolvedAaSignals,
+          effectiveUnderwritingSnapshot
+        })
         try {
           await insertOfferDecisionAuditLog({
             userId: user.id || null,
@@ -1347,7 +1413,11 @@ function registerSupportRoutes(app, deps) {
               brePassId: brePassRow?.id || null,
               brePassMode: brePassRow?.pass_mode || null,
               brePassFeatureOverridesApplied: Object.keys(brePassFeatureOverrides || {}).length > 0,
-              brePassFeatureOverrideFields: Object.keys(brePassFeatureOverrides || {})
+              brePassFeatureOverrideFields: Object.keys(brePassFeatureOverrides || {}),
+              clientFacingMessage,
+              clientFacingOfferStatus: currentOfferDecision?.approved ? 'APPROVED' : 'NOT_APPROVED',
+              clientFacingOfferAmount: currentOfferedAmount,
+              clientFacingSalaryAmount: resolvedAaSignals?.monthlySalary ?? effectiveUnderwritingSnapshot?.monthlySalary ?? effectiveUnderwritingSnapshot?.totalSalary ?? null
             }
           })
         } catch (error) {

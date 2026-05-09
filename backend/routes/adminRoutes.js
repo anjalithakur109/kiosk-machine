@@ -2322,6 +2322,7 @@ function registerAdminRoutes(app, deps) {
                   decision_basis_summary, decision_explanation_title, decision_explanation_text,
                   decision_method, decision_signal_summary, segment_code, product_code,
                   credit_score, salary_amount, salary_source, salary_detection_mode,
+                  metadata,
                   created_at
            FROM offer_decision_audit_logs
            ${whereSql}
@@ -2338,6 +2339,7 @@ function registerAdminRoutes(app, deps) {
         pageSize,
         rows: rows.map(r => ({
           ...r,
+          metadata: parseJsonSafely(r.metadata, {}) || {},
           approved: Boolean(r.approved),
           offered_amount: Number(r.offered_amount || 0),
           credit_score: r.credit_score != null ? Number(r.credit_score) : null,

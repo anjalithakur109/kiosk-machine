@@ -143,11 +143,15 @@ function AuditRow({ row, index }) {
   const [expanded, setExpanded] = React.useState(false);
   const fmt = (n) => n != null ? `₹${Number(n).toLocaleString('en-IN')}` : '₹0';
   const fmtScore = (s) => s != null ? String(s) : '—';
+  const metadata = row.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+  const clientFacingMessage = metadata.clientFacingMessage || '';
+  const clientFacingSalaryAmount = metadata.clientFacingSalaryAmount ?? metadata.salaryAmount ?? null;
+  const displaySalaryAmount = row.salary_amount != null ? row.salary_amount : clientFacingSalaryAmount;
   const dt = (v) => {
     if (!v) return '—';
     return new Date(v).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
   };
-  const hasRuleDetail = row.decision_basis_summary || row.decision_explanation_text || row.reason || row.decision_signal_summary;
+  const hasRuleDetail = row.decision_basis_summary || row.decision_explanation_text || row.reason || row.decision_signal_summary || clientFacingMessage;
   return (
     <>
       <tr className={`oda-row ${row.approved ? 'oda-row--approved' : 'oda-row--declined'}`}>
@@ -179,7 +183,7 @@ function AuditRow({ row, index }) {
           </div>
           <div className="oda-score-row">
             <span className="oda-score-label">Salary</span>
-            <span className="oda-score-val">{fmt(row.salary_amount)}</span>
+            <span className="oda-score-val">{fmt(displaySalaryAmount)}</span>
           </div>
           {row.salary_source && <div className="oda-sub">{row.salary_source}</div>}
         </td>
@@ -189,9 +193,10 @@ function AuditRow({ row, index }) {
         </td>
         <td className="oda-cell oda-cell--reason">
           {[row.reason, row.decision_explanation_text, row.decision_basis_summary]
+            .concat(clientFacingMessage ? [clientFacingMessage] : [])
             .filter(Boolean)
             .length > 0
-            ? [row.reason, row.decision_explanation_text, row.decision_basis_summary]
+            ? [row.reason, row.decision_explanation_text, row.decision_basis_summary, clientFacingMessage]
                 .filter(Boolean)
                 .map((txt, i, arr) => (
                   <div
@@ -246,6 +251,12 @@ function AuditRow({ row, index }) {
                 <div className="oda-detail-block">
                   <div className="oda-detail-label">📡 Signal Summary</div>
                   <div className="oda-detail-value">{row.decision_signal_summary}</div>
+                </div>
+              )}
+              {clientFacingMessage && (
+                <div className="oda-detail-block oda-detail-block--full">
+                  <div className="oda-detail-label">🧑 Client View</div>
+                  <div className="oda-detail-value">{clientFacingMessage}</div>
                 </div>
               )}
               {row.decision_method && (

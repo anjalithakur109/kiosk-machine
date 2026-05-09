@@ -3595,7 +3595,7 @@ function LoanApplication() {
             });
 
             if (moneyOneState.accountFetchBlocked) {
-                logoutAfterSalaryNotFound("We can't find your salary with the provided data. Our team will reach you soon.");
+                showPopup('We are still waiting for your AA data. Please wait a moment.', 'loading');
                 return;
             }
 
@@ -3623,6 +3623,22 @@ function LoanApplication() {
             const latestCurrentOffer = latestData?.currentOffer || null;
             const aaCrifFallbackMessage = buildAaCrifFallbackPopupMessage(latestCurrentOffer);
             const aaLowSalaryMessage = buildAaLowSalaryPopupMessage(latestCurrentOffer);
+            const latestAaStatus = String(
+                latestData?.aaStatus?.status
+                || latestData?.aaStatus?.phase
+                || fetchedData?.aaStatus?.status
+                || fetchedData?.aaStatus?.phase
+                || ''
+            ).trim().toUpperCase();
+            const latestOfferRule = String(latestCurrentOffer?.ruleCode || '').trim().toUpperCase();
+            const latestOfferStatus = String(latestCurrentOffer?.decisionStatus || '').trim().toUpperCase();
+            const isAaStillPending = latestAaStatus && latestAaStatus !== 'VERIFIED' && latestAaStatus !== 'SUCCESS'
+                || latestOfferRule === 'AA_PENDING'
+                || latestOfferStatus === 'PENDING';
+            if (isAaStillPending) {
+                showPopup('We are still waiting for your AA data. Please try again shortly.', 'loading');
+                return;
+            }
             const refreshedSalaryAmount = Number(
                 latestCurrentOffer?.salaryAmount
                 || latestCurrentOffer?.monthlySalary

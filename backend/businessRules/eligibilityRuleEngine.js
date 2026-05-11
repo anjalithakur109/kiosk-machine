@@ -709,25 +709,6 @@ function buildManualSalaryAccountMessage({
   return 'We did not detect salary credits in the AA account you provided. We are checking your eligibility from the CRIF report instead.'
 }
 
-function deriveSalaryFromCrifFallback(snapshot = {}) {
-  const estimatedSalaryFromBureau = toNumber(snapshot.estimatedSalaryFromBureau)
-  if (estimatedSalaryFromBureau !== null && estimatedSalaryFromBureau > 0) {
-    return estimatedSalaryFromBureau
-  }
-
-  const bureauEstimatedLoanAmount = toNumber(snapshot.bureauEstimatedLoanAmount)
-  if (bureauEstimatedLoanAmount !== null && bureauEstimatedLoanAmount > 0) {
-    return Number((bureauEstimatedLoanAmount / 0.4).toFixed(2))
-  }
-
-  const netSurplusIncomeEstimateAmount = toNumber(snapshot.netSurplusIncomeEstimateAmount)
-  if (netSurplusIncomeEstimateAmount !== null && netSurplusIncomeEstimateAmount > 0) {
-    return Number((netSurplusIncomeEstimateAmount / 0.4).toFixed(2))
-  }
-
-  return null
-}
-
 function deriveIncomeValidationStatus(snapshot = {}) {
   const monthlySalary = toNumber(snapshot.monthlySalary ?? snapshot.totalSalary)
   const salarySource = String(snapshot.salarySource || '').trim().toUpperCase()
@@ -862,18 +843,7 @@ function buildFinncubeUnderwritingSnapshot({ creditReport = {}, reqBody = {}, ex
     hasBureauLoanSignal: Boolean(reqBody.hasBureauLoanSignal ?? extra.hasBureauLoanSignal)
   }
 
-  const aaSalarySource = String(baseSnapshot.salarySource || '').trim().toUpperCase()
-  const hasAaSalary = (baseSnapshot.monthlySalary !== null || baseSnapshot.totalSalary !== null)
-    && aaSalarySource === 'ACCOUNT_AGGREGATOR'
-  const crifDerivedSalary = hasAaSalary ? null : deriveSalaryFromCrifFallback(baseSnapshot)
-  const effectiveSnapshot = (!hasAaSalary && crifDerivedSalary !== null)
-    ? {
-      ...baseSnapshot,
-      monthlySalary: baseSnapshot.monthlySalary ?? crifDerivedSalary,
-      totalSalary: baseSnapshot.totalSalary ?? baseSnapshot.monthlySalary ?? crifDerivedSalary,
-      salarySource: baseSnapshot.salarySource || 'CRIF_REPORT'
-    }
-    : baseSnapshot
+  const effectiveSnapshot = baseSnapshot
 
   return {
     ...effectiveSnapshot,

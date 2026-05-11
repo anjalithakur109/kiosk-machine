@@ -3780,6 +3780,38 @@ function LoanApplication() {
             ).trim().toUpperCase();
             const latestOfferRule = String(latestCurrentOffer?.ruleCode || '').trim().toUpperCase();
             const latestOfferStatus = String(latestCurrentOffer?.decisionStatus || '').trim().toUpperCase();
+            const refreshedSalaryAmount = Number(
+                latestCurrentOffer?.salaryAmount
+                || latestCurrentOffer?.monthlySalary
+                || latestCurrentOffer?.salary_amount
+                || 0
+            );
+            const cachedCurrentOffer = fetchedData?.currentOffer || null;
+            const cachedCurrentOfferAmount = Number(
+                cachedCurrentOffer?.offeredAmount
+                || cachedCurrentOffer?.amount
+                || 0
+            );
+            const cachedCurrentOfferApproved = Boolean(
+                cachedCurrentOffer?.isEligible
+                || cachedCurrentOffer?.approved
+            ) && cachedCurrentOfferAmount > 0;
+            console.log('[LOAN_FLOW_DEBUG] AA refresh result', {
+                step,
+                latestOfferStatus,
+                latestOfferRule,
+                refreshedEligible,
+                refreshedSalaryAmount,
+                cachedCurrentOfferApproved,
+                cachedCurrentOfferAmount,
+                latestCurrentOfferAmount: refreshedOfferAmount,
+                aaStatus: latestAaStatus
+            });
+            if (cachedCurrentOfferApproved) {
+                console.log('[LOAN_FLOW_DEBUG] Keeping cached approved offer and moving to next step');
+                setStep(3);
+                return;
+            }
             const isAaStillPending = isAaBankDataPending({
                 aaStatus: latestData?.aaStatus || fetchedData?.aaStatus || null,
                 moneyOneState,
@@ -3804,31 +3836,17 @@ function LoanApplication() {
                 });
                 return;
             }
-            const refreshedSalaryAmount = Number(
-                latestCurrentOffer?.salaryAmount
-                || latestCurrentOffer?.monthlySalary
-                || latestCurrentOffer?.salary_amount
-                || 0
-            );
-            const cachedCurrentOffer = fetchedData?.currentOffer || null;
-            const cachedCurrentOfferAmount = Number(
-                cachedCurrentOffer?.offeredAmount
-                || cachedCurrentOffer?.amount
-                || 0
-            );
-            const cachedCurrentOfferApproved = Boolean(
-                cachedCurrentOffer?.isEligible
-                || cachedCurrentOffer?.approved
-            ) && cachedCurrentOfferAmount > 0;
-            if (cachedCurrentOfferApproved) {
-                setStep(3);
-                return;
-            }
             if (!refreshedSalaryAmount) {
+                console.log('[LOAN_FLOW_DEBUG] Logout path: salary missing in refreshed AA data', {
+                    latestCurrentOffer
+                });
                 logoutAfterSalaryNotFound("We are unable to approve the offer right now. Our team will reach out to you soon.");
                 return;
             }
             if (!refreshedEligible) {
+                console.log('[LOAN_FLOW_DEBUG] Logout path: refreshed offer is not eligible', {
+                    latestCurrentOffer
+                });
                 logoutAfterSessionEnd(
                     'We are unable to approve the offer right now. Our team will reach out to you soon.'
                 );

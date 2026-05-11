@@ -379,15 +379,7 @@ const isWithinLast24Hours = (value) => {
 };
 
 const buildAaCrifFallbackPopupMessage = (currentOffer) => {
-    const baseMessage = String(currentOffer?.manualSalaryAccountMessage || '').trim();
-    if (!baseMessage) return '';
-
-    const offeredAmount = Number(currentOffer?.offeredAmount || currentOffer?.amount || 0);
-    if (offeredAmount > 0) {
-        return `${baseMessage} Based on your CRIF report, your eligible amount is ₹${offeredAmount.toLocaleString('en-IN')}.`;
-    }
-
-    return `${baseMessage} We are unable to approve the offer right now. Our team will reach out to you soon.`;
+    return 'We are unable to approve the offer right now. Our team will reach out to you soon.';
 };
 
 const buildAaLowSalaryPopupMessage = (currentOffer) => {
@@ -409,7 +401,7 @@ const buildAaLowSalaryPopupMessage = (currentOffer) => {
         return '';
     }
 
-    return 'We verified your account, but the salary is below the minimum eligibility requirement right now.';
+    return 'We are unable to approve the offer right now. Our team will reach out to you soon.';
 };
 
 const AA_CRIF_LOADER_MESSAGE = 'Processing your eligibility...';
@@ -1592,10 +1584,10 @@ function LoanApplication() {
             salaryNotFoundLogoutTimerRef.current = null;
         }
     };
-    const logoutAfterSessionEnd = (message, delayMs = 5000, type = 'error', dismissible = true) => {
+    const logoutAfterSessionEnd = (_message, delayMs = 4000, type = 'error', dismissible = true) => {
         clearSalaryNotFoundLogoutTimer();
         setLoading(false);
-        showPopup(message, type, { dismissible });
+        showPopup('We are unable to approve the offer right now. Our team will reach out to you soon.', type, { dismissible });
         salaryNotFoundLogoutTimerRef.current = window.setTimeout(() => {
             clearUserSession();
             window.location.replace('/login');
@@ -3240,7 +3232,7 @@ function LoanApplication() {
         const consentId = String(moneyOneState.consentId || '').trim();
 
         if (!consentId) {
-            logoutAfterSessionEnd("We are currently unable to process this request. Our team will reach out to you soon.", 3000, 'info', false);
+            logoutAfterSessionEnd("We are unable to approve the offer right now. Our team will reach out to you soon.", 4000, 'info', false);
             return;
         }
 
@@ -3262,8 +3254,8 @@ function LoanApplication() {
             if (!response.ok || !data.success) {
                 logoutAfterSalaryNotFound(
                     data?.errorCode === 'SALARY_NOT_FOUND'
-                        ? "We can't find your salary with the provided data. Our team will reach you soon."
-                        : (data.message || "We could not fetch the salary details with the given information. Please try again.")
+                        ? "We are unable to approve the offer right now. Our team will reach out to you soon."
+                        : "We are unable to approve the offer right now. Our team will reach out to you soon."
                 );
                 setMoneyOneState((prev) => ({
                     ...prev,
@@ -3322,7 +3314,7 @@ function LoanApplication() {
                     return;
                 }
 
-                logoutAfterSalaryNotFound("We can't find your salary with the provided data. Our team will reach you soon.");
+                logoutAfterSalaryNotFound("We are unable to approve the offer right now. Our team will reach out to you soon.");
                 console.warn('No accounts were returned for this consent.', {
                     userId: storedUser.id || null,
                     mobile: storedUser.mobile_number || fetchedData?.mobile || '',
@@ -3349,7 +3341,7 @@ function LoanApplication() {
             showPopup("Linked accounts fetched successfully.", "success");
         } catch (error) {
             console.error('Account fetch failed:', error);
-            showPopup("We could not fetch the salary details with the given information. Please try again.", "error");
+            logoutAfterSalaryNotFound("We are unable to approve the offer right now. Our team will reach out to you soon.");
             setMoneyOneState((prev) => ({
                 ...prev,
                 fetchingData: false,
@@ -3670,7 +3662,7 @@ function LoanApplication() {
         );
         if (shouldHoldForAaData || moneyOneState.accountFetchBlocked || (moneyOneState.accountFetchComplete && !moneyOneState.accounts.length)) {
             if (!pendingAaData) {
-                showPopup("We could not fetch the salary details with the given information. Please try again.", "error");
+                logoutAfterSalaryNotFound("We are unable to approve the offer right now. Our team will reach out to you soon.");
                 return;
             }
 
@@ -3809,7 +3801,7 @@ function LoanApplication() {
                 || 0
             );
             if (!refreshedSalaryAmount) {
-                logoutAfterSalaryNotFound("We can't find your salary with the provided data. Our team will reach you soon.");
+                logoutAfterSalaryNotFound("We are unable to approve the offer right now. Our team will reach out to you soon.");
                 return;
             }
             if (!refreshedEligible) {

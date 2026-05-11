@@ -3670,7 +3670,7 @@ function LoanApplication() {
             || moneyOneState.accountFetchComplete
             || !moneyOneState.accounts.length
         );
-        if (shouldHoldForAaData || moneyOneState.accountFetchBlocked || (moneyOneState.accountFetchComplete && !moneyOneState.accounts.length)) {
+        if (!hasBackendApprovedOffer && (shouldHoldForAaData || moneyOneState.accountFetchBlocked || (moneyOneState.accountFetchComplete && !moneyOneState.accounts.length))) {
             if (!pendingAaData) {
                 logoutAfterSalaryNotFound("We are unable to approve the offer right now. Our team will reach out to you soon.");
                 return;

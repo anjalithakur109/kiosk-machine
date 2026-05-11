@@ -5672,15 +5672,12 @@ function LoanApplication() {
                                             onPointerLeave={() => endBorrowerSignatureStroke()}
                                             onPointerCancel={() => endBorrowerSignatureStroke()}
                                             onTouchStart={(event) => {
-                                                if (typeof event.preventDefault === 'function') event.preventDefault();
                                                 startBorrowerSignatureStroke(event);
                                             }}
                                             onTouchMove={(event) => {
-                                                if (typeof event.preventDefault === 'function') event.preventDefault();
                                                 continueBorrowerSignatureStroke(event);
                                             }}
                                             onTouchEnd={(event) => {
-                                                if (typeof event.preventDefault === 'function') event.preventDefault();
                                                 endBorrowerSignatureStroke(event);
                                             }}
                                             onTouchCancel={() => endBorrowerSignatureStroke()}

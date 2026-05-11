@@ -3660,8 +3660,19 @@ function LoanApplication() {
             showPopup("We are still loading your verified profile. Please wait a moment and try again.", "info");
             return;
         }
+        const freshUserData = await refreshUserData({ withLoading: false });
+        const effectiveCurrentOffer = freshUserData?.currentOffer || fetchedData?.currentOffer || null;
+        const effectiveCurrentOfferAmount = Number(
+            effectiveCurrentOffer?.offeredAmount
+            || effectiveCurrentOffer?.amount
+            || 0
+        );
+        const effectiveBackendApprovedOffer = Boolean(
+            effectiveCurrentOffer?.isEligible
+            || effectiveCurrentOffer?.approved
+        ) && effectiveCurrentOfferAmount > 0;
         const pendingAaData = isAaBankDataPending({
-            aaStatus: fetchedData?.aaStatus,
+            aaStatus: freshUserData?.aaStatus || fetchedData?.aaStatus,
             moneyOneState,
             hasVerifiedAaData
         });
@@ -3670,7 +3681,19 @@ function LoanApplication() {
             || moneyOneState.accountFetchComplete
             || !moneyOneState.accounts.length
         );
-        if (!hasBackendApprovedOffer && (shouldHoldForAaData || moneyOneState.accountFetchBlocked || (moneyOneState.accountFetchComplete && !moneyOneState.accounts.length))) {
+        console.log('[LOAN_FLOW_DEBUG] bank submit state', {
+            approvedLimitAmount,
+            hasBackendApprovedOffer,
+            effectiveBackendApprovedOffer,
+            pendingAaData,
+            shouldHoldForAaData,
+            accountFetchBlocked: moneyOneState.accountFetchBlocked,
+            accountFetchComplete: moneyOneState.accountFetchComplete,
+            accountsLength: moneyOneState.accounts.length,
+            fetchedOfferStatus: fetchedData?.currentOffer?.decisionStatus || null,
+            freshOfferStatus: freshUserData?.currentOffer?.decisionStatus || null
+        });
+        if (!effectiveBackendApprovedOffer && (shouldHoldForAaData || moneyOneState.accountFetchBlocked || (moneyOneState.accountFetchComplete && !moneyOneState.accounts.length))) {
             if (!pendingAaData) {
                 logoutAfterSalaryNotFound("We are unable to approve the offer right now. Our team will reach out to you soon.");
                 return;

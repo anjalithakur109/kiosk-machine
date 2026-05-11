@@ -2284,6 +2284,16 @@ function LoanApplication() {
                     nextCurrentOffer?.isEligible
                     || nextCurrentOffer?.approved
                 ) && nextCurrentOfferAmount > 0;
+                const priorCurrentOffer = fetchedData?.currentOffer || null;
+                const priorCurrentOfferAmount = Number(
+                    priorCurrentOffer?.offeredAmount
+                    || priorCurrentOffer?.amount
+                    || 0
+                );
+                const priorCurrentOfferApproved = Boolean(
+                    priorCurrentOffer?.isEligible
+                    || priorCurrentOffer?.approved
+                ) && priorCurrentOfferAmount > 0;
                 const isTerminalJourney = Boolean(latestLoanJourneyId) && (
                     latestLoanJourneyStage === 'CLOSED'
                     || ['PAID', 'OVERPAID', 'CLOSED'].includes(latestLoanJourneyPaymentStatus)
@@ -2292,7 +2302,7 @@ function LoanApplication() {
                     || moneyOneState.accountFetchComplete
                     || moneyOneState.accountFetchBlocked
                     || Boolean(moneyOneState.consentId);
-                if (nextCurrentOffer && !nextCurrentOfferApproved && shouldForceDeclinedOfferExit) {
+                if (nextCurrentOffer && !nextCurrentOfferApproved && shouldForceDeclinedOfferExit && !priorCurrentOfferApproved) {
                     clearPersistedLoanApplicationState();
                     const completionKey = getJourneyCompletionStorageKey(mobile);
                     if (completionKey) {
@@ -3800,6 +3810,20 @@ function LoanApplication() {
                 || latestCurrentOffer?.salary_amount
                 || 0
             );
+            const cachedCurrentOffer = fetchedData?.currentOffer || null;
+            const cachedCurrentOfferAmount = Number(
+                cachedCurrentOffer?.offeredAmount
+                || cachedCurrentOffer?.amount
+                || 0
+            );
+            const cachedCurrentOfferApproved = Boolean(
+                cachedCurrentOffer?.isEligible
+                || cachedCurrentOffer?.approved
+            ) && cachedCurrentOfferAmount > 0;
+            if (cachedCurrentOfferApproved) {
+                setStep(3);
+                return;
+            }
             if (!refreshedSalaryAmount) {
                 logoutAfterSalaryNotFound("We are unable to approve the offer right now. Our team will reach out to you soon.");
                 return;

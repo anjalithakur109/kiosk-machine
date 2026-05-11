@@ -387,7 +387,7 @@ const buildAaCrifFallbackPopupMessage = (currentOffer) => {
         return `${baseMessage} Based on your CRIF report, your eligible amount is ₹${offeredAmount.toLocaleString('en-IN')}.`;
     }
 
-    return `${baseMessage} We could not approve an offer from the CRIF report at this time.`;
+    return `${baseMessage} We are unable to approve the offer right now. Our team will reach out to you soon.`;
 };
 
 const buildAaLowSalaryPopupMessage = (currentOffer) => {
@@ -2320,7 +2320,7 @@ function LoanApplication() {
                     setSelectedOffer(null);
                     setSelectedAmount(DEFAULT_LOAN_PRINCIPAL_AMOUNT);
                     setSelectedTenure(clampLoanTenureDays(30));
-                    logoutAfterSessionEnd('We are unable to offer a loan right now. Our team will reach out to you soon.');
+                    logoutAfterSessionEnd('We are unable to approve the offer right now. Our team will reach out to you soon.');
                     return nextFetchedData;
                 }
                 if (isTerminalJourney) {
@@ -3814,7 +3814,7 @@ function LoanApplication() {
             }
             if (!refreshedEligible) {
                 logoutAfterSessionEnd(
-                    'We are unable to offer a loan right now. Our team will reach out to you soon.'
+                    'We are unable to approve the offer right now. Our team will reach out to you soon.'
                 );
                 setMoneyOneState((prev) => ({
                     ...prev,

@@ -4216,7 +4216,8 @@ const normalizeProcessingFeeRate = (value) => {
 
 const normalizeInterestPerDayRate = (value) => {
     const numeric = Number(value);
-    if (!Number.isFinite(numeric) || numeric < 0) {
+    // Treat zero or invalid rates as missing so we fall back to the product default.
+    if (!Number.isFinite(numeric) || numeric <= 0) {
         return DEFAULT_DAILY_INTEREST_RATE;
     }
     return numeric > 1 ? numeric / 100 : numeric;

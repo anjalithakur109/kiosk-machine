@@ -2116,7 +2116,7 @@ function registerLoanRoutes(app, deps) {
       const normalizedTenureDays = Number.isFinite(Number(sanctionLetter?.tenureDays))
         ? Number(sanctionLetter.tenureDays)
         : Math.max(1, Number(tenureDays || DEFAULT_TENURE_DAYS))
-      const normalizedInterestPerDay = Number.isFinite(Number(interestPerDay))
+      const normalizedInterestPerDay = Number.isFinite(Number(interestPerDay)) && Number(interestPerDay) > 0
         ? Number(interestPerDay)
         : 0.01
       const normalizedTotalInterestCharge = Number.isFinite(Number(sanctionLetter?.totalInterestCharge))

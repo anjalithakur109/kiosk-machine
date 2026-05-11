@@ -378,36 +378,9 @@ const isWithinLast24Hours = (value) => {
     return (Date.now() - parsed.getTime()) <= 24 * 60 * 60 * 1000;
 };
 
-const buildAaCrifFallbackPopupMessage = (currentOffer) => {
-    return 'We are unable to approve the offer right now. Our team will reach out to you soon.';
-};
-
-const buildAaLowSalaryPopupMessage = (currentOffer) => {
-    const salaryAmount = Number(currentOffer?.salaryAmount || 0);
-    const decisionExplanation = String(currentOffer?.decisionExplanation || '').trim().toLowerCase();
-    const decisionReason = String(currentOffer?.reason || '').trim().toLowerCase();
-
-    const isBelowMinimumSalary =
-        salaryAmount > 0
-        && salaryAmount < 25000
-        && (
-            decisionExplanation.includes('minimum salary requirement')
-            || decisionReason.includes('minimum salary requirement')
-            || String(currentOffer?.ruleCode || '').trim().toUpperCase() === 'SP_001'
-            || String(currentOffer?.ruleCode || '').trim().toUpperCase() === 'SP_004'
-        );
-
-    if (!isBelowMinimumSalary) {
-        return '';
-    }
-
-    return 'We are unable to approve the offer right now. Our team will reach out to you soon.';
-};
-
 const AA_CRIF_LOADER_MESSAGE = 'Processing your eligibility...';
 const AA_CRIF_LOADER_MIN_MS = 3000;
 const AA_OFFER_REFRESH_INTERVAL_MS = 5000;
-const AA_NEXT_STAGE_MESSAGE = 'AA verification is complete. Moving you to loan details.';
 const PLACEHOLDER_IDENTITY_VALUES = new Set(['', '--', 'user', 'customer']);
 
 const isPlaceholderIdentityValue = (value) => PLACEHOLDER_IDENTITY_VALUES.has(String(value || '').trim().toLowerCase());
@@ -1570,7 +1543,7 @@ function LoanApplication() {
             show: true,
             message: getDisplayMessage(message),
             type,
-            dismissible: options.dismissible !== false
+            dismissible: type === 'loading' ? false : options.dismissible !== false
         });
     };
     const closePopup = () => setPopup((p) => (
@@ -1772,7 +1745,7 @@ function LoanApplication() {
         }
 
         clearMoneyoneFetchRetry();
-        showPopup(waitMessage, 'loading', { dismissible: true });
+        showPopup(waitMessage, 'loading', { dismissible: false });
         moneyOneFetchRetryRef.current = window.setTimeout(() => {
             if (Date.now() >= moneyOneFetchRetryDeadlineRef.current) {
                 resetMoneyoneFetchRetryWait();
@@ -1871,7 +1844,6 @@ function LoanApplication() {
         ctx.lineCap = 'round';
         ctx.beginPath();
         ctx.moveTo(point.x, point.y);
-        setBorrowerSignaturePresent(true);
     }, [getBorrowerSignaturePoint]);
     const continueBorrowerSignatureStroke = useCallback((event) => {
         const canvas = borrowerSignatureCanvasRef.current;
@@ -1880,6 +1852,7 @@ function LoanApplication() {
         if (!point) return;
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
+        setBorrowerSignaturePresent(true);
         ctx.lineTo(point.x, point.y);
         ctx.stroke();
         borrowerSignatureStrokeRef.current.lastX = point.x;
@@ -1891,6 +1864,9 @@ function LoanApplication() {
         const canvas = borrowerSignatureCanvasRef.current;
         if (canvas) {
             borrowerSignatureDataRef.current = canvas.toDataURL('image/png');
+        }
+        if (!borrowerSignatureDataRef.current) {
+            setBorrowerSignaturePresent(false);
         }
     }, []);
     const clearBorrowerSignature = () => {
@@ -3792,8 +3768,6 @@ function LoanApplication() {
             }
 
             const latestCurrentOffer = latestData?.currentOffer || null;
-            const aaCrifFallbackMessage = buildAaCrifFallbackPopupMessage(latestCurrentOffer);
-            const aaLowSalaryMessage = buildAaLowSalaryPopupMessage(latestCurrentOffer);
             const latestAaStatus = String(
                 latestData?.aaStatus?.status
                 || latestData?.aaStatus?.phase
@@ -3832,6 +3806,7 @@ function LoanApplication() {
             });
             if (cachedCurrentOfferApproved) {
                 console.log('[LOAN_FLOW_DEBUG] Keeping cached approved offer and moving to next step');
+                closePopup();
                 setStep(3);
                 return;
             }
@@ -3897,13 +3872,7 @@ function LoanApplication() {
 
             setSelectedOffer(null);
             setSelectedAmount(nextStageAmount);
-            showPopup(
-                aaLowSalaryMessage
-                    || (refreshedEligible
-                        ? (aaCrifFallbackMessage || data.message || "Bank account verified successfully. Your latest offer is ready.")
-                        : AA_NEXT_STAGE_MESSAGE),
-                aaLowSalaryMessage ? "info" : (refreshedEligible ? "success" : "info")
-            );
+            closePopup();
             setStep(3);
         } catch (error) {
             console.error("Bank verification failed:", error);

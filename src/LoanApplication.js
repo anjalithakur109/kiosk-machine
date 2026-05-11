@@ -1546,11 +1546,16 @@ function LoanApplication() {
             dismissible: type === 'loading' ? false : options.dismissible !== false
         });
     };
-    const closePopup = () => setPopup((p) => (
-        !p.dismissible
-            ? p
-            : { ...p, show: false, dismissible: true }
+    const closePopup = (force = false) => setPopup((p) => (
+        force || p.dismissible
+            ? { ...p, show: false, dismissible: true }
+            : p
     ));
+    useEffect(() => {
+        if (step !== 2 && popup.show && popup.type === 'loading') {
+            closePopup(true);
+        }
+    }, [step, popup.show, popup.type]);
     const clearSalaryNotFoundLogoutTimer = () => {
         if (salaryNotFoundLogoutTimerRef.current) {
             window.clearTimeout(salaryNotFoundLogoutTimerRef.current);
@@ -3806,7 +3811,7 @@ function LoanApplication() {
             });
             if (cachedCurrentOfferApproved) {
                 console.log('[LOAN_FLOW_DEBUG] Keeping cached approved offer and moving to next step');
-                closePopup();
+                closePopup(true);
                 setStep(3);
                 return;
             }
@@ -3872,7 +3877,7 @@ function LoanApplication() {
 
             setSelectedOffer(null);
             setSelectedAmount(nextStageAmount);
-            closePopup();
+            closePopup(true);
             setStep(3);
         } catch (error) {
             console.error("Bank verification failed:", error);

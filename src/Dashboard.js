@@ -483,7 +483,7 @@ function Dashboard() {
             }
         };
         fetchUserData();
-    }, [navigate, user.mobile]);
+    }, [navigate, user.mobile, user.id]);
 
     const [activeTab, setActiveTab] = useState(() => {
         const requestedTab = String(location.state?.tab || '').trim();

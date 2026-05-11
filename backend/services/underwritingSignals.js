@@ -439,38 +439,14 @@ async function getRawProcessedDataSalarySignal({
               WHERE event_type = 'Push_Data'
                 AND payload LIKE ?
               LIMIT 5`
-      },
-      {
-        label: 'moneyone_sessions',
-        sql: null
       }
     ]
-
-    const sessionConditions = []
-    const sessionParams = []
-    if (normalizedMobile) {
-      sessionConditions.push('mobile_number = ?')
-      sessionParams.push(normalizedMobile)
-    }
-    if (normalizedPan) {
-      sessionConditions.push('UPPER(pan_number) = ?')
-      sessionParams.push(normalizedPan)
-    }
-    if (sessionConditions.length) {
-      sources[1].sql = `SELECT id, response_payload AS payload
-                        FROM moneyone_sessions
-                        WHERE ${sessionConditions.join(' OR ')}
-                        ORDER BY updated_at DESC, id DESC
-                        LIMIT 5`
-    }
 
     for (const source of sources) {
       if (!source.sql) continue
       const rows = await queryWebhookDb(
         source.sql,
-        source.label === 'moneyone_sessions'
-          ? sessionParams
-          : [`%${searchTerms.join('%')}%`]
+        [`%${searchTerms.join('%')}%`]
       )
 
       for (const row of rows || []) {

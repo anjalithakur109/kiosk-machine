@@ -1514,6 +1514,7 @@ function LoanApplication() {
     const [borrowerSignaturePreviewSignedAtText, setBorrowerSignaturePreviewSignedAtText] = useState('');
     const [borrowerSignatureSubmitted, setBorrowerSignatureSubmitted] = useState(false);
     const borrowerSignatureStorageKey = loanJourney?.loanId ? `borrower_signature_${loanJourney.loanId}` : '';
+    const supportsPointerEvents = typeof window !== 'undefined' && 'PointerEvent' in window;
     const profileStepFetchRef = useRef(false);
     const bankStepSyncRef = useRef(false);
     const accountFieldRef = useRef(null);
@@ -5656,31 +5657,38 @@ function LoanApplication() {
                                                 background: '#fff',
                                                 display: 'block'
                                             }}
-                                            onPointerDown={(event) => {
-                                                if (typeof event.preventDefault === 'function') event.preventDefault();
-                                                event.currentTarget.setPointerCapture?.(event.pointerId);
-                                                startBorrowerSignatureStroke(event);
-                                            }}
-                                            onPointerMove={(event) => {
-                                                if (typeof event.preventDefault === 'function') event.preventDefault();
-                                                continueBorrowerSignatureStroke(event);
-                                            }}
-                                            onPointerUp={(event) => {
-                                                if (typeof event.preventDefault === 'function') event.preventDefault();
-                                                endBorrowerSignatureStroke(event);
-                                            }}
-                                            onPointerLeave={() => endBorrowerSignatureStroke()}
-                                            onPointerCancel={() => endBorrowerSignatureStroke()}
-                                            onTouchStart={(event) => {
-                                                startBorrowerSignatureStroke(event);
-                                            }}
-                                            onTouchMove={(event) => {
-                                                continueBorrowerSignatureStroke(event);
-                                            }}
-                                            onTouchEnd={(event) => {
-                                                endBorrowerSignatureStroke(event);
-                                            }}
-                                            onTouchCancel={() => endBorrowerSignatureStroke()}
+                                            {...(supportsPointerEvents
+                                                ? {
+                                                    onPointerDown: (event) => {
+                                                        if (typeof event.preventDefault === 'function') event.preventDefault();
+                                                        event.currentTarget.setPointerCapture?.(event.pointerId);
+                                                        startBorrowerSignatureStroke(event);
+                                                    },
+                                                    onPointerMove: (event) => {
+                                                        if (typeof event.preventDefault === 'function') event.preventDefault();
+                                                        continueBorrowerSignatureStroke(event);
+                                                    },
+                                                    onPointerUp: (event) => {
+                                                        if (typeof event.preventDefault === 'function') event.preventDefault();
+                                                        endBorrowerSignatureStroke(event);
+                                                    },
+                                                    onPointerCancel: () => endBorrowerSignatureStroke()
+                                                }
+                                                : {
+                                                    onTouchStart: (event) => {
+                                                        if (typeof event.preventDefault === 'function') event.preventDefault();
+                                                        startBorrowerSignatureStroke(event);
+                                                    },
+                                                    onTouchMove: (event) => {
+                                                        if (typeof event.preventDefault === 'function') event.preventDefault();
+                                                        continueBorrowerSignatureStroke(event);
+                                                    },
+                                                    onTouchEnd: (event) => {
+                                                        if (typeof event.preventDefault === 'function') event.preventDefault();
+                                                        endBorrowerSignatureStroke(event);
+                                                    },
+                                                    onTouchCancel: () => endBorrowerSignatureStroke()
+                                                })}
                                         />
                                         <div style={{ marginTop: '8px', color: borrowerSignaturePresent ? '#16a34a' : '#94a3b8', fontSize: '0.9rem', fontWeight: 600 }}>
                                             {borrowerSignaturePresent ? 'Signature captured' : 'Signature pending'}

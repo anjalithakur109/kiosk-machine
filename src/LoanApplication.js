@@ -1765,6 +1765,22 @@ function LoanApplication() {
             retryFn();
         }, Math.min(5000, remainingMs));
     });
+    // ----- Signature: simple, pointer-events-only implementation -----
+    // Converts a pointer/touch event to canvas pixel coordinates correctly
+    // accounting for the CSS-to-pixel scale ratio.
+    const getSigPoint = (event) => {
+        const canvas = borrowerSignatureCanvasRef.current;
+        if (!canvas) return null;
+        const rect = canvas.getBoundingClientRect();
+        if (!rect.width || !rect.height) return null;
+        const scaleX = canvas.width / rect.width;
+        const scaleY = canvas.height / rect.height;
+        const src = event.touches?.[0] || event.changedTouches?.[0] || event;
+        return {
+            x: (src.clientX - rect.left) * scaleX,
+            y: (src.clientY - rect.top) * scaleY
+        };
+    };
     const drawBorrowerSignatureCanvas = useEffectEvent(() => {
         const canvas = borrowerSignatureCanvasRef.current;
         if (!canvas) return;
@@ -1801,13 +1817,16 @@ function LoanApplication() {
     const resizeBorrowerSignatureCanvas = useEffectEvent(() => {
         const canvas = borrowerSignatureCanvasRef.current;
         if (!canvas) return;
+        // Use the device pixel ratio for crisp rendering
+        const dpr = window.devicePixelRatio || 1;
         const displayWidth = canvas.offsetWidth || 600;
         const displayHeight = canvas.offsetHeight || 180;
         setBorrowerSignatureSurfaceSize({ width: displayWidth, height: displayHeight });
-        canvas.width = Math.round(displayWidth);
-        canvas.height = Math.round(displayHeight);
+        canvas.width = Math.round(displayWidth * dpr);
+        canvas.height = Math.round(displayHeight * dpr);
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
+        ctx.scale(dpr, dpr);
         drawBorrowerSignatureCanvas();
     });
     const getBorrowerSignaturePoint = useCallback((event) => {
@@ -1815,10 +1834,13 @@ function LoanApplication() {
         if (!canvas) return null;
         const rect = canvas.getBoundingClientRect();
         if (!rect.width || !rect.height) return null;
+        // Scale from CSS display pixels → canvas pixel coordinates (accounts for devicePixelRatio)
+        const scaleX = canvas.width / rect.width;
+        const scaleY = canvas.height / rect.height;
         const source = event.touches?.[0] || event.changedTouches?.[0] || event;
         return {
-            x: source.clientX - rect.left,
-            y: source.clientY - rect.top
+            x: (source.clientX - rect.left) * scaleX,
+            y: (source.clientY - rect.top) * scaleY
         };
     }, []);
     const startBorrowerSignatureStroke = useCallback((event) => {
@@ -1870,11 +1892,16 @@ function LoanApplication() {
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
         setBorrowerSignaturePresent(true);
-        const nextPath = `${borrowerSignaturePathRef.current || ''} L ${point.x} ${point.y}`;
-        borrowerSignaturePathRef.current = nextPath;
-        setBorrowerSignaturePath(nextPath);
+        // Re-apply stroke settings every segment (guard against context state loss)
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = Math.max(2.5, canvas.width / 200);
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
         ctx.lineTo(point.x, point.y);
         ctx.stroke();
+        // Start fresh sub-path at new point for the next segment
+        ctx.beginPath();
+        ctx.moveTo(point.x, point.y);
         borrowerSignatureStrokeRef.current.lastX = point.x;
         borrowerSignatureStrokeRef.current.lastY = point.y;
     }, [getBorrowerSignaturePoint]);
@@ -1906,148 +1933,42 @@ function LoanApplication() {
         setShowSanctionPreview(false);
         drawBorrowerSignatureCanvas();
     };
-    const attachBorrowerSignatureGlobalStrokeListeners = useCallback(() => {
-        if (borrowerSignatureGlobalStrokeListenersRef.current) return;
-        const cleanup = () => {
-            const listeners = borrowerSignatureGlobalStrokeListenersRef.current;
-            if (!listeners) return;
-            window.removeEventListener('pointermove', listeners.handlePointerMove, true);
-            window.removeEventListener('pointerup', listeners.handlePointerUp, true);
-            window.removeEventListener('pointercancel', listeners.handlePointerUp, true);
-            window.removeEventListener('touchmove', listeners.handleTouchMove, true);
-            window.removeEventListener('touchend', listeners.handleTouchEnd, true);
-            window.removeEventListener('touchcancel', listeners.handleTouchEnd, true);
-            window.removeEventListener('mousemove', listeners.handleMouseMove, true);
-            window.removeEventListener('mouseup', listeners.handleMouseUp, true);
-            borrowerSignatureGlobalStrokeListenersRef.current = null;
-        };
-        const handlePointerMove = (event) => continueBorrowerSignatureStroke(event);
-        const handlePointerUp = (event) => {
-            continueBorrowerSignatureStroke(event);
-            endBorrowerSignatureStroke(event);
-            cleanup();
-        };
-        const handleTouchMove = (event) => {
-            event.preventDefault();
-            continueBorrowerSignatureStroke(event);
-        };
-        const handleTouchEnd = (event) => {
-            event.preventDefault();
-            continueBorrowerSignatureStroke(event);
-            endBorrowerSignatureStroke(event);
-            cleanup();
-        };
-        const handleMouseMove = (event) => continueBorrowerSignatureStroke(event);
-        const handleMouseUp = (event) => {
-            continueBorrowerSignatureStroke(event);
-            endBorrowerSignatureStroke(event);
-            cleanup();
-        };
-
-        window.addEventListener('pointermove', handlePointerMove, true);
-        window.addEventListener('pointerup', handlePointerUp, true);
-        window.addEventListener('pointercancel', handlePointerUp, true);
-        window.addEventListener('touchmove', handleTouchMove, { capture: true, passive: false });
-        window.addEventListener('touchend', handleTouchEnd, { capture: true, passive: false });
-        window.addEventListener('touchcancel', handleTouchEnd, { capture: true, passive: false });
-        window.addEventListener('mousemove', handleMouseMove, true);
-        window.addEventListener('mouseup', handleMouseUp, true);
-
-        borrowerSignatureGlobalStrokeListenersRef.current = {
-            handlePointerMove,
-            handlePointerUp,
-            handleTouchMove,
-            handleTouchEnd,
-            handleMouseMove,
-            handleMouseUp
-        };
-    }, [continueBorrowerSignatureStroke, endBorrowerSignatureStroke]);
-    const detachBorrowerSignatureGlobalStrokeListeners = useCallback(() => {
-        const listeners = borrowerSignatureGlobalStrokeListenersRef.current;
-        if (!listeners) return;
-        window.removeEventListener('pointermove', listeners.handlePointerMove, true);
-        window.removeEventListener('pointerup', listeners.handlePointerUp, true);
-        window.removeEventListener('pointercancel', listeners.handlePointerUp, true);
-        window.removeEventListener('touchmove', listeners.handleTouchMove, true);
-        window.removeEventListener('touchend', listeners.handleTouchEnd, true);
-        window.removeEventListener('touchcancel', listeners.handleTouchEnd, true);
-        window.removeEventListener('mousemove', listeners.handleMouseMove, true);
-        window.removeEventListener('mouseup', listeners.handleMouseUp, true);
-        borrowerSignatureGlobalStrokeListenersRef.current = null;
-    }, []);
+    // Simplified: no global listeners needed — pointer capture handles out-of-canvas moves
+    const attachBorrowerSignatureGlobalStrokeListeners = useCallback(() => {}, []);
+    const detachBorrowerSignatureGlobalStrokeListeners = useCallback(() => {}, []);
+    // Use pointer events only — they unify touch + mouse and support setPointerCapture
     useEffect(() => {
         const canvas = borrowerSignatureCanvasRef.current;
         if (!canvas || step !== 6 || borrowerSignatureSubmitted) return undefined;
 
-        const handlePointerDown = (event) => {
-            canvas.setPointerCapture?.(event.pointerId);
-            startBorrowerSignatureStroke(event);
-            attachBorrowerSignatureGlobalStrokeListeners();
-        };
-        const handlePointerMove = (event) => {
-            continueBorrowerSignatureStroke(event);
-        };
-        const handlePointerUp = (event) => {
-            endBorrowerSignatureStroke(event);
-        };
-        const handlePointerCancel = (event) => endBorrowerSignatureStroke(event);
-
-        const handleTouchStart = (event) => {
+        const onDown = (event) => {
             event.preventDefault();
+            try { canvas.setPointerCapture(event.pointerId); } catch (_) {}
             startBorrowerSignatureStroke(event);
-            attachBorrowerSignatureGlobalStrokeListeners();
         };
-        const handleTouchMove = (event) => {
+        const onMove = (event) => {
             event.preventDefault();
             continueBorrowerSignatureStroke(event);
         };
-        const handleTouchEnd = (event) => {
+        const onUp = (event) => {
             event.preventDefault();
-            endBorrowerSignatureStroke(event);
+            endBorrowerSignatureStroke();
+            try { canvas.releasePointerCapture(event.pointerId); } catch (_) {}
         };
-        const handleTouchCancel = (event) => endBorrowerSignatureStroke(event);
+        const onCancel = () => endBorrowerSignatureStroke();
 
-        const handleMouseDown = (event) => {
-            startBorrowerSignatureStroke(event);
-            attachBorrowerSignatureGlobalStrokeListeners();
-        };
-        const handleMouseMove = (event) => {
-            continueBorrowerSignatureStroke(event);
-        };
-        const handleMouseUp = (event) => {
-            endBorrowerSignatureStroke(event);
-        };
-        const handleMouseLeave = (event) => endBorrowerSignatureStroke(event);
-
-        canvas.addEventListener('pointerdown', handlePointerDown, { passive: false });
-        canvas.addEventListener('pointermove', handlePointerMove, { passive: false });
-        canvas.addEventListener('pointerup', handlePointerUp, { passive: false });
-        canvas.addEventListener('pointercancel', handlePointerCancel, { passive: false });
-        canvas.addEventListener('touchstart', handleTouchStart, { passive: false });
-        canvas.addEventListener('touchmove', handleTouchMove, { passive: false });
-        canvas.addEventListener('touchend', handleTouchEnd, { passive: false });
-        canvas.addEventListener('touchcancel', handleTouchCancel, { passive: false });
-        canvas.addEventListener('mousedown', handleMouseDown, false);
-        canvas.addEventListener('mousemove', handleMouseMove, false);
-        canvas.addEventListener('mouseup', handleMouseUp, false);
-        canvas.addEventListener('mouseleave', handleMouseLeave, false);
+        canvas.addEventListener('pointerdown', onDown, { passive: false });
+        canvas.addEventListener('pointermove', onMove, { passive: false });
+        canvas.addEventListener('pointerup', onUp, { passive: false });
+        canvas.addEventListener('pointercancel', onCancel, { passive: false });
 
         return () => {
-            canvas.removeEventListener('pointerdown', handlePointerDown);
-            canvas.removeEventListener('pointermove', handlePointerMove);
-            canvas.removeEventListener('pointerup', handlePointerUp);
-            canvas.removeEventListener('pointercancel', handlePointerCancel);
-            canvas.removeEventListener('touchstart', handleTouchStart);
-            canvas.removeEventListener('touchmove', handleTouchMove);
-            canvas.removeEventListener('touchend', handleTouchEnd);
-            canvas.removeEventListener('touchcancel', handleTouchCancel);
-            canvas.removeEventListener('mousedown', handleMouseDown);
-            canvas.removeEventListener('mousemove', handleMouseMove);
-            canvas.removeEventListener('mouseup', handleMouseUp);
-            canvas.removeEventListener('mouseleave', handleMouseLeave);
-            detachBorrowerSignatureGlobalStrokeListeners();
+            canvas.removeEventListener('pointerdown', onDown);
+            canvas.removeEventListener('pointermove', onMove);
+            canvas.removeEventListener('pointerup', onUp);
+            canvas.removeEventListener('pointercancel', onCancel);
         };
-    }, [step, borrowerSignatureSubmitted, attachBorrowerSignatureGlobalStrokeListeners, detachBorrowerSignatureGlobalStrokeListeners, startBorrowerSignatureStroke, continueBorrowerSignatureStroke, endBorrowerSignatureStroke]);
+    }, [step, borrowerSignatureSubmitted, startBorrowerSignatureStroke, continueBorrowerSignatureStroke, endBorrowerSignatureStroke]);
     const captureBorrowerSignatureDataUrl = () => {
         const canvas = borrowerSignatureCanvasRef.current;
         const path = String(borrowerSignaturePathRef.current || borrowerSignaturePath || '').trim();

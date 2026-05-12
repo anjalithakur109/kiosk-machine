@@ -1853,11 +1853,14 @@ function LoanApplication() {
         ctx.lineWidth = Math.max(2, canvas.width / 220);
         ctx.lineJoin = 'round';
         ctx.lineCap = 'round';
+        // Draw initial dot
         ctx.beginPath();
-        ctx.moveTo(point.x, point.y);
         ctx.arc(point.x, point.y, Math.max(1.5, Math.round(ctx.lineWidth / 2)), 0, Math.PI * 2);
         ctx.fillStyle = '#0f172a';
         ctx.fill();
+        // Reset path so continueBorrowerSignatureStroke draws lines from the touch point
+        ctx.beginPath();
+        ctx.moveTo(point.x, point.y);
     }, [getBorrowerSignaturePoint]);
     const continueBorrowerSignatureStroke = useCallback((event) => {
         const canvas = borrowerSignatureCanvasRef.current;
@@ -5761,7 +5764,10 @@ function LoanApplication() {
                                                 border: '1px solid #cbd5e1',
                                                 borderRadius: '14px',
                                                 overflow: 'hidden',
-                                                background: '#fff'
+                                                background: '#fff',
+                                                touchAction: 'none',
+                                                userSelect: 'none',
+                                                WebkitUserSelect: 'none'
                                             }}
                                         >
                                             <canvas

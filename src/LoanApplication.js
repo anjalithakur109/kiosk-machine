@@ -4397,6 +4397,12 @@ function LoanApplication() {
         }
         setPennyDropStatus({ started: false, completed: false, message: '' });
         setStep(7);
+        window.requestAnimationFrame(() => {
+            const section = document.querySelector('.penny-drop-section');
+            if (section && typeof section.scrollIntoView === 'function') {
+                section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+        });
     };
 
     const handleBorrowerSignatureSubmit = async () => {

@@ -1807,6 +1807,12 @@ function LoanApplication() {
         ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
         drawBorrowerSignatureCanvas();
     });
+    const isSignatureEventTarget = useCallback((event) => {
+        const canvas = borrowerSignatureCanvasRef.current;
+        if (!canvas) return false;
+        const target = event?.target;
+        return target === canvas || (target instanceof Node && canvas.contains(target));
+    }, []);
     const getBorrowerSignaturePoint = useCallback((event) => {
         const canvas = borrowerSignatureCanvasRef.current;
         if (!canvas) return null;
@@ -1904,38 +1910,47 @@ function LoanApplication() {
         if (!canvas || step !== 6 || borrowerSignatureSubmitted) return undefined;
 
         const handlePointerDown = (event) => {
+            if (!isSignatureEventTarget(event)) return;
             canvas.setPointerCapture?.(event.pointerId);
             startBorrowerSignatureStroke(event);
         };
         const handlePointerMove = (event) => {
+            if (!isSignatureEventTarget(event)) return;
             continueBorrowerSignatureStroke(event);
         };
         const handlePointerUp = (event) => {
+            if (!isSignatureEventTarget(event)) return;
             endBorrowerSignatureStroke(event);
         };
         const handlePointerCancel = (event) => endBorrowerSignatureStroke(event);
 
         const handleTouchStart = (event) => {
+            if (!isSignatureEventTarget(event)) return;
             event.preventDefault();
             startBorrowerSignatureStroke(event);
         };
         const handleTouchMove = (event) => {
+            if (!isSignatureEventTarget(event)) return;
             event.preventDefault();
             continueBorrowerSignatureStroke(event);
         };
         const handleTouchEnd = (event) => {
+            if (!isSignatureEventTarget(event)) return;
             event.preventDefault();
             endBorrowerSignatureStroke(event);
         };
         const handleTouchCancel = (event) => endBorrowerSignatureStroke(event);
 
         const handleMouseDown = (event) => {
+            if (!isSignatureEventTarget(event)) return;
             startBorrowerSignatureStroke(event);
         };
         const handleMouseMove = (event) => {
+            if (!isSignatureEventTarget(event)) return;
             continueBorrowerSignatureStroke(event);
         };
         const handleMouseUp = (event) => {
+            if (!isSignatureEventTarget(event)) return;
             endBorrowerSignatureStroke(event);
         };
         const handleMouseLeave = (event) => endBorrowerSignatureStroke(event);
@@ -1967,7 +1982,7 @@ function LoanApplication() {
             window.removeEventListener('mouseup', handleMouseUp, true);
             window.removeEventListener('mouseleave', handleMouseLeave, true);
         };
-    }, [step, borrowerSignatureSubmitted, startBorrowerSignatureStroke, continueBorrowerSignatureStroke, endBorrowerSignatureStroke]);
+    }, [step, borrowerSignatureSubmitted, isSignatureEventTarget, startBorrowerSignatureStroke, continueBorrowerSignatureStroke, endBorrowerSignatureStroke]);
     const captureBorrowerSignatureDataUrl = () => {
         const canvas = borrowerSignatureCanvasRef.current;
         if (!canvas || !borrowerSignaturePresent) return '';

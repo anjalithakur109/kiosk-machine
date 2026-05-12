@@ -1923,6 +1923,20 @@ function LoanApplication() {
             window.setTimeout(() => drawBorrowerSignatureCanvas(), 0);
         }
     }, [step, drawBorrowerSignatureCanvas]);
+    useEffect(() => {
+        if (!borrowerSignatureStorageKey) return;
+        if (borrowerSignatureSubmitted && borrowerSignaturePreviewDataUrl) return;
+
+        try {
+            const stored = JSON.parse(localStorage.getItem(borrowerSignatureStorageKey) || 'null');
+            if (stored?.dataUrl) {
+                setBorrowerSignaturePreviewDataUrl(stored.dataUrl);
+                setBorrowerSignaturePreviewSignedAtText(stored.signedAtText || '');
+                setBorrowerSignatureSubmitted(true);
+            }
+        } catch (_error) {
+        }
+    }, [borrowerSignatureStorageKey, borrowerSignatureSubmitted, borrowerSignaturePreviewDataUrl]);
     const persistMoneyoneJourneyCallback = useEffectEvent(async ({
         debugEvent = '',
         skipDedupe = false,
@@ -4382,8 +4396,6 @@ function LoanApplication() {
             return;
         }
         setPennyDropStatus({ started: false, completed: false, message: '' });
-        setBorrowerSignatureSubmitted(true);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
         setStep(7);
     };
 

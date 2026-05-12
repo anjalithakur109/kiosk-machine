@@ -67,7 +67,9 @@ function createRateLimitService({ db, adminDbName = 'admin', getClientIp, env = 
   const rateLimitSettingsCache = {
     config: { ...DEFAULT_RATE_LIMIT_CONFIG },
     loadedAt: 0,
-    loading: null
+    loading: null,
+    failureCount: 0,
+    retryAfterAt: 0
   }
 
   const captureRawBody = (req, _res, buf) => {
@@ -223,6 +225,9 @@ function createRateLimitService({ db, adminDbName = 'admin', getClientIp, env = 
     if (!force && rateLimitSettingsCache.loadedAt && (now - rateLimitSettingsCache.loadedAt) < RATE_LIMIT_SETTINGS_CACHE_TTL_MS) {
       return rateLimitSettingsCache.config
     }
+    if (!force && rateLimitSettingsCache.retryAfterAt && now < rateLimitSettingsCache.retryAfterAt) {
+      return rateLimitSettingsCache.config
+    }
     if (rateLimitSettingsCache.loading) {
       return rateLimitSettingsCache.loading
     }
@@ -231,9 +236,14 @@ function createRateLimitService({ db, adminDbName = 'admin', getClientIp, env = 
         const config = await loadRateLimitConfigFromDb()
         rateLimitSettingsCache.config = config
         rateLimitSettingsCache.loadedAt = Date.now()
+        rateLimitSettingsCache.failureCount = 0
+        rateLimitSettingsCache.retryAfterAt = 0
         return config
       } catch (error) {
         logger.error('Rate limit settings load failed:', error.message)
+        rateLimitSettingsCache.failureCount = Math.min(rateLimitSettingsCache.failureCount + 1, 6)
+        const retryDelayMs = Math.min(5 * 60 * 1000, 30 * 1000 * (2 ** Math.max(0, rateLimitSettingsCache.failureCount - 1)));
+        rateLimitSettingsCache.retryAfterAt = Date.now() + retryDelayMs
         return rateLimitSettingsCache.config
       } finally {
         rateLimitSettingsCache.loading = null

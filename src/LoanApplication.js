@@ -66,6 +66,29 @@ const DEFAULT_BANK_DETAILS = {
     ifscCode: ''
 };
 
+const IFSC_BANK_NAME_OVERRIDES = {
+    HDFC: 'HDFC Bank',
+    PUNB: 'Punjab National Bank',
+    ICIC: 'ICICI Bank',
+    SBIN: 'State Bank of India',
+    UTIB: 'Axis Bank',
+    KKBK: 'Kotak Mahindra Bank',
+    CNRB: 'Canara Bank',
+    BARB: 'Bank of Baroda',
+    SYNB: 'Canara Bank',
+    IDFB: 'IDFC FIRST Bank',
+    IDIB: 'Indian Bank',
+    IBKL: 'IDBI Bank',
+    MAHB: 'Bank of Maharashtra'
+};
+
+const resolveBankNameFromIfsc = (ifscCode = '') => {
+    const normalized = String(ifscCode || '').trim().toUpperCase();
+    if (normalized.length < 4) return '';
+    const bankCode = normalized.slice(0, 4);
+    return IFSC_BANK_NAME_OVERRIDES[bankCode] || '';
+};
+
 const DEFAULT_MONEYONE_CONFIG = {
     aaHandle: DEFAULT_MONEYONE_AA_HANDLE
 };
@@ -788,6 +811,20 @@ const buildPersistedLoanApplicationState = ({
             panAddress: fetchedData.panAddress || '',
             aadhaarLast4: fetchedData.aadhaarLast4 || '',
             camsProfile: fetchedData.camsProfile || null,
+                    latestSanctionLetter: fetchedData.latestSanctionLetter
+                ? {
+                    loanId: fetchedData.latestSanctionLetter.loanId || '',
+                    customerName: fetchedData.latestSanctionLetter.customerName || '',
+                    sanctionedAmount: fetchedData.latestSanctionLetter.sanctionedAmount ?? null,
+                    finalDisbursement: fetchedData.latestSanctionLetter.finalDisbursement ?? null,
+                    repaymentDate: fetchedData.latestSanctionLetter.repaymentDate || '',
+                    sanctionDate: fetchedData.latestSanctionLetter.sanctionDate || fetchedData.latestSanctionLetter.sentAt || '',
+                    html: fetchedData.latestSanctionLetter.html || '',
+                    sentAt: fetchedData.latestSanctionLetter.sentAt || '',
+                    viewUrl: fetchedData.latestSanctionLetter.viewUrl || '',
+                    downloadUrl: fetchedData.latestSanctionLetter.downloadUrl || ''
+                }
+                : null,
             aaStatus: fetchedData.aaStatus
                 ? {
                     status: fetchedData.aaStatus.status || '',
@@ -898,18 +935,67 @@ const fetchPersistedLoanApplicationState = async (mobile) => {
 
 const sanitizeHydratedLoanJourney = (loanJourney, { resumeDisbursement = false } = {}) => {
     if (!loanJourney || typeof loanJourney !== 'object') return null;
+    return {
+        ...loanJourney
+    };
+};
 
-    if (resumeDisbursement) {
-        return null;
-    }
+const resolveLoanJourneyBankDetails = (loanJourney, fetchedData) => {
+    const journeySnapshot = loanJourney
+        || fetchedData?.latestLoanJourney
+        || fetchedData?.latest_loan_journey
+        || fetchedData?.latestSanctionLetter
+        || null;
+    const loanJourneyBankName = String(journeySnapshot?.bankName || journeySnapshot?.bank_name || '').trim();
+    const loanJourneyIfsc = String(journeySnapshot?.ifscCode || journeySnapshot?.ifsc_code || '').trim().toUpperCase();
+    const loanJourneyAccountLast4 = String(journeySnapshot?.accountLast4 || journeySnapshot?.account_last4 || '').replace(/\D/g, '').slice(-4);
+    const loanJourneyAccountNumber = String(journeySnapshot?.accountNumber || journeySnapshot?.account_number || '').replace(/\D/g, '').trim();
+    const savedBankSuggestion = fetchedData?.savedBankSuggestion || fetchedData?.saved_bank_suggestion || null;
+    const camsProfile = fetchedData?.camsProfile || fetchedData?.cams_profile || null;
+
+    const suggestedBankName = String(
+        savedBankSuggestion?.bankName
+        || camsProfile?.bankName
+        || ''
+    ).trim();
+    const suggestedIfsc = String(
+        savedBankSuggestion?.ifscCode
+        || camsProfile?.ifscCode
+        || ''
+    ).trim().toUpperCase();
+    const suggestedAccountNumber = String(
+        savedBankSuggestion?.accountNumber
+        || camsProfile?.accountNumber
+        || ''
+    ).replace(/\D/g, '').trim();
+    const suggestedAccountLast4 = String(
+        savedBankSuggestion?.accountLast4
+        || camsProfile?.accountLast4
+        || ''
+    ).replace(/\D/g, '').slice(-4);
+    const derivedBankNameFromIfsc = resolveBankNameFromIfsc(
+        loanJourneyIfsc || suggestedIfsc || camsProfile?.ifscCode || savedBankSuggestion?.ifscCode || ''
+    );
 
     return {
-        ...loanJourney,
-        bankName: '',
-        ifscCode: '',
-        accountLast4: '',
-        finalDisbursement: null
+        bankName: loanJourneyBankName || suggestedBankName || derivedBankNameFromIfsc || '',
+        ifscCode: loanJourneyIfsc || suggestedIfsc || '',
+        accountNumber: loanJourneyAccountNumber || suggestedAccountNumber || '',
+        accountLast4: loanJourneyAccountLast4 || suggestedAccountLast4 || ''
     };
+};
+
+const hasRenderableBankJourneyDetails = (loanJourney, fetchedData, savedBankSuggestion = null) => {
+    const details = resolveLoanJourneyBankDetails(loanJourney, {
+        ...fetchedData,
+        savedBankSuggestion: savedBankSuggestion || fetchedData?.savedBankSuggestion || fetchedData?.saved_bank_suggestion || null
+    });
+    return Boolean(
+        details.ifscCode
+        && details.ifscCode !== '--'
+        && details.ifscCode.length === 11
+        && /^\d{4}$/.test(details.accountLast4)
+    );
 };
 
 const clearLoanApplicationProgress = async (identity) => {
@@ -1074,11 +1160,20 @@ function LoanApplication() {
     const gstApplicableOnProcessingFee = currentOfferPricing?.gstApplicable !== false;
     const processingFeePercentLabel = `${Math.round(processingFeeRate * 100)}%`;
     const interestPerDayLabel = `${interestPerDayRate >= 1 ? interestPerDayRate : interestPerDayRate * 100}%`;
+    const derivedDisbursementBankName = resolveBankNameFromIfsc(
+        loanJourney?.ifscCode
+        || loanJourney?.ifsc_code
+        || bankDetails.ifscCode
+        || fetchedData?.camsProfile?.ifscCode
+        || fetchedData?.savedBankSuggestion?.ifscCode
+        || ''
+    );
     const resolvedDisbursementBankName = String(
         loanJourney?.bankName ||
         moneyOneState.selectedAccount?.bank ||
         fetchedData?.camsProfile?.bankName ||
         selectedOffer?.bank ||
+        derivedDisbursementBankName ||
         ''
     ).trim();
 
@@ -1381,12 +1476,39 @@ function LoanApplication() {
                 setSelectedOffer(hydratedSelectedOffer);
                 setSelectedAmount(cappedHydratedAmount || requestedAmount);
                 setSelectedTenure(clampLoanTenureDays(savedState.selectedTenure || 30));
-                setLoanJourney(sanitizeHydratedLoanJourney(savedState.loanJourney || null, { resumeDisbursement }));
+                {
+                    const hydratedLoanJourney = sanitizeHydratedLoanJourney(savedState.loanJourney || null, { resumeDisbursement });
+                    const restoredBankDetails = resolveLoanJourneyBankDetails(
+                        hydratedLoanJourney,
+                        {
+                            ...(savedState.fetchedData || {}),
+                            savedBankSuggestion: savedState.savedBankSuggestion || null
+                        }
+                    );
+                    setLoanJourney(hydratedLoanJourney ? {
+                        ...hydratedLoanJourney,
+                        bankName: hydratedLoanJourney.bankName || restoredBankDetails.bankName || '',
+                        ifscCode: hydratedLoanJourney.ifscCode || restoredBankDetails.ifscCode || '',
+                        accountLast4: hydratedLoanJourney.accountLast4 || restoredBankDetails.accountLast4 || '',
+                        sanctionDate: hydratedLoanJourney.sanctionDate || savedState.fetchedData?.latestSanctionLetter?.sentAt || savedState.fetchedData?.latestSanctionLetter?.sanctionDate || ''
+                    } : hydratedLoanJourney);
+                }
                 setBankDetails(resumeDisbursement
                     ? DEFAULT_BANK_DETAILS
                     : {
                         ...(savedState.bankDetails || DEFAULT_BANK_DETAILS),
-                        accountNumber: ''
+                        accountNumber: String(
+                            savedState.bankDetails?.accountNumber
+                            || savedState.savedBankSuggestion?.accountNumber
+                            || savedState.saved_bank_suggestion?.accountNumber
+                            || ''
+                        ).replace(/\D/g, ''),
+                        ifscCode: String(
+                            savedState.bankDetails?.ifscCode
+                            || savedState.savedBankSuggestion?.ifscCode
+                            || savedState.saved_bank_suggestion?.ifscCode
+                            || ''
+                        ).trim().toUpperCase()
                     });
                 setSavedBankSuggestion(savedState.savedBankSuggestion || null);
                 const hydratedMoneyOneState = {
@@ -1654,12 +1776,14 @@ function LoanApplication() {
     const aaStatusPollRef = useRef(null);
     const aaStatusRequestRef = useRef(false);
     const aaVerifiedSyncRef = useRef('');
+    const userDataRefreshAtRef = useRef(0);
     const [borrowerSignaturePresent, setBorrowerSignaturePresent] = useState(false);
     const [borrowerSignaturePreviewDataUrl, setBorrowerSignaturePreviewDataUrl] = useState('');
     const [borrowerSignaturePreviewSignedAtText, setBorrowerSignaturePreviewSignedAtText] = useState('');
     const [borrowerSignatureSubmitted, setBorrowerSignatureSubmitted] = useState(false);
     const [borrowerSignaturePath, setBorrowerSignaturePath] = useState('');
     const [borrowerSignatureSurfaceSize, setBorrowerSignatureSurfaceSize] = useState({ width: 900, height: 220 });
+    const [sanctionPreviewHtmlSnapshot, setSanctionPreviewHtmlSnapshot] = useState('');
     const borrowerSignatureStorageKey = loanJourney?.loanId ? `borrower_signature_${loanJourney.loanId}` : '';
     const borrowerSignatureStepRef = useRef(step);
     const profileStepFetchRef = useRef(false);
@@ -2014,6 +2138,7 @@ function LoanApplication() {
         setBorrowerSignaturePreviewDataUrl('');
         setBorrowerSignaturePreviewSignedAtText('');
         setBorrowerSignatureSubmitted(false);
+        setSanctionPreviewHtmlSnapshot('');
         if (borrowerSignatureStorageKey) {
             try { localStorage.removeItem(borrowerSignatureStorageKey); } catch (_error) {}
         }
@@ -2080,6 +2205,7 @@ function LoanApplication() {
         borrowerSignatureStepRef.current = step;
         if (enteredStepSix) {
             setShowSanctionPreview(false);
+            setSanctionPreviewHtmlSnapshot('');
             setBorrowerSignaturePresent(false);
             setBorrowerSignatureSubmitted(false);
             setBorrowerSignaturePreviewDataUrl('');
@@ -2291,6 +2417,11 @@ function LoanApplication() {
         }));
     });
     const refreshUserData = useEffectEvent(async ({ withLoading = false } = {}) => {
+        const now = Date.now();
+        if (!withLoading && userDataRefreshAtRef.current && (now - userDataRefreshAtRef.current) < 5000) {
+            return fetchedData;
+        }
+        userDataRefreshAtRef.current = now;
         if (withLoading) {
             setLoading(true);
         }
@@ -2329,6 +2460,7 @@ function LoanApplication() {
                 const savedAadhaar = d.user.aadhaar_verification || null;
                 const camsProfile = d.user.cams_profile || null;
                 const aaStatus = d.user.aa_status || null;
+                const latestSanctionLetter = d.user.latest_sanction_letter || null;
                 const latestLoanJourney = d.user.latest_loan_journey || null;
                 const latestLoanJourneyId = String(latestLoanJourney?.loanId || latestLoanJourney?.loan_id || '').trim();
                 const latestLoanJourneyStage = String(latestLoanJourney?.stage || '').trim().toUpperCase();
@@ -2364,6 +2496,45 @@ function LoanApplication() {
                         }
                     }
                     : DEFAULT_AADHAAR_FETCH_STATE;
+                const nextCurrentOfferFromResponse = d.user.current_offer || null;
+                const activeLoanJourneySnapshot = loanJourney || null;
+                const nextLatestLoanJourney = latestLoanJourney
+                    ? {
+                        loanId: latestLoanJourney.loanId || latestLoanJourney.loan_id || latestLoanJourneyId,
+                        stage: latestLoanJourney.stage || latestLoanJourney.payment_status || latestLoanJourneyStage || '',
+                        paymentStatus: latestLoanJourney.paymentStatus || latestLoanJourney.payment_status || latestLoanJourneyPaymentStatus || '',
+                        disbursedAt: latestLoanJourney.disbursedAt || latestLoanJourney.disbursed_at || null,
+                        closedAt: latestLoanJourney.closedAt || latestLoanJourney.closed_at || null,
+                        sanctionedAmount: latestLoanJourney.sanctionedAmount ?? latestLoanJourney.sanctioned_amount ?? activeLoanJourneySnapshot?.sanctionedAmount ?? null,
+                        processingFee: latestLoanJourney.processingFee ?? latestLoanJourney.processing_fee ?? activeLoanJourneySnapshot?.processingFee ?? null,
+                        gstAmount: latestLoanJourney.gstAmount ?? latestLoanJourney.gst_amount ?? activeLoanJourneySnapshot?.gstAmount ?? null,
+                        finalDisbursement: latestLoanJourney.finalDisbursement ?? latestLoanJourney.final_disbursement ?? activeLoanJourneySnapshot?.finalDisbursement ?? null,
+                        selectedTenureDays: latestLoanJourney.selectedTenureDays ?? latestLoanJourney.selected_tenure_days ?? activeLoanJourneySnapshot?.selectedTenureDays ?? null,
+                        tenureDays: latestLoanJourney.tenureDays ?? latestLoanJourney.tenure_days ?? activeLoanJourneySnapshot?.tenureDays ?? null,
+                        totalInterestCharge: latestLoanJourney.totalInterestCharge ?? latestLoanJourney.total_interest_charge ?? activeLoanJourneySnapshot?.totalInterestCharge ?? null,
+                        totalRepaymentAmount: latestLoanJourney.totalRepaymentAmount ?? latestLoanJourney.total_repayment_amount ?? activeLoanJourneySnapshot?.totalRepaymentAmount ?? null,
+                        repaymentDate: latestLoanJourney.repaymentDate || latestLoanJourney.repayment_date || activeLoanJourneySnapshot?.repaymentDate || '',
+                        sanctionDate: latestLoanJourney.sanctionDate || latestLoanJourney.sanction_date || latestSanctionLetter?.sentAt || latestSanctionLetter?.sanction_letter_sent_at || activeLoanJourneySnapshot?.sanctionDate || '',
+                        bankName: latestLoanJourney.bankName || latestLoanJourney.bank_name || activeLoanJourneySnapshot?.bankName || '',
+                        ifscCode: latestLoanJourney.ifscCode || latestLoanJourney.ifsc_code || activeLoanJourneySnapshot?.ifscCode || '',
+                        accountLast4: latestLoanJourney.accountLast4 || latestLoanJourney.account_last4 || activeLoanJourneySnapshot?.accountLast4 || '',
+                        customerName: latestLoanJourney.customerName || latestLoanJourney.customer_name || activeLoanJourneySnapshot?.customerName || d.user.full_name || storedUser.full_name || '',
+                        customerAddress: latestLoanJourney.customerAddress || latestLoanJourney.customer_address || activeLoanJourneySnapshot?.customerAddress || d.user.pan_address || '',
+                        dateOfBirth: latestLoanJourney.dateOfBirth || latestLoanJourney.date_of_birth || activeLoanJourneySnapshot?.dateOfBirth || d.user.dob || '',
+                        aadhaarRequestId: latestLoanJourney.aadhaarRequestId || latestLoanJourney.aadhaar_request_id || activeLoanJourneySnapshot?.aadhaarRequestId || '',
+                        aadhaarLast4: latestLoanJourney.aadhaarLast4 || latestLoanJourney.aadhaar_last4 || activeLoanJourneySnapshot?.aadhaarLast4 || '',
+                        productCode: latestLoanJourney.productCode || latestLoanJourney.product_code || activeLoanJourneySnapshot?.productCode || nextCurrentOfferFromResponse?.productCode || nextCurrentOfferFromResponse?.product || null
+                    }
+                    : null;
+                const restoredBankDetails = resolveLoanJourneyBankDetails(
+                    activeLoanJourneySnapshot,
+                    {
+                        camsProfile,
+                        savedBankSuggestion: savedSuggestion,
+                        latestLoanJourney: nextLatestLoanJourney,
+                        latestSanctionLetter
+                    }
+                );
                 const nextFetchedData = {
                     name: d.user.full_name || storedUser.full_name || 'User',
                     pan: d.user.pan_number || storedUser.pan_number || '--',
@@ -2375,6 +2546,25 @@ function LoanApplication() {
                     aadhaarLast4: d.user.aadhaar_last4 || '',
                     aadhaarVerification: d.user.aadhaar_verification || null,
                     camsProfile,
+                    savedBankSuggestion: savedSuggestion,
+                    latestLoanJourney: nextLatestLoanJourney,
+                    latestSanctionLetter: latestSanctionLetter
+                        ? {
+                            loanId: latestSanctionLetter.loanId || latestSanctionLetter.loan_id || '',
+                            customerName: latestSanctionLetter.customerName || latestSanctionLetter.customer_name || '',
+                            sanctionedAmount: latestSanctionLetter.sanctionedAmount ?? latestSanctionLetter.sanctioned_amount ?? null,
+                            finalDisbursement: latestSanctionLetter.finalDisbursement ?? latestSanctionLetter.final_disbursement ?? null,
+                            repaymentDate: latestSanctionLetter.repaymentDate || latestSanctionLetter.repayment_date || '',
+                            sanctionDate: latestSanctionLetter.sanctionDate || latestSanctionLetter.sanction_date || latestSanctionLetter.sentAt || latestSanctionLetter.sanction_letter_sent_at || nextLatestLoanJourney?.sanctionDate || '',
+                            bankName: latestSanctionLetter.bankName || latestSanctionLetter.bank_name || nextLatestLoanJourney?.bankName || '',
+                            ifscCode: latestSanctionLetter.ifscCode || latestSanctionLetter.ifsc_code || nextLatestLoanJourney?.ifscCode || '',
+                            accountLast4: latestSanctionLetter.accountLast4 || latestSanctionLetter.account_last4 || nextLatestLoanJourney?.accountLast4 || '',
+                            html: String(latestSanctionLetter.html || latestSanctionLetter.sanction_letter_html || '').trim(),
+                            sentAt: latestSanctionLetter.sentAt || latestSanctionLetter.sanction_letter_sent_at || '',
+                            viewUrl: latestSanctionLetter.viewUrl || '',
+                            downloadUrl: latestSanctionLetter.downloadUrl || ''
+                        }
+                        : null,
                     aaStatus,
                     marketingLimit: Number(d.user.marketing_limit || d.user.loan_target || 0),
                     loanTarget: Number(d.user.loan_target || d.user.marketing_limit || 0),
@@ -2513,24 +2703,27 @@ function LoanApplication() {
                         { treatZeroAsMissing: true }
                     );
                     const hydratedLoanJourney = sanitizeHydratedLoanJourney({
-                        loanId: latestLoanJourney.loanId || latestLoanJourney.loan_id || latestLoanJourneyId,
-                        sanctionedAmount: latestLoanJourney.sanctionedAmount ?? latestLoanJourney.sanctioned_amount ?? null,
-                        processingFee: latestLoanJourney.processingFee ?? latestLoanJourney.processing_fee ?? null,
-                        gstAmount: latestLoanJourney.gstAmount ?? latestLoanJourney.gst_amount ?? null,
-                        finalDisbursement: latestLoanJourney.finalDisbursement ?? latestLoanJourney.final_disbursement ?? null,
+                        ...(activeLoanJourneySnapshot || {}),
+                        loanId: latestLoanJourney.loanId || latestLoanJourney.loan_id || latestLoanJourneyId || activeLoanJourneySnapshot?.loanId || '',
+                        sanctionedAmount: latestLoanJourney.sanctionedAmount ?? latestLoanJourney.sanctioned_amount ?? activeLoanJourneySnapshot?.sanctionedAmount ?? null,
+                        processingFee: latestLoanJourney.processingFee ?? latestLoanJourney.processing_fee ?? activeLoanJourneySnapshot?.processingFee ?? null,
+                        gstAmount: latestLoanJourney.gstAmount ?? latestLoanJourney.gst_amount ?? activeLoanJourneySnapshot?.gstAmount ?? null,
+                        finalDisbursement: latestLoanJourney.finalDisbursement ?? latestLoanJourney.final_disbursement ?? activeLoanJourneySnapshot?.finalDisbursement ?? null,
                         tenureDays: resolvedJourneyTenureDays,
-                        totalInterestCharge: latestLoanJourney.totalInterestCharge ?? latestLoanJourney.total_interest_charge ?? null,
-                        totalRepaymentAmount: latestLoanJourney.totalRepaymentAmount ?? latestLoanJourney.total_repayment_amount ?? null,
-                        repaymentDate: latestLoanJourney.repaymentDate || latestLoanJourney.repayment_date || '',
-                        bankName: latestLoanJourney.bankName || latestLoanJourney.bank_name || '',
-                        ifscCode: latestLoanJourney.ifscCode || latestLoanJourney.ifsc_code || '',
-                        accountLast4: latestLoanJourney.accountLast4 || latestLoanJourney.account_last4 || '',
-                        customerName: latestLoanJourney.customerName || latestLoanJourney.customer_name || nextFetchedData.name || '',
-                        customerAddress: latestLoanJourney.customerAddress || latestLoanJourney.customer_address || nextFetchedData.panAddress || '',
-                        dateOfBirth: latestLoanJourney.dateOfBirth || latestLoanJourney.date_of_birth || nextFetchedData.dob || '',
-                        aadhaarRequestId: latestLoanJourney.aadhaarRequestId || latestLoanJourney.aadhaar_request_id || '',
-                        aadhaarLast4: latestLoanJourney.aadhaarLast4 || latestLoanJourney.aadhaar_last4 || '',
-                        productCode: latestLoanJourney.productCode || latestLoanJourney.product_code || nextCurrentOffer?.productCode || nextCurrentOffer?.product || null
+                        totalInterestCharge: latestLoanJourney.totalInterestCharge ?? latestLoanJourney.total_interest_charge ?? activeLoanJourneySnapshot?.totalInterestCharge ?? null,
+                        totalRepaymentAmount: latestLoanJourney.totalRepaymentAmount ?? latestLoanJourney.total_repayment_amount ?? activeLoanJourneySnapshot?.totalRepaymentAmount ?? null,
+                        repaymentDate: latestLoanJourney.repaymentDate || latestLoanJourney.repayment_date || activeLoanJourneySnapshot?.repaymentDate || '',
+                        bankName: latestLoanJourney.bankName || latestLoanJourney.bank_name || activeLoanJourneySnapshot?.bankName || restoredBankDetails.bankName || '',
+                        ifscCode: latestLoanJourney.ifscCode || latestLoanJourney.ifsc_code || activeLoanJourneySnapshot?.ifscCode || restoredBankDetails.ifscCode || '',
+                        accountLast4: latestLoanJourney.accountLast4 || latestLoanJourney.account_last4 || activeLoanJourneySnapshot?.accountLast4 || restoredBankDetails.accountLast4 || '',
+                        customerName: latestLoanJourney.customerName || latestLoanJourney.customer_name || activeLoanJourneySnapshot?.customerName || d.user.full_name || storedUser.full_name || '',
+                        customerAddress: latestLoanJourney.customerAddress || latestLoanJourney.customer_address || activeLoanJourneySnapshot?.customerAddress || d.user.pan_address || '',
+                        dateOfBirth: latestLoanJourney.dateOfBirth || latestLoanJourney.date_of_birth || activeLoanJourneySnapshot?.dateOfBirth || d.user.dob || '',
+                        aadhaarRequestId: latestLoanJourney.aadhaarRequestId || latestLoanJourney.aadhaar_request_id || activeLoanJourneySnapshot?.aadhaarRequestId || '',
+                        aadhaarLast4: latestLoanJourney.aadhaarLast4 || latestLoanJourney.aadhaar_last4 || activeLoanJourneySnapshot?.aadhaarLast4 || '',
+                        productCode: latestLoanJourney.productCode || latestLoanJourney.product_code || activeLoanJourneySnapshot?.productCode || nextCurrentOffer?.productCode || nextCurrentOffer?.product || null,
+                        sanctionDate: latestLoanJourney.sanctionDate || latestLoanJourney.sanction_date || activeLoanJourneySnapshot?.sanctionDate || latestSanctionLetter?.sentAt || latestSanctionLetter?.sanction_letter_sent_at || '',
+                        sanctionLetterHtml: activeLoanJourneySnapshot?.sanctionLetterHtml || latestSanctionLetter?.html || activeLoanJourneySnapshot?.sanction_letter_html || ''
                     });
                     if (!selectedOffer && nextCurrentOffer) {
                         setSelectedOffer({
@@ -2548,7 +2741,15 @@ function LoanApplication() {
                         productCode: nextCurrentOffer.productCode || nextCurrentOffer.product || null
                     });
                 }
-                    setLoanJourney(hydratedLoanJourney);
+                    setLoanJourney(hydratedLoanJourney ? {
+                        ...(activeLoanJourneySnapshot || {}),
+                        ...hydratedLoanJourney,
+                        bankName: hydratedLoanJourney.bankName || activeLoanJourneySnapshot?.bankName || restoredBankDetails.bankName || '',
+                        ifscCode: hydratedLoanJourney.ifscCode || activeLoanJourneySnapshot?.ifscCode || restoredBankDetails.ifscCode || '',
+                        accountLast4: hydratedLoanJourney.accountLast4 || activeLoanJourneySnapshot?.accountLast4 || restoredBankDetails.accountLast4 || '',
+                        sanctionDate: hydratedLoanJourney.sanctionDate || activeLoanJourneySnapshot?.sanctionDate || latestSanctionLetter?.sentAt || latestSanctionLetter?.sanction_letter_sent_at || '',
+                        sanctionLetterHtml: hydratedLoanJourney.sanctionLetterHtml || activeLoanJourneySnapshot?.sanctionLetterHtml || latestSanctionLetter?.html || ''
+                    } : hydratedLoanJourney);
                     setSelectedAmount(resolveLoanJourneyPrincipalAmount(latestLoanJourney, {
                         requestedAmount,
                         approvedLimitAmount
@@ -3652,6 +3853,11 @@ function LoanApplication() {
             setStep(8);
             return;
         }
+        if (!hasRenderableBankJourneyDetails(loanJourney, fetchedData, savedBankSuggestion)) {
+            setPennyDropStatus({ started: false, completed: false, message: 'Bank details are missing.' });
+            showPopup('Bank details are missing or not fully loaded. Please refresh the journey and continue again.', 'error');
+            return;
+        }
 
         const runPennyDrop = async () => {
             if (!validateEnteredAccountAgainstCamsEvent()) return;
@@ -3659,6 +3865,9 @@ function LoanApplication() {
             setLoading(true);
             try {
                 const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+                const resolvedJourneyBankDetails = resolveLoanJourneyBankDetails(loanJourney, { ...fetchedData, savedBankSuggestion });
+                const beneficiaryAccount = String(bankDetails.accountNumber || resolvedJourneyBankDetails.accountNumber || '').trim();
+                const beneficiaryIFSC = String(bankDetails.ifscCode || resolvedJourneyBankDetails.ifscCode || '').trim().toUpperCase();
                 const resolvedIdentity = getResolvedVerifiedIdentity({
                     fetchedData,
                     storedUserSnapshot: storedUser,
@@ -3669,8 +3878,8 @@ function LoanApplication() {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
-                        beneficiaryAccount: bankDetails.accountNumber,
-                        beneficiaryIFSC: bankDetails.ifscCode,
+                        beneficiaryAccount,
+                        beneficiaryIFSC,
                         beneficiaryMobile: resolvedIdentity.mobile,
                         beneficiaryName: resolvedIdentity.name,
                         email: storedUser.email || '',
@@ -3702,7 +3911,7 @@ function LoanApplication() {
         return () => {
             window.cancelAnimationFrame(startTimer);
         };
-    }, [step, pennyDropStatus.started, pennyDropStatus.completed, bankDetails.accountNumber, bankDetails.ifscCode, fetchedData, aadhaarFetchState.details, expectedAccountLast4, validateEnteredAccountAgainstCamsEvent, isDemoDisbursalUser]);
+    }, [step, pennyDropStatus.started, pennyDropStatus.completed, bankDetails.accountNumber, bankDetails.ifscCode, fetchedData, aadhaarFetchState.details, expectedAccountLast4, validateEnteredAccountAgainstCamsEvent, isDemoDisbursalUser, loanJourney, savedBankSuggestion]);
 
     // Celebration effect for final step
     useEffect(() => {
@@ -3774,8 +3983,9 @@ function LoanApplication() {
     const handleBankDetailsSubmit = async (e) => {
         e.preventDefault();
         setBankDetailsError('');
-        const accountNumber = String(bankDetails.accountNumber || '').trim();
-        const ifscCode = String(bankDetails.ifscCode || '').trim().toUpperCase();
+        const resolvedJourneyBankDetails = resolveLoanJourneyBankDetails(loanJourney, { ...fetchedData, savedBankSuggestion });
+        const accountNumber = String(bankDetails.accountNumber || resolvedJourneyBankDetails.accountNumber || '').trim();
+        const ifscCode = String(bankDetails.ifscCode || resolvedJourneyBankDetails.ifscCode || '').trim().toUpperCase();
         const resolvedIdentity = getResolvedVerifiedIdentity({
             fetchedData,
             storedUserSnapshot,
@@ -4581,6 +4791,36 @@ function LoanApplication() {
             setBorrowerSignaturePreviewSignedAtText(data?.acceptedAtText || '');
             setBorrowerSignatureSubmitted(true);
             setSanctionConsent(true);
+            if (data?.sanctionLetterHtml) {
+                const resolvedJourneyBankDetails = resolveLoanJourneyBankDetails(loanJourney, { ...fetchedData, savedBankSuggestion });
+                setLoanJourney((prev) => prev ? {
+                    ...prev,
+                    bankName: prev.bankName || resolvedJourneyBankDetails.bankName || '',
+                    ifscCode: prev.ifscCode || resolvedJourneyBankDetails.ifscCode || '',
+                    accountLast4: prev.accountLast4 || resolvedJourneyBankDetails.accountLast4 || '',
+                    sanctionDate: data?.acceptedAtText || data?.sanctionDate || prev.sanctionDate || '',
+                    sanctionLetterHtml: data.sanctionLetterHtml
+                } : prev);
+                setFetchedData((prev) => prev ? {
+                    ...prev,
+                    latestSanctionLetter: {
+                        ...(prev.latestSanctionLetter || {}),
+                        loanId: loanJourney.loanId || prev.latestSanctionLetter?.loanId || '',
+                        customerName: loanJourney.customerName || prev.latestSanctionLetter?.customerName || prev.name || '',
+                        sanctionedAmount: loanJourney.sanctionedAmount ?? prev.latestSanctionLetter?.sanctionedAmount ?? null,
+                        finalDisbursement: loanJourney.finalDisbursement ?? prev.latestSanctionLetter?.finalDisbursement ?? null,
+                        repaymentDate: loanJourney.repaymentDate || prev.latestSanctionLetter?.repaymentDate || '',
+                        bankName: loanJourney.bankName || resolvedJourneyBankDetails.bankName || prev.latestSanctionLetter?.bankName || '',
+                        ifscCode: loanJourney.ifscCode || resolvedJourneyBankDetails.ifscCode || prev.latestSanctionLetter?.ifscCode || '',
+                        accountLast4: loanJourney.accountLast4 || resolvedJourneyBankDetails.accountLast4 || prev.latestSanctionLetter?.accountLast4 || '',
+                        sanctionDate: data?.acceptedAtText || data?.sanctionDate || prev.latestSanctionLetter?.sanctionDate || '',
+                        html: data.sanctionLetterHtml,
+                        sentAt: data?.acceptedAtText || prev.latestSanctionLetter?.sentAt || '',
+                        viewUrl: prev.latestSanctionLetter?.viewUrl || '',
+                        downloadUrl: prev.latestSanctionLetter?.downloadUrl || ''
+                    }
+                } : prev);
+            }
             if (borrowerSignatureStorageKey) {
                 try {
                     localStorage.setItem(
@@ -4617,6 +4857,10 @@ function LoanApplication() {
             showPopup('Please save the borrower signature before continuing.', 'error');
             return;
         }
+        if (!hasRenderableBankJourneyDetails(loanJourney, fetchedData, savedBankSuggestion)) {
+            showPopup('Bank details are missing or not fully loaded. Please refresh the journey and continue again.', 'error');
+            return;
+        }
         setShowSanctionPreview(false);
         setPennyDropStatus({ started: false, completed: false, message: '' });
         setStep(7);
@@ -4634,12 +4878,6 @@ function LoanApplication() {
 
     const formatINR = (amt) => `₹${Number(amt).toLocaleString('en-IN')}`;
     const minimumSelectableAmount = Math.min(DEFAULT_LOAN_PRINCIPAL_AMOUNT, approvedLimitAmount || requestedAmount);
-    const formatDate = (value) => {
-        if (!value) return '--';
-        const date = new Date(value);
-        if (Number.isNaN(date.getTime())) return value;
-        return date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
-    };
     const computeCharges = (amount) => {
         let processingFee = amount * processingFeeRate;
         // Apply 20% off processing fee if earned from spin wheel
@@ -4673,20 +4911,11 @@ function LoanApplication() {
     const breakdown = calculateBreakdown();
     const hasProcessorFeeDiscount = localStorage.getItem('spin_reward_20_percent_fee') === 'true';
     let storedUserName = '';
-    let storedUserMobile = '';
-    let storedUserEmail = '';
-    let storedUserPan = '';
     try {
         const storedUserData = JSON.parse(localStorage.getItem('user') || '{}') || {};
         storedUserName = storedUserData?.full_name || '';
-        storedUserMobile = storedUserData?.mobile_number || '';
-        storedUserEmail = storedUserData?.email || '';
-        storedUserPan = storedUserData?.pan_number || '';
     } catch (_e) {
         storedUserName = '';
-        storedUserMobile = '';
-        storedUserEmail = '';
-        storedUserPan = '';
     }
     const resolvedCustomerName = (fetchedData?.name || storedUserName || 'Customer').trim();
     const displayCustomerName = resolvedCustomerName.split(' ')[0] || 'Customer';
@@ -4699,59 +4928,21 @@ function LoanApplication() {
     const processingFee = breakdown?.processingFee ?? loanJourney?.processingFee ?? 0;
     const gstAmount = breakdown?.gst ?? loanJourney?.gstAmount ?? 0;
     const finalDisbursement = breakdown?.finalDisbursement ?? loanJourney?.finalDisbursement ?? 0;
-    const baseInterestCharge = Math.round(sanctionedAmount * interestPerDayRate * tenureDays);
-    const totalInterestCharge = baseInterestCharge;
-    const totalRepaymentAmount = Math.round(sanctionedAmount + totalInterestCharge);
-    const repaymentDate = loanJourney?.repaymentDate || selectedRepaymentDateLabel;
-    const savedBorrowerSignatureDataUrl = borrowerSignaturePreviewDataUrl || loanJourney?.borrowerSignatureData || '';
-    const savedBorrowerSignatureSignedAtText = borrowerSignaturePreviewSignedAtText || loanJourney?.borrowerSignatureSignedAtText || '';
-    const storedSanctionLetterHtml = String(loanJourney?.sanctionLetterHtml || '').trim();
-    const storedSanctionLetterLoanId = String(loanJourney?.loanId || '').trim();
-    const storedSanctionLetterAmountDigits = String(Math.round(Number(finalDisbursement || sanctionedAmount || 0))).trim();
-    const storedSanctionLetterDateDigits = String(repaymentDate || '').replace(/\D/g, '');
-    const refreshedSanctionPreviewHtml = buildSanctionLetterPreviewHtml({
-        loanId: loanJourney?.loanId,
-        customerName: resolvedCustomerName,
-        customerAddress: loanJourney?.customerAddress,
-        dateOfBirth: loanJourney?.dateOfBirth,
-        mobile: loanJourney?.mobile || storedUserMobile || fetchedData?.mobile,
-        email: loanJourney?.email || storedUserEmail || fetchedData?.email,
-        panNumber: loanJourney?.panNumber || storedUserPan || fetchedData?.pan,
-        aadhaarLast4: loanJourney?.aadhaarLast4,
-        bankName: loanJourney?.bankName,
-        ifscCode: loanJourney?.ifscCode,
-        accountLast4: loanJourney?.accountLast4,
-        borrowerSignatureDataUri: savedBorrowerSignatureDataUrl || null,
-        borrowerSignatureSignedAtText: savedBorrowerSignatureSignedAtText || null,
-        sanctionedAmount,
-        processingFee,
-        gstAmount,
-        finalDisbursement,
-        totalInterestCharge,
-        totalRepaymentAmount,
-        repaymentDate,
-        sanctionDate: loanJourney?.sanctionDate || formatDate(new Date()),
-        tenureDays,
-        hasProcessorFeeDiscount
-    });
-    const storedSanctionLetterLooksCurrent = Boolean(
-        storedSanctionLetterHtml
-        && resolvedCustomerName
-        && storedSanctionLetterLoanId
-        && storedSanctionLetterHtml.includes(resolvedCustomerName)
-        && storedSanctionLetterHtml.includes(storedSanctionLetterLoanId)
-        && (
-            !storedSanctionLetterAmountDigits
-            || storedSanctionLetterHtml.replace(/\D/g, '').includes(storedSanctionLetterAmountDigits)
-        )
-        && (
-            !storedSanctionLetterDateDigits
-            || storedSanctionLetterHtml.replace(/\D/g, '').includes(storedSanctionLetterDateDigits)
-        )
-    );
-    const sanctionPreviewHtml = borrowerSignatureSubmitted
-        ? refreshedSanctionPreviewHtml
-        : (storedSanctionLetterLooksCurrent ? storedSanctionLetterHtml : refreshedSanctionPreviewHtml);
+    const savedSanctionLetterHtml = String(
+        fetchedData?.latestSanctionLetter?.html
+        || loanJourney?.sanctionLetterHtml
+        || ''
+    ).trim();
+    const resolvedLoanJourneyBankDetails = resolveLoanJourneyBankDetails(loanJourney, { ...fetchedData, savedBankSuggestion });
+    const hasRenderableJourneyBankDetails = hasRenderableBankJourneyDetails(loanJourney, fetchedData, savedBankSuggestion);
+    const resolvedSanctionDate = String(
+        loanJourney?.sanctionDate
+        || loanJourney?.sanction_date
+        || fetchedData?.latestSanctionLetter?.sentAt
+        || fetchedData?.latestSanctionLetter?.sanction_letter_sent_at
+        || fetchedData?.latestLoanJourney?.sanctionDate
+        || ''
+    ).trim();
     const getJourneyPosition = () => {
         if (step === 1) return 1;
         if (step === 2) return 2;
@@ -4963,39 +5154,6 @@ function LoanApplication() {
                                     onClick={closeDigilockerModal}
                                 >
                                     Close
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-                )}
-                {showSanctionPreview && step === 6 && (
-                    <div className="sanction-preview-overlay">
-                        <div className="sanction-preview-window">
-                            <div className="sanction-preview-header" style={{ position: 'relative', paddingRight: '56px' }}>
-                                <div>
-                                    <h3>Sanction Letter Preview</h3>
-                                    <p>{resolvedCustomerName} | {loanJourney?.loanId || 'Pending Loan ID'}</p>
-                                </div>
-                                <button
-                                    type="button"
-                                    className="sanction-preview-close"
-                                    onClick={() => setShowSanctionPreview(false)}
-                                    aria-label="Close sanction letter preview"
-                                >
-                                    ×
-                                </button>
-                            </div>
-                            <div
-                                className="sanction-preview-body"
-                                dangerouslySetInnerHTML={{ __html: sanctionPreviewHtml }}
-                            />
-                            <div className="sanction-preview-actions">
-                                <button
-                                    type="button"
-                                    className="secondary-btn"
-                                    onClick={() => setShowSanctionPreview(false)}
-                                >
-                                    Close Preview
                                 </button>
                             </div>
                         </div>
@@ -5446,7 +5604,7 @@ function LoanApplication() {
 
                 {step === 3 && (
                     <div className="loan-breakdown-section">
-                        <div className="summary-card" style={{ background: '#f8fafc', padding: '30px', borderRadius: '24px', border: '2px solid #e2e8f0' }}>
+                        <div className="summary-card sanction-summary-card" style={{ background: '#f8fafc', padding: '30px', borderRadius: '24px', border: '2px solid #e2e8f0' }}>
                             <div style={{ fontSize: '3rem', marginBottom: '15px', textAlign: 'center' }}>🎚️</div>
                             <h3 style={{ fontSize: '1.5rem', color: '#1e293b', textAlign: 'center', marginBottom: '8px' }}>Customize Your Loan</h3>
                                 <p style={{ color: '#64748b', textAlign: 'center', marginBottom: '24px' }}>
@@ -5782,7 +5940,7 @@ function LoanApplication() {
                                     </div>
                                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
                                         <span style={{ color: '#64748b' }}>Sanction Date</span>
-                                        <strong style={{ color: '#0f172a' }}>{loanJourney.sanctionDate || '--'}</strong>
+                                        <strong style={{ color: '#0f172a' }}>{resolvedSanctionDate || '--'}</strong>
                                     </div>
                                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
                                         <span style={{ color: '#64748b' }}>Date of Birth</span>
@@ -5790,11 +5948,11 @@ function LoanApplication() {
                                     </div>
                                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
                                         <span style={{ color: '#64748b' }}>Bank / IFSC</span>
-                                        <strong style={{ color: '#0f172a' }}>{loanJourney.bankName || '--'} / {loanJourney.ifscCode || '--'}</strong>
+                                        <strong style={{ color: '#0f172a' }}>{resolvedLoanJourneyBankDetails.bankName || '--'} / {resolvedLoanJourneyBankDetails.ifscCode || '--'}</strong>
                                     </div>
                                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                                         <span style={{ color: '#64748b' }}>Account</span>
-                                        <strong style={{ color: '#0f172a' }}>XXXXXX{loanJourney.accountLast4 || '----'}</strong>
+                                        <strong style={{ color: '#0f172a' }}>XXXXXX{resolvedLoanJourneyBankDetails.accountLast4 || '----'}</strong>
                                     </div>
                                 </div>
                             )}
@@ -5818,7 +5976,7 @@ function LoanApplication() {
                                 </div>
                             </div>
 
-                            <div style={{ marginTop: '18px', padding: '18px', borderRadius: '18px', border: '1px solid #e2e8f0', background: '#fff' }}>
+                            <div className="signature-card">
                                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', marginBottom: '12px' }}>
                                     <div>
                                         <div style={{ fontWeight: 800, color: '#0f172a', marginBottom: '4px' }}>Borrower Signature</div>
@@ -5828,6 +5986,7 @@ function LoanApplication() {
                                 {!borrowerSignatureSubmitted ? (
                                     <>
                                         <div
+                                            className="signature-canvas-shell"
                                             style={{
                                                 position: 'relative',
                                                 width: '100%',
@@ -5883,10 +6042,10 @@ function LoanApplication() {
                                                 ) : null}
                                             </svg>
                                         </div>
-                                        <div style={{ marginTop: '8px', color: borrowerSignaturePresent ? '#16a34a' : '#94a3b8', fontSize: '0.9rem', fontWeight: 600 }}>
+                                        <div className="signature-status-line" style={{ marginTop: '8px', color: borrowerSignaturePresent ? '#16a34a' : '#94a3b8', fontSize: '0.9rem', fontWeight: 600 }}>
                                             {borrowerSignaturePresent ? 'Signature ready to submit' : 'Signature pending'}
                                         </div>
-                                        <div style={{ display: 'flex', gap: '12px', marginTop: '14px' }}>
+                                        <div className="signature-actions" style={{ display: 'flex', gap: '12px', marginTop: '14px' }}>
                                             <button
                                                 type="button"
                                                 className="secondary-btn"
@@ -5908,22 +6067,22 @@ function LoanApplication() {
                                     </>
                                 ) : (
                                     <>
-                                        <div style={{ width: '100%', minHeight: '220px', border: '1px solid #cbd5e1', borderRadius: '14px', background: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px' }}>
+                                        <div className="signature-preview-box" style={{ width: '100%', minHeight: '220px', border: '1px solid #cbd5e1', borderRadius: '14px', background: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px' }}>
                                             <img
                                                 src={borrowerSignaturePreviewDataUrl}
                                                 alt="Borrower signature preview"
                                                 style={{ maxWidth: '100%', maxHeight: '180px', objectFit: 'contain', display: 'block' }}
                                             />
                                         </div>
-                                        <div style={{ marginTop: '8px', color: '#16a34a', fontSize: '0.9rem', fontWeight: 600 }}>
+                                        <div className="signature-status-line" style={{ marginTop: '8px', color: '#16a34a', fontSize: '0.9rem', fontWeight: 600 }}>
                                             Signature saved
                                         </div>
                                         {borrowerSignaturePreviewSignedAtText ? (
-                                            <div style={{ marginTop: '4px', color: '#64748b', fontSize: '0.85rem', fontWeight: 500 }}>
+                                            <div className="signature-timestamp" style={{ marginTop: '4px', color: '#64748b', fontSize: '0.85rem', fontWeight: 500 }}>
                                                 Saved on: {borrowerSignaturePreviewSignedAtText}
                                             </div>
                                         ) : null}
-                                        <div style={{ display: 'flex', gap: '12px', marginTop: '14px' }}>
+                                        <div className="signature-actions" style={{ display: 'flex', gap: '12px', marginTop: '14px' }}>
                                             <button
                                                 type="button"
                                                 className="secondary-btn"
@@ -5936,7 +6095,7 @@ function LoanApplication() {
                                                 type="button"
                                                 className="action-btn"
                                                 onClick={continueToPennyDrop}
-                                                disabled={loading}
+                                                disabled={loading || !hasRenderableJourneyBankDetails}
                                                 style={{ flex: 1, marginTop: 0 }}
                                             >
                                                 {loading ? 'Recording Sanction Acceptance...' : 'Continue to Penny Drop →'}
@@ -5946,7 +6105,7 @@ function LoanApplication() {
                                 )}
                             </div>
 
-                            <div className="form-group" style={{ marginTop: '16px' }}>
+                            <div className="form-group sanction-consent-group" style={{ marginTop: '16px' }}>
                                 <label style={{ display: 'block', fontWeight: 700, marginBottom: '8px' }}>
                                     Consent <span style={{ color: '#ef4444' }}>*</span>
                                 </label>
@@ -6005,35 +6164,68 @@ function LoanApplication() {
                                 <>
                                     <div className="sanction-preview-inline" style={{ marginTop: '18px' }}>
                                         <div>
-                                            <strong>Client-specific sanction letter</strong>
-                                            <p>Name, date of birth, loan amount, repayment date, fees, and verified account details are filled automatically.</p>
+                                            <strong>Sanction letter ready</strong>
+                                            <p>Preview the same signed sanction letter that will be available from the Dashboard side menu after disbursement.</p>
                                         </div>
                                         <button
                                             type="button"
                                             className="secondary-btn"
-                                            onClick={() => setShowSanctionPreview(true)}
+                                            onClick={() => {
+                                                setSanctionPreviewHtmlSnapshot(savedSanctionLetterHtml);
+                                                setShowSanctionPreview(true);
+                                            }}
+                                            disabled={!savedSanctionLetterHtml}
                                         >
-                                            Sanction Letter Preview
+                                            Preview Sanction Letter
                                         </button>
                                     </div>
 
-                                    <div className="sanction-preview-embed" style={{ marginTop: '18px' }}>
-                                        <div className="sanction-preview-embed-header">
-                                            <span>Visible sanction letter window</span>
-                                            <strong>{loanJourney?.loanId || 'Pending Loan ID'}</strong>
-                                        </div>
-                                        <div
-                                            className="sanction-preview-embed-body"
-                                            dangerouslySetInnerHTML={{ __html: sanctionPreviewHtml }}
-                                        />
-                                    </div>
-
                                     <p className="final-submission-note">
-                                        Review the signed preview, then continue the journey.
+                                        The preview opens the saved signed sanction letter.
                                     </p>
                                 </>
                             )}
                             {renderDashboardSaveButton()}
+                        </div>
+                    </div>
+                )}
+
+                {showSanctionPreview && (
+                    <div className="sanction-preview-overlay">
+                        <div className="sanction-preview-window">
+                            <div className="sanction-preview-header" style={{ position: 'relative', paddingRight: '56px' }}>
+                                <div>
+                                    <h3>Sanction Letter Preview</h3>
+                                    <p>{resolvedCustomerName} | {loanJourney?.loanId || 'Pending Loan ID'}</p>
+                                </div>
+                                <button
+                                    type="button"
+                                    className="sanction-preview-close"
+                                    onClick={() => {
+                                        setShowSanctionPreview(false);
+                                        setSanctionPreviewHtmlSnapshot('');
+                                    }}
+                                    aria-label="Close sanction letter preview"
+                                >
+                                    ×
+                                </button>
+                            </div>
+                            <div
+                                className="sanction-preview-body"
+                                dangerouslySetInnerHTML={{ __html: sanctionPreviewHtmlSnapshot || savedSanctionLetterHtml || '' }}
+                            />
+                            <div className="sanction-preview-actions">
+                                <button
+                                    type="button"
+                                    className="secondary-btn"
+                                    onClick={() => {
+                                        setShowSanctionPreview(false);
+                                        setSanctionPreviewHtmlSnapshot('');
+                                    }}
+                                >
+                                    Close Preview
+                                </button>
+                            </div>
                         </div>
                     </div>
                 )}
@@ -6065,7 +6257,7 @@ function LoanApplication() {
                         <div className="spinner" style={{ margin: '0 auto 30px', width: '60px', height: '60px', borderWidth: '5px' }}></div>
                         <h3>Penny Drop Verification</h3>
                         <p style={{ color: '#64748b', maxWidth: '400px', margin: '15px auto' }}>
-                            We are transferring ₹1 to <strong>{bankDetails.accountNumber.slice(-4).padStart(bankDetails.accountNumber.length, 'X')}</strong> to verify your account.
+                            We are transferring ₹1 to <strong>{resolvedLoanJourneyBankDetails.accountLast4 ? `XXXXXX${resolvedLoanJourneyBankDetails.accountLast4}` : String(bankDetails.accountNumber || '').slice(-4).padStart(String(bankDetails.accountNumber || '').length, 'X')}</strong> to verify your account.
                         </p>
                         {pennyDropStatus.message && (
                             <p style={{ color: '#0f172a', fontWeight: '600', maxWidth: '460px', margin: '0 auto 16px' }}>
@@ -6096,11 +6288,15 @@ function LoanApplication() {
                             <div style={{ background: 'white', padding: '15px', borderRadius: '16px', textAlign: 'left', border: '1px solid #e2e8f0' }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
                                     <span style={{ color: '#64748b' }}>Bank</span>
-                                    <strong style={{ color: '#1e293b' }}>{resolvedDisbursementBankName || '--'}</strong>
+                                    <strong style={{ color: '#1e293b' }}>{resolvedDisbursementBankName || resolvedLoanJourneyBankDetails.bankName || '--'}</strong>
                                 </div>
                                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                                     <span style={{ color: '#64748b' }}>Account</span>
-                                    <strong style={{ color: '#1e293b' }}>{bankDetails.accountNumber.slice(-4).padStart(12, 'X')}</strong>
+                                    <strong style={{ color: '#1e293b' }}>
+                                        {resolvedLoanJourneyBankDetails.accountLast4
+                                            ? `XXXXXX${resolvedLoanJourneyBankDetails.accountLast4}`
+                                            : String(bankDetails.accountNumber || '').slice(-4).padStart(12, 'X')}
+                                    </strong>
                                 </div>
                             </div>
                         </div>

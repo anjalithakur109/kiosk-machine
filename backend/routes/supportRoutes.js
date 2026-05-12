@@ -463,7 +463,8 @@ async function buildAaStatusPayload({
       updatedAt: latestFiDataLog?.created_at || null
     },
     updatedAt: mappedCamsProfile?.createdAt || latestCamsPushDataRecord?.created_at || latestFiDataLog?.created_at || effectiveMoneyoneSession?.updated_at || null,
-    camsProfile: mappedCamsProfile
+    camsProfile: mappedCamsProfile,
+    camsProfileRaw: latestCamsProfile
   }
 }
 
@@ -1023,7 +1024,7 @@ function registerSupportRoutes(app, deps) {
         )
         const latestLoanJourneyRows = await db.query(
           `SELECT loan_id, stage, payment_status, disbursed_at, closed_at, sanctioned_amount, total_repayment_amount,
-                  repayment_date, selected_tenure_days, tenure_days, created_at, updated_at
+                  repayment_date, selected_tenure_days, tenure_days, sanction_letter_sent_at, created_at, updated_at
            FROM loan_journeys
            WHERE (user_id = ? OR mobile_number = ?)
            ORDER BY created_at DESC, id DESC
@@ -1205,6 +1206,7 @@ function registerSupportRoutes(app, deps) {
           console.error('AA status payload build error:', error.message)
         }
         const latestCamsProfile = aaStatusPayload.camsProfile
+        const latestCamsProfileRaw = aaStatusPayload.camsProfileRaw || null
         const resolvedAadhaarLast4 = aadhaarLast4 || latestCamsProfile?.aadhaarLast4 || null
         const latestCreditReport = creditBureauRows[0] || null
         const parsedCreditSummary = parseJsonObjectSafely(latestCreditReport?.parsed_summary) || {}
@@ -1287,9 +1289,9 @@ function registerSupportRoutes(app, deps) {
           aaSignals = await getRecentCamsSalarySignal({
             mobileNumber: mobile,
             panNumber: user.pan_number || '',
-            latestCamsProfile,
+            latestCamsProfile: latestCamsProfileRaw || latestCamsProfile,
             queryWebhookDb,
-            getLatestCamsSalaryProfile: async () => latestCamsProfile,
+            getLatestCamsSalaryProfile: async () => latestCamsProfileRaw || latestCamsProfile,
             parseJsonObject
           })
         } catch (error) {
@@ -1501,6 +1503,7 @@ function registerSupportRoutes(app, deps) {
               totalInterestCharge: toPositiveNumber(latestLoanJourneyRow.total_interest_charge ?? latestLoanJourneyRow.totalInterestCharge),
               totalRepaymentAmount: toPositiveNumber(latestLoanJourneyRow.total_repayment_amount ?? latestLoanJourneyRow.totalRepaymentAmount),
               repaymentDate: latestLoanJourneyRow.repayment_date || null,
+              sanctionDate: latestLoanJourneyRow.sanction_letter_sent_at || null,
               productCode: latestLoanJourneyRow.product_code || null,
               createdAt: latestLoanJourneyRow.created_at || null,
               updatedAt: latestLoanJourneyRow.updated_at || null

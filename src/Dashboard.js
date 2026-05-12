@@ -522,6 +522,7 @@ function Dashboard() {
     const [sanctionDownloadBusy, setSanctionDownloadBusy] = useState(false);
     const [sanctionLetterPreviewDocument, setSanctionLetterPreviewDocument] = useState('');
     const [sanctionLetterPreviewText, setSanctionLetterPreviewText] = useState('');
+    const [showSanctionLetterPreviewModal, setShowSanctionLetterPreviewModal] = useState(false);
     const creditScoreMetaBase = getCreditScoreMeta(user.cibilScore);
     const creditScoreMeta = {
         ...creditScoreMetaBase,
@@ -552,15 +553,16 @@ function Dashboard() {
         || user.hasPendingLoanJourney
         || (latestLoanJourney?.loanId && !latestLoanJourneyIsTerminal)
     );
+    const latestLoanJourneyIsDisbursed = latestLoanJourneyStage === 'DISBURSED';
     const fallbackRepaymentLoan = buildLoanRowFromJourney(
-        hasCurrentLoanJourney && latestLoanJourney?.loanId
+        latestLoanJourney?.loanId && (latestLoanJourneyIsDisbursed || latestLoanJourneyIsTerminal)
             ? latestLoanJourney
             : null
     );
     const displayRepaymentLoans = repaymentState.loans.length
         ? repaymentState.loans
         : (fallbackRepaymentLoan ? [fallbackRepaymentLoan] : []);
-    const hasDisbursedLoan = Boolean(user.hasDisbursedLoan) || displayRepaymentLoans.length > 0;
+    const hasDisbursedLoan = Boolean(user.hasDisbursedLoan) || Boolean(repaymentState.loans.length) || latestLoanJourneyIsDisbursed;
     const activeLoanCount = displayRepaymentLoans.length;
     const outstandingLoanCount = displayRepaymentLoans.filter((loan) => Number(loan.dueAmount || 0) > 0).length;
     const hasPendingLoanJourney = Boolean(
@@ -738,26 +740,7 @@ function Dashboard() {
         }
 
         event.preventDefault();
-
-        if (sanctionLetterPreviewUrl) {
-            window.open(sanctionLetterPreviewUrl, '_blank', 'noopener,noreferrer');
-            return;
-        }
-
-        if (sanctionLetterPreviewHtml) {
-            const previewBlob = new Blob([sanctionLetterPreviewHtml], { type: 'text/html;charset=utf-8' });
-            const previewUrl = URL.createObjectURL(previewBlob);
-            const previewWindow = window.open(previewUrl, '_blank', 'noopener,noreferrer');
-
-            if (!previewWindow) {
-                window.location.assign(previewUrl);
-                setTimeout(() => URL.revokeObjectURL(previewUrl), 60000);
-                return;
-            }
-
-            setTimeout(() => URL.revokeObjectURL(previewUrl), 60000);
-            return;
-        }
+        setShowSanctionLetterPreviewModal(true);
     };
 
     const sidebarItems = [
@@ -916,13 +899,13 @@ function Dashboard() {
     };
 
     const handleApplyLoan = () => {
-        if (hasCurrentLoanJourney || activeLoanCount > 0) {
+        if (hasDisbursedLoan || activeLoanCount > 0) {
             setActiveTab('repayment');
             setSupportToast({
                 show: true,
                 message: isHindi
-                    ? 'नया लोन लेने से पहले मौजूदा लोन का पुनर्भुगतान पूरा करें।'
-                    : 'Please complete repayment of your existing loan before starting another loan journey.'
+                    ? 'नया लोन लेने से पहले मौजूदा डिस्बर्स्ड लोन का पुनर्भुगतान पूरा करें।'
+                    : 'Please complete repayment of your existing disbursed loan before starting another loan journey.'
             });
             return;
         }
@@ -1648,15 +1631,13 @@ function Dashboard() {
                                     </div>
                                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
                                         {(latestSanctionLetter.viewUrl || latestSanctionLetter.html) && (
-                                            <a
+                                            <button
                                                 className="primary-btn"
-                                                href={latestSanctionLetter.viewUrl || '#'}
-                                                target="_blank"
-                                                rel="noreferrer"
+                                                type="button"
                                                 onClick={handleSanctionHtmlPreview}
                                             >
-                                                {isHindi ? 'HTML प्रिव्यू' : 'View HTML'}
-                                            </a>
+                                                {isHindi ? 'स्वीकृति पत्र देखें' : 'Preview Sanction Letter'}
+                                            </button>
                                         )}
                                         {latestSanctionLetter.downloadUrl && (
                                             <a
@@ -2051,6 +2032,88 @@ function Dashboard() {
                             onCancel={() => setShowSupportModal(false)}
                             onSuccess={handleSupportSuccess}
                         />
+                    </div>
+                </div>
+            )}
+
+            {showSanctionLetterPreviewModal && (
+                <div className="popup-overlay" onClick={() => setShowSanctionLetterPreviewModal(false)}>
+                    <div
+                        className="popup-box"
+                        style={{
+                            width: 'min(980px, calc(100vw - 32px))',
+                            maxHeight: 'calc(100vh - 32px)',
+                            overflow: 'hidden',
+                            padding: '0'
+                        }}
+                        onClick={(event) => event.stopPropagation()}
+                    >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '18px 24px', borderBottom: '1px solid #e2e8f0', background: '#fffaf5' }}>
+                            <div>
+                                <h3 style={{ margin: 0, fontSize: '1.15rem', color: '#111827' }}>Sanction Letter Preview</h3>
+                                <p style={{ margin: '4px 0 0', color: '#64748b', fontSize: '0.92rem' }}>
+                                    {latestSanctionLetter?.loanId ? `${latestSanctionLetter.loanId}` : 'Live sanction letter'}
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setShowSanctionLetterPreviewModal(false)}
+                                aria-label="Close sanction letter preview"
+                                style={{
+                                    border: 'none',
+                                    background: 'transparent',
+                                    fontSize: '1.6rem',
+                                    lineHeight: 1,
+                                    cursor: 'pointer',
+                                    color: '#111827'
+                                }}
+                            >
+                                ×
+                            </button>
+                        </div>
+                        <div style={{ padding: '16px', background: '#f8fafc' }}>
+                            <div
+                                style={{
+                                    width: '100%',
+                                    height: 'calc(100vh - 180px)',
+                                    minHeight: '680px',
+                                    border: '1px solid #e2e8f0',
+                                    borderRadius: '18px',
+                                    overflow: 'auto',
+                                    background: '#fff'
+                                }}
+                            >
+                                {resolvedSanctionLetterPreviewDocument ? (
+                                    <iframe
+                                        title="Sanction Letter Preview Modal"
+                                        style={{
+                                            width: '100%',
+                                            height: '100%',
+                                            border: '0',
+                                            background: '#fff'
+                                        }}
+                                        srcDoc={resolvedSanctionLetterPreviewDocument || undefined}
+                                    />
+                                ) : sanctionLetterPreviewText ? (
+                                    <pre style={{
+                                        margin: 0,
+                                        padding: '24px',
+                                        whiteSpace: 'pre-wrap',
+                                        wordBreak: 'break-word',
+                                        fontFamily: 'Georgia, "Times New Roman", serif',
+                                        fontSize: '1rem',
+                                        lineHeight: 1.75,
+                                        color: '#0f172a'
+                                    }}>
+                                        {sanctionLetterPreviewText}
+                                    </pre>
+                                ) : (
+                                    <div style={{ padding: '24px', color: '#64748b' }}>
+                                        Loading preview…
+                                    </div>
+                                )}
+                            </div>
+                        </div>
                     </div>
                 </div>
             )}

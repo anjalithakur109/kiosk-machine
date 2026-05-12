@@ -773,6 +773,7 @@ function registerLoanRoutes(app, deps) {
     }
 
     try {
+      let html = null
       const rows = await db.query(
         `SELECT loan_id, user_id, customer_name, customer_address, date_of_birth, email, mobile_number,
                 pan_number, aadhaar_last4, sanctioned_amount, processing_fee, gst_amount, final_disbursement,
@@ -853,7 +854,7 @@ function registerLoanRoutes(app, deps) {
           ifscCode: renderRow.ifsc_code
         })
 
-        const html = String(sanctionLetter?.html || '').trim()
+        html = String(sanctionLetter?.html || '').trim()
         if (html) {
           await db.execute(
             `UPDATE loan_journeys
@@ -890,6 +891,8 @@ function registerLoanRoutes(app, deps) {
         success: true,
         loanId,
         signedAt,
+        sanctionDate: signedAt.toISOString(),
+        sanctionLetterHtml: html || null,
         acceptedAtText: signedAt.toLocaleString('en-IN', {
           weekday: 'short',
           day: '2-digit',

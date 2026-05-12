@@ -1514,6 +1514,7 @@ function LoanApplication() {
     const [borrowerSignaturePreviewSignedAtText, setBorrowerSignaturePreviewSignedAtText] = useState('');
     const [borrowerSignatureSubmitted, setBorrowerSignatureSubmitted] = useState(false);
     const borrowerSignatureStorageKey = loanJourney?.loanId ? `borrower_signature_${loanJourney.loanId}` : '';
+    const borrowerSignatureStepRef = useRef(step);
     const profileStepFetchRef = useRef(false);
     const bankStepSyncRef = useRef(false);
     const accountFieldRef = useRef(null);
@@ -2030,7 +2031,9 @@ function LoanApplication() {
         return () => window.clearTimeout(timer);
     }, [step, resizeBorrowerSignatureCanvas]);
     useEffect(() => {
-        if (step === 6) {
+        const enteredStepSix = step === 6 && borrowerSignatureStepRef.current !== 6;
+        borrowerSignatureStepRef.current = step;
+        if (enteredStepSix) {
             setShowSanctionPreview(false);
             setBorrowerSignaturePresent(false);
             setBorrowerSignatureSubmitted(false);

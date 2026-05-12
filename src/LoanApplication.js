@@ -1799,12 +1799,10 @@ function LoanApplication() {
         if (!canvas) return;
         const displayWidth = canvas.offsetWidth || 600;
         const displayHeight = canvas.offsetHeight || 180;
-        const ratio = Math.max(1, Math.floor(window.devicePixelRatio || 1));
-        canvas.width = Math.round(displayWidth * ratio);
-        canvas.height = Math.round(displayHeight * ratio);
+        canvas.width = Math.round(displayWidth);
+        canvas.height = Math.round(displayHeight);
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
-        ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
         drawBorrowerSignatureCanvas();
     });
     const getBorrowerSignaturePoint = useCallback((event) => {
@@ -1813,11 +1811,9 @@ function LoanApplication() {
         const rect = canvas.getBoundingClientRect();
         if (!rect.width || !rect.height) return null;
         const source = event.touches?.[0] || event.changedTouches?.[0] || event;
-        const scaleX = canvas.width / rect.width;
-        const scaleY = canvas.height / rect.height;
         return {
-            x: (source.clientX - rect.left) * scaleX,
-            y: (source.clientY - rect.top) * scaleY
+            x: source.clientX - rect.left,
+            y: source.clientY - rect.top
         };
     }, []);
     const startBorrowerSignatureStroke = useCallback((event) => {

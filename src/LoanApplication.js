@@ -1763,7 +1763,9 @@ function LoanApplication() {
                 return;
             }
             retryFn();
-        }, Math    // ----- Signature: pure SVG, pointer-events implementation -----
+        }, Math.min(5000, remainingMs));
+    });
+    // ----- Signature: pure SVG, pointer-events implementation -----
     const drawBorrowerSignatureCanvas = useEffectEvent(() => {
         // no-op, SVG renders reactively
     });

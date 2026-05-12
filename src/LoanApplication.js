@@ -1763,161 +1763,82 @@ function LoanApplication() {
                 return;
             }
             retryFn();
-        }, Math.min(5000, remainingMs));
-    });
-    // ----- Signature: simple, pointer-events-only implementation -----
-    // Converts a pointer/touch event to canvas pixel coordinates correctly
-    // accounting for the CSS-to-pixel scale ratio.
-    const getSigPoint = (event) => {
-        const canvas = borrowerSignatureCanvasRef.current;
-        if (!canvas) return null;
-        const rect = canvas.getBoundingClientRect();
-        if (!rect.width || !rect.height) return null;
-        const scaleX = canvas.width / rect.width;
-        const scaleY = canvas.height / rect.height;
-        const src = event.touches?.[0] || event.changedTouches?.[0] || event;
-        return {
-            x: (src.clientX - rect.left) * scaleX,
-            y: (src.clientY - rect.top) * scaleY
-        };
-    };
+        }, Math    // ----- Signature: pure SVG, pointer-events implementation -----
     const drawBorrowerSignatureCanvas = useEffectEvent(() => {
-        const canvas = borrowerSignatureCanvasRef.current;
-        if (!canvas) return;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        // Restore previously drawn strokes if they exist
-        const savedDataUrl = borrowerSignatureDataRef.current;
-        if (savedDataUrl) {
-            const img = new Image();
-            img.onload = () => {
-                ctx.setTransform(1, 0, 0, 1, 0, 0);
-                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-            };
-            img.src = savedDataUrl;
-            borrowerSignatureStrokeRef.current = { drawing: false, lastX: 0, lastY: 0 };
-            return;
-        }
-        ctx.strokeStyle = '#cbd5e1';
-        ctx.lineWidth = 2;
-        ctx.setLineDash([8, 8]);
-        ctx.strokeRect(8, 8, canvas.width - 16, canvas.height - 16);
-        ctx.setLineDash([]);
-        ctx.fillStyle = '#94a3b8';
-        ctx.font = '600 18px Inter, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('Sign inside this box', canvas.width / 2, canvas.height / 2);
-        borrowerSignatureStrokeRef.current = { drawing: false, lastX: 0, lastY: 0 };
+        // no-op, SVG renders reactively
     });
     const resizeBorrowerSignatureCanvas = useEffectEvent(() => {
-        const canvas = borrowerSignatureCanvasRef.current;
-        if (!canvas) return;
-        // Use the device pixel ratio for crisp rendering
-        const dpr = window.devicePixelRatio || 1;
-        const displayWidth = canvas.offsetWidth || 600;
-        const displayHeight = canvas.offsetHeight || 180;
+        const container = borrowerSignatureCanvasRef.current;
+        if (!container) return;
+        const displayWidth = container.offsetWidth || 600;
+        const displayHeight = container.offsetHeight || 220;
         setBorrowerSignatureSurfaceSize({ width: displayWidth, height: displayHeight });
-        canvas.width = Math.round(displayWidth * dpr);
-        canvas.height = Math.round(displayHeight * dpr);
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        ctx.scale(dpr, dpr);
-        drawBorrowerSignatureCanvas();
     });
     const getBorrowerSignaturePoint = useCallback((event) => {
-        const canvas = borrowerSignatureCanvasRef.current;
-        if (!canvas) return null;
-        const rect = canvas.getBoundingClientRect();
+        const container = borrowerSignatureCanvasRef.current;
+        if (!container) return null;
+        const rect = container.getBoundingClientRect();
         if (!rect.width || !rect.height) return null;
-        // Scale from CSS display pixels → canvas pixel coordinates (accounts for devicePixelRatio)
-        const scaleX = canvas.width / rect.width;
-        const scaleY = canvas.height / rect.height;
         const source = event.touches?.[0] || event.changedTouches?.[0] || event;
+        // SVG viewBox matches CSS pixels 1:1, so exact offsets work perfectly
         return {
-            x: (source.clientX - rect.left) * scaleX,
-            y: (source.clientY - rect.top) * scaleY
+            x: source.clientX - rect.left,
+            y: source.clientY - rect.top
         };
     }, []);
     const startBorrowerSignatureStroke = useCallback((event) => {
-        const canvas = borrowerSignatureCanvasRef.current;
+        const container = borrowerSignatureCanvasRef.current;
         const point = getBorrowerSignaturePoint(event);
-        if (!canvas || !point) return;
-        if (point.x < 0 || point.y < 0 || point.x > canvas.width || point.y > canvas.height) return;
+        if (!container || !point) return;
+        
         setBorrowerSignaturePreviewDataUrl('');
         setBorrowerSignaturePreviewSignedAtText('');
         setBorrowerSignatureSubmitted(false);
         setShowSanctionPreview(false);
         setBorrowerSignaturePresent(true);
+        
         borrowerSignatureStrokeRef.current = {
             drawing: true,
             lastX: point.x,
             lastY: point.y
         };
-        const startPath = `M ${point.x} ${point.y} L ${point.x + 0.5} ${point.y + 0.5}`;
-        borrowerSignaturePathRef.current = startPath;
-        setBorrowerSignaturePath(startPath);
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        // On the very first stroke, wipe out the placeholder hint text and dashed border
-        // so they are never baked into the captured signature image.
-        if (!borrowerSignatureDataRef.current) {
-            ctx.setTransform(1, 0, 0, 1, 0, 0);
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
-            ctx.fillStyle = '#ffffff';
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
+        
+        // Use a tiny line to represent a dot if it's just a tap
+        const startPath = `M ${point.x.toFixed(1)} ${point.y.toFixed(1)} L ${(point.x + 0.1).toFixed(1)} ${(point.y + 0.1).toFixed(1)}`;
+        if (!borrowerSignaturePathRef.current) {
+            borrowerSignaturePathRef.current = startPath;
+            setBorrowerSignaturePath(startPath);
+        } else {
+            const nextPath = `${borrowerSignaturePathRef.current} ${startPath}`;
+            borrowerSignaturePathRef.current = nextPath;
+            setBorrowerSignaturePath(nextPath);
         }
-        ctx.strokeStyle = '#0f172a';
-        ctx.lineWidth = Math.max(2, canvas.width / 220);
-        ctx.lineJoin = 'round';
-        ctx.lineCap = 'round';
-        // Draw initial dot
-        ctx.beginPath();
-        ctx.arc(point.x, point.y, Math.max(1.5, Math.round(ctx.lineWidth / 2)), 0, Math.PI * 2);
-        ctx.fillStyle = '#0f172a';
-        ctx.fill();
-        // Reset path so continueBorrowerSignatureStroke draws lines from the touch point
-        ctx.beginPath();
-        ctx.moveTo(point.x, point.y);
     }, [getBorrowerSignaturePoint]);
     const continueBorrowerSignatureStroke = useCallback((event) => {
-        const canvas = borrowerSignatureCanvasRef.current;
-        if (!canvas || !borrowerSignatureStrokeRef.current.drawing) return;
+        if (!borrowerSignatureStrokeRef.current.drawing) return;
         const point = getBorrowerSignaturePoint(event);
         if (!point) return;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
+        
         setBorrowerSignaturePresent(true);
-        // Re-apply stroke settings every segment (guard against context state loss)
-        ctx.strokeStyle = '#0f172a';
-        ctx.lineWidth = Math.max(2.5, canvas.width / 200);
-        ctx.lineJoin = 'round';
-        ctx.lineCap = 'round';
-        ctx.lineTo(point.x, point.y);
-        ctx.stroke();
-        // Start fresh sub-path at new point for the next segment
-        ctx.beginPath();
-        ctx.moveTo(point.x, point.y);
+        
+        const nextPath = `${borrowerSignaturePathRef.current || ''} L ${point.x.toFixed(1)} ${point.y.toFixed(1)}`;
+        borrowerSignaturePathRef.current = nextPath;
+        setBorrowerSignaturePath(nextPath);
+        
         borrowerSignatureStrokeRef.current.lastX = point.x;
         borrowerSignatureStrokeRef.current.lastY = point.y;
     }, [getBorrowerSignaturePoint]);
-    const endBorrowerSignatureStroke = useCallback((event) => {
+    const endBorrowerSignatureStroke = useCallback(() => {
         borrowerSignatureStrokeRef.current.drawing = false;
-        // Snapshot the canvas after each stroke so it survives React re-renders
-        const canvas = borrowerSignatureCanvasRef.current;
-        if (canvas) {
-            borrowerSignatureDataRef.current = canvas.toDataURL('image/png');
-        }
-        if (!borrowerSignatureDataRef.current) {
+        if (borrowerSignaturePathRef.current) {
+            borrowerSignatureDataRef.current = 'has-data';
+        } else {
             setBorrowerSignaturePresent(false);
+            borrowerSignatureDataRef.current = '';
         }
     }, []);
     const clearBorrowerSignature = () => {
-        borrowerSignatureDataRef.current = ''; // clear saved strokes before redrawing
+        borrowerSignatureDataRef.current = '';
         borrowerSignaturePathRef.current = '';
         setBorrowerSignaturePath('');
         setBorrowerSignaturePresent(false);
@@ -1925,25 +1846,19 @@ function LoanApplication() {
         setBorrowerSignaturePreviewSignedAtText('');
         setBorrowerSignatureSubmitted(false);
         if (borrowerSignatureStorageKey) {
-            try {
-                localStorage.removeItem(borrowerSignatureStorageKey);
-            } catch (_error) {
-            }
+            try { localStorage.removeItem(borrowerSignatureStorageKey); } catch (_error) {}
         }
         setShowSanctionPreview(false);
-        drawBorrowerSignatureCanvas();
     };
-    // Simplified: no global listeners needed — pointer capture handles out-of-canvas moves
-    const attachBorrowerSignatureGlobalStrokeListeners = useCallback(() => {}, []);
-    const detachBorrowerSignatureGlobalStrokeListeners = useCallback(() => {}, []);
-    // Use pointer events only — they unify touch + mouse and support setPointerCapture
+    
+    // Attach pointer events to the SVG container
     useEffect(() => {
-        const canvas = borrowerSignatureCanvasRef.current;
-        if (!canvas || step !== 6 || borrowerSignatureSubmitted) return undefined;
+        const container = borrowerSignatureCanvasRef.current;
+        if (!container || step !== 6 || borrowerSignatureSubmitted) return undefined;
 
         const onDown = (event) => {
             event.preventDefault();
-            try { canvas.setPointerCapture(event.pointerId); } catch (_) {}
+            try { container.setPointerCapture(event.pointerId); } catch (_) {}
             startBorrowerSignatureStroke(event);
         };
         const onMove = (event) => {
@@ -1953,29 +1868,30 @@ function LoanApplication() {
         const onUp = (event) => {
             event.preventDefault();
             endBorrowerSignatureStroke();
-            try { canvas.releasePointerCapture(event.pointerId); } catch (_) {}
+            try { container.releasePointerCapture(event.pointerId); } catch (_) {}
         };
         const onCancel = () => endBorrowerSignatureStroke();
 
-        canvas.addEventListener('pointerdown', onDown, { passive: false });
-        canvas.addEventListener('pointermove', onMove, { passive: false });
-        canvas.addEventListener('pointerup', onUp, { passive: false });
-        canvas.addEventListener('pointercancel', onCancel, { passive: false });
+        container.addEventListener('pointerdown', onDown, { passive: false });
+        container.addEventListener('pointermove', onMove, { passive: false });
+        container.addEventListener('pointerup', onUp, { passive: false });
+        container.addEventListener('pointercancel', onCancel, { passive: false });
 
         return () => {
-            canvas.removeEventListener('pointerdown', onDown);
-            canvas.removeEventListener('pointermove', onMove);
-            canvas.removeEventListener('pointerup', onUp);
-            canvas.removeEventListener('pointercancel', onCancel);
+            container.removeEventListener('pointerdown', onDown);
+            container.removeEventListener('pointermove', onMove);
+            container.removeEventListener('pointerup', onUp);
+            container.removeEventListener('pointercancel', onCancel);
         };
     }, [step, borrowerSignatureSubmitted, startBorrowerSignatureStroke, continueBorrowerSignatureStroke, endBorrowerSignatureStroke]);
-    const captureBorrowerSignatureDataUrl = () => {
-        const canvas = borrowerSignatureCanvasRef.current;
-        const path = String(borrowerSignaturePathRef.current || borrowerSignaturePath || '').trim();
-        if (!canvas || !borrowerSignaturePresent || !path) return '';
 
-        const width = Math.max(1, Math.round(borrowerSignatureSurfaceSize.width || canvas.offsetWidth || 600));
-        const height = Math.max(1, Math.round(borrowerSignatureSurfaceSize.height || canvas.offsetHeight || 220));
+    const captureBorrowerSignatureDataUrl = () => {
+        const container = borrowerSignatureCanvasRef.current;
+        const path = String(borrowerSignaturePathRef.current || borrowerSignaturePath || '').trim();
+        if (!container || !borrowerSignaturePresent || !path) return '';
+
+        const width = Math.max(1, Math.round(borrowerSignatureSurfaceSize.width || container.offsetWidth || 600));
+        const height = Math.max(1, Math.round(borrowerSignatureSurfaceSize.height || container.offsetHeight || 220));
         const svg = `
             <svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
                 <rect width="100%" height="100%" fill="#ffffff" />
@@ -5691,44 +5607,36 @@ function LoanApplication() {
                                                 WebkitUserSelect: 'none'
                                             }}
                                         >
-                                            <canvas
-                                                ref={borrowerSignatureCanvasRef}
-                                                width={900}
-                                                height={220}
-                                                draggable={false}
-                                                style={{
-                                                    position: 'absolute',
-                                                    inset: 0,
-                                                    width: '100%',
-                                                    height: '100%',
-                                                    touchAction: 'none',
-                                                    userSelect: 'none',
-                                                    WebkitUserSelect: 'none',
-                                                    WebkitTouchCallout: 'none',
-                                                    pointerEvents: 'auto',
-                                                    background: '#fff',
-                                                    display: 'block',
-                                                    cursor: 'crosshair'
-                                                }}
-                                            />
                                             <svg
+                                                ref={borrowerSignatureCanvasRef}
                                                 width="100%"
                                                 height="100%"
                                                 viewBox={`0 0 ${Math.max(1, Math.round(borrowerSignatureSurfaceSize.width || 900))} ${Math.max(1, Math.round(borrowerSignatureSurfaceSize.height || 220))}`}
                                                 style={{
                                                     position: 'absolute',
                                                     inset: 0,
-                                                    pointerEvents: 'none',
-                                                    display: 'block'
+                                                    pointerEvents: 'auto',
+                                                    touchAction: 'none',
+                                                    userSelect: 'none',
+                                                    WebkitUserSelect: 'none',
+                                                    WebkitTouchCallout: 'none',
+                                                    display: 'block',
+                                                    cursor: 'crosshair',
+                                                    background: '#fff'
                                                 }}
                                             >
                                                 <rect
                                                     x="0"
                                                     y="0"
-                                                    width={Math.max(1, Math.round(borrowerSignatureSurfaceSize.width || 900))}
-                                                    height={Math.max(1, Math.round(borrowerSignatureSurfaceSize.height || 220))}
+                                                    width="100%"
+                                                    height="100%"
                                                     fill="transparent"
                                                 />
+                                                {!borrowerSignaturePath && (
+                                                    <text x="50%" y="50%" dominantBaseline="middle" textAnchor="middle" fill="#94a3b8" style={{ font: '600 18px Inter, sans-serif' }}>
+                                                        Sign inside this box
+                                                    </text>
+                                                )}
                                                 {borrowerSignaturePath ? (
                                                     <path
                                                         d={borrowerSignaturePath}

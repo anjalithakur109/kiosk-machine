@@ -624,7 +624,23 @@ const buildDemoAadhaarDetails = ({ fetchedData, storedUserFullName }) => {
     ).trim();
 
     return {
-        name: demoName || 'Demo Disbursal User'
+        requestId: DEMO_AADHAAR_VERIFICATION_ID,
+        name: demoName || 'Demo Disbursal User',
+        maskedUid: 'XXXX XXXX 1234',
+        aadhaarLast4: '1234',
+        dob: String(fetchedData?.dob || '1995-01-15').trim(),
+        gender: 'M',
+        address: String(fetchedData?.panAddress || 'Demo Address, Bengaluru, Karnataka, 560001').trim(),
+        district: 'Bengaluru',
+        city: 'Bengaluru',
+        state: 'Karnataka',
+        pincode: '560001',
+        country: 'India',
+        photoUrl: '',
+        aadhaarPdfUrl: '',
+        aadhaarJpegUrl: '',
+        x509SubjectName: '',
+        validAadhaarDsc: ''
     };
 };
 
@@ -1202,6 +1218,15 @@ function LoanApplication() {
                 details: demoAadhaarDetails
             };
         });
+
+        setFetchedData((prev) => ({
+            ...prev,
+            name: demoAadhaarDetails.name || prev?.name || '',
+            dob: demoAadhaarDetails.dob || prev?.dob || '',
+            panAddress: demoAadhaarDetails.address || prev?.panAddress || '',
+            aadhaarLast4: demoAadhaarDetails.aadhaarLast4 || prev?.aadhaarLast4 || '',
+            aadhaarVerification: demoAadhaarDetails
+        }));
 
         setAadhaarConsent(true);
         setStep((prevStep) => (prevStep === 5 ? prevStep : 5));
@@ -2279,13 +2304,36 @@ function LoanApplication() {
                     loanTarget: Number(d.user.loan_target || d.user.marketing_limit || 0),
                     currentOffer: d.user.current_offer || null
                 };
+                const isDemoUserPayload = String(nextFetchedData.mobile || '').trim() === DEMO_DISBURSAL_MOBILE;
+                const demoAadhaarVerification = isDemoUserPayload
+                    ? buildDemoAadhaarDetails({
+                        fetchedData: {
+                            ...nextFetchedData,
+                            dob: nextFetchedData.dob || '1995-01-15',
+                            panAddress: nextFetchedData.panAddress || 'Demo Address, Bengaluru, Karnataka, 560001'
+                        },
+                        storedUserFullName: nextFetchedData.name
+                    })
+                    : null;
                 const nextCurrentOffer = nextFetchedData.currentOffer || null;
-                setFetchedData(nextFetchedData);
-                setAadhaarFetchState(normalizedAadhaarState);
+                setFetchedData(isDemoUserPayload
+                    ? {
+                        ...nextFetchedData,
+                        aadhaarLast4: demoAadhaarVerification.aadhaarLast4 || nextFetchedData.aadhaarLast4 || '',
+                        aadhaarVerification: demoAadhaarVerification
+                    }
+                    : nextFetchedData);
+                setAadhaarFetchState(isDemoUserPayload
+                    ? {
+                        loading: false,
+                        fetched: true,
+                        details: demoAadhaarVerification
+                    }
+                    : normalizedAadhaarState);
                 setVerificationData((prev) => ({
                     ...prev,
                         officialEmail: prev.officialEmail || d.user.email || storedUser.email || '',
-                        aadhaarRequestId: prev.aadhaarRequestId || savedAadhaar?.requestId || ''
+                        aadhaarRequestId: prev.aadhaarRequestId || savedAadhaar?.requestId || (isDemoUserPayload ? DEMO_AADHAAR_VERIFICATION_ID : '')
                     }));
                 const nextCurrentOfferAmount = Number(
                     nextCurrentOffer?.offeredAmount
@@ -4148,6 +4196,12 @@ function LoanApplication() {
         }
     };
     const handleCreateDigilockerUrl = async () => {
+        if (isDemoAadhaarBypassEnabled) {
+            applyDemoAadhaarBypass();
+            showPopup('Demo Aadhaar verification completed with the preset demo profile.', 'success');
+            return;
+        }
+
         if (isAadhaarVerified) {
             showPopup("e-Aadhaar is already verified for this journey.", "info");
             return;

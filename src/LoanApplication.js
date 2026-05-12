@@ -1915,6 +1915,20 @@ function LoanApplication() {
         };
         const handlePointerCancel = (event) => endBorrowerSignatureStroke(event);
 
+        const handleTouchStart = (event) => {
+            event.preventDefault();
+            startBorrowerSignatureStroke(event);
+        };
+        const handleTouchMove = (event) => {
+            event.preventDefault();
+            continueBorrowerSignatureStroke(event);
+        };
+        const handleTouchEnd = (event) => {
+            event.preventDefault();
+            endBorrowerSignatureStroke(event);
+        };
+        const handleTouchCancel = (event) => endBorrowerSignatureStroke(event);
+
         const handleMouseDown = (event) => {
             startBorrowerSignatureStroke(event);
         };
@@ -1930,6 +1944,10 @@ function LoanApplication() {
         canvas.addEventListener('pointermove', handlePointerMove, { passive: false });
         canvas.addEventListener('pointerup', handlePointerUp, { passive: false });
         canvas.addEventListener('pointercancel', handlePointerCancel, { passive: false });
+        canvas.addEventListener('touchstart', handleTouchStart, { passive: false });
+        canvas.addEventListener('touchmove', handleTouchMove, { passive: false });
+        canvas.addEventListener('touchend', handleTouchEnd, { passive: false });
+        canvas.addEventListener('touchcancel', handleTouchCancel, { passive: false });
         canvas.addEventListener('mousedown', handleMouseDown, false);
         canvas.addEventListener('mousemove', handleMouseMove, false);
         canvas.addEventListener('mouseup', handleMouseUp, false);
@@ -1940,6 +1958,10 @@ function LoanApplication() {
             canvas.removeEventListener('pointermove', handlePointerMove);
             canvas.removeEventListener('pointerup', handlePointerUp);
             canvas.removeEventListener('pointercancel', handlePointerCancel);
+            canvas.removeEventListener('touchstart', handleTouchStart);
+            canvas.removeEventListener('touchmove', handleTouchMove);
+            canvas.removeEventListener('touchend', handleTouchEnd);
+            canvas.removeEventListener('touchcancel', handleTouchCancel);
             canvas.removeEventListener('mousedown', handleMouseDown);
             canvas.removeEventListener('mousemove', handleMouseMove);
             canvas.removeEventListener('mouseup', handleMouseUp);

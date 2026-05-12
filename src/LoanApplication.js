@@ -1495,6 +1495,7 @@ function LoanApplication() {
     const borrowerSignatureStrokeRef = useRef({ drawing: false, lastX: 0, lastY: 0 });
     // Persists drawn strokes as a data URL so re-renders (e.g. consent checkbox toggle) don't wipe the canvas
     const borrowerSignatureDataRef = useRef('');
+    const borrowerSignaturePathRef = useRef('');
     const digilockerPollingStartedAtRef = useRef(0);
     const digilockerStatusRequestRef = useRef({ inFlight: false, requestId: '' });
     const digilockerTerminalRequestRef = useRef('');
@@ -1513,6 +1514,8 @@ function LoanApplication() {
     const [borrowerSignaturePreviewDataUrl, setBorrowerSignaturePreviewDataUrl] = useState('');
     const [borrowerSignaturePreviewSignedAtText, setBorrowerSignaturePreviewSignedAtText] = useState('');
     const [borrowerSignatureSubmitted, setBorrowerSignatureSubmitted] = useState(false);
+    const [borrowerSignaturePath, setBorrowerSignaturePath] = useState('');
+    const [borrowerSignatureSurfaceSize, setBorrowerSignatureSurfaceSize] = useState({ width: 900, height: 220 });
     const borrowerSignatureStorageKey = loanJourney?.loanId ? `borrower_signature_${loanJourney.loanId}` : '';
     const borrowerSignatureStepRef = useRef(step);
     const profileStepFetchRef = useRef(false);
@@ -1799,6 +1802,7 @@ function LoanApplication() {
         if (!canvas) return;
         const displayWidth = canvas.offsetWidth || 600;
         const displayHeight = canvas.offsetHeight || 180;
+        setBorrowerSignatureSurfaceSize({ width: displayWidth, height: displayHeight });
         canvas.width = Math.round(displayWidth);
         canvas.height = Math.round(displayHeight);
         const ctx = canvas.getContext('2d');
@@ -1831,6 +1835,9 @@ function LoanApplication() {
             lastX: point.x,
             lastY: point.y
         };
+        const startPath = `M ${point.x} ${point.y}`;
+        borrowerSignaturePathRef.current = startPath;
+        setBorrowerSignaturePath(startPath);
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
         // On the very first stroke, wipe out the placeholder hint text and dashed border
@@ -1859,6 +1866,9 @@ function LoanApplication() {
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
         setBorrowerSignaturePresent(true);
+        const nextPath = `${borrowerSignaturePathRef.current || ''} L ${point.x} ${point.y}`;
+        borrowerSignaturePathRef.current = nextPath;
+        setBorrowerSignaturePath(nextPath);
         ctx.lineTo(point.x, point.y);
         ctx.stroke();
         borrowerSignatureStrokeRef.current.lastX = point.x;
@@ -1877,6 +1887,8 @@ function LoanApplication() {
     }, []);
     const clearBorrowerSignature = () => {
         borrowerSignatureDataRef.current = ''; // clear saved strokes before redrawing
+        borrowerSignaturePathRef.current = '';
+        setBorrowerSignaturePath('');
         setBorrowerSignaturePresent(false);
         setBorrowerSignaturePreviewDataUrl('');
         setBorrowerSignaturePreviewSignedAtText('');
@@ -1961,65 +1973,19 @@ function LoanApplication() {
     }, [step, borrowerSignatureSubmitted, startBorrowerSignatureStroke, continueBorrowerSignatureStroke, endBorrowerSignatureStroke]);
     const captureBorrowerSignatureDataUrl = () => {
         const canvas = borrowerSignatureCanvasRef.current;
-        if (!canvas || !borrowerSignaturePresent) return '';
+        const path = String(borrowerSignaturePathRef.current || borrowerSignaturePath || '').trim();
+        if (!canvas || !borrowerSignaturePresent || !path) return '';
 
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return canvas.toDataURL('image/png');
+        const width = Math.max(1, Math.round(borrowerSignatureSurfaceSize.width || canvas.offsetWidth || 600));
+        const height = Math.max(1, Math.round(borrowerSignatureSurfaceSize.height || canvas.offsetHeight || 220));
+        const svg = `
+            <svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+                <rect width="100%" height="100%" fill="#ffffff" />
+                <path d="${path}" fill="none" stroke="#0f172a" stroke-width="${Math.max(2, width / 220)}" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+        `.trim();
 
-        const { width, height } = canvas;
-        const imageData = ctx.getImageData(0, 0, width, height);
-        const data = imageData.data;
-
-        // Signature ink color is #0f172a = rgb(15,23,42) — all channels < 128.
-        // Dashed border is #cbd5e1 = rgb(203,213,225) — all channels > 128.
-        // Watermark text is #94a3b8 = rgb(148,163,184) — all channels > 128.
-        // So: a pixel is "ink" only if ALL three channels are below 128.
-        const isInk = (r, g, b) => r < 128 && g < 128 && b < 128;
-
-        // Find tight bounding box of actual ink strokes only
-        let minX = width, minY = height, maxX = 0, maxY = 0;
-        for (let y = 0; y < height; y++) {
-            for (let x = 0; x < width; x++) {
-                const idx = (y * width + x) * 4;
-                if (isInk(data[idx], data[idx + 1], data[idx + 2])) {
-                    if (x < minX) minX = x;
-                    if (x > maxX) maxX = x;
-                    if (y < minY) minY = y;
-                    if (y > maxY) maxY = y;
-                }
-            }
-        }
-
-        // No ink found — nothing to capture
-        if (minX >= maxX || minY >= maxY) return '';
-
-        // Add small padding around the strokes
-        const pad = Math.max(10, Math.round(width * 0.02));
-        const cropX = Math.max(0, minX - pad);
-        const cropY = Math.max(0, minY - pad);
-        const cropW = Math.min(width, maxX + pad) - cropX;
-        const cropH = Math.min(height, maxY + pad) - cropY;
-
-        // Render cropped region onto a transparent off-screen canvas
-        const offscreen = document.createElement('canvas');
-        offscreen.width = cropW;
-        offscreen.height = cropH;
-        const offCtx = offscreen.getContext('2d');
-        if (!offCtx) return canvas.toDataURL('image/png');
-
-        offCtx.drawImage(canvas, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
-
-        // Remove everything that is NOT dark ink — border, watermark, white bg all become transparent
-        const croppedData = offCtx.getImageData(0, 0, cropW, cropH);
-        const cd = croppedData.data;
-        for (let i = 0; i < cd.length; i += 4) {
-            if (!isInk(cd[i], cd[i + 1], cd[i + 2])) {
-                cd[i + 3] = 0; // transparent — removes border + watermark + background
-            }
-        }
-        offCtx.putImageData(croppedData, 0, 0);
-
-        return offscreen.toDataURL('image/png');
+        return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
     };
     useEffect(() => {
         if (step !== 6) return undefined;
@@ -2036,6 +2002,8 @@ function LoanApplication() {
             setBorrowerSignaturePreviewDataUrl('');
             setBorrowerSignaturePreviewSignedAtText('');
             borrowerSignatureDataRef.current = '';
+            borrowerSignaturePathRef.current = '';
+            setBorrowerSignaturePath('');
             borrowerSignatureStrokeRef.current = { drawing: false, lastX: 0, lastY: 0 };
             window.setTimeout(() => drawBorrowerSignatureCanvas(), 0);
         }
@@ -5711,25 +5679,67 @@ function LoanApplication() {
                                 </div>
                                 {!borrowerSignatureSubmitted ? (
                                     <>
-                                        <canvas
-                                            ref={borrowerSignatureCanvasRef}
-                                            width={900}
-                                            height={220}
-                                            draggable={false}
+                                        <div
                                             style={{
+                                                position: 'relative',
                                                 width: '100%',
                                                 height: '220px',
                                                 border: '1px solid #cbd5e1',
                                                 borderRadius: '14px',
-                                                touchAction: 'none',
-                                                userSelect: 'none',
-                                                WebkitUserSelect: 'none',
-                                                WebkitTouchCallout: 'none',
-                                                pointerEvents: 'auto',
-                                                background: '#fff',
-                                                display: 'block'
+                                                overflow: 'hidden',
+                                                background: '#fff'
                                             }}
-                                        />
+                                        >
+                                            <canvas
+                                                ref={borrowerSignatureCanvasRef}
+                                                width={900}
+                                                height={220}
+                                                draggable={false}
+                                                style={{
+                                                    position: 'absolute',
+                                                    inset: 0,
+                                                    width: '100%',
+                                                    height: '100%',
+                                                    touchAction: 'none',
+                                                    userSelect: 'none',
+                                                    WebkitUserSelect: 'none',
+                                                    WebkitTouchCallout: 'none',
+                                                    pointerEvents: 'auto',
+                                                    background: '#fff',
+                                                    display: 'block',
+                                                    opacity: 0.08
+                                                }}
+                                            />
+                                            <svg
+                                                width="100%"
+                                                height="100%"
+                                                viewBox={`0 0 ${Math.max(1, Math.round(borrowerSignatureSurfaceSize.width || 900))} ${Math.max(1, Math.round(borrowerSignatureSurfaceSize.height || 220))}`}
+                                                style={{
+                                                    position: 'absolute',
+                                                    inset: 0,
+                                                    pointerEvents: 'none',
+                                                    display: 'block'
+                                                }}
+                                            >
+                                                <rect
+                                                    x="0"
+                                                    y="0"
+                                                    width={Math.max(1, Math.round(borrowerSignatureSurfaceSize.width || 900))}
+                                                    height={Math.max(1, Math.round(borrowerSignatureSurfaceSize.height || 220))}
+                                                    fill="transparent"
+                                                />
+                                                {borrowerSignaturePath ? (
+                                                    <path
+                                                        d={borrowerSignaturePath}
+                                                        fill="none"
+                                                        stroke="#0f172a"
+                                                        strokeWidth={Math.max(2, Math.round((borrowerSignatureSurfaceSize.width || 900) / 220))}
+                                                        strokeLinecap="round"
+                                                        strokeLinejoin="round"
+                                                    />
+                                                ) : null}
+                                            </svg>
+                                        </div>
                                         <div style={{ marginTop: '8px', color: borrowerSignaturePresent ? '#16a34a' : '#94a3b8', fontSize: '0.9rem', fontWeight: 600 }}>
                                             {borrowerSignaturePresent ? 'Signature ready to submit' : 'Signature pending'}
                                         </div>

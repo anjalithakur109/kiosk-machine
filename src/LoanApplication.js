@@ -1835,7 +1835,7 @@ function LoanApplication() {
             lastX: point.x,
             lastY: point.y
         };
-        const startPath = `M ${point.x} ${point.y}`;
+        const startPath = `M ${point.x} ${point.y} L ${point.x + 0.5} ${point.y + 0.5}`;
         borrowerSignaturePathRef.current = startPath;
         setBorrowerSignaturePath(startPath);
         const ctx = canvas.getContext('2d');

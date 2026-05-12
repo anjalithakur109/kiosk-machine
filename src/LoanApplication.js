@@ -1496,7 +1496,6 @@ function LoanApplication() {
     // Persists drawn strokes as a data URL so re-renders (e.g. consent checkbox toggle) don't wipe the canvas
     const borrowerSignatureDataRef = useRef('');
     const borrowerSignaturePathRef = useRef('');
-    const borrowerSignatureGlobalStrokeListenersRef = useRef(null);
     const digilockerPollingStartedAtRef = useRef(0);
     const digilockerStatusRequestRef = useRef({ inFlight: false, requestId: '' });
     const digilockerTerminalRequestRef = useRef('');
@@ -4387,10 +4386,7 @@ function LoanApplication() {
     };
 
     const handleBorrowerSignatureSubmit = async () => {
-        const saved = await saveBorrowerSignatureAndPreview();
-        if (saved) {
-            continueToPennyDrop();
-        }
+        await saveBorrowerSignatureAndPreview();
     };
 
     const formatINR = (amt) => `₹${Number(amt).toLocaleString('en-IN')}`;
@@ -5585,13 +5581,6 @@ function LoanApplication() {
                                         <div style={{ fontWeight: 800, color: '#0f172a', marginBottom: '4px' }}>Borrower Signature</div>
                                         <div style={{ color: '#64748b', fontSize: '0.95rem' }}>Draw your signature in the box below. It will be saved and printed in the sanction letter.</div>
                                     </div>
-                                    <button
-                                        type="button"
-                                        className="secondary-btn"
-                                        onClick={clearBorrowerSignature}
-                                    >
-                                        Clear
-                                    </button>
                                 </div>
                                 {!borrowerSignatureSubmitted ? (
                                     <>
@@ -5654,6 +5643,25 @@ function LoanApplication() {
                                         <div style={{ marginTop: '8px', color: borrowerSignaturePresent ? '#16a34a' : '#94a3b8', fontSize: '0.9rem', fontWeight: 600 }}>
                                             {borrowerSignaturePresent ? 'Signature ready to submit' : 'Signature pending'}
                                         </div>
+                                        <div style={{ display: 'flex', gap: '12px', marginTop: '14px' }}>
+                                            <button
+                                                type="button"
+                                                className="secondary-btn"
+                                                onClick={clearBorrowerSignature}
+                                                style={{ flex: '0 0 160px' }}
+                                            >
+                                                Clear
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className="action-btn"
+                                                onClick={handleBorrowerSignatureSubmit}
+                                                disabled={loading || !borrowerSignaturePresent}
+                                                style={{ flex: 1, marginTop: 0 }}
+                                            >
+                                                {loading ? 'Saving Signature...' : 'Save Signature'}
+                                            </button>
+                                        </div>
                                     </>
                                 ) : (
                                     <>
@@ -5672,6 +5680,25 @@ function LoanApplication() {
                                                 Saved on: {borrowerSignaturePreviewSignedAtText}
                                             </div>
                                         ) : null}
+                                        <div style={{ display: 'flex', gap: '12px', marginTop: '14px' }}>
+                                            <button
+                                                type="button"
+                                                className="secondary-btn"
+                                                onClick={clearBorrowerSignature}
+                                                style={{ flex: '0 0 160px' }}
+                                            >
+                                                Clear
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className="action-btn"
+                                                onClick={continueToPennyDrop}
+                                                disabled={loading}
+                                                style={{ flex: 1, marginTop: 0 }}
+                                            >
+                                                {loading ? 'Recording Sanction Acceptance...' : 'Continue to Penny Drop →'}
+                                            </button>
+                                        </div>
                                     </>
                                 )}
                             </div>
@@ -5728,17 +5755,8 @@ function LoanApplication() {
                             {!borrowerSignatureSubmitted ? (
                                 <>
                                     <p className="final-submission-note">
-                                        Submit the signature first to update the sanction preview.
+                                        Save the signature first to update the sanction preview.
                                     </p>
-                                    <button
-                                        type="button"
-                                        className="action-btn"
-                                        style={{ width: '100%', marginTop: '30px' }}
-                                        onClick={handleBorrowerSignatureSubmit}
-                                        disabled={loading || !borrowerSignaturePresent}
-                                    >
-                                        {loading ? 'Submitting Signature...' : 'Submit Signature & Continue →'}
-                                    </button>
                                 </>
                             ) : (
                                 <>
@@ -5770,16 +5788,6 @@ function LoanApplication() {
                                     <p className="final-submission-note">
                                         Review the signed preview, then continue the journey.
                                     </p>
-
-                                    <button
-                                        type="button"
-                                        className="action-btn"
-                                        style={{ width: '100%', marginTop: '30px' }}
-                                        onClick={continueToPennyDrop}
-                                        disabled={loading}
-                                    >
-                                        {loading ? 'Recording Sanction Acceptance...' : 'Continue to Penny Drop →'}
-                                    </button>
                                 </>
                             )}
                             {renderDashboardSaveButton()}

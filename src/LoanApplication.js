@@ -1963,17 +1963,18 @@ function LoanApplication() {
         }
     }, [step]);
     useEffect(() => {
-        if (step !== 6 || borrowerSignaturePreviewDataUrl || !borrowerSignatureStorageKey) return;
+        if (step !== 6 || borrowerSignatureSubmitted || !borrowerSignatureStorageKey) return;
         try {
             const storedSignature = JSON.parse(localStorage.getItem(borrowerSignatureStorageKey) || 'null');
             if (storedSignature?.dataUrl) {
-                setBorrowerSignaturePreviewDataUrl(storedSignature.dataUrl);
+                borrowerSignatureDataRef.current = storedSignature.dataUrl;
+                setBorrowerSignaturePresent(true);
                 setBorrowerSignaturePreviewSignedAtText(storedSignature.signedAtText || '');
-                setBorrowerSignatureSubmitted(true);
+                window.setTimeout(() => drawBorrowerSignatureCanvas(), 0);
             }
         } catch (_error) {
         }
-    }, [step, borrowerSignatureStorageKey, borrowerSignaturePreviewDataUrl]);
+    }, [step, borrowerSignatureStorageKey, borrowerSignatureSubmitted, drawBorrowerSignatureCanvas]);
     const persistMoneyoneJourneyCallback = useEffectEvent(async ({
         debugEvent = '',
         skipDedupe = false,
@@ -4347,18 +4348,18 @@ function LoanApplication() {
     const saveBorrowerSignatureAndPreview = async () => {
         if (!loanJourney?.loanId) {
             showPopup("Loan ID not found. Please retry verification step.", "error");
-            return;
+            return false;
         }
         if (!sanctionConsent) {
             showPopup("Please provide the consent to continue.", "error");
-            return;
+            return false;
         }
         setLoading(true);
         try {
             const signatureDataUrl = captureBorrowerSignatureDataUrl();
             if (!signatureDataUrl) {
                 showPopup('Please draw your signature in the box before continuing.', 'error');
-                return;
+                return false;
             }
 
             // Demo flow: skip the API call since the demo loanId doesn't exist in the DB
@@ -4379,7 +4380,7 @@ function LoanApplication() {
                     } catch (_error) {}
                 }
                 setPennyDropStatus({ started: false, completed: false, message: '' });
-                return;
+                return true;
             }
 
             const baseUrl = getApiBaseUrl();
@@ -4412,9 +4413,12 @@ function LoanApplication() {
                 }
             }
             setPennyDropStatus({ started: false, completed: false, message: '' });
+            return true;
         } catch (error) {
             console.error('Borrower signature save failed:', error);
+            showPopup('Unable to save the borrower signature right now. Please try again.', 'error');
             setPennyDropStatus({ started: false, completed: false, message: '' });
+            return false;
         } finally {
             setLoading(false);
         }
@@ -4434,7 +4438,10 @@ function LoanApplication() {
     };
 
     const handleBorrowerSignatureSubmit = async () => {
-        await saveBorrowerSignatureAndPreview();
+        const saved = await saveBorrowerSignatureAndPreview();
+        if (saved) {
+            continueToPennyDrop();
+        }
     };
 
     const formatINR = (amt) => `₹${Number(amt).toLocaleString('en-IN')}`;
@@ -5691,7 +5698,7 @@ function LoanApplication() {
                                                 })}
                                         />
                                         <div style={{ marginTop: '8px', color: borrowerSignaturePresent ? '#16a34a' : '#94a3b8', fontSize: '0.9rem', fontWeight: 600 }}>
-                                            {borrowerSignaturePresent ? 'Signature captured' : 'Signature pending'}
+                                            {borrowerSignaturePresent ? 'Signature ready to submit' : 'Signature pending'}
                                         </div>
                                     </>
                                 ) : (
@@ -5776,7 +5783,7 @@ function LoanApplication() {
                                         onClick={handleBorrowerSignatureSubmit}
                                         disabled={loading || !borrowerSignaturePresent}
                                     >
-                                        {loading ? 'Submitting Signature...' : 'Submit Signature →'}
+                                        {loading ? 'Submitting Signature...' : 'Submit Signature & Continue →'}
                                     </button>
                                 </>
                             ) : (

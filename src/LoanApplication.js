@@ -4516,8 +4516,11 @@ function LoanApplication() {
 
     const continueToPennyDrop = () => {
         if (!sanctionConsent) {
-            showPopup("Please provide the consent to continue.", "error");
-            return;
+            if (!borrowerSignatureSubmitted) {
+                showPopup("Please provide the consent to continue.", "error");
+                return;
+            }
+            setSanctionConsent(true);
         }
         if (!borrowerSignatureSubmitted) {
             showPopup('Please save the borrower signature before continuing.', 'error');

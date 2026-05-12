@@ -4382,6 +4382,8 @@ function LoanApplication() {
             return;
         }
         setPennyDropStatus({ started: false, completed: false, message: '' });
+        setBorrowerSignatureSubmitted(true);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
         setStep(7);
     };
 
@@ -5797,6 +5799,28 @@ function LoanApplication() {
 
                 {step === 7 && (
                     <div className="penny-drop-section" style={{ textAlign: 'center', padding: '40px 0' }}>
+                        {borrowerSignaturePreviewDataUrl ? (
+                            <div style={{ maxWidth: '640px', margin: '0 auto 20px', padding: '16px', borderRadius: '18px', border: '1px solid #e2e8f0', background: '#fff', textAlign: 'left' }}>
+                                <div style={{ fontWeight: 800, color: '#0f172a', marginBottom: '8px' }}>Borrower Signature Saved</div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap' }}>
+                                    <div style={{ flex: '1 1 220px', minWidth: '220px', minHeight: '120px', border: '1px solid #cbd5e1', borderRadius: '14px', background: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '12px' }}>
+                                        <img
+                                            src={borrowerSignaturePreviewDataUrl}
+                                            alt="Borrower signature preview"
+                                            style={{ maxWidth: '100%', maxHeight: '100px', objectFit: 'contain', display: 'block' }}
+                                        />
+                                    </div>
+                                    <div style={{ flex: '1 1 220px', minWidth: '220px' }}>
+                                        <div style={{ color: '#16a34a', fontWeight: 700, marginBottom: '4px' }}>Signature captured</div>
+                                        {borrowerSignaturePreviewSignedAtText ? (
+                                            <div style={{ color: '#64748b', fontSize: '0.9rem' }}>
+                                                Saved on: {borrowerSignaturePreviewSignedAtText}
+                                            </div>
+                                        ) : null}
+                                    </div>
+                                </div>
+                            </div>
+                        ) : null}
                         <div className="spinner" style={{ margin: '0 auto 30px', width: '60px', height: '60px', borderWidth: '5px' }}></div>
                         <h3>Penny Drop Verification</h3>
                         <p style={{ color: '#64748b', maxWidth: '400px', margin: '15px auto' }}>

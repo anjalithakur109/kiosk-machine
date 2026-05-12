@@ -1493,8 +1493,6 @@ function LoanApplication() {
     const salaryNotFoundLogoutTimerRef = useRef(null);
     const borrowerSignatureCanvasRef = useRef(null);
     const borrowerSignatureStrokeRef = useRef({ drawing: false, lastX: 0, lastY: 0 });
-    const borrowerSignatureInputModeRef = useRef('');
-    const borrowerSignatureGlobalListenersRef = useRef(false);
     // Persists drawn strokes as a data URL so re-renders (e.g. consent checkbox toggle) don't wipe the canvas
     const borrowerSignatureDataRef = useRef('');
     const digilockerPollingStartedAtRef = useRef(0);
@@ -1826,11 +1824,11 @@ function LoanApplication() {
         const point = getBorrowerSignaturePoint(event);
         if (!canvas || !point) return;
         if (point.x < 0 || point.y < 0 || point.x > canvas.width || point.y > canvas.height) return;
-        borrowerSignatureInputModeRef.current = event.type.startsWith('touch') ? 'touch' : 'pointer';
         setBorrowerSignaturePreviewDataUrl('');
         setBorrowerSignaturePreviewSignedAtText('');
         setBorrowerSignatureSubmitted(false);
         setShowSanctionPreview(false);
+        setBorrowerSignaturePresent(true);
         borrowerSignatureStrokeRef.current = {
             drawing: true,
             lastX: point.x,
@@ -1859,8 +1857,6 @@ function LoanApplication() {
     const continueBorrowerSignatureStroke = useCallback((event) => {
         const canvas = borrowerSignatureCanvasRef.current;
         if (!canvas || !borrowerSignatureStrokeRef.current.drawing) return;
-        const inputMode = event.type.startsWith('touch') ? 'touch' : 'pointer';
-        if (borrowerSignatureInputModeRef.current && borrowerSignatureInputModeRef.current !== inputMode) return;
         const point = getBorrowerSignaturePoint(event);
         if (!point) return;
         const ctx = canvas.getContext('2d');
@@ -1872,10 +1868,7 @@ function LoanApplication() {
         borrowerSignatureStrokeRef.current.lastY = point.y;
     }, [getBorrowerSignaturePoint]);
     const endBorrowerSignatureStroke = useCallback((event) => {
-        const inputMode = event?.type?.startsWith('touch') ? 'touch' : 'pointer';
-        if (borrowerSignatureInputModeRef.current && borrowerSignatureInputModeRef.current !== inputMode) return;
         borrowerSignatureStrokeRef.current.drawing = false;
-        borrowerSignatureInputModeRef.current = '';
         // Snapshot the canvas after each stroke so it survives React re-renders
         const canvas = borrowerSignatureCanvasRef.current;
         if (canvas) {
@@ -1887,8 +1880,6 @@ function LoanApplication() {
     }, []);
     const clearBorrowerSignature = () => {
         borrowerSignatureDataRef.current = ''; // clear saved strokes before redrawing
-        borrowerSignatureInputModeRef.current = '';
-        borrowerSignatureGlobalListenersRef.current = false;
         setBorrowerSignaturePresent(false);
         setBorrowerSignaturePreviewDataUrl('');
         setBorrowerSignaturePreviewSignedAtText('');
@@ -1902,52 +1893,6 @@ function LoanApplication() {
         setShowSanctionPreview(false);
         drawBorrowerSignatureCanvas();
     };
-    const attachBorrowerSignatureGlobalListeners = useCallback(() => {
-        if (borrowerSignatureGlobalListenersRef.current) return;
-        const handlePointerMove = (event) => continueBorrowerSignatureStroke(event);
-        const handlePointerUp = (event) => endBorrowerSignatureStroke(event);
-        const handleTouchMove = (event) => {
-            event.preventDefault();
-            continueBorrowerSignatureStroke(event);
-        };
-        const handleTouchEnd = (event) => {
-            event.preventDefault();
-            endBorrowerSignatureStroke(event);
-        };
-        const handleMouseMove = (event) => continueBorrowerSignatureStroke(event);
-        const handleMouseUp = (event) => endBorrowerSignatureStroke(event);
-
-        window.addEventListener('pointermove', handlePointerMove, true);
-        window.addEventListener('pointerup', handlePointerUp, true);
-        window.addEventListener('pointercancel', handlePointerUp, true);
-        window.addEventListener('touchmove', handleTouchMove, { capture: true, passive: false });
-        window.addEventListener('touchend', handleTouchEnd, { capture: true, passive: false });
-        window.addEventListener('touchcancel', handleTouchEnd, { capture: true, passive: false });
-        window.addEventListener('mousemove', handleMouseMove, true);
-        window.addEventListener('mouseup', handleMouseUp, true);
-
-        borrowerSignatureGlobalListenersRef.current = {
-            handlePointerMove,
-            handlePointerUp,
-            handleTouchMove,
-            handleTouchEnd,
-            handleMouseMove,
-            handleMouseUp
-        };
-    }, [continueBorrowerSignatureStroke, endBorrowerSignatureStroke]);
-    const detachBorrowerSignatureGlobalListeners = useCallback(() => {
-        const listeners = borrowerSignatureGlobalListenersRef.current;
-        if (!listeners || listeners === true) return;
-        window.removeEventListener('pointermove', listeners.handlePointerMove, true);
-        window.removeEventListener('pointerup', listeners.handlePointerUp, true);
-        window.removeEventListener('pointercancel', listeners.handlePointerUp, true);
-        window.removeEventListener('touchmove', listeners.handleTouchMove, true);
-        window.removeEventListener('touchend', listeners.handleTouchEnd, true);
-        window.removeEventListener('touchcancel', listeners.handleTouchEnd, true);
-        window.removeEventListener('mousemove', listeners.handleMouseMove, true);
-        window.removeEventListener('mouseup', listeners.handleMouseUp, true);
-        borrowerSignatureGlobalListenersRef.current = false;
-    }, []);
     useEffect(() => {
         const canvas = borrowerSignatureCanvasRef.current;
         if (!canvas || step !== 6 || borrowerSignatureSubmitted) return undefined;
@@ -1955,21 +1900,18 @@ function LoanApplication() {
         const handlePointerDown = (event) => {
             canvas.setPointerCapture?.(event.pointerId);
             startBorrowerSignatureStroke(event);
-            attachBorrowerSignatureGlobalListeners();
         };
         const handlePointerMove = (event) => {
             continueBorrowerSignatureStroke(event);
         };
         const handlePointerUp = (event) => {
             endBorrowerSignatureStroke(event);
-            detachBorrowerSignatureGlobalListeners();
         };
         const handlePointerCancel = (event) => endBorrowerSignatureStroke(event);
 
         const handleTouchStart = (event) => {
             event.preventDefault();
             startBorrowerSignatureStroke(event);
-            attachBorrowerSignatureGlobalListeners();
         };
         const handleTouchMove = (event) => {
             event.preventDefault();
@@ -1978,20 +1920,17 @@ function LoanApplication() {
         const handleTouchEnd = (event) => {
             event.preventDefault();
             endBorrowerSignatureStroke(event);
-            detachBorrowerSignatureGlobalListeners();
         };
         const handleTouchCancel = (event) => endBorrowerSignatureStroke(event);
 
         const handleMouseDown = (event) => {
             startBorrowerSignatureStroke(event);
-            attachBorrowerSignatureGlobalListeners();
         };
         const handleMouseMove = (event) => {
             continueBorrowerSignatureStroke(event);
         };
         const handleMouseUp = (event) => {
             endBorrowerSignatureStroke(event);
-            detachBorrowerSignatureGlobalListeners();
         };
         const handleMouseLeave = (event) => endBorrowerSignatureStroke(event);
 
@@ -2021,9 +1960,8 @@ function LoanApplication() {
             canvas.removeEventListener('mousemove', handleMouseMove);
             canvas.removeEventListener('mouseup', handleMouseUp);
             canvas.removeEventListener('mouseleave', handleMouseLeave);
-            detachBorrowerSignatureGlobalListeners();
         };
-    }, [step, borrowerSignatureSubmitted, attachBorrowerSignatureGlobalListeners, detachBorrowerSignatureGlobalListeners, startBorrowerSignatureStroke, continueBorrowerSignatureStroke, endBorrowerSignatureStroke]);
+    }, [step, borrowerSignatureSubmitted, startBorrowerSignatureStroke, continueBorrowerSignatureStroke, endBorrowerSignatureStroke]);
     const captureBorrowerSignatureDataUrl = () => {
         const canvas = borrowerSignatureCanvasRef.current;
         if (!canvas || !borrowerSignaturePresent) return '';
@@ -2099,7 +2037,6 @@ function LoanApplication() {
             setBorrowerSignaturePreviewDataUrl('');
             setBorrowerSignaturePreviewSignedAtText('');
             borrowerSignatureDataRef.current = '';
-            borrowerSignatureInputModeRef.current = '';
             borrowerSignatureStrokeRef.current = { drawing: false, lastX: 0, lastY: 0 };
             window.setTimeout(() => drawBorrowerSignatureCanvas(), 0);
         }

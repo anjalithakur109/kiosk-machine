@@ -1899,6 +1899,53 @@ function LoanApplication() {
         setShowSanctionPreview(false);
         drawBorrowerSignatureCanvas();
     };
+    useEffect(() => {
+        const canvas = borrowerSignatureCanvasRef.current;
+        if (!canvas || step !== 6 || borrowerSignatureSubmitted) return undefined;
+
+        const handlePointerDown = (event) => {
+            canvas.setPointerCapture?.(event.pointerId);
+            startBorrowerSignatureStroke(event);
+        };
+        const handlePointerMove = (event) => {
+            continueBorrowerSignatureStroke(event);
+        };
+        const handlePointerUp = (event) => {
+            endBorrowerSignatureStroke(event);
+        };
+        const handlePointerCancel = (event) => endBorrowerSignatureStroke(event);
+
+        const handleMouseDown = (event) => {
+            startBorrowerSignatureStroke(event);
+        };
+        const handleMouseMove = (event) => {
+            continueBorrowerSignatureStroke(event);
+        };
+        const handleMouseUp = (event) => {
+            endBorrowerSignatureStroke(event);
+        };
+        const handleMouseLeave = (event) => endBorrowerSignatureStroke(event);
+
+        canvas.addEventListener('pointerdown', handlePointerDown, { passive: false });
+        canvas.addEventListener('pointermove', handlePointerMove, { passive: false });
+        canvas.addEventListener('pointerup', handlePointerUp, { passive: false });
+        canvas.addEventListener('pointercancel', handlePointerCancel, { passive: false });
+        canvas.addEventListener('mousedown', handleMouseDown, false);
+        canvas.addEventListener('mousemove', handleMouseMove, false);
+        canvas.addEventListener('mouseup', handleMouseUp, false);
+        canvas.addEventListener('mouseleave', handleMouseLeave, false);
+
+        return () => {
+            canvas.removeEventListener('pointerdown', handlePointerDown);
+            canvas.removeEventListener('pointermove', handlePointerMove);
+            canvas.removeEventListener('pointerup', handlePointerUp);
+            canvas.removeEventListener('pointercancel', handlePointerCancel);
+            canvas.removeEventListener('mousedown', handleMouseDown);
+            canvas.removeEventListener('mousemove', handleMouseMove);
+            canvas.removeEventListener('mouseup', handleMouseUp);
+            canvas.removeEventListener('mouseleave', handleMouseLeave);
+        };
+    }, [step, borrowerSignatureSubmitted, startBorrowerSignatureStroke, continueBorrowerSignatureStroke, endBorrowerSignatureStroke]);
     const captureBorrowerSignatureDataUrl = () => {
         const canvas = borrowerSignatureCanvasRef.current;
         if (!canvas || !borrowerSignaturePresent) return '';
@@ -5668,33 +5715,6 @@ function LoanApplication() {
                                                 background: '#fff',
                                                 display: 'block'
                                             }}
-                                            onPointerDown={(event) => {
-                                                if (typeof event.preventDefault === 'function') event.preventDefault();
-                                                event.currentTarget.setPointerCapture?.(event.pointerId);
-                                                startBorrowerSignatureStroke(event);
-                                            }}
-                                            onPointerMove={(event) => {
-                                                if (typeof event.preventDefault === 'function') event.preventDefault();
-                                                continueBorrowerSignatureStroke(event);
-                                            }}
-                                            onPointerUp={(event) => {
-                                                if (typeof event.preventDefault === 'function') event.preventDefault();
-                                                endBorrowerSignatureStroke(event);
-                                            }}
-                                            onPointerCancel={(event) => endBorrowerSignatureStroke(event)}
-                                            onTouchStart={(event) => {
-                                                if (typeof event.preventDefault === 'function') event.preventDefault();
-                                                startBorrowerSignatureStroke(event);
-                                            }}
-                                            onTouchMove={(event) => {
-                                                if (typeof event.preventDefault === 'function') event.preventDefault();
-                                                continueBorrowerSignatureStroke(event);
-                                            }}
-                                            onTouchEnd={(event) => {
-                                                if (typeof event.preventDefault === 'function') event.preventDefault();
-                                                endBorrowerSignatureStroke(event);
-                                            }}
-                                            onTouchCancel={(event) => endBorrowerSignatureStroke(event)}
                                         />
                                         <div style={{ marginTop: '8px', color: borrowerSignaturePresent ? '#16a34a' : '#94a3b8', fontSize: '0.9rem', fontWeight: 600 }}>
                                             {borrowerSignaturePresent ? 'Signature ready to submit' : 'Signature pending'}

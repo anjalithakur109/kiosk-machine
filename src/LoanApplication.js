@@ -92,6 +92,7 @@ const DEFAULT_MONEYONE_STATE = {
 
 const MIN_LOAN_TENURE_DAYS = 7;
 const MAX_LOAN_TENURE_DAYS = 45;
+const DEMO_AADHAAR_VERIFICATION_ID = 'DEMO-AADHAAR-VERIFIED';
 
 const clampLoanTenureDays = (value) => {
     const numeric = Number(value || 0);
@@ -615,6 +616,18 @@ const buildDemoLoanJourney = ({ fetchedData, storedUser, principal, tenureDays }
     };
 };
 
+const buildDemoAadhaarDetails = ({ fetchedData, storedUserFullName }) => {
+    const demoName = String(
+        fetchedData?.name
+        || storedUserFullName
+        || 'Demo Disbursal User'
+    ).trim();
+
+    return {
+        name: demoName || 'Demo Disbursal User'
+    };
+};
+
 const getFirstSearchParam = (searchParams, keys = []) => {
     for (const key of keys) {
         const value = String(searchParams.get(key) || '').trim();
@@ -934,6 +947,7 @@ function LoanApplication() {
     const storedUserSnapshotMobile = String(storedUserSnapshot.mobile_number || '').trim();
     const storedUserSnapshotPan = String(storedUserSnapshot.pan_number || '').trim();
     const isDemoDisbursalUser = String(storedUserSnapshot.mobile_number || '').trim() === DEMO_DISBURSAL_MOBILE;
+    const isDemoAadhaarBypassEnabled = isDemoDisbursalFlow && isDemoDisbursalUser;
 
     const [step, setStep] = useState(1);
     const [loading, setLoading] = useState(false);
@@ -1151,6 +1165,56 @@ function LoanApplication() {
         }));
     }, [isDemoDisbursalFlow, isDemoDisbursalUser, fetchedData, requestedAmountFromState, step, storedUserSnapshotEmail, storedUserSnapshotFullName, storedUserSnapshotMobile, storedUserSnapshotPan]);
 
+    const applyDemoAadhaarBypass = useEffectEvent(() => {
+        if (!isDemoAadhaarBypassEnabled || !fetchedData) {
+            return;
+        }
+
+        const demoAadhaarDetails = buildDemoAadhaarDetails({
+            fetchedData,
+            storedUserFullName: storedUserSnapshotFullName
+        });
+        const demoEmail = String(storedUserSnapshotEmail || 'demo.disbursal@finncube.test').trim().toLowerCase();
+
+        setVerificationData((prev) => {
+            const nextRequestId = prev.aadhaarRequestId || DEMO_AADHAAR_VERIFICATION_ID;
+            const nextEmail = prev.officialEmail || demoEmail;
+
+            if (prev.aadhaarRequestId === nextRequestId && prev.officialEmail === nextEmail) {
+                return prev;
+            }
+
+            return {
+                ...prev,
+                aadhaarRequestId: nextRequestId,
+                officialEmail: nextEmail
+            };
+        });
+
+        setAadhaarFetchState((prev) => {
+            if (prev.fetched && prev.details?.name === demoAadhaarDetails.name) {
+                return prev;
+            }
+
+            return {
+                loading: false,
+                fetched: true,
+                details: demoAadhaarDetails
+            };
+        });
+
+        setAadhaarConsent(true);
+        setStep((prevStep) => (prevStep === 5 ? prevStep : 5));
+    });
+
+    useEffect(() => {
+        if (!isDemoAadhaarBypassEnabled || !fetchedData) {
+            return;
+        }
+
+        applyDemoAadhaarBypass();
+    }, [applyDemoAadhaarBypass, fetchedData, isDemoAadhaarBypassEnabled]);
+
     useEffect(() => {
         setSelectedTenure((prev) => {
             const clamped = clampLoanTenureDays(prev);
@@ -1203,7 +1267,10 @@ function LoanApplication() {
 
                 const savedStep = Number(savedState.step || 1);
                 const resumeDisbursement = savedStep >= 8;
-                setStep(resumeDisbursement ? 1 : savedStep || 1);
+                const hydratedStep = isDemoAadhaarBypassEnabled
+                    ? Math.max(5, resumeDisbursement ? 1 : (savedStep || 1))
+                    : (resumeDisbursement ? 1 : savedStep || 1);
+                setStep(hydratedStep);
                 setFetchedData(savedState.fetchedData || null);
                 setVerificationData(savedState.verificationData || DEFAULT_VERIFICATION_DATA);
                 setAadhaarFetchState(savedState.aadhaarFetchState
@@ -1286,7 +1353,7 @@ function LoanApplication() {
         return () => {
             cancelled = true;
         };
-    }, [requestedAmount, loanProgressSaveEnabled, runtimeFeatureConfigReady]);
+    }, [isDemoAadhaarBypassEnabled, requestedAmount, loanProgressSaveEnabled, runtimeFeatureConfigReady]);
 
     useEffect(() => {
         if (!loanProgressSaveEnabled) return;
@@ -4166,6 +4233,11 @@ function LoanApplication() {
 
     const handleAadhaarVerificationContinue = (e) => {
         e.preventDefault();
+        if (isDemoAadhaarBypassEnabled) {
+            applyDemoAadhaarBypass();
+            return;
+        }
+
         const { aadhaarRequestId } = verificationData;
         const officialEmail = String(officialEmailDraft || verificationData.officialEmail || '').trim().toLowerCase();
         const storedUser = JSON.parse(localStorage.getItem('user') || '{}');

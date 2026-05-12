@@ -81,6 +81,19 @@ function registerBankVerificationRoutes(app, deps) {
     return Boolean(normalized) && !PLACEHOLDER_NAMES.has(normalized)
   }
 
+  function isPlaceholderIdentityValue(value) {
+    const normalized = String(value || '').trim().toLowerCase()
+    return !normalized || ['--', 'user', 'customer', 'unknown', 'na', 'n/a'].includes(normalized)
+  }
+
+  function isMeaningfulMobileNumber(value) {
+    return /^\d{10}$/.test(String(value || '').trim())
+  }
+
+  function isMeaningfulPanNumber(value) {
+    return /^[A-Z]{5}[0-9]{4}[A-Z]$/.test(String(value || '').trim().toUpperCase())
+  }
+
   async function resolveKycPanHolderName({ beneficiaryMobile, panNumber }) {
     const normalizedMobile = String(beneficiaryMobile || '').trim()
     const normalizedPan = String(panNumber || '').trim().toUpperCase()
@@ -178,6 +191,27 @@ function registerBankVerificationRoutes(app, deps) {
       email,
       nameFuzzy: 'true',
       nameMatchScore: '0.9'
+    }
+
+    if (
+      !isMeaningfulMobileNumber(beneficiaryMobile)
+      || isPlaceholderIdentityValue(resolvedBeneficiaryName)
+      || !isMeaningfulPanNumber(panNumber)
+    ) {
+      await insertBankVerificationLog(req, {
+        mobileNumber: beneficiaryMobile || null,
+        beneficiaryName: resolvedBeneficiaryName || null,
+        accountLast4: beneficiaryAccount.slice(-4) || null,
+        ifscCode: beneficiaryIFSC || null,
+        requestPayload,
+        responsePayload: {},
+        verificationStatus: 'REJECTED',
+        reason: 'verified_identity_required'
+      })
+      return res.status(400).json({
+        success: false,
+        message: 'Verified mobile number, PAN, and name are required for bank verification.'
+      })
     }
 
     logBankVerificationEvent('triggered', {
@@ -496,6 +530,33 @@ function registerBankVerificationRoutes(app, deps) {
       beneficiaryName,
       email,
       nameFuzzy: true
+    }
+
+    if (
+      !isMeaningfulMobileNumber(beneficiaryMobile)
+      || isPlaceholderIdentityValue(beneficiaryName)
+      || !isMeaningfulPanNumber(panNumber || '')
+    ) {
+      await insertPennyDropLog(req, {
+        userId: null,
+        mobileNumber: beneficiaryMobile || null,
+        panNumber: panNumber || null,
+        accountNumber: beneficiaryAccount || null,
+        ifscCode: beneficiaryIFSC || null,
+        beneficiaryName: beneficiaryName || null,
+        email,
+        userValidationStatus: 'INVALID_USER',
+        pennyDropStatus: 'INVALID',
+        failureStage: 'IDENTITY_VALIDATION',
+        reason: 'Verified mobile number, PAN, and name are required for penny drop',
+        requestPayload,
+        responsePayload: {}
+      })
+      return res.status(400).json({
+        success: false,
+        code: 'IDENTITY_REQUIRED',
+        message: 'Verified mobile number, PAN, and name are required for penny drop'
+      })
     }
 
     try {

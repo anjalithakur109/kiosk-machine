@@ -402,6 +402,42 @@ const PLACEHOLDER_IDENTITY_VALUES = new Set(['', '--', 'user', 'customer']);
 
 const isPlaceholderIdentityValue = (value) => PLACEHOLDER_IDENTITY_VALUES.has(String(value || '').trim().toLowerCase());
 
+const pickFirstRealIdentityValue = (...values) => {
+    for (const value of values.flat()) {
+        const normalized = String(value || '').trim();
+        if (normalized && !isPlaceholderIdentityValue(normalized)) {
+            return normalized;
+        }
+    }
+    return '';
+};
+
+const getResolvedVerifiedIdentity = ({
+    fetchedData = null,
+    storedUserSnapshot = null,
+    aadhaarDetails = null
+} = {}) => {
+    const camsProfile = fetchedData?.camsProfile || {};
+    return {
+        mobile: pickFirstRealIdentityValue(
+            camsProfile.mobileNumber,
+            fetchedData?.mobile,
+            storedUserSnapshot?.mobile_number
+        ),
+        pan: pickFirstRealIdentityValue(
+            camsProfile.panNumber,
+            fetchedData?.pan,
+            storedUserSnapshot?.pan_number
+        ).toUpperCase(),
+        name: pickFirstRealIdentityValue(
+            camsProfile.fullName,
+            aadhaarDetails?.name,
+            fetchedData?.name,
+            storedUserSnapshot?.full_name
+        )
+    };
+};
+
 const buildMoneyoneAccountFromCamsProfile = (camsProfile) => {
     if (!camsProfile?.accountNumberMasked) return null;
     const accountLast4 = String(camsProfile.accountLast4 || '').trim() || getLast4FromMaskedAccount(camsProfile.accountNumberMasked);
@@ -3606,6 +3642,11 @@ function LoanApplication() {
             setLoading(true);
             try {
                 const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+                const resolvedIdentity = getResolvedVerifiedIdentity({
+                    fetchedData,
+                    storedUserSnapshot: storedUser,
+                    aadhaarDetails: aadhaarFetchState.details
+                });
                 const baseUrl = getApiBaseUrl();
                 const response = await fetch(`${baseUrl}/api/penny-drop`, {
                     method: 'POST',
@@ -3613,10 +3654,10 @@ function LoanApplication() {
                     body: JSON.stringify({
                         beneficiaryAccount: bankDetails.accountNumber,
                         beneficiaryIFSC: bankDetails.ifscCode,
-                        beneficiaryMobile: storedUser.mobile_number || fetchedData?.mobile || '',
-                        beneficiaryName: fetchedData?.name || storedUser.full_name || '',
+                        beneficiaryMobile: resolvedIdentity.mobile,
+                        beneficiaryName: resolvedIdentity.name,
                         email: storedUser.email || '',
-                        panNumber: storedUser.pan_number || fetchedData?.pan || ''
+                        panNumber: resolvedIdentity.pan
                     })
                 });
                 const data = await response.json();
@@ -3638,7 +3679,7 @@ function LoanApplication() {
         };
 
         runPennyDrop();
-    }, [step, pennyDropStatus.started, pennyDropStatus.completed, bankDetails.accountNumber, bankDetails.ifscCode, fetchedData, expectedAccountLast4, validateEnteredAccountAgainstCamsEvent, isDemoDisbursalUser]);
+    }, [step, pennyDropStatus.started, pennyDropStatus.completed, bankDetails.accountNumber, bankDetails.ifscCode, fetchedData, aadhaarFetchState.details, expectedAccountLast4, validateEnteredAccountAgainstCamsEvent, isDemoDisbursalUser]);
 
     // Celebration effect for final step
     useEffect(() => {
@@ -3712,9 +3753,14 @@ function LoanApplication() {
         setBankDetailsError('');
         const accountNumber = String(bankDetails.accountNumber || '').trim();
         const ifscCode = String(bankDetails.ifscCode || '').trim().toUpperCase();
-        const beneficiaryMobile = String(storedUserSnapshot.mobile_number || fetchedData?.mobile || '').trim();
-        const beneficiaryPan = String(storedUserSnapshot.pan_number || fetchedData?.pan || '').trim().toUpperCase();
-        const beneficiaryName = String(fetchedData?.name || storedUserSnapshot.full_name || '').trim();
+        const resolvedIdentity = getResolvedVerifiedIdentity({
+            fetchedData,
+            storedUserSnapshot,
+            aadhaarDetails: aadhaarFetchState.details
+        });
+        const beneficiaryMobile = resolvedIdentity.mobile;
+        const beneficiaryPan = resolvedIdentity.pan;
+        const beneficiaryName = resolvedIdentity.name;
 
         if (!accountNumber && !ifscCode) {
             setBankDetailsError("Please enter salaried account number and IFSC code.");

@@ -5781,7 +5781,7 @@ function LoanApplication() {
                                                     pointerEvents: 'auto',
                                                     background: '#fff',
                                                     display: 'block',
-                                                    opacity: 0.08
+                                                    cursor: 'crosshair'
                                                 }}
                                             />
                                             <svg

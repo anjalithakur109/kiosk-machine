@@ -2543,7 +2543,9 @@ function LoanApplication() {
                         ...prev,
                         ifscCode: latestLoanJourney.ifscCode || latestLoanJourney.ifsc_code || prev.ifscCode || ''
                     }));
-                    setStep(6);
+                    if (step < 6) {
+                        setStep(6);
+                    }
                 }
                 if (camsProfile?.accountNumberMasked) {
                     setMoneyOneState((prev) => {

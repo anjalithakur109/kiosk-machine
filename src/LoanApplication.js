@@ -1683,7 +1683,22 @@ function LoanApplication() {
 
     const validateEnteredAccountAgainstCams = () => {
         if (!expectedAccountLast4Candidates.length) return true;
-        const enteredLast4 = normalizeAccountLast4(bankDetails.accountNumber);
+        const hasVerifiedAaBankMatch = Boolean(
+            String(fetchedData?.aaStatus?.status || '').trim().toUpperCase() === 'VERIFIED'
+            && (
+                moneyOneState.selectedAccount?.maskedAccountNumber
+                || moneyOneState.accounts.some((account) => String(account?.maskedAccountNumber || '').trim())
+                || fetchedData?.camsProfile?.accountNumberMasked
+                || savedBankSuggestion?.accountNumber
+            )
+        );
+        if (hasVerifiedAaBankMatch) return true;
+        const enteredLast4 = normalizeAccountLast4(
+            bankDetails.accountNumber
+            || savedBankSuggestion?.accountNumber
+            || loanJourney?.accountNumber
+            || ''
+        );
         if (enteredLast4 && expectedAccountLast4Candidates.includes(enteredLast4)) return true;
         showPopup(
             expectedAccountLast4Candidates.length === 1

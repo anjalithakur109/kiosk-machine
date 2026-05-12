@@ -1493,6 +1493,7 @@ function LoanApplication() {
     const salaryNotFoundLogoutTimerRef = useRef(null);
     const borrowerSignatureCanvasRef = useRef(null);
     const borrowerSignatureStrokeRef = useRef({ drawing: false, lastX: 0, lastY: 0 });
+    const borrowerSignatureInputModeRef = useRef('');
     // Persists drawn strokes as a data URL so re-renders (e.g. consent checkbox toggle) don't wipe the canvas
     const borrowerSignatureDataRef = useRef('');
     const digilockerPollingStartedAtRef = useRef(0);
@@ -1514,7 +1515,6 @@ function LoanApplication() {
     const [borrowerSignaturePreviewSignedAtText, setBorrowerSignaturePreviewSignedAtText] = useState('');
     const [borrowerSignatureSubmitted, setBorrowerSignatureSubmitted] = useState(false);
     const borrowerSignatureStorageKey = loanJourney?.loanId ? `borrower_signature_${loanJourney.loanId}` : '';
-    const supportsPointerEvents = typeof window !== 'undefined' && 'PointerEvent' in window;
     const profileStepFetchRef = useRef(false);
     const bankStepSyncRef = useRef(false);
     const accountFieldRef = useRef(null);
@@ -1821,6 +1821,9 @@ function LoanApplication() {
         };
     }, []);
     const startBorrowerSignatureStroke = useCallback((event) => {
+        const inputMode = event.type.startsWith('touch') ? 'touch' : 'pointer';
+        if (borrowerSignatureInputModeRef.current && borrowerSignatureInputModeRef.current !== inputMode) return;
+        borrowerSignatureInputModeRef.current = inputMode;
         const canvas = borrowerSignatureCanvasRef.current;
         const point = getBorrowerSignaturePoint(event);
         if (!canvas || !point) return;
@@ -1852,6 +1855,8 @@ function LoanApplication() {
         ctx.moveTo(point.x, point.y);
     }, [getBorrowerSignaturePoint]);
     const continueBorrowerSignatureStroke = useCallback((event) => {
+        const inputMode = event.type.startsWith('touch') ? 'touch' : 'pointer';
+        if (borrowerSignatureInputModeRef.current && borrowerSignatureInputModeRef.current !== inputMode) return;
         const canvas = borrowerSignatureCanvasRef.current;
         if (!canvas || !borrowerSignatureStrokeRef.current.drawing) return;
         const point = getBorrowerSignaturePoint(event);
@@ -1864,8 +1869,11 @@ function LoanApplication() {
         borrowerSignatureStrokeRef.current.lastX = point.x;
         borrowerSignatureStrokeRef.current.lastY = point.y;
     }, [getBorrowerSignaturePoint]);
-    const endBorrowerSignatureStroke = useCallback(() => {
+    const endBorrowerSignatureStroke = useCallback((event) => {
+        const inputMode = event?.type?.startsWith('touch') ? 'touch' : 'pointer';
+        if (borrowerSignatureInputModeRef.current && borrowerSignatureInputModeRef.current !== inputMode) return;
         borrowerSignatureStrokeRef.current.drawing = false;
+        borrowerSignatureInputModeRef.current = '';
         // Snapshot the canvas after each stroke so it survives React re-renders
         const canvas = borrowerSignatureCanvasRef.current;
         if (canvas) {
@@ -1877,6 +1885,7 @@ function LoanApplication() {
     }, []);
     const clearBorrowerSignature = () => {
         borrowerSignatureDataRef.current = ''; // clear saved strokes before redrawing
+        borrowerSignatureInputModeRef.current = '';
         setBorrowerSignaturePresent(false);
         setBorrowerSignaturePreviewDataUrl('');
         setBorrowerSignaturePreviewSignedAtText('');
@@ -1960,21 +1969,16 @@ function LoanApplication() {
     useEffect(() => {
         if (step === 6) {
             setShowSanctionPreview(false);
+            setBorrowerSignaturePresent(false);
+            setBorrowerSignatureSubmitted(false);
+            setBorrowerSignaturePreviewDataUrl('');
+            setBorrowerSignaturePreviewSignedAtText('');
+            borrowerSignatureDataRef.current = '';
+            borrowerSignatureInputModeRef.current = '';
+            borrowerSignatureStrokeRef.current = { drawing: false, lastX: 0, lastY: 0 };
+            window.setTimeout(() => drawBorrowerSignatureCanvas(), 0);
         }
-    }, [step]);
-    useEffect(() => {
-        if (step !== 6 || borrowerSignatureSubmitted || !borrowerSignatureStorageKey) return;
-        try {
-            const storedSignature = JSON.parse(localStorage.getItem(borrowerSignatureStorageKey) || 'null');
-            if (storedSignature?.dataUrl) {
-                borrowerSignatureDataRef.current = storedSignature.dataUrl;
-                setBorrowerSignaturePresent(true);
-                setBorrowerSignaturePreviewSignedAtText(storedSignature.signedAtText || '');
-                window.setTimeout(() => drawBorrowerSignatureCanvas(), 0);
-            }
-        } catch (_error) {
-        }
-    }, [step, borrowerSignatureStorageKey, borrowerSignatureSubmitted, drawBorrowerSignatureCanvas]);
+    }, [step, drawBorrowerSignatureCanvas]);
     const persistMoneyoneJourneyCallback = useEffectEvent(async ({
         debugEvent = '',
         skipDedupe = false,
@@ -5664,38 +5668,33 @@ function LoanApplication() {
                                                 background: '#fff',
                                                 display: 'block'
                                             }}
-                                            {...(supportsPointerEvents
-                                                ? {
-                                                    onPointerDown: (event) => {
-                                                        if (typeof event.preventDefault === 'function') event.preventDefault();
-                                                        event.currentTarget.setPointerCapture?.(event.pointerId);
-                                                        startBorrowerSignatureStroke(event);
-                                                    },
-                                                    onPointerMove: (event) => {
-                                                        if (typeof event.preventDefault === 'function') event.preventDefault();
-                                                        continueBorrowerSignatureStroke(event);
-                                                    },
-                                                    onPointerUp: (event) => {
-                                                        if (typeof event.preventDefault === 'function') event.preventDefault();
-                                                        endBorrowerSignatureStroke(event);
-                                                    },
-                                                    onPointerCancel: () => endBorrowerSignatureStroke()
-                                                }
-                                                : {
-                                                    onTouchStart: (event) => {
-                                                        if (typeof event.preventDefault === 'function') event.preventDefault();
-                                                        startBorrowerSignatureStroke(event);
-                                                    },
-                                                    onTouchMove: (event) => {
-                                                        if (typeof event.preventDefault === 'function') event.preventDefault();
-                                                        continueBorrowerSignatureStroke(event);
-                                                    },
-                                                    onTouchEnd: (event) => {
-                                                        if (typeof event.preventDefault === 'function') event.preventDefault();
-                                                        endBorrowerSignatureStroke(event);
-                                                    },
-                                                    onTouchCancel: () => endBorrowerSignatureStroke()
-                                                })}
+                                            onPointerDown={(event) => {
+                                                if (typeof event.preventDefault === 'function') event.preventDefault();
+                                                event.currentTarget.setPointerCapture?.(event.pointerId);
+                                                startBorrowerSignatureStroke(event);
+                                            }}
+                                            onPointerMove={(event) => {
+                                                if (typeof event.preventDefault === 'function') event.preventDefault();
+                                                continueBorrowerSignatureStroke(event);
+                                            }}
+                                            onPointerUp={(event) => {
+                                                if (typeof event.preventDefault === 'function') event.preventDefault();
+                                                endBorrowerSignatureStroke(event);
+                                            }}
+                                            onPointerCancel={(event) => endBorrowerSignatureStroke(event)}
+                                            onTouchStart={(event) => {
+                                                if (typeof event.preventDefault === 'function') event.preventDefault();
+                                                startBorrowerSignatureStroke(event);
+                                            }}
+                                            onTouchMove={(event) => {
+                                                if (typeof event.preventDefault === 'function') event.preventDefault();
+                                                continueBorrowerSignatureStroke(event);
+                                            }}
+                                            onTouchEnd={(event) => {
+                                                if (typeof event.preventDefault === 'function') event.preventDefault();
+                                                endBorrowerSignatureStroke(event);
+                                            }}
+                                            onTouchCancel={(event) => endBorrowerSignatureStroke(event)}
                                         />
                                         <div style={{ marginTop: '8px', color: borrowerSignaturePresent ? '#16a34a' : '#94a3b8', fontSize: '0.9rem', fontWeight: 600 }}>
                                             {borrowerSignaturePresent ? 'Signature ready to submit' : 'Signature pending'}

@@ -374,6 +374,20 @@ const getLast4FromMaskedAccount = (value) => {
 
 const normalizeAccountLast4 = (value) => String(value || '').replace(/\D/g, '').slice(-4);
 
+const getExpectedAccountLast4Candidates = ({ selectedAccount = null, accounts = [], camsProfile = null, savedBankSuggestion = null } = {}) => {
+    const candidates = [
+        selectedAccount?.maskedAccountNumber,
+        ...(Array.isArray(accounts) ? accounts.map((account) => account?.maskedAccountNumber) : []),
+        camsProfile?.accountNumberMasked,
+        camsProfile?.accountLast4,
+        savedBankSuggestion?.accountNumber
+    ]
+        .map(normalizeAccountLast4)
+        .filter(Boolean);
+
+    return [...new Set(candidates)];
+};
+
 const isWithinLast24Hours = (value) => {
     if (!value) return false;
     const parsed = new Date(value);
@@ -1616,12 +1630,13 @@ function LoanApplication() {
     const bankStepSyncRef = useRef(false);
     const accountFieldRef = useRef(null);
     const ifscFieldRef = useRef(null);
-    const expectedAccountLast4 = normalizeAccountLast4(
-        moneyOneState.selectedAccount?.maskedAccountNumber
-        || fetchedData?.camsProfile?.accountNumberMasked
-        || fetchedData?.camsProfile?.accountLast4
-        || ''
-    );
+    const expectedAccountLast4Candidates = getExpectedAccountLast4Candidates({
+        selectedAccount: moneyOneState.selectedAccount,
+        accounts: moneyOneState.accounts,
+        camsProfile: fetchedData?.camsProfile,
+        savedBankSuggestion
+    });
+    const expectedAccountLast4 = expectedAccountLast4Candidates[0] || '';
     const displayMobileNumber = String(fetchedData?.mobile || '').trim();
     const displayPanNumber = String(fetchedData?.pan || '').trim().toUpperCase();
     const hasStoredAadhaarVerification = Boolean(
@@ -1631,10 +1646,15 @@ function LoanApplication() {
     const isAadhaarVerified = Boolean(hasStoredAadhaarVerification);
 
     const validateEnteredAccountAgainstCams = () => {
-        if (!expectedAccountLast4) return true;
+        if (!expectedAccountLast4Candidates.length) return true;
         const enteredLast4 = normalizeAccountLast4(bankDetails.accountNumber);
-        if (enteredLast4 && enteredLast4 === expectedAccountLast4) return true;
-        showPopup(`Please enter the correct account number ending with ${expectedAccountLast4}.`, "error");
+        if (enteredLast4 && expectedAccountLast4Candidates.includes(enteredLast4)) return true;
+        showPopup(
+            expectedAccountLast4Candidates.length === 1
+                ? `Please enter the correct account number ending with ${expectedAccountLast4}.`
+                : "Please enter the correct bank account number for one of your verified linked accounts.",
+            "error"
+        );
         return false;
     };
     const validateEnteredAccountAgainstCamsEvent = useEffectEvent(() => validateEnteredAccountAgainstCams());
@@ -3776,9 +3796,6 @@ function LoanApplication() {
                     handleMoneyoneFetchAccountsEvent();
                 }
             }, 5000);
-            return;
-        }
-        if (!validateEnteredAccountAgainstCams()) {
             return;
         }
         if (!bankConsent) {

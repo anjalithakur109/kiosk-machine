@@ -4459,6 +4459,7 @@ function LoanApplication() {
                 setBorrowerSignaturePreviewDataUrl(signatureDataUrl);
                 setBorrowerSignaturePreviewSignedAtText(demoSignedAtText);
                 setBorrowerSignatureSubmitted(true);
+                setSanctionConsent(true);
                 if (borrowerSignatureStorageKey) {
                     try {
                         localStorage.setItem(
@@ -4488,6 +4489,7 @@ function LoanApplication() {
             setBorrowerSignaturePreviewDataUrl(signatureDataUrl);
             setBorrowerSignaturePreviewSignedAtText(data?.acceptedAtText || '');
             setBorrowerSignatureSubmitted(true);
+            setSanctionConsent(true);
             if (borrowerSignatureStorageKey) {
                 try {
                     localStorage.setItem(

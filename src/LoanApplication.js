@@ -372,6 +372,8 @@ const getLast4FromMaskedAccount = (value) => {
     return tail ? tail[1] : '';
 };
 
+const normalizeAccountLast4 = (value) => String(value || '').replace(/\D/g, '').slice(-4);
+
 const isWithinLast24Hours = (value) => {
     if (!value) return false;
     const parsed = new Date(value);
@@ -1614,9 +1616,12 @@ function LoanApplication() {
     const bankStepSyncRef = useRef(false);
     const accountFieldRef = useRef(null);
     const ifscFieldRef = useRef(null);
-    const expectedAccountLast4 = moneyOneState.selectedAccount?.maskedAccountNumber
-        ? getLast4FromMaskedAccount(moneyOneState.selectedAccount.maskedAccountNumber)
-        : String(fetchedData?.camsProfile?.accountLast4 || '').trim();
+    const expectedAccountLast4 = normalizeAccountLast4(
+        moneyOneState.selectedAccount?.maskedAccountNumber
+        || fetchedData?.camsProfile?.accountNumberMasked
+        || fetchedData?.camsProfile?.accountLast4
+        || ''
+    );
     const displayMobileNumber = String(fetchedData?.mobile || '').trim();
     const displayPanNumber = String(fetchedData?.pan || '').trim().toUpperCase();
     const hasStoredAadhaarVerification = Boolean(
@@ -1627,7 +1632,7 @@ function LoanApplication() {
 
     const validateEnteredAccountAgainstCams = () => {
         if (!expectedAccountLast4) return true;
-        const enteredLast4 = bankDetails.accountNumber.slice(-4);
+        const enteredLast4 = normalizeAccountLast4(bankDetails.accountNumber);
         if (enteredLast4 && enteredLast4 === expectedAccountLast4) return true;
         showPopup(`Please enter the correct account number ending with ${expectedAccountLast4}.`, "error");
         return false;

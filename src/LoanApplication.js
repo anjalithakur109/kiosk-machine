@@ -1821,13 +1821,11 @@ function LoanApplication() {
         };
     }, []);
     const startBorrowerSignatureStroke = useCallback((event) => {
-        const inputMode = event.type.startsWith('touch') ? 'touch' : 'pointer';
-        if (borrowerSignatureInputModeRef.current && borrowerSignatureInputModeRef.current !== inputMode) return;
-        borrowerSignatureInputModeRef.current = inputMode;
         const canvas = borrowerSignatureCanvasRef.current;
         const point = getBorrowerSignaturePoint(event);
         if (!canvas || !point) return;
         if (point.x < 0 || point.y < 0 || point.x > canvas.width || point.y > canvas.height) return;
+        borrowerSignatureInputModeRef.current = event.type.startsWith('touch') ? 'touch' : 'pointer';
         setBorrowerSignaturePreviewDataUrl('');
         setBorrowerSignaturePreviewSignedAtText('');
         setBorrowerSignatureSubmitted(false);
@@ -1853,12 +1851,14 @@ function LoanApplication() {
         ctx.lineCap = 'round';
         ctx.beginPath();
         ctx.moveTo(point.x, point.y);
+        ctx.lineTo(point.x + 0.1, point.y + 0.1);
+        ctx.stroke();
     }, [getBorrowerSignaturePoint]);
     const continueBorrowerSignatureStroke = useCallback((event) => {
-        const inputMode = event.type.startsWith('touch') ? 'touch' : 'pointer';
-        if (borrowerSignatureInputModeRef.current && borrowerSignatureInputModeRef.current !== inputMode) return;
         const canvas = borrowerSignatureCanvasRef.current;
         if (!canvas || !borrowerSignatureStrokeRef.current.drawing) return;
+        const inputMode = event.type.startsWith('touch') ? 'touch' : 'pointer';
+        if (borrowerSignatureInputModeRef.current && borrowerSignatureInputModeRef.current !== inputMode) return;
         const point = getBorrowerSignaturePoint(event);
         if (!point) return;
         const ctx = canvas.getContext('2d');

@@ -3678,7 +3678,13 @@ function LoanApplication() {
             }
         };
 
-        runPennyDrop();
+        const startTimer = window.requestAnimationFrame(() => {
+            runPennyDrop();
+        });
+
+        return () => {
+            window.cancelAnimationFrame(startTimer);
+        };
     }, [step, pennyDropStatus.started, pennyDropStatus.completed, bankDetails.accountNumber, bankDetails.ifscCode, fetchedData, aadhaarFetchState.details, expectedAccountLast4, validateEnteredAccountAgainstCamsEvent, isDemoDisbursalUser]);
 
     // Celebration effect for final step
@@ -4594,6 +4600,7 @@ function LoanApplication() {
             showPopup('Please save the borrower signature before continuing.', 'error');
             return;
         }
+        setShowSanctionPreview(false);
         setPennyDropStatus({ started: false, completed: false, message: '' });
         setStep(7);
         window.requestAnimationFrame(() => {

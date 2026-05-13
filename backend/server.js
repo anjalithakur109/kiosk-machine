@@ -1423,7 +1423,7 @@ function getSanctionRetryDelayMinutes(nextAttemptCount) {
 async function attemptSanctionEmailForLoan(loanId, { recipientEmailOverride = null } = {}) {
     const rows = await db.query(
         `SELECT loan_id, email, mobile_number, customer_name, customer_address, date_of_birth, pan_number, aadhaar_last4,
-                sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days,
+                sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days, selected_tenure_days,
                 total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4,
                 ifsc_code, sanction_letter_html, borrower_signature_data, borrower_signature_signed_at
          FROM loan_journeys
@@ -1465,7 +1465,7 @@ async function attemptSanctionEmailForLoan(loanId, { recipientEmailOverride = nu
         || Math.round(resolvedProcessingFee * GST_ON_FEE_RATE)
         || 0
     );
-    const resolvedTenureDays = Math.max(1, Number(row.tenure_days || DEFAULT_TENURE_DAYS));
+    const resolvedTenureDays = Math.max(1, Number(row.selected_tenure_days || row.tenure_days || DEFAULT_TENURE_DAYS));
     const resolvedTotalInterestCharge = Number.isFinite(Number(row.total_interest_charge)) && Number(row.total_interest_charge) > 0
         ? Number(row.total_interest_charge)
         : (
@@ -4185,7 +4185,7 @@ const buildSanctionLetterTemplateHtml = ({
 };
 const DEFAULT_TENURE_DAYS = 30;
 const DEFAULT_DAILY_INTEREST_RATE = 0.01;
-const DEFAULT_PENAL_INTEREST_RATE = 0.01;
+const DEFAULT_PENAL_INTEREST_RATE = 0.02;
 const loanLedgerService = createLoanLedgerService({
     db,
     defaultPenalInterestRate: DEFAULT_PENAL_INTEREST_RATE
@@ -4462,7 +4462,7 @@ const buildSanctionLetterContent = ({
         ['(u)', 'Repayment Frequency', 'One Time Only'],
         ['(v)', 'Number of installments of Repayment', '1'],
         ['(w)', 'Annual Percentage Rate (APR)', `${aprPercent.toFixed(2)}%`],
-        ['(x)', 'Rate of annualized penal charges in case of delayed payments', 'Double of (l)'],
+        ['(x)', 'Rate of annualized penal charges in case of delayed payments', '2% per day on overdue amount'],
         ['(y)', 'Taxes & Levies', 'The Loan and any other services rendered by the Lender and/ or payments made by the Borrower shall be subject to applicable taxes notified by the government from time to time. The Borrower shall pay all taxes present and future on any transactions undertaken with the Lender.'],
         ['(z)', 'Costs and charges', 'Cheque/electronic Instrument bounce / non-registration of NACH – NA<br />Payment gateway charges for repayment –NA<br />Stamp Duty -NA']
     ];
@@ -5614,7 +5614,7 @@ async function backfillSanctionLetterHtmlTable() {
         const rows = await db.query(
             `SELECT loan_id, user_id, customer_name, customer_address, date_of_birth, email, mobile_number,
                     pan_number, aadhaar_last4, sanctioned_amount, processing_fee, gst_amount, final_disbursement,
-                    tenure_days, total_interest_charge, total_repayment_amount, repayment_date, bank_name,
+                    tenure_days, selected_tenure_days, total_interest_charge, total_repayment_amount, repayment_date, bank_name,
                     account_last4, ifsc_code, borrower_signature_data, borrower_signature_signed_at
              FROM loan_journeys
              WHERE loan_id IS NOT NULL
@@ -5678,7 +5678,7 @@ async function backfillSanctionLetterHtmlTable() {
                 processingFee: resolvedProcessingFee,
                 gstAmount: resolvedGstAmount,
                 finalDisbursement: resolvedFinalDisbursement,
-                tenureDays: row.tenure_days,
+                tenureDays: row.selected_tenure_days || row.tenure_days,
                 totalInterestCharge: resolvedTotalInterestCharge,
                 totalRepaymentAmount: resolvedTotalRepaymentAmount,
                 repaymentDate: row.repayment_date,

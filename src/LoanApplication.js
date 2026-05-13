@@ -206,6 +206,285 @@ const resolveLoanJourneyPrincipalAmount = (loanJourney, { requestedAmount = 0, a
     return toPositiveNumber(approvedLimitAmount) || toPositiveNumber(requestedAmount) || DEFAULT_LOAN_PRINCIPAL_AMOUNT;
 };
 
+const resolveLoanJourneyTenureDays = (loanJourney, fetchedData = null, selectedTenure = null) => {
+    const candidates = [
+        loanJourney?.selectedTenureDays,
+        loanJourney?.selected_tenure_days,
+        loanJourney?.tenureDays,
+        loanJourney?.tenure_days,
+        fetchedData?.latestLoanJourney?.selectedTenureDays,
+        fetchedData?.latestLoanJourney?.selected_tenure_days,
+        fetchedData?.latestLoanJourney?.tenureDays,
+        fetchedData?.latestLoanJourney?.tenure_days,
+        selectedTenure
+    ];
+
+    for (const candidate of candidates) {
+        const numeric = toPositiveNumber(String(candidate ?? '').replace(/\D/g, ''));
+        if (numeric) return clampLoanTenureDays(numeric);
+    }
+
+    return clampLoanTenureDays(30);
+};
+
+const patchSanctionLetterHtmlAmounts = (html, {
+    principalAmount,
+    processingFee,
+    gstAmount,
+    finalDisbursement,
+    totalInterestCharge,
+    totalRepaymentAmount,
+    tenureDays
+}) => {
+    const sourceHtml = String(html || '').trim();
+    if (!sourceHtml) return '';
+
+    const formatPlainAmount = (amount) => Math.round(Number(amount || 0)).toLocaleString('en-IN');
+    const totalFeesAmount = Number(processingFee || 0) + Number(gstAmount || 0);
+    const isBrowserDomAvailable = typeof document !== 'undefined' && typeof document.createElement === 'function';
+
+    const patchUsingRegexFallback = (input) => {
+        const moneyPattern = '(?:₹|Rs\\.?\\s*)';
+        const replaceNearLabel = (value, labels, amount) => {
+            const formattedAmount = formatPlainAmount(amount);
+            for (const label of labels) {
+                const pattern = new RegExp(`(${label})([\\s\\S]{0,180}?${moneyPattern})([\\d,]+(?:\\.\\d+)?)`, 'i');
+                if (pattern.test(value)) {
+                    return value.replace(pattern, (_match, prefix, currency) => `${prefix}${currency}${formattedAmount}`);
+                }
+            }
+            return value;
+        };
+
+        let patchedHtml = input;
+        patchedHtml = replaceNearLabel(patchedHtml, [
+            'loan amount',
+            'sanction loan amount',
+            'sanctioning you an amount of',
+            'amount of'
+        ], principalAmount);
+        patchedHtml = replaceNearLabel(patchedHtml, [
+            'processing fee'
+        ], processingFee);
+        patchedHtml = replaceNearLabel(patchedHtml, [
+            'fees (inr)',
+            'pf + gst (inr)'
+        ], totalFeesAmount);
+        patchedHtml = replaceNearLabel(patchedHtml, [
+            'gst on processing fee',
+            'gst'
+        ], gstAmount);
+        patchedHtml = replaceNearLabel(patchedHtml, [
+            'total fees'
+        ], totalFeesAmount);
+        patchedHtml = replaceNearLabel(patchedHtml, [
+            'net disbursed amount'
+        ], finalDisbursement);
+        patchedHtml = replaceNearLabel(patchedHtml, [
+            'interest till due date',
+            'total interest charge during the entire tenure of the loan',
+            'interest charge during the entire tenure of the loan'
+        ], totalInterestCharge);
+        patchedHtml = replaceNearLabel(patchedHtml, [
+            'total repayment amount'
+        ], totalRepaymentAmount);
+        patchedHtml = replaceNearLabel(patchedHtml, [
+            'repayable (inr)'
+        ], totalRepaymentAmount);
+
+        patchedHtml = patchedHtml.replace(
+            /(Tenure:\s*)(?:\d+\s*days?)/i,
+            (_match, prefix) => `${prefix}${formatPlainAmount(tenureDays)} days`
+        );
+        patchedHtml = patchedHtml.replace(
+            /(Tenure of the Loan \(in Days\)[\s\S]{0,200}?)(\d+)(\s*Days?)/i,
+            (_match, prefix, _value, suffix) => `${prefix}${formatPlainAmount(tenureDays)}${suffix}`
+        );
+
+        return patchedHtml;
+    };
+
+    if (!isBrowserDomAvailable) {
+        return patchUsingRegexFallback(sourceHtml);
+    }
+
+    try {
+        const template = document.createElement('template');
+        template.innerHTML = sourceHtml;
+        const root = template.content;
+        const textNodes = [];
+        const walker = document.createTreeWalker(root, 4);
+        while (walker.nextNode()) {
+            textNodes.push(walker.currentNode);
+        }
+
+        const replaceTextNodes = (replacements) => {
+            for (const textNode of textNodes) {
+                let nextText = String(textNode.nodeValue || '');
+                let changed = false;
+                for (const { pattern, replacement } of replacements) {
+                    const updatedText = nextText.replace(pattern, replacement);
+                    if (updatedText !== nextText) {
+                        nextText = updatedText;
+                        changed = true;
+                    }
+                }
+                if (changed) {
+                    textNode.nodeValue = nextText;
+                }
+            }
+        };
+
+        const normalize = (value) => String(value || '').replace(/\s+/g, ' ').trim().toLowerCase();
+        const rowCellTexts = (row) => Array.from(row.querySelectorAll('td,th')).map((cell) => normalize(cell.textContent));
+
+        const patchLabeledRows = (rules) => {
+            for (const row of Array.from(root.querySelectorAll('tr'))) {
+                const cells = Array.from(row.querySelectorAll('td,th'));
+                if (!cells.length) continue;
+                const texts = rowCellTexts(row);
+                for (const rule of rules) {
+                    if (!rule.matchers.some((matcher) => texts.some(matcher))) {
+                        continue;
+                    }
+                    const lastCell = cells[cells.length - 1];
+                    if (lastCell) {
+                        lastCell.textContent = rule.value;
+                    }
+                    break;
+                }
+            }
+        };
+
+        const patchRepaymentScheduleTables = () => {
+            for (const table of Array.from(root.querySelectorAll('table'))) {
+                const rows = Array.from(table.querySelectorAll('tr'));
+                if (rows.length < 2) continue;
+
+                const headerIndex = rows.findIndex((row) => {
+                    const texts = rowCellTexts(row);
+                    return texts.some((text) => text.includes('principal (inr)'))
+                        && texts.some((text) => text.includes('interest (inr)'))
+                        && texts.some((text) => text.includes('due date'))
+                        && texts.some((text) => text.includes('repayable (inr)'))
+                        && texts.some((text) => text.includes('fees (inr)') || text.includes('pf + gst (inr)'));
+                });
+
+                if (headerIndex < 0) continue;
+                const dataRow = rows[headerIndex + 1];
+                if (!dataRow) continue;
+
+                const cells = Array.from(dataRow.querySelectorAll('td,th'));
+                if (cells.length < 6) continue;
+
+                cells[1].textContent = `Rs. ${formatPlainAmount(principalAmount)}`;
+                cells[2].textContent = `Rs. ${formatPlainAmount(totalInterestCharge)}`;
+                cells[3].textContent = `Rs. ${formatPlainAmount(totalFeesAmount)}`;
+                cells[5].textContent = `Rs. ${formatPlainAmount(totalRepaymentAmount)}`;
+            }
+        };
+
+        patchLabeledRows([
+            {
+                matchers: [
+                    (text) => text.includes('loan amount'),
+                    (text) => text.includes('sanction loan amount'),
+                    (text) => text.includes('sanctioning you an amount of')
+                ],
+                value: `Rs. ${formatPlainAmount(principalAmount)}`
+            },
+            {
+                matchers: [
+                    (text) => text === 'processing fee'
+                ],
+                value: `Rs. ${formatPlainAmount(processingFee)}`
+            },
+            {
+                matchers: [
+                    (text) => text.includes('gst on processing fee'),
+                    (text) => text === 'gst'
+                ],
+                value: `Rs. ${formatPlainAmount(gstAmount)}`
+            },
+            {
+                matchers: [
+                    (text) => text.includes('total fees')
+                ],
+                value: `Rs. ${formatPlainAmount(totalFeesAmount)}`
+            },
+            {
+                matchers: [
+                    (text) => text.includes('net disbursed amount')
+                ],
+                value: `Rs. ${formatPlainAmount(finalDisbursement)}`
+            },
+            {
+                matchers: [
+                    (text) => text.includes('interest till due date'),
+                    (text) => text.includes('total interest charge during the entire tenure of the loan'),
+                    (text) => text.includes('interest charge during the entire tenure of the loan')
+                ],
+                value: `Rs. ${formatPlainAmount(totalInterestCharge)}`
+            },
+            {
+                matchers: [
+                    (text) => text.includes('total repayment amount')
+                ],
+                value: `Rs. ${formatPlainAmount(totalRepaymentAmount)}`
+            },
+            {
+                matchers: [
+                    (text) => text.includes('tenure of the loan (in days)')
+                ],
+                value: `${formatPlainAmount(tenureDays)} Days`
+            }
+        ]);
+
+        patchRepaymentScheduleTables();
+
+        replaceTextNodes([
+            {
+                pattern: /(\bLoan Amount:\s*Rs\.\s*)[\d,]+/i,
+                replacement: (_match, prefix) => `${prefix}${formatPlainAmount(principalAmount)}`
+            },
+            {
+                pattern: /(\bSanction Loan Amount:\s*Rs\.\s*)[\d,]+/i,
+                replacement: (_match, prefix) => `${prefix}${formatPlainAmount(principalAmount)}`
+            },
+            {
+                pattern: /(\bsanctioning you an amount of\s*Rs\.\s*)[\d,]+/i,
+                replacement: (_match, prefix) => `${prefix}${formatPlainAmount(principalAmount)}`
+            },
+            {
+                pattern: /(\bNet Disbursed Amount:\s*Rs\.\s*)[\d,]+/i,
+                replacement: (_match, prefix) => `${prefix}${formatPlainAmount(finalDisbursement)}`
+            },
+            {
+                pattern: /(\bTotal Repayment Amount:\s*Rs\.\s*)[\d,]+/i,
+                replacement: (_match, prefix) => `${prefix}${formatPlainAmount(totalRepaymentAmount)}`
+            },
+            {
+                pattern: /(\bTenure:\s*)\d+\s*days?/i,
+                replacement: (_match, prefix) => `${prefix}${formatPlainAmount(tenureDays)} days`
+            }
+        ]);
+
+        const tenureRows = Array.from(root.querySelectorAll('tr')).filter((row) => {
+            const texts = rowCellTexts(row);
+            return texts.some((text) => text.includes('tenure of the loan (in days)'));
+        });
+        for (const row of tenureRows) {
+            const cells = Array.from(row.querySelectorAll('td,th'));
+            if (cells.length < 2) continue;
+            cells[cells.length - 1].textContent = `${formatPlainAmount(tenureDays)} Days`;
+        }
+
+        return template.innerHTML || sourceHtml;
+    } catch (_error) {
+        return patchUsingRegexFallback(sourceHtml);
+    }
+};
+
 const formatSanctionDateText = (value) => {
     const parsed = value ? new Date(value) : new Date();
     if (Number.isNaN(parsed.getTime())) return String(value || '--');
@@ -664,6 +943,7 @@ const buildDemoLoanJourney = ({ fetchedData, storedUser, principal, tenureDays }
         sanctionDate,
         repaymentDate: repaymentDate.toISOString(),
         tenureDays,
+        selectedTenureDays: tenureDays,
         totalInterestCharge,
         totalRepaymentAmount,
         sanctionLetterHtml: buildSanctionLetterPreviewHtml({
@@ -1475,7 +1755,11 @@ function LoanApplication() {
 
                 setSelectedOffer(hydratedSelectedOffer);
                 setSelectedAmount(cappedHydratedAmount || requestedAmount);
-                setSelectedTenure(clampLoanTenureDays(savedState.selectedTenure || 30));
+                setSelectedTenure(resolveLoanJourneyTenureDays(
+                    savedState.loanJourney || null,
+                    savedState.fetchedData || null,
+                    savedState.selectedTenure || null
+                ));
                 {
                     const hydratedLoanJourney = sanitizeHydratedLoanJourney(savedState.loanJourney || null, { resumeDisbursement });
                     const restoredBankDetails = resolveLoanJourneyBankDetails(
@@ -4739,10 +5023,6 @@ function LoanApplication() {
             showPopup("Loan ID not found. Please retry verification step.", "error");
             return false;
         }
-        if (!sanctionConsent) {
-            showPopup("Please provide the consent to continue.", "error");
-            return false;
-        }
         setLoading(true);
         try {
             const signatureDataUrl = captureBorrowerSignatureDataUrl();
@@ -4750,6 +5030,33 @@ function LoanApplication() {
                 showPopup('Please draw your signature in the box before continuing.', 'error');
                 return false;
             }
+            const resolvedJourneyPrincipalAmount = resolveLoanJourneyPrincipalAmount(loanJourney, {
+                requestedAmount: selectedAmount || requestedAmount,
+                approvedLimitAmount
+            });
+            const resolvedJourneyBankDetails = resolveLoanJourneyBankDetails(loanJourney, { ...fetchedData, savedBankSuggestion });
+            const resolvedJourneyTenureDays = resolveLoanJourneyTenureDays(loanJourney, fetchedData, selectedTenureDays);
+            const resolvedProcessingFee = toPositiveNumber(loanJourney?.processingFee ?? breakdown?.processingFee) ?? 0;
+            const resolvedGstAmount = toPositiveNumber(loanJourney?.gstAmount ?? breakdown?.gst) ?? 0;
+            const resolvedFinalDisbursement = toPositiveNumber(
+                loanJourney?.finalDisbursement
+                ?? breakdown?.finalDisbursement
+                ?? (resolvedJourneyPrincipalAmount - resolvedProcessingFee - resolvedGstAmount)
+            ) ?? Math.max(0, resolvedJourneyPrincipalAmount - resolvedProcessingFee - resolvedGstAmount);
+            const resolvedTotalInterestCharge = toPositiveNumber(
+                loanJourney?.totalInterestCharge
+                ?? ((resolvedJourneyPrincipalAmount * interestPerDayRate * resolvedJourneyTenureDays))
+            ) ?? Math.round(resolvedJourneyPrincipalAmount * interestPerDayRate * resolvedJourneyTenureDays);
+            const resolvedTotalRepaymentAmount = toPositiveNumber(
+                loanJourney?.totalRepaymentAmount
+                ?? (resolvedJourneyPrincipalAmount + resolvedTotalInterestCharge)
+            ) ?? Math.round(resolvedJourneyPrincipalAmount + resolvedTotalInterestCharge);
+            const resolvedSanctionDateText = loanJourney?.sanctionDate
+                || loanJourney?.sanction_date
+                || fetchedData?.latestSanctionLetter?.sentAt
+                || fetchedData?.latestSanctionLetter?.sanctionDate
+                || new Date().toISOString();
+            let resolvedSanctionLetterHtml = '';
 
             // Demo flow: skip the API call since the demo loanId doesn't exist in the DB
             if (isDemoDisbursalUser) {
@@ -4760,7 +5067,6 @@ function LoanApplication() {
                 setBorrowerSignaturePreviewDataUrl(signatureDataUrl);
                 setBorrowerSignaturePreviewSignedAtText(demoSignedAtText);
                 setBorrowerSignatureSubmitted(true);
-                setSanctionConsent(true);
                 if (borrowerSignatureStorageKey) {
                     try {
                         localStorage.setItem(
@@ -4769,6 +5075,47 @@ function LoanApplication() {
                         );
                     } catch (_error) {}
                 }
+                const baseSanctionLetterHtml = String(
+                    fetchedData?.latestSanctionLetter?.html
+                    || loanJourney?.sanctionLetterHtml
+                    || ''
+                ).trim();
+                resolvedSanctionLetterHtml = patchSanctionLetterHtmlAmounts(baseSanctionLetterHtml, {
+                    principalAmount: resolvedJourneyPrincipalAmount,
+                    processingFee: resolvedProcessingFee,
+                    gstAmount: resolvedGstAmount,
+                    finalDisbursement: resolvedFinalDisbursement,
+                    totalInterestCharge: resolvedTotalInterestCharge,
+                    totalRepaymentAmount: resolvedTotalRepaymentAmount,
+                    tenureDays: resolvedJourneyTenureDays
+                }) || baseSanctionLetterHtml || '';
+                setLoanJourney((prev) => prev ? {
+                ...prev,
+                sanctionDate: demoSignedAtText,
+                sanctionedAmount: resolvedJourneyPrincipalAmount,
+                tenureDays: resolvedJourneyTenureDays,
+                selectedTenureDays: resolvedJourneyTenureDays,
+                sanctionLetterHtml: resolvedSanctionLetterHtml
+            } : prev);
+                setFetchedData((prev) => prev ? {
+                    ...prev,
+                    latestSanctionLetter: {
+                        ...(prev.latestSanctionLetter || {}),
+                        loanId: loanJourney.loanId || prev.latestSanctionLetter?.loanId || '',
+                        customerName: loanJourney.customerName || prev.latestSanctionLetter?.customerName || prev.name || '',
+                        sanctionedAmount: resolvedJourneyPrincipalAmount,
+                        finalDisbursement: loanJourney.finalDisbursement ?? prev.latestSanctionLetter?.finalDisbursement ?? null,
+                        repaymentDate: loanJourney.repaymentDate || prev.latestSanctionLetter?.repaymentDate || '',
+                        bankName: loanJourney.bankName || resolvedJourneyBankDetails.bankName || prev.latestSanctionLetter?.bankName || '',
+                        ifscCode: loanJourney.ifscCode || resolvedJourneyBankDetails.ifscCode || prev.latestSanctionLetter?.ifscCode || '',
+                        accountLast4: loanJourney.accountLast4 || resolvedJourneyBankDetails.accountLast4 || prev.latestSanctionLetter?.accountLast4 || '',
+                        sanctionDate: demoSignedAtText,
+                        html: resolvedSanctionLetterHtml,
+                        sentAt: demoSignedAtText,
+                        viewUrl: prev.latestSanctionLetter?.viewUrl || '',
+                        downloadUrl: prev.latestSanctionLetter?.downloadUrl || ''
+                    }
+                } : prev);
                 setPennyDropStatus({ started: false, completed: false, message: '' });
                 return true;
             }
@@ -4787,40 +5134,55 @@ function LoanApplication() {
                 throw new Error(data?.message || 'Failed to save borrower signature');
             }
 
+            const backendAcceptedAtText = data?.acceptedAtText || data?.sanctionDate || resolvedSanctionDateText;
+            const baseSanctionLetterHtml = String(
+                data?.sanctionLetterHtml
+                || fetchedData?.latestSanctionLetter?.html
+                || loanJourney?.sanctionLetterHtml
+                || ''
+            ).trim();
+            resolvedSanctionLetterHtml = patchSanctionLetterHtmlAmounts(baseSanctionLetterHtml, {
+                principalAmount: resolvedJourneyPrincipalAmount,
+                processingFee: resolvedProcessingFee,
+                gstAmount: resolvedGstAmount,
+                finalDisbursement: resolvedFinalDisbursement,
+                totalInterestCharge: resolvedTotalInterestCharge,
+                totalRepaymentAmount: resolvedTotalRepaymentAmount,
+                tenureDays: resolvedJourneyTenureDays
+            }) || baseSanctionLetterHtml || '';
             setBorrowerSignaturePreviewDataUrl(signatureDataUrl);
-            setBorrowerSignaturePreviewSignedAtText(data?.acceptedAtText || '');
+            setBorrowerSignaturePreviewSignedAtText(backendAcceptedAtText);
             setBorrowerSignatureSubmitted(true);
-            setSanctionConsent(true);
-            if (data?.sanctionLetterHtml) {
-                const resolvedJourneyBankDetails = resolveLoanJourneyBankDetails(loanJourney, { ...fetchedData, savedBankSuggestion });
-                setLoanJourney((prev) => prev ? {
-                    ...prev,
-                    bankName: prev.bankName || resolvedJourneyBankDetails.bankName || '',
-                    ifscCode: prev.ifscCode || resolvedJourneyBankDetails.ifscCode || '',
-                    accountLast4: prev.accountLast4 || resolvedJourneyBankDetails.accountLast4 || '',
-                    sanctionDate: data?.acceptedAtText || data?.sanctionDate || prev.sanctionDate || '',
-                    sanctionLetterHtml: data.sanctionLetterHtml
-                } : prev);
-                setFetchedData((prev) => prev ? {
-                    ...prev,
-                    latestSanctionLetter: {
-                        ...(prev.latestSanctionLetter || {}),
-                        loanId: loanJourney.loanId || prev.latestSanctionLetter?.loanId || '',
-                        customerName: loanJourney.customerName || prev.latestSanctionLetter?.customerName || prev.name || '',
-                        sanctionedAmount: loanJourney.sanctionedAmount ?? prev.latestSanctionLetter?.sanctionedAmount ?? null,
-                        finalDisbursement: loanJourney.finalDisbursement ?? prev.latestSanctionLetter?.finalDisbursement ?? null,
-                        repaymentDate: loanJourney.repaymentDate || prev.latestSanctionLetter?.repaymentDate || '',
-                        bankName: loanJourney.bankName || resolvedJourneyBankDetails.bankName || prev.latestSanctionLetter?.bankName || '',
-                        ifscCode: loanJourney.ifscCode || resolvedJourneyBankDetails.ifscCode || prev.latestSanctionLetter?.ifscCode || '',
-                        accountLast4: loanJourney.accountLast4 || resolvedJourneyBankDetails.accountLast4 || prev.latestSanctionLetter?.accountLast4 || '',
-                        sanctionDate: data?.acceptedAtText || data?.sanctionDate || prev.latestSanctionLetter?.sanctionDate || '',
-                        html: data.sanctionLetterHtml,
-                        sentAt: data?.acceptedAtText || prev.latestSanctionLetter?.sentAt || '',
-                        viewUrl: prev.latestSanctionLetter?.viewUrl || '',
-                        downloadUrl: prev.latestSanctionLetter?.downloadUrl || ''
-                    }
-                } : prev);
-            }
+            setLoanJourney((prev) => prev ? {
+                ...prev,
+                bankName: prev.bankName || resolvedJourneyBankDetails.bankName || '',
+                ifscCode: prev.ifscCode || resolvedJourneyBankDetails.ifscCode || '',
+                accountLast4: prev.accountLast4 || resolvedJourneyBankDetails.accountLast4 || '',
+                sanctionDate: backendAcceptedAtText || prev.sanctionDate || '',
+                sanctionedAmount: resolvedJourneyPrincipalAmount,
+                tenureDays: resolvedJourneyTenureDays,
+                selectedTenureDays: resolvedJourneyTenureDays,
+                sanctionLetterHtml: resolvedSanctionLetterHtml
+            } : prev);
+            setFetchedData((prev) => prev ? {
+                ...prev,
+                latestSanctionLetter: {
+                    ...(prev.latestSanctionLetter || {}),
+                    loanId: loanJourney.loanId || prev.latestSanctionLetter?.loanId || '',
+                    customerName: loanJourney.customerName || prev.latestSanctionLetter?.customerName || prev.name || '',
+                    sanctionedAmount: resolvedJourneyPrincipalAmount,
+                    finalDisbursement: loanJourney.finalDisbursement ?? prev.latestSanctionLetter?.finalDisbursement ?? null,
+                    repaymentDate: loanJourney.repaymentDate || prev.latestSanctionLetter?.repaymentDate || '',
+                    bankName: loanJourney.bankName || resolvedJourneyBankDetails.bankName || prev.latestSanctionLetter?.bankName || '',
+                    ifscCode: loanJourney.ifscCode || resolvedJourneyBankDetails.ifscCode || prev.latestSanctionLetter?.ifscCode || '',
+                    accountLast4: loanJourney.accountLast4 || resolvedJourneyBankDetails.accountLast4 || prev.latestSanctionLetter?.accountLast4 || '',
+                    sanctionDate: backendAcceptedAtText || prev.latestSanctionLetter?.sanctionDate || '',
+                    html: resolvedSanctionLetterHtml,
+                    sentAt: backendAcceptedAtText || prev.latestSanctionLetter?.sentAt || '',
+                    viewUrl: prev.latestSanctionLetter?.viewUrl || '',
+                    downloadUrl: prev.latestSanctionLetter?.downloadUrl || ''
+                }
+            } : prev);
             if (borrowerSignatureStorageKey) {
                 try {
                     localStorage.setItem(
@@ -4846,15 +5208,12 @@ function LoanApplication() {
     };
 
     const continueToPennyDrop = () => {
-        if (!sanctionConsent) {
-            if (!borrowerSignatureSubmitted) {
-                showPopup("Please provide the consent to continue.", "error");
-                return;
-            }
-            setSanctionConsent(true);
-        }
         if (!borrowerSignatureSubmitted) {
             showPopup('Please save the borrower signature before continuing.', 'error');
+            return;
+        }
+        if (!sanctionConsent) {
+            showPopup('Please provide the consent before moving to Penny Drop.', 'error');
             return;
         }
         if (!hasRenderableBankJourneyDetails(loanJourney, fetchedData, savedBankSuggestion)) {
@@ -4921,10 +5280,12 @@ function LoanApplication() {
     const displayCustomerName = resolvedCustomerName.split(' ')[0] || 'Customer';
     const localizedDisplayCustomerName = getLocalizedName(displayCustomerName, language) || displayCustomerName;
     const localizedFetchedName = getLocalizedName(fetchedData?.name || '', language) || fetchedData?.name || '--';
-    const tenureDays = clampLoanTenureDays(
-        Number(String(loanJourney?.tenureDays || selectedTenureDays || '30').replace(/\D/g, '')) || selectedTenureDays
-    );
-    const sanctionedAmount = breakdown?.principal ?? loanJourney?.sanctionedAmount ?? requestedAmount;
+    const resolvedJourneyPrincipalAmount = resolveLoanJourneyPrincipalAmount(loanJourney, {
+        requestedAmount: selectedAmount || requestedAmount,
+        approvedLimitAmount
+    });
+    const tenureDays = resolveLoanJourneyTenureDays(loanJourney, fetchedData, selectedTenureDays);
+    const sanctionedAmount = resolvedJourneyPrincipalAmount || breakdown?.principal || loanJourney?.sanctionedAmount || requestedAmount;
     const processingFee = breakdown?.processingFee ?? loanJourney?.processingFee ?? 0;
     const gstAmount = breakdown?.gst ?? loanJourney?.gstAmount ?? 0;
     const finalDisbursement = breakdown?.finalDisbursement ?? loanJourney?.finalDisbursement ?? 0;
@@ -5984,185 +6345,124 @@ function LoanApplication() {
                                     </div>
                                 </div>
                                 {!borrowerSignatureSubmitted ? (
-                                    <>
-                                        <div
-                                            className="signature-canvas-shell"
-                                            style={{
-                                                position: 'relative',
-                                                width: '100%',
-                                                height: '220px',
-                                                border: '1px solid #cbd5e1',
-                                                borderRadius: '14px',
-                                                overflow: 'hidden',
-                                                background: '#fff',
-                                                touchAction: 'none',
-                                                userSelect: 'none',
-                                                WebkitUserSelect: 'none'
-                                            }}
-                                        >
-                                            <svg
-                                                ref={borrowerSignatureCanvasRef}
-                                                width="100%"
-                                                height="100%"
-                                                viewBox={`0 0 ${Math.max(1, Math.round(borrowerSignatureSurfaceSize.width || 900))} ${Math.max(1, Math.round(borrowerSignatureSurfaceSize.height || 220))}`}
-                                                style={{
-                                                    position: 'absolute',
-                                                    inset: 0,
-                                                    pointerEvents: 'auto',
-                                                    touchAction: 'none',
-                                                    userSelect: 'none',
-                                                    WebkitUserSelect: 'none',
-                                                    WebkitTouchCallout: 'none',
-                                                    display: 'block',
-                                                    cursor: 'crosshair',
-                                                    background: '#fff'
-                                                }}
-                                            >
-                                                <rect
-                                                    x="0"
-                                                    y="0"
-                                                    width="100%"
-                                                    height="100%"
-                                                    fill="transparent"
-                                                />
-                                                {!borrowerSignaturePath && (
-                                                    <text x="50%" y="50%" dominantBaseline="middle" textAnchor="middle" fill="#94a3b8" style={{ font: '600 18px Inter, sans-serif' }}>
-                                                        Sign inside this box
-                                                    </text>
-                                                )}
-                                                {borrowerSignaturePath ? (
-                                                    <path
-                                                        d={borrowerSignaturePath}
-                                                        fill="none"
-                                                        stroke="#0f172a"
-                                                        strokeWidth={Math.max(2, Math.round((borrowerSignatureSurfaceSize.width || 900) / 220))}
-                                                        strokeLinecap="round"
-                                                        strokeLinejoin="round"
-                                                    />
-                                                ) : null}
-                                            </svg>
-                                        </div>
-                                        <div className="signature-status-line" style={{ marginTop: '8px', color: borrowerSignaturePresent ? '#16a34a' : '#94a3b8', fontSize: '0.9rem', fontWeight: 600 }}>
-                                            {borrowerSignaturePresent ? 'Signature ready to submit' : 'Signature pending'}
-                                        </div>
-                                        <div className="signature-actions" style={{ display: 'flex', gap: '12px', marginTop: '14px' }}>
-                                            <button
-                                                type="button"
-                                                className="secondary-btn"
-                                                onClick={clearBorrowerSignature}
-                                                style={{ flex: '0 0 160px' }}
-                                            >
-                                                Clear
-                                            </button>
-                                            <button
-                                                type="button"
-                                                className="action-btn"
-                                                onClick={handleBorrowerSignatureSubmit}
-                                                disabled={loading || !borrowerSignaturePresent}
-                                                style={{ flex: 1, marginTop: 0 }}
-                                            >
-                                                {loading ? 'Saving Signature...' : 'Save Signature'}
-                                            </button>
-                                        </div>
-                                    </>
-                                ) : (
-                                    <>
-                                        <div className="signature-preview-box" style={{ width: '100%', minHeight: '220px', border: '1px solid #cbd5e1', borderRadius: '14px', background: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px' }}>
-                                            <img
-                                                src={borrowerSignaturePreviewDataUrl}
-                                                alt="Borrower signature preview"
-                                                style={{ maxWidth: '100%', maxHeight: '180px', objectFit: 'contain', display: 'block' }}
-                                            />
-                                        </div>
-                                        <div className="signature-status-line" style={{ marginTop: '8px', color: '#16a34a', fontSize: '0.9rem', fontWeight: 600 }}>
-                                            Signature saved
-                                        </div>
-                                        {borrowerSignaturePreviewSignedAtText ? (
-                                            <div className="signature-timestamp" style={{ marginTop: '4px', color: '#64748b', fontSize: '0.85rem', fontWeight: 500 }}>
-                                                Saved on: {borrowerSignaturePreviewSignedAtText}
-                                            </div>
-                                        ) : null}
-                                        <div className="signature-actions" style={{ display: 'flex', gap: '12px', marginTop: '14px' }}>
-                                            <button
-                                                type="button"
-                                                className="secondary-btn"
-                                                onClick={clearBorrowerSignature}
-                                                style={{ flex: '0 0 160px' }}
-                                            >
-                                                Clear
-                                            </button>
-                                            <button
-                                                type="button"
-                                                className="action-btn"
-                                                onClick={continueToPennyDrop}
-                                                disabled={loading || !hasRenderableJourneyBankDetails}
-                                                style={{ flex: 1, marginTop: 0 }}
-                                            >
-                                                {loading ? 'Recording Sanction Acceptance...' : 'Continue to Penny Drop →'}
-                                            </button>
-                                        </div>
-                                    </>
-                                )}
-                            </div>
-
-                            <div className="form-group sanction-consent-group" style={{ marginTop: '16px' }}>
-                                <label style={{ display: 'block', fontWeight: 700, marginBottom: '8px' }}>
-                                    Consent <span style={{ color: '#ef4444' }}>*</span>
-                                </label>
-                                <label
-                                    htmlFor="sanctionConsent"
-                                    style={{
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: '12px',
-                                        cursor: 'pointer',
-                                        padding: '14px 16px',
-                                        borderRadius: '14px',
-                                        border: '1px solid #fdba74',
-                                        background: '#fff'
-                                    }}
-                                >
-                                    <input
-                                        type="checkbox"
-                                        id="sanctionConsent"
-                                        name="sanctionConsent"
-                                        checked={sanctionConsent}
-                                        onChange={(e) => setSanctionConsent(e.target.checked)}
-                                        style={{ display: 'none' }}
-                                    />
-                                    <span
+                                    <div
+                                        className="signature-canvas-shell"
                                         style={{
-                                            width: '28px',
-                                            height: '28px',
-                                            border: '2px solid #64748b',
-                                            borderRadius: '6px',
-                                            display: 'inline-flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'center',
-                                            background: sanctionConsent ? '#16a34a' : '#fff',
-                                            color: '#fff',
-                                            fontWeight: 800,
-                                            fontSize: '18px',
-                                            lineHeight: 1
+                                            position: 'relative',
+                                            width: '100%',
+                                            height: '220px',
+                                            border: '1px solid #cbd5e1',
+                                            borderRadius: '14px',
+                                            overflow: 'hidden',
+                                            background: '#fff',
+                                            touchAction: 'none',
+                                            userSelect: 'none',
+                                            WebkitUserSelect: 'none'
                                         }}
                                     >
-                                        {sanctionConsent ? '✓' : ''}
-                                    </span>
-                                    <span style={{ fontWeight: 600 }}>
-                                      I have read and agree to the terms and conditions and acknowledge the Sanction Letter by selecting the checkbox.
-                                    </span>
-                                </label>
-                            </div>
+                                        <svg
+                                            ref={borrowerSignatureCanvasRef}
+                                            width="100%"
+                                            height="100%"
+                                            viewBox={`0 0 ${Math.max(1, Math.round(borrowerSignatureSurfaceSize.width || 900))} ${Math.max(1, Math.round(borrowerSignatureSurfaceSize.height || 220))}`}
+                                            style={{
+                                                position: 'absolute',
+                                                inset: 0,
+                                                pointerEvents: 'auto',
+                                                touchAction: 'none',
+                                                userSelect: 'none',
+                                                WebkitUserSelect: 'none',
+                                                WebkitTouchCallout: 'none',
+                                                display: 'block',
+                                                cursor: 'crosshair',
+                                                background: '#fff'
+                                            }}
+                                        >
+                                            <rect
+                                                x="0"
+                                                y="0"
+                                                width="100%"
+                                                height="100%"
+                                                fill="transparent"
+                                            />
+                                            {!borrowerSignaturePath && (
+                                                <text x="50%" y="50%" dominantBaseline="middle" textAnchor="middle" fill="#94a3b8" style={{ font: '600 18px Inter, sans-serif' }}>
+                                                    Sign inside this box
+                                                </text>
+                                            )}
+                                            {borrowerSignaturePath ? (
+                                                <path
+                                                    d={borrowerSignaturePath}
+                                                    fill="none"
+                                                    stroke="#0f172a"
+                                                    strokeWidth={Math.max(2, Math.round((borrowerSignatureSurfaceSize.width || 900) / 220))}
+                                                    strokeLinecap="round"
+                                                    strokeLinejoin="round"
+                                                />
+                                            ) : null}
+                                        </svg>
+                                    </div>
+                                ) : (
+                                    <div className="signature-preview-box" style={{ width: '100%', minHeight: '220px', border: '1px solid #cbd5e1', borderRadius: '14px', background: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px' }}>
+                                        <img
+                                            src={borrowerSignaturePreviewDataUrl}
+                                            alt="Borrower signature preview"
+                                            style={{ maxWidth: '100%', maxHeight: '180px', objectFit: 'contain', display: 'block' }}
+                                        />
+                                    </div>
+                                )}
 
-                            {!borrowerSignatureSubmitted ? (
-                                <>
-                                    <p className="final-submission-note">
-                                        Save the signature first to update the sanction preview.
-                                    </p>
-                                </>
-                            ) : (
-                                <>
-                                    <div className="sanction-preview-inline" style={{ marginTop: '18px' }}>
+                                <div className="form-group sanction-consent-group" style={{ marginTop: '16px' }}>
+                                    <label style={{ display: 'block', fontWeight: 700, marginBottom: '8px' }}>
+                                        Consent <span style={{ color: '#ef4444' }}>*</span>
+                                    </label>
+                                    <label
+                                        htmlFor="sanctionConsent"
+                                        style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: '12px',
+                                            cursor: 'pointer',
+                                            padding: '14px 16px',
+                                            borderRadius: '14px',
+                                            border: '1px solid #fdba74',
+                                            background: '#fff'
+                                        }}
+                                    >
+                                        <input
+                                            type="checkbox"
+                                            id="sanctionConsent"
+                                            name="sanctionConsent"
+                                            checked={sanctionConsent}
+                                            onChange={(e) => setSanctionConsent(e.target.checked)}
+                                            style={{ display: 'none' }}
+                                        />
+                                        <span
+                                            style={{
+                                                width: '28px',
+                                                height: '28px',
+                                                border: '2px solid #64748b',
+                                                borderRadius: '6px',
+                                                display: 'inline-flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'center',
+                                                background: sanctionConsent ? '#16a34a' : '#fff',
+                                                color: '#fff',
+                                                fontWeight: 800,
+                                                fontSize: '18px',
+                                                lineHeight: 1
+                                            }}
+                                        >
+                                            {sanctionConsent ? '✓' : ''}
+                                        </span>
+                                        <span style={{ fontWeight: 600 }}>
+                                            I have read and agree to the terms and conditions and acknowledge the Sanction Letter by selecting the checkbox.
+                                        </span>
+                                    </label>
+                                </div>
+
+                                {borrowerSignatureSubmitted ? (
+                                    <div className="sanction-preview-inline" style={{ marginTop: '14px' }}>
                                         <div>
                                             <strong>Sanction letter ready</strong>
                                             <p>Preview the same signed sanction letter that will be available from the Dashboard side menu after disbursement.</p>
@@ -6179,12 +6479,56 @@ function LoanApplication() {
                                             Preview Sanction Letter
                                         </button>
                                     </div>
-
-                                    <p className="final-submission-note">
-                                        The preview opens the saved signed sanction letter.
+                                ) : (
+                                    <p className="final-submission-note" style={{ marginTop: '14px' }}>
+                                        Save the signature first to update the sanction preview.
                                     </p>
-                                </>
-                            )}
+                                )}
+
+                                <div className="signature-status-line" style={{ marginTop: '8px', color: borrowerSignatureSubmitted ? '#16a34a' : (borrowerSignaturePresent ? '#16a34a' : '#94a3b8'), fontSize: '0.9rem', fontWeight: 600 }}>
+                                    {borrowerSignatureSubmitted
+                                        ? 'Signature saved'
+                                        : borrowerSignaturePresent
+                                            ? 'Signature ready to submit'
+                                            : 'Signature pending'}
+                                </div>
+                                {borrowerSignatureSubmitted && borrowerSignaturePreviewSignedAtText ? (
+                                    <div className="signature-timestamp" style={{ marginTop: '4px', color: '#64748b', fontSize: '0.85rem', fontWeight: 500 }}>
+                                        Saved on: {borrowerSignaturePreviewSignedAtText}
+                                    </div>
+                                ) : null}
+                                <div className="signature-actions" style={{ display: 'flex', gap: '12px', marginTop: '14px' }}>
+                                    <button
+                                        type="button"
+                                        className="secondary-btn"
+                                        onClick={clearBorrowerSignature}
+                                        style={{ flex: '0 0 160px' }}
+                                    >
+                                        Clear
+                                    </button>
+                                    {!borrowerSignatureSubmitted ? (
+                                        <button
+                                            type="button"
+                                            className="action-btn"
+                                            onClick={handleBorrowerSignatureSubmit}
+                                            disabled={loading || !borrowerSignaturePresent}
+                                            style={{ flex: 1, marginTop: 0 }}
+                                        >
+                                            {loading ? 'Saving Signature...' : 'Save Signature'}
+                                        </button>
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            className="action-btn"
+                                            onClick={continueToPennyDrop}
+                                            disabled={loading || !hasRenderableJourneyBankDetails}
+                                            style={{ flex: 1, marginTop: 0 }}
+                                        >
+                                            {loading ? 'Recording Sanction Acceptance...' : 'Continue to Penny Drop →'}
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
                             {renderDashboardSaveButton()}
                         </div>
                     </div>

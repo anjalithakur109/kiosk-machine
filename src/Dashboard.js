@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useCallback, useState, useEffect, useRef } from 'react';
 import './Dashboard.css';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
@@ -193,6 +193,81 @@ const getRepaymentDisplayState = (loan) => {
     return 'PAID';
 };
 
+const formatCurrencyAmount = (value) => `₹${Math.max(0, Number(value || 0)).toLocaleString('en-IN')}`;
+
+const formatDisplayDate = (value) => {
+    const raw = String(value || '').trim();
+    if (['null', 'undefined', 'nan'].includes(raw.toLowerCase())) return '--';
+    if (!raw) return '--';
+
+    const parsed = new Date(raw);
+    if (!Number.isNaN(parsed.getTime())) {
+        return parsed.toLocaleDateString('en-IN', {
+            day: '2-digit',
+            month: 'short',
+            year: 'numeric'
+        });
+    }
+
+    return raw;
+};
+
+const normalizeRepaymentLoan = (loan = {}) => {
+    const totalPaid = Math.max(0, Number(loan.totalPaid ?? loan.total_paid ?? 0));
+    const sanctionedAmount = Math.max(0, Number(loan.sanctionedAmount ?? loan.sanctioned_amount ?? 0));
+    const interestAmount = Math.max(0, Number(loan.interestAmount ?? loan.interest_amount ?? loan.totalInterestCharge ?? loan.total_interest_charge ?? 0));
+    const totalRepaymentAmount = Math.max(
+        0,
+        Number(loan.totalRepaymentAmount ?? loan.total_repayment_amount ?? 0),
+        sanctionedAmount + interestAmount
+    );
+    const baseRepaymentDue = Math.max(0, Number(loan.baseRepaymentDue ?? loan.base_repayment_due ?? (totalRepaymentAmount - totalPaid)));
+    const collectionDueAmount = Math.max(0, Number(loan.collectionDueAmount ?? loan.collection_due_amount ?? loan.collection_total_outstanding ?? 0));
+    const rawDueAmount = loan.dueAmount ?? loan.due_amount ?? (collectionDueAmount || baseRepaymentDue);
+    const dueAmount = Math.max(0, Number(rawDueAmount || 0));
+    const overpaidAmount = Math.max(0, Number(loan.overpaidAmount ?? loan.overpaid_amount ?? 0));
+    const lastPaymentAmount = Math.max(0, Number(loan.lastPaymentAmount ?? loan.last_payment_amount ?? 0));
+    const earlyRepaymentInterestDays = Math.max(0, Number(loan.earlyRepaymentInterestDays ?? loan.early_repayment_interest_days ?? 0));
+    const minimumInterestDays = Math.max(0, Number(loan.minimumInterestDays ?? loan.minimum_interest_days ?? 0));
+    const paymentStatus = String(loan.paymentStatus ?? loan.payment_status ?? '').trim().toUpperCase();
+
+    return {
+        ...loan,
+        loanId: loan.loanId ?? loan.loan_id,
+        userId: loan.userId ?? loan.user_id ?? null,
+        mobile: loan.mobile ?? loan.mobileNumber ?? loan.mobile_number ?? '',
+        customerName: loan.customerName ?? loan.customer_name ?? '',
+        panNumber: loan.panNumber ?? loan.pan_number ?? null,
+        aadhaarLast4: loan.aadhaarLast4 ?? loan.aadhaar_last4 ?? null,
+        sanctionedAmount,
+        disbursedAmount: Math.max(0, Number(loan.disbursedAmount ?? loan.finalDisbursement ?? loan.final_disbursement ?? sanctionedAmount)),
+        totalRepaymentAmount,
+        baseRepaymentDue,
+        collectionDueAmount,
+        penaltyLateInterest: Math.max(0, Number(loan.penaltyLateInterest ?? loan.penalty_late_interest ?? 0)),
+        earlyRepaymentInterestDays,
+        minimumInterestDays,
+        totalPaid,
+        lastPaymentAmount,
+        dueAmount,
+        overpaidAmount,
+        disbursedAt: loan.disbursedAt ?? loan.disbursed_at ?? null,
+        repaymentDate: loan.repaymentDate ?? loan.repayment_date ?? loan.dueDate ?? loan.due_date ?? null,
+        dueDate: loan.dueDate ?? loan.due_date ?? loan.repaymentDate ?? loan.repayment_date ?? null,
+        collectionStatus: loan.collectionStatus ?? loan.collection_status ?? null,
+        collectionCaseId: loan.collectionCaseId ?? loan.collection_case_id ?? null,
+        bucketCode: loan.bucketCode ?? loan.bucket_code ?? null,
+        daysPastDue: Number(loan.daysPastDue ?? loan.days_past_due ?? 0),
+        principalOutstanding: Math.max(0, Number(loan.principalOutstanding ?? loan.principal_outstanding ?? 0)),
+        interestOutstanding: Math.max(0, Number(loan.interestOutstanding ?? loan.interest_outstanding ?? 0)),
+        chargesOutstanding: Math.max(0, Number(loan.chargesOutstanding ?? loan.charges_outstanding ?? 0)),
+        interestAmount,
+        penaltyAmount: Math.max(0, Number(loan.penaltyAmount ?? loan.penalty_amount ?? 0)),
+        latestPaymentAt: loan.latestPaymentAt ?? loan.lastPaymentAt ?? loan.latest_payment_at ?? loan.last_payment_at ?? null,
+        paymentStatus: paymentStatus || (overpaidAmount > 0 ? 'OVERPAID' : dueAmount > 0 ? 'PENDING' : 'PAID')
+    };
+};
+
 const isTerminalLoanJourney = (journey) => {
     const stage = String(journey?.stage || journey?.loanStage || '').trim().toUpperCase();
     const paymentStatus = String(journey?.paymentStatus || journey?.payment_status || '').trim().toUpperCase();
@@ -206,7 +281,8 @@ const buildLoanRowFromJourney = (journey) => {
     if (!journey?.loanId) return null;
 
     const sanctionedAmount = Number(journey.sanctionedAmount || journey.sanctioned_amount || journey.finalDisbursement || journey.final_disbursement || 0);
-    const totalRepaymentAmount = Number(journey.totalRepaymentAmount || journey.total_repayment_amount || 0);
+    const interestAmount = Number(journey.totalInterestCharge || journey.total_interest_charge || 0);
+    const totalRepaymentAmount = Math.max(Number(journey.totalRepaymentAmount || journey.total_repayment_amount || 0), sanctionedAmount + interestAmount);
     const repaymentDate = journey.repaymentDate || journey.repayment_date || null;
     const paymentStatus = String(journey.paymentStatus || journey.payment_status || '').trim().toUpperCase();
     const stage = String(journey.stage || '').trim().toUpperCase();
@@ -227,7 +303,7 @@ const buildLoanRowFromJourney = (journey) => {
         disbursedAmount: Number(journey.finalDisbursement || journey.final_disbursement || sanctionedAmount || 0),
         totalRepaymentAmount,
         baseRepaymentDue: dueAmount,
-        collectionDueAmount: dueAmount,
+        collectionDueAmount: 0,
         penaltyLateInterest: 0,
         totalPaid: 0,
         dueAmount,
@@ -244,12 +320,13 @@ const buildLoanRowFromJourney = (journey) => {
         chargesOutstanding: 0,
         interestRateValue: null,
         interestRateUnit: null,
-        interestAmount: Number(journey.totalInterestCharge || journey.total_interest_charge || 0),
+        interestAmount,
         penaltyRateValue: null,
         penaltyRateUnit: null,
         penaltyAmount: 0,
         createdAt: journey.createdAt || journey.created_at || null,
         latestPaymentAt: journey.latestPaymentAt || journey.last_payment_at || journey.disbursedAt || journey.disbursed_at || null,
+        lastPaymentAmount: Number(journey.lastPaymentAmount || journey.last_payment_amount || 0),
         paymentStatus: isClosed ? paymentStatus : (dueAmount > 0 ? 'PENDING' : 'PAID')
     };
 };
@@ -396,7 +473,9 @@ function Dashboard() {
             currentOfferAmount: Number(storedUser.current_offer?.offeredAmount) || Number(storedUser.current_offer?.amount) || 0,
             currentOfferEligible: Boolean(storedUser.current_offer?.isEligible) || (Number(storedUser.current_offer?.offeredAmount) || Number(storedUser.current_offer?.amount) || 0) > 0,
             currentOfferDecisionStatus: String(storedUser.current_offer?.decisionStatus || '').trim().toUpperCase(),
+            currentOfferRuleCode: String(storedUser.current_offer?.ruleCode || '').trim().toUpperCase(),
             currentOfferReason: formatCurrentOfferReason(storedUser.current_offer),
+            aaStatusStatus: String(storedUser.aa_status?.status || '').trim().toUpperCase(),
             aaStatusPhase: String(storedUser.aa_status?.phase || '').trim().toUpperCase(),
             profilePic: storedUser.profile_pic_url || null,
             panNumber: storedUser.pan_number || '--',
@@ -413,77 +492,127 @@ function Dashboard() {
         };
     });
 
-    // Fetch fresh user data on mount to ensure profile pic etc. are up to date
-    useEffect(() => {
-        const fetchUserData = async () => {
-            if (!user.mobile || user.mobile === '--') return;
-            try {
-                const response = await fetchUserDataWithAuth(user.mobile);
-                if (response.status === 401 || response.status === 403 || response.status === 404) {
-                    clearUserSession();
-                    navigate('/login', { replace: true });
-                    return;
-                }
-                if (response.ok) {
-                    const data = await response.json();
-                    if (data.user) {
-                        const mergedUser = preserveFirstProfilePic(data.user);
-                        const mergedLatestLoanJourney = mergedUser.latest_loan_journey || null;
-                        const mergedLatestLoanJourneyIsTerminal = isTerminalLoanJourney(mergedLatestLoanJourney);
-                        if (mergedLatestLoanJourneyIsTerminal) {
-                            clearJourneyCompletionStorage(user.mobile);
-                            clearLoanProgressRecord({
-                                mobile: mergedUser.mobile_number || user.mobile,
-                                userId: mergedUser.id || user.id || null,
-                                panNumber: mergedUser.pan_number || '',
-                                loanId: mergedLatestLoanJourney?.loanId || mergedLatestLoanJourney?.loan_id || ''
-                            }).catch((error) => {
-                                console.error('Failed to clear completed journey progress:', error);
-                            });
-                        }
-                        setUser(prev => {
-                            const backendOfferAmount = Number(mergedUser.current_offer?.offeredAmount) || 0;
-                            const backendOfferEligible = Boolean(mergedUser.current_offer?.isEligible) && backendOfferAmount > 0;
-                            const backendOfferDecisionStatus = String(mergedUser.current_offer?.decisionStatus || '').trim().toUpperCase();
-                            const nextUserState = {
-                                ...prev,
-                                name: mergedUser.full_name,
-                                profilePic: mergedUser.profile_pic_url,
-                                panNumber: mergedUser.pan_number || '--',
-                                dob: mergedUser.dob || null,
-                                joinedAt: mergedUser.created_at || null,
-                                loanTarget: Number(prev.loanTarget) || Number(mergedUser.loan_target) || Number(mergedUser.marketing_limit) || Number(mergedUser.current_offer?.offeredAmount) || 0,
-                                marketingLimit: Number(prev.marketingLimit) || Number(mergedUser.marketing_limit) || Number(mergedUser.loan_target) || Number(mergedUser.current_offer?.offeredAmount) || 0,
-                                currentOfferAmount: backendOfferAmount,
-                                currentOfferEligible: backendOfferEligible,
-                                currentOfferDecisionStatus: backendOfferDecisionStatus,
-                                currentOfferReason: formatCurrentOfferReason(mergedUser.current_offer),
-                                aaStatusPhase: String(mergedUser.aa_status?.phase || prev.aaStatusPhase || '').trim().toUpperCase(),
-                                aadhaarLast4: mergedUser.aadhaar_last4 || null,
-                                aadhaarMaskedUid: mergedUser.aadhaar_verification?.maskedUid || mergedUser.aadhaarMaskedUid || prev.aadhaarMaskedUid || null,
-                                panAddress: mergedUser.pan_address || mergedUser.panAddress || mergedUser.address || null,
-                                cibilScore: mergedUser.cibil_score ?? null,
-                                hasDisbursedLoan: (
-                                    Boolean(mergedUser.has_disbursed_loan)
-                                    || Boolean(mergedUser.latest_sanction_letter)
-                                    || String(mergedUser.latest_loan_journey?.stage || '').trim().toUpperCase() === 'DISBURSED'
-                                ) && !isTerminalLoanJourney(mergedUser.latest_loan_journey),
-                                latestSanctionLetter: mergedUser.latest_sanction_letter || null,
-                                latestLoanJourney: mergedUser.latest_loan_journey || null,
-                                hasPendingLoanJourney: Boolean(mergedUser.has_pending_loan_journey) && !isTerminalLoanJourney(mergedUser.latest_loan_journey)
-                            };
-                            localStorage.setItem('user', JSON.stringify(compactUserForStorage(mergedUser)));
+    const refreshDashboardUserData = useCallback(async () => {
+        if (!user.mobile || user.mobile === '--') return null;
+        try {
+            const response = await fetchUserDataWithAuth(user.mobile);
+            if (response.status === 401 || response.status === 403 || response.status === 404) {
+                clearUserSession();
+                navigate('/login', { replace: true });
+                return null;
+            }
+            if (!response.ok) return null;
 
-                            return nextUserState;
-                        });
-                    }
-                }
-            } catch (err) {
-                console.error("Failed to fetch fresh user data:", err);
+            const data = await response.json();
+            if (!data.user) return null;
+
+            const mergedUser = preserveFirstProfilePic(data.user);
+            const mergedLatestLoanJourney = mergedUser.latest_loan_journey || null;
+            const mergedLatestLoanJourneyIsTerminal = isTerminalLoanJourney(mergedLatestLoanJourney);
+            if (mergedLatestLoanJourneyIsTerminal) {
+                clearJourneyCompletionStorage(user.mobile);
+                clearLoanProgressRecord({
+                    mobile: mergedUser.mobile_number || user.mobile,
+                    userId: mergedUser.id || user.id || null,
+                    panNumber: mergedUser.pan_number || '',
+                    loanId: mergedLatestLoanJourney?.loanId || mergedLatestLoanJourney?.loan_id || ''
+                }).catch((error) => {
+                    console.error('Failed to clear completed journey progress:', error);
+                });
+            }
+            setUser(prev => {
+                const backendOfferAmount = Number(mergedUser.current_offer?.offeredAmount) || 0;
+                const backendOfferEligible = Boolean(mergedUser.current_offer?.isEligible) && backendOfferAmount > 0;
+                const backendOfferDecisionStatus = String(mergedUser.current_offer?.decisionStatus || '').trim().toUpperCase();
+                const nextUserState = {
+                    ...prev,
+                    name: mergedUser.full_name,
+                    profilePic: mergedUser.profile_pic_url,
+                    panNumber: mergedUser.pan_number || '--',
+                    dob: mergedUser.dob || null,
+                    joinedAt: mergedUser.created_at || null,
+                    loanTarget: Number(prev.loanTarget) || Number(mergedUser.loan_target) || Number(mergedUser.marketing_limit) || Number(mergedUser.current_offer?.offeredAmount) || 0,
+                    marketingLimit: Number(prev.marketingLimit) || Number(mergedUser.marketing_limit) || Number(mergedUser.loan_target) || Number(mergedUser.current_offer?.offeredAmount) || 0,
+                    currentOfferAmount: backendOfferAmount,
+                    currentOfferEligible: backendOfferEligible,
+                    currentOfferDecisionStatus: backendOfferDecisionStatus,
+                    currentOfferRuleCode: String(mergedUser.current_offer?.ruleCode || '').trim().toUpperCase(),
+                    currentOfferReason: formatCurrentOfferReason(mergedUser.current_offer),
+                    aaStatusStatus: String(mergedUser.aa_status?.status || prev.aaStatusStatus || '').trim().toUpperCase(),
+                    aaStatusPhase: String(mergedUser.aa_status?.phase || prev.aaStatusPhase || '').trim().toUpperCase(),
+                    aadhaarLast4: mergedUser.aadhaar_last4 || null,
+                    aadhaarMaskedUid: mergedUser.aadhaar_verification?.maskedUid || mergedUser.aadhaarMaskedUid || prev.aadhaarMaskedUid || null,
+                    panAddress: mergedUser.pan_address || mergedUser.panAddress || mergedUser.address || null,
+                    cibilScore: mergedUser.cibil_score ?? null,
+                    hasDisbursedLoan: (
+                        Boolean(mergedUser.has_disbursed_loan)
+                        || Boolean(mergedUser.latest_sanction_letter)
+                        || String(mergedUser.latest_loan_journey?.stage || '').trim().toUpperCase() === 'DISBURSED'
+                    ) && !isTerminalLoanJourney(mergedUser.latest_loan_journey),
+                    latestSanctionLetter: mergedUser.latest_sanction_letter || null,
+                    latestLoanJourney: mergedUser.latest_loan_journey || null,
+                    hasPendingLoanJourney: Boolean(mergedUser.has_pending_loan_journey) && !isTerminalLoanJourney(mergedUser.latest_loan_journey)
+                };
+                localStorage.setItem('user', JSON.stringify(compactUserForStorage(mergedUser)));
+
+                return nextUserState;
+            });
+            return mergedUser;
+        } catch (err) {
+            console.error("Failed to fetch fresh user data:", err);
+            return null;
+        }
+    }, [navigate, user.mobile, user.id]);
+
+    // Fetch fresh user data on mount to ensure profile pic, AA salary, and offers are up to date.
+    useEffect(() => {
+        refreshDashboardUserData();
+    }, [refreshDashboardUserData]);
+
+    useEffect(() => {
+        const offerStatus = String(user.currentOfferDecisionStatus || '').trim().toUpperCase();
+        const offerRuleCode = String(user.currentOfferRuleCode || '').trim().toUpperCase();
+        const aaStatus = String(user.aaStatusStatus || '').trim().toUpperCase();
+        const aaPhase = String(user.aaStatusPhase || '').trim().toUpperCase();
+        const aaFlowStarted = aaStatus === 'PENDING' || ['PENDING', 'CONSENT_ACTIVE', 'DATA_PENDING'].includes(aaPhase);
+        const shouldPollAaOffer = Boolean(user.mobile && user.mobile !== '--')
+            && aaFlowStarted
+            && !user.currentOfferEligible
+            && (offerStatus === 'PENDING' || offerRuleCode === 'AA_PENDING');
+
+        if (!shouldPollAaOffer) return undefined;
+
+        let cancelled = false;
+        let attempts = 0;
+        const maxAttempts = 18;
+        const poll = async () => {
+            if (cancelled || attempts >= maxAttempts) return;
+            attempts += 1;
+            const refreshedUser = await refreshDashboardUserData();
+            const refreshedOffer = refreshedUser?.current_offer || null;
+            const refreshedOfferAmount = Number(refreshedOffer?.offeredAmount || refreshedOffer?.amount || 0);
+            if (Boolean(refreshedOffer?.isEligible || refreshedOffer?.approved) && refreshedOfferAmount > 0) {
+                cancelled = true;
             }
         };
-        fetchUserData();
-    }, [navigate, user.mobile, user.id]);
+
+        const initialTimer = window.setTimeout(poll, 10000);
+        const interval = window.setInterval(poll, 20000);
+
+        return () => {
+            cancelled = true;
+            window.clearTimeout(initialTimer);
+            window.clearInterval(interval);
+        };
+    }, [
+        refreshDashboardUserData,
+        user.currentOfferDecisionStatus,
+        user.currentOfferEligible,
+        user.currentOfferRuleCode,
+        user.aaStatusPhase,
+        user.aaStatusStatus,
+        user.mobile
+    ]);
 
     const [activeTab, setActiveTab] = useState(() => {
         const requestedTab = String(location.state?.tab || '').trim();
@@ -559,9 +688,11 @@ function Dashboard() {
             ? latestLoanJourney
             : null
     );
-    const displayRepaymentLoans = repaymentState.loans.length
+    const displayRepaymentLoans = (repaymentState.loans.length
         ? repaymentState.loans
-        : (fallbackRepaymentLoan ? [fallbackRepaymentLoan] : []);
+        : (fallbackRepaymentLoan ? [fallbackRepaymentLoan] : []))
+        .map(normalizeRepaymentLoan)
+        .filter((loan) => loan.loanId);
     const hasDisbursedLoan = Boolean(user.hasDisbursedLoan) || Boolean(repaymentState.loans.length) || latestLoanJourneyIsDisbursed;
     const activeLoanCount = displayRepaymentLoans.length;
     const outstandingLoanCount = displayRepaymentLoans.filter((loan) => Number(loan.dueAmount || 0) > 0).length;
@@ -583,7 +714,14 @@ function Dashboard() {
             ? (isHindi ? 'डिस्बर्समेंट से पहले' : 'Before disbursement')
             : (isHindi ? 'कोई सक्रिय देनदारी नहीं' : 'No active liabilities');
     const sanctionLetterPreviewHtml = hasDisbursedLoan ? latestSanctionLetterHtml : '';
-    const sanctionLetterPreviewUrl = latestSanctionLetter?.viewUrl || null;
+    const rawSanctionLetterPreviewUrl = String(latestSanctionLetter?.viewUrl || '').trim();
+    const sanctionLetterPreviewUrl = /^https?:\/\//i.test(rawSanctionLetterPreviewUrl) || rawSanctionLetterPreviewUrl.startsWith('/')
+        ? rawSanctionLetterPreviewUrl
+        : null;
+    const rawSanctionLetterDownloadUrl = String(latestSanctionLetter?.downloadUrl || '').trim();
+    const sanctionLetterDownloadUrl = /^https?:\/\//i.test(rawSanctionLetterDownloadUrl) || rawSanctionLetterDownloadUrl.startsWith('/')
+        ? rawSanctionLetterDownloadUrl
+        : null;
     const sanitizeSanctionLetterHtmlToText = (html) => {
         const raw = String(html || '').trim();
         if (!raw) return '';
@@ -612,32 +750,16 @@ function Dashboard() {
 
         const loadSanctionLetterIframeHtml = async () => {
             if (activeTab !== 'sanction-letter') return;
-
-            if (sanctionLetterPreviewUrl) {
-                try {
-                    const response = await fetch(sanctionLetterPreviewUrl, {
-                        cache: 'no-store',
-                        headers: {
-                            'Cache-Control': 'no-cache',
-                            Pragma: 'no-cache'
-                        }
-                    });
-
-                    if (!response.ok) {
-                        throw new Error(`Failed to load sanction letter preview (${response.status})`);
-                    }
-
-                    const html = (await response.text()).trim();
-                    if (!cancelled) {
-                        setPreviewDocument(html);
-                    }
-                    return;
-                } catch (_error) {
-                    // Fall back to the stored HTML below.
-                }
+            if (!cancelled) {
+                setSanctionLetterPreviewDocument('');
+                setSanctionLetterPreviewText('');
             }
 
-            if (sanctionLetterPreviewHtml) {
+            if (sanctionLetterPreviewUrl) {
+                return;
+            }
+
+            if (!hasDisbursedLoan && sanctionLetterPreviewHtml) {
                 setPreviewDocument(sanctionLetterPreviewHtml);
                 return;
             }
@@ -655,9 +777,9 @@ function Dashboard() {
         return () => {
             cancelled = true;
         };
-    }, [activeTab, sanctionLetterPreviewHtml, sanctionLetterPreviewUrl, latestSanctionLetter?.loanId]);
+    }, [activeTab, hasDisbursedLoan, sanctionLetterPreviewHtml, sanctionLetterPreviewUrl, latestSanctionLetter?.loanId]);
 
-    const resolvedSanctionLetterPreviewDocument = sanctionLetterPreviewDocument || sanctionLetterPreviewHtml;
+    const resolvedSanctionLetterPreviewDocument = sanctionLetterPreviewDocument || (!hasDisbursedLoan ? sanctionLetterPreviewHtml : '');
     const hasRenderableSanctionLetter = hasDisbursedLoan && Boolean(sanctionLetterPreviewText || resolvedSanctionLetterPreviewDocument || sanctionLetterPreviewUrl);
     const shouldShowSanctionLetterTab = Boolean(
         latestSanctionLetter?.loanId
@@ -665,6 +787,12 @@ function Dashboard() {
         || hasDisbursedLoan
     );
     const hasCurrentOffer = Number(user.currentOfferAmount || 0) > 0 && user.currentOfferEligible;
+    const currentOfferDecisionStatus = String(user.currentOfferDecisionStatus || '').trim().toUpperCase();
+    const currentOfferRuleCode = String(user.currentOfferRuleCode || '').trim().toUpperCase();
+    const aaStatusStatus = String(user.aaStatusStatus || '').trim().toUpperCase();
+    const aaStatusPhase = String(user.aaStatusPhase || '').trim().toUpperCase();
+    const hasStartedAaFlow = aaStatusStatus === 'PENDING' || ['PENDING', 'CONSENT_ACTIVE', 'DATA_PENDING'].includes(aaStatusPhase);
+    const isWaitingForAaOffer = hasStartedAaFlow && !hasCurrentOffer && (currentOfferDecisionStatus === 'PENDING' || currentOfferRuleCode === 'AA_PENDING');
     const displayedJourneyEntryAmount = DASHBOARD_PREVIEW_OFFER_AMOUNT;
     const displayedCongratsAmount = DASHBOARD_PREVIEW_OFFER_AMOUNT;
     const journeyCompletionStorageKey = getJourneyCompletionStorageKey(user.mobile);
@@ -696,7 +824,7 @@ function Dashboard() {
                 : `${completedJourneySteps} of ${journeyProgressMeta.totalSteps} steps completed`)
     };
     const handleSanctionPdfDownload = async (event) => {
-        if (!latestSanctionLetter?.downloadUrl) return;
+        if (!sanctionLetterDownloadUrl) return;
         if (!isKioskBridgeAvailable()) return;
         event.preventDefault();
         if (sanctionDownloadBusy) return;
@@ -704,7 +832,7 @@ function Dashboard() {
         try {
             const kioskPdfResult = await generateSanctionLetterPdfInKioskWrapper({
                 viewUrl: sanctionLetterPreviewUrl,
-                html: sanctionLetterPreviewHtml || undefined,
+                html: sanctionLetterPreviewUrl ? undefined : (sanctionLetterPreviewHtml || undefined),
                 fileName: `loan-sanction-letter-${latestSanctionLetter.loanId || 'loan'}.pdf`
             });
 
@@ -726,16 +854,16 @@ function Dashboard() {
                 return;
             }
 
-            window.open(latestSanctionLetter.downloadUrl, '_blank', 'noopener,noreferrer');
+            window.open(sanctionLetterDownloadUrl, '_blank', 'noopener,noreferrer');
         } catch (_error) {
-            window.open(latestSanctionLetter.downloadUrl, '_blank', 'noopener,noreferrer');
+            window.open(sanctionLetterDownloadUrl, '_blank', 'noopener,noreferrer');
         } finally {
             setSanctionDownloadBusy(false);
         }
     };
 
     const handleSanctionHtmlPreview = (event) => {
-        if (!sanctionLetterPreviewUrl && !latestSanctionLetter?.html) {
+        if (!sanctionLetterPreviewUrl && (!latestSanctionLetter?.html || hasDisbursedLoan)) {
             return;
         }
 
@@ -909,6 +1037,15 @@ function Dashboard() {
             });
             return;
         }
+        if (isWaitingForAaOffer) {
+            setSupportToast({
+                show: true,
+                message: isHindi
+                    ? 'AA डेटा आ रहा है। ऑफर तैयार होते ही यह स्क्रीन अपने आप अपडेट होगी।'
+                    : 'AA data is still being fetched. This screen will update automatically once the offer is ready.'
+            });
+            return;
+        }
         if (dashboardCongratsDismissedKey) {
             sessionStorage.setItem(dashboardCongratsDismissedKey, '1');
         }
@@ -1077,6 +1214,21 @@ function Dashboard() {
         }
     };
 
+    const repaymentSummary = displayRepaymentLoans.reduce((summary, loan) => {
+        summary.totalRepayment += Number(loan.totalRepaymentAmount || 0);
+        summary.payableNow += Number(loan.dueAmount || 0);
+        summary.totalPaid += Number(loan.totalPaid || 0);
+        summary.penaltyLateInterest += Number(loan.penaltyLateInterest || 0);
+        summary.overpaid += Number(loan.overpaidAmount || 0);
+        return summary;
+    }, {
+        totalRepayment: 0,
+        payableNow: 0,
+        totalPaid: 0,
+        penaltyLateInterest: 0,
+        overpaid: 0
+    });
+
     const renderContent = () => {
         switch (activeTab) {
             case 'dashboard':
@@ -1091,24 +1243,55 @@ function Dashboard() {
                             <section className="dashboard-overview-grid">
                                 <section className="dashboard-hero dashboard-hero-refined">
                                     <div className="hero-content">
-                                        <p className="hero-kicker">Offer Preview</p>
-                                        <h1>{`Up to ₹${displayedCongratsAmount.toLocaleString('en-IN')}`}</h1>
-                                        <p>{LATEST_ELIGIBILITY_SUBTITLE}</p>
+                                        <p className="hero-kicker">{isWaitingForAaOffer ? 'Account Aggregator' : 'Offer Preview'}</p>
+                                        <h1>
+                                            {isWaitingForAaOffer
+                                                ? (isHindi ? 'AA डेटा प्राप्त हो रहा है' : 'Fetching AA data')
+                                                : `Up to ₹${displayedCongratsAmount.toLocaleString('en-IN')}`}
+                                        </h1>
+                                        <p>
+                                            {isWaitingForAaOffer
+                                                ? (isHindi
+                                                    ? 'हम आपका बैंक डेटा और वेतन संकेत प्राप्त कर रहे हैं। Processed_Data मिलते ही पात्रता अपने आप अपडेट होगी।'
+                                                    : 'We are receiving your bank data and salary signal. Eligibility will update automatically as soon as Processed_Data arrives.')
+                                                : LATEST_ELIGIBILITY_SUBTITLE}
+                                        </p>
+                                        {isWaitingForAaOffer && (
+                                            <div className="aa-fetch-status" role="status" aria-live="polite">
+                                                <span className="aa-fetch-spinner" aria-hidden="true" />
+                                                <div>
+                                                    <strong>{isHindi ? 'कृपया प्रतीक्षा करें' : 'Please wait'}</strong>
+                                                    <small>
+                                                        {isHindi
+                                                            ? 'यह स्क्रीन बैकग्राउंड में हर कुछ सेकंड में ऑफर रीफ्रेश कर रही है।'
+                                                            : 'This screen is refreshing the offer in the background.'}
+                                                    </small>
+                                                </div>
+                                            </div>
+                                        )}
                                         <div className="hero-cta-row">
-                                            <button className="apply-btn" onClick={handleApplyLoan}>
-                                                Continue Journey
+                                            <button className="apply-btn" onClick={handleApplyLoan} disabled={isWaitingForAaOffer}>
+                                                {isWaitingForAaOffer
+                                                    ? (isHindi ? 'ऑफर तैयार हो रहा है' : 'Offer is getting ready')
+                                                    : 'Continue Journey'}
                                             </button>
                                             <button className="hero-ghost-btn" onClick={() => setActiveTab('profile')}>
                                                 <span>View Profile</span>
                                             </button>
                                         </div>
-                                        <p style={{ marginTop: '12px', color: '#94a3b8', fontSize: '0.88rem' }}>
-                                            Final slider amount will be updated after AA verification and BRE evaluation.
-                                        </p>
+                                        {!isWaitingForAaOffer && (
+                                            <p style={{ marginTop: '12px', color: '#94a3b8', fontSize: '0.88rem' }}>
+                                                Final slider amount will be updated after AA verification and BRE evaluation.
+                                            </p>
+                                        )}
                                     </div>
                                     <div className="hero-visual-wrap">
-                                        <div className="hero-visual">₹</div>
-                                        <div className="hero-pill">KYC Status: Verified</div>
+                                        <div className={`hero-visual ${isWaitingForAaOffer ? 'hero-visual-waiting' : ''}`}>
+                                            {isWaitingForAaOffer ? 'AA' : '₹'}
+                                        </div>
+                                        <div className="hero-pill">
+                                            {isWaitingForAaOffer ? 'AA Status: Fetching' : 'KYC Status: Verified'}
+                                        </div>
                                     </div>
                                 </section>
 
@@ -1239,10 +1422,16 @@ function Dashboard() {
                                             </div>
                                         </div>
                                         <div className="insight-item">
-                                            <span className="insight-icon">₹</span>
+                                            <span className={`insight-icon ${isWaitingForAaOffer ? 'insight-icon-waiting' : ''}`}>
+                                                {isWaitingForAaOffer ? 'AA' : '₹'}
+                                            </span>
                                             <div>
-                                                <h4>Current offer</h4>
-                                                <p>{LATEST_ELIGIBILITY_OFFER_COPY(displayedCongratsAmount)}</p>
+                                                <h4>{isWaitingForAaOffer ? 'AA data' : 'Current offer'}</h4>
+                                                <p>
+                                                    {isWaitingForAaOffer
+                                                        ? 'Waiting for Processed_Data. The offer will refresh automatically.'
+                                                        : LATEST_ELIGIBILITY_OFFER_COPY(displayedCongratsAmount)}
+                                                </p>
                                             </div>
                                         </div>
                                         <div className="insight-item">
@@ -1419,42 +1608,40 @@ function Dashboard() {
                 }
                 return (
                     <div className="profile-section">
-                        <div className="profile-header-card repayment-header-card" style={{ background: 'linear-gradient(135deg, #f97316 0%, #ea580c 100%)' }}>
-                            <div className="profile-avatar repayment-avatar" style={{ background: 'rgba(255,255,255,0.2)', fontSize: '2.5rem' }}>💳</div>
+                        <div className="profile-header-card repayment-header-card">
+                            <div className="profile-avatar repayment-avatar">
+                                <UiIcon name="payments" size={34} stroke="currentColor" />
+                            </div>
                             <div className="profile-header-info repayment-header-info">
                                 <div className="repayment-header-top">
                                     <h2>{isHindi ? 'रीपेमेंट सेवा' : 'Repayment Service'}</h2>
-                                    <span className="kyc-badge repayment-badge" style={{ background: 'rgba(255,255,255,0.15)', color: 'white', border: '1px solid rgba(255,255,255,0.3)' }}>
+                                    <span className="kyc-badge repayment-badge">
                                         {activeLoanCount
                                             ? (isHindi ? `${activeLoanCount} सक्रिय ऋण` : `${activeLoanCount} Active Loan${activeLoanCount > 1 ? 's' : ''}`)
                                             : (isHindi ? 'कोई बकाया नहीं' : 'No Dues Pending')}
                                     </span>
                                 </div>
-                                <p className="repayment-header-copy" style={{ color: 'rgba(255,255,255,0.7)', margin: '6px 0 0', fontSize: '0.9rem' }}>
+                                <p className="repayment-header-copy">
                                     {isHindi ? 'पुनर्भुगतान राशि देखें और PayU होस्टेड चेकआउट पर जारी रखें।' : 'View repayment amount and continue to PayU hosted checkout.'}
                                 </p>
                             </div>
                         </div>
 
-                        <div className="profile-stats-row">
+                        <div className="profile-stats-row repayment-stats-row">
                             <div className="profile-stat">
-                                <div className="profile-stat-value" style={{ color: '#10b981' }}>
-                                    ₹{displayRepaymentLoans.reduce((sum, loan) => sum + Number(loan.totalRepaymentAmount || 0), 0).toLocaleString('en-IN')}
-                                </div>
+                                <div className="profile-stat-value repayment-stat-total">{formatCurrencyAmount(repaymentSummary.totalRepayment)}</div>
                                 <div className="profile-stat-label">{isHindi ? 'कुल पुनर्भुगतान बुक' : 'Total Repayment Book'}</div>
                                 <div className="profile-stat-sub">{isHindi ? 'दिख रहे लोन में' : 'Across visible loans'}</div>
                             </div>
                             <div className="profile-stat-divider" />
                             <div className="profile-stat">
-                                <div className="profile-stat-value" style={{ color: '#3b82f6' }}>
-                                    ₹{displayRepaymentLoans.reduce((sum, loan) => sum + Number(loan.dueAmount || 0), 0).toLocaleString('en-IN')}
-                                </div>
+                                <div className="profile-stat-value repayment-stat-payable">{formatCurrencyAmount(repaymentSummary.payableNow)}</div>
                                 <div className="profile-stat-label">{isHindi ? 'अभी देय भुगतान' : 'Payable Now'}</div>
                                 <div className="profile-stat-sub">{isHindi ? 'कलेक्शन/पेनल्टी सहित' : 'Includes collection / penalty if any'}</div>
                             </div>
                             <div className="profile-stat-divider" />
                             <div className="profile-stat">
-                                <div className="profile-stat-value" style={{ color: '#f59e0b' }}>{activeLoanCount}</div>
+                                <div className="profile-stat-value repayment-stat-count">{activeLoanCount}</div>
                                 <div className="profile-stat-label">{isHindi ? 'लोन उपलब्ध' : 'Loans Available'}</div>
                                 <div className="profile-stat-sub">{isHindi ? 'होस्टेड चेकआउट सक्षम' : 'Hosted checkout enabled'}</div>
                             </div>
@@ -1487,52 +1674,55 @@ function Dashboard() {
                                                         : (isHindi ? 'भुगतान हो चुका' : 'Paid')}
                                             </span>
                                         </div>
+                                        <div className="repayment-due-strip">
+                                            <div>
+                                                <span>{isHindi ? 'अभी देय' : 'Payable now'}</span>
+                                                <strong>{formatCurrencyAmount(loan.dueAmount)}</strong>
+                                            </div>
+                                            <button
+                                                className="primary-btn repayment-pay-btn"
+                                                disabled={Number(loan.dueAmount || 0) <= 0 || repaymentState.initiating === loan.loanId}
+                                                onClick={() => handleInitiatePayment(loan)}
+                                            >
+                                                {repaymentState.initiating === loan.loanId
+                                                    ? (isHindi ? 'रीडायरेक्ट हो रहा है...' : 'Redirecting...')
+                                                    : (isHindi
+                                                        ? `अभी भुगतान करें ${formatCurrencyAmount(loan.dueAmount)}`
+                                                        : `Pay Now ${formatCurrencyAmount(loan.dueAmount)}`)}
+                                            </button>
+                                        </div>
                                         <div className="repayment-loan-metrics">
-                                            <div>
-                                                <span>{isHindi ? 'कुल पुनर्भुगतान' : 'Total Repayment'}</span>
-                                                <strong>₹{Number(loan.totalRepaymentAmount || 0).toLocaleString('en-IN')}</strong>
+                                            <div className="repayment-metric-card primary">
+                                                <span>{isHindi ? 'स्वीकृत राशि' : 'Sanctioned Amount'}</span>
+                                                <strong>{formatCurrencyAmount(loan.sanctionedAmount)}</strong>
                                             </div>
-                                            <div>
-                                                <span>{isHindi ? 'बेस देय राशि' : 'Base Repayment Due'}</span>
-                                                <strong>₹{Number(loan.baseRepaymentDue || 0).toLocaleString('en-IN')}</strong>
+                                            <div className="repayment-metric-card">
+                                                <span>{isHindi ? 'डिस्बर्स्ड राशि' : 'Disbursed Amount'}</span>
+                                                <strong>{formatCurrencyAmount(loan.disbursedAmount)}</strong>
                                             </div>
-                                            <div>
-                                                <span>{isHindi ? 'ओवरड्यू/कलेक्शन' : 'Overdue / Collection Due'}</span>
-                                                <strong>₹{Number(loan.collectionDueAmount || loan.dueAmount || 0).toLocaleString('en-IN')}</strong>
+                                            <div className="repayment-metric-card">
+                                                <span>{isHindi ? 'डिस्बर्स्ड तारीख' : 'Disbursed Date'}</span>
+                                                <strong>{formatDisplayDate(loan.disbursedAt)}</strong>
                                             </div>
-                                            <div>
-                                                <span>{isHindi ? 'लेट इंटरेस्ट/पेनल्टी' : 'Late Interest / Penalty'}</span>
-                                                <strong>₹{Number(loan.penaltyLateInterest || 0).toLocaleString('en-IN')}</strong>
+                                            <div className="repayment-metric-card">
+                                                <span>
+                                                    {loan.minimumInterestDays && loan.earlyRepaymentInterestDays
+                                                        ? (isHindi ? `ब्याज (${loan.earlyRepaymentInterestDays} दिन)` : `Interest (${loan.earlyRepaymentInterestDays} days)`)
+                                                        : (isHindi ? 'ब्याज' : 'Interest')}
+                                                </span>
+                                                <strong>{formatCurrencyAmount(loan.interestAmount)}</strong>
                                             </div>
-                                            <div>
-                                                <span>{isHindi ? 'अब तक चुकाया' : 'Paid Till Now'}</span>
-                                                <strong>₹{Number(loan.totalPaid || 0).toLocaleString('en-IN')}</strong>
+                                            <div className="repayment-metric-card">
+                                                <span>{isHindi ? 'पेनल्टी' : 'Penalty'}</span>
+                                                <strong>{formatCurrencyAmount(loan.penaltyLateInterest || loan.penaltyAmount)}</strong>
                                             </div>
-                                            <div>
-                                                <span>{isHindi ? 'अभी देय भुगतान' : 'Payable Now'}</span>
-                                                <strong>₹{Number(loan.dueAmount || 0).toLocaleString('en-IN')}</strong>
-                                            </div>
-                                            <div>
-                                                <span>{isHindi ? 'अधिक भुगतान' : 'Overpaid'}</span>
-                                                <strong>₹{Number(loan.overpaidAmount || 0).toLocaleString('en-IN')}</strong>
-                                            </div>
-                                            <div>
-                                                <span>{isHindi ? 'बकाया स्थिति' : 'Outstanding State'}</span>
-                                                <strong>
-                                                    {getRepaymentDisplayState(loan) === 'PENDING'
-                                                        ? (isHindi ? 'देय' : 'Due')
-                                                        : getRepaymentDisplayState(loan) === 'OVERPAID'
-                                                            ? (isHindi ? 'अधिक भुगतान' : 'Overpaid')
-                                                            : (isHindi ? 'भुगतान हो चुका' : 'Paid')}
-                                                </strong>
-                                            </div>
-                                            <div>
+                                            <div className="repayment-metric-card">
                                                 <span>{isHindi ? 'पुनर्भुगतान तिथि' : 'Repayment Date'}</span>
-                                                <strong>{loan.repaymentDate || '--'}</strong>
+                                                <strong>{formatDisplayDate(loan.repaymentDate)}</strong>
                                             </div>
-                                            <div>
-                                                <span>{isHindi ? 'अंतिम भुगतान' : 'Latest Payment'}</span>
-                                                <strong>{loan.latestPaymentAt ? new Date(loan.latestPaymentAt).toLocaleDateString('en-IN') : '--'}</strong>
+                                            <div className="repayment-metric-card">
+                                                <span>{isHindi ? 'अंतिम भुगतान राशि' : 'Last Payment Amount'}</span>
+                                                <strong>{formatCurrencyAmount(loan.lastPaymentAmount)}</strong>
                                             </div>
                                         </div>
                                         <div className="repayment-loan-footer">
@@ -1549,29 +1739,11 @@ function Dashboard() {
                                                         : (loan.stage || '--')}
                                                 </strong>
                                             </div>
-                                            <div className="repayment-payment-box">
-                                                <label className="repayment-payment-label">
-                                                    {isHindi ? 'पूर्ण भुगतान' : 'Full Payment'}
-                                                </label>
-                                                <div className="repayment-payment-controls">
-                                                    <button
-                                                        className="primary-btn repayment-pay-btn repayment-pay-btn-full"
-                                                        disabled={Number(loan.dueAmount || 0) <= 0 || repaymentState.initiating === loan.loanId}
-                                                        onClick={() => handleInitiatePayment(loan)}
-                                                    >
-                                                        {repaymentState.initiating === loan.loanId
-                                                            ? (isHindi ? 'रीडायरेक्ट हो रहा है...' : 'Redirecting...')
-                                                            : (isHindi
-                                                                ? `पूरी देय राशि चुकाएँ ₹${Number(loan.dueAmount || 0).toLocaleString('en-IN')}`
-                                                                : `Pay Full Due ₹${Number(loan.dueAmount || 0).toLocaleString('en-IN')}`)}
-                                                    </button>
-                                                </div>
-                                                <p className="repayment-payment-hint">
-                                                    {isHindi
-                                                        ? 'पूरी बकाया देय राशि PayU पर भेजी जाएगी।'
-                                                        : 'The full outstanding due amount will be sent to PayU.'}
-                                                </p>
-                                            </div>
+                                            <p className="repayment-payment-hint">
+                                                {isHindi
+                                                    ? 'पूरी बकाया देय राशि PayU पर भेजी जाएगी।'
+                                                    : 'The full outstanding due amount will be sent to PayU.'}
+                                            </p>
                                         </div>
                                     </div>
                                 ))}
@@ -1630,7 +1802,7 @@ function Dashboard() {
                                         </p>
                                     </div>
                                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
-                                        {(latestSanctionLetter.viewUrl || latestSanctionLetter.html) && (
+                                        {(sanctionLetterPreviewUrl || (!hasDisbursedLoan && latestSanctionLetter.html)) && (
                                             <button
                                                 className="primary-btn"
                                                 type="button"
@@ -1639,9 +1811,9 @@ function Dashboard() {
                                                 {isHindi ? 'स्वीकृति पत्र देखें' : 'Preview Sanction Letter'}
                                             </button>
                                         )}
-                                        {latestSanctionLetter.downloadUrl && (
+                                        {sanctionLetterDownloadUrl && (
                                             <a
-                                                href={latestSanctionLetter.downloadUrl}
+                                                href={sanctionLetterDownloadUrl}
                                                 className="hero-ghost-btn"
                                                 onClick={handleSanctionPdfDownload}
                                                 aria-busy={sanctionDownloadBusy ? 'true' : 'false'}
@@ -1665,7 +1837,18 @@ function Dashboard() {
                                         overflow: 'auto'
                                     }}
                                 >
-                                    {resolvedSanctionLetterPreviewDocument ? (
+                                    {sanctionLetterPreviewUrl ? (
+                                        <iframe
+                                            title="Sanction Letter Preview"
+                                            style={{
+                                                width: '100%',
+                                                minHeight: '1120px',
+                                                border: '0',
+                                                background: '#fff'
+                                            }}
+                                            src={sanctionLetterPreviewUrl}
+                                        />
+                                    ) : resolvedSanctionLetterPreviewDocument ? (
                                         <iframe
                                             title="Sanction Letter Preview"
                                             style={{
@@ -2083,7 +2266,18 @@ function Dashboard() {
                                     background: '#fff'
                                 }}
                             >
-                                {resolvedSanctionLetterPreviewDocument ? (
+                                {sanctionLetterPreviewUrl ? (
+                                    <iframe
+                                        title="Sanction Letter Preview Modal"
+                                        style={{
+                                            width: '100%',
+                                            height: '100%',
+                                            border: '0',
+                                            background: '#fff'
+                                        }}
+                                        src={sanctionLetterPreviewUrl}
+                                    />
+                                ) : resolvedSanctionLetterPreviewDocument ? (
                                     <iframe
                                         title="Sanction Letter Preview Modal"
                                         style={{

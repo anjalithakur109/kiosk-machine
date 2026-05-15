@@ -1370,8 +1370,7 @@ function registerSupportRoutes(app, deps) {
         }
 
         const aaSalaryAmount = Number(resolvedAaSignals?.monthlySalary || resolvedAaSignals?.totalSalary || 0)
-        const isAaVerified = String(aaStatusPayload?.status || '').trim().toUpperCase() === 'VERIFIED'
-        if (!isAaVerified && aaSalaryAmount <= 0) {
+        if (aaSalaryAmount <= 0) {
           rawCurrentOfferDecision = buildAaPendingCurrentOfferDecision({ sourceContext: 'user_data_current_offer' })
           activeEngineVersion = ACTIVE_BRE_ENGINE_VERSION
         } else {

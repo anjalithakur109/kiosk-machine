@@ -423,21 +423,35 @@ async function getRawProcessedDataSalarySignal({
     if (normalizedPan) searchTerms.push(normalizedPan)
     if (!searchTerms.length) return null
 
+    const identityWhere = `(${searchTerms.map(() => 'payload LIKE ?').join(' OR ')})`
+    const identityParams = searchTerms.map((term) => `%${term}%`)
     const sources = [
       {
         label: 'general_webhook_logs_processed',
         sql: `SELECT id, payload, event_type
               FROM general_webhook_logs
-              WHERE event_type = 'Processed_Data'
-                AND payload LIKE ?
+              WHERE (
+                  event_type = 'Processed_Data'
+                  OR JSON_UNQUOTE(JSON_EXTRACT(payload, '$.purpose')) = 'Processed_Data'
+                  OR payload LIKE '%"purpose":"Processed_Data"%'
+                  OR payload LIKE '%"purpose": "Processed_Data"%'
+                )
+                AND ${identityWhere}
+              ORDER BY created_at DESC, id DESC
               LIMIT 5`
       },
       {
         label: 'general_webhook_logs_push',
         sql: `SELECT id, payload, event_type
               FROM general_webhook_logs
-              WHERE event_type = 'Push_Data'
-                AND payload LIKE ?
+              WHERE (
+                  event_type = 'Push_Data'
+                  OR JSON_UNQUOTE(JSON_EXTRACT(payload, '$.purpose')) = 'Push_Data'
+                  OR payload LIKE '%"purpose":"Push_Data"%'
+                  OR payload LIKE '%"purpose": "Push_Data"%'
+                )
+                AND ${identityWhere}
+              ORDER BY created_at DESC, id DESC
               LIMIT 5`
       }
     ]
@@ -446,7 +460,7 @@ async function getRawProcessedDataSalarySignal({
       if (!source.sql) continue
       const rows = await queryWebhookDb(
         source.sql,
-        [`%${searchTerms.join('%')}%`]
+        identityParams
       )
 
       for (const row of rows || []) {

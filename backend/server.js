@@ -296,7 +296,7 @@ function buildSanctionLetterDocHtml({
                 </tr>
                 <tr>
                     <td style="padding:7px 8px;border:1px solid #808080;">Late Fee</td>
-                    <td style="padding:7px 8px;border:1px solid #808080;">In case of delay in payment of amount due, late fee charges shall be INR 2% of the loan amount, whichever is higher.</td>
+                    <td style="padding:7px 8px;border:1px solid #808080;">In case of delay in payment of amount due, late fee charges shall be 2% per day on the overdue amount.</td>
                 </tr>
                 <tr>
                     <td style="padding:7px 8px;border:1px solid #808080;">Maximum interest rate</td>
@@ -4041,11 +4041,16 @@ const buildSanctionLetterTemplateHtml = ({
             baseDate: sanctionDate,
             tenureDays: requestedTenureDays
         });
+    const resolvedSanctionedAmount = Math.max(
+        0,
+        Number.isFinite(Number(sanctionedAmount)) && Number(sanctionedAmount) > 0 ? Number(sanctionedAmount) : 0,
+        Number.isFinite(Number(finalDisbursement)) && Number(finalDisbursement) > 0 ? Number(finalDisbursement) : 0
+    );
     const displayedDisbursedAmount = Math.max(
         0,
         Number.isFinite(Number(finalDisbursement)) && Number(finalDisbursement) > 0
             ? Number(finalDisbursement)
-            : Number(sanctionedAmount || 0)
+            : resolvedSanctionedAmount
     );
     const safeName = String(customerName || 'Customer').trim() || 'Customer';
     const safeAddress = String(customerAddress || '--').trim() || '--';
@@ -4053,27 +4058,33 @@ const buildSanctionLetterTemplateHtml = ({
     const safeEmail = String(email || '--').trim().toLowerCase() || '--';
     const safePan = String(panNumber || '--').trim().toUpperCase() || '--';
     const resolvedDailyInterestRate = interestPerDay == null
-        ? inferInterestPerDayRate({ totalInterestCharge: providedTotalInterestCharge, sanctionedAmount, tenureDays: requestedTenureDays })
+        ? inferInterestPerDayRate({ totalInterestCharge: providedTotalInterestCharge, sanctionedAmount: resolvedSanctionedAmount, tenureDays: requestedTenureDays })
         : normalizeInterestPerDayRate(interestPerDay);
     const resolvedProcessingFeeRate = processingFeeRate == null
-        ? inferProcessingFeeRate({ processingFee, sanctionedAmount })
+        ? inferProcessingFeeRate({ processingFee, sanctionedAmount: resolvedSanctionedAmount })
         : normalizeProcessingFeeRate(processingFeeRate);
+    const resolvedProcessingFee = Number.isFinite(Number(processingFee)) && Number(processingFee) > 0
+        ? Number(processingFee)
+        : Math.round(resolvedSanctionedAmount * resolvedProcessingFeeRate);
+    const resolvedGstAmount = Number.isFinite(Number(gstAmount)) && Number(gstAmount) > 0
+        ? Number(gstAmount)
+        : Math.round(resolvedProcessingFee * GST_ON_FEE_RATE);
     const resolvedPenalInterestRate = normalizeInterestPerDayRate(penalInterestRate);
     const totalInterestCharge = Number.isFinite(Number(providedTotalInterestCharge)) && Number(providedTotalInterestCharge) > 0
         ? Math.round(Number(providedTotalInterestCharge))
         : Math.round(
-            Number(sanctionedAmount || 0) * resolvedDailyInterestRate * requestedTenureDays
+            resolvedSanctionedAmount * resolvedDailyInterestRate * requestedTenureDays
         );
-    const totalRepaymentAmount = Math.round(Number(sanctionedAmount || 0) + totalInterestCharge);
-    const totalFees = Math.round(Number(processingFee || 0) + Number(gstAmount || 0));
-    const aprPercent = ((Math.max(0, Number(totalInterestCharge || 0) + Number(processingFee || 0)) / Math.max(1, Number(sanctionedAmount || 0))) * (365 / Math.max(1, requestedTenureDays)) * 100);
-    const principalAmountText = Math.round(Number(sanctionedAmount || 0)).toLocaleString('en-IN');
+    const totalRepaymentAmount = Math.round(resolvedSanctionedAmount + totalInterestCharge);
+    const totalFees = Math.round(resolvedProcessingFee + resolvedGstAmount);
+    const aprPercent = ((Math.max(0, Number(totalInterestCharge || 0) + Number(resolvedProcessingFee || 0)) / Math.max(1, resolvedSanctionedAmount)) * (365 / Math.max(1, requestedTenureDays)) * 100);
+    const principalAmountText = Math.round(resolvedSanctionedAmount).toLocaleString('en-IN');
     const resolvedFinalDisbursement = Math.round(displayedDisbursedAmount);
-    const processingFeeAmountText = Number(processingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    const gstAmountText = Number(gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const processingFeeAmountText = Number(resolvedProcessingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const gstAmountText = Number(resolvedGstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const totalFeesText = totalFees.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const netDisbursedAmountText = Math.round(displayedDisbursedAmount).toLocaleString('en-IN');
-    const finalDisbursementText = Math.round(Number(finalDisbursement || 0)).toLocaleString('en-IN');
+    const finalDisbursementText = Math.round(displayedDisbursedAmount).toLocaleString('en-IN');
     const totalRepaymentAmountText = Math.round(Number(totalRepaymentAmount || 0)).toLocaleString('en-IN');
     const totalInterestChargeText = Math.round(Number(totalInterestCharge || 0)).toLocaleString('en-IN');
     const borrowerNameWords = normalizeWordList(safeName);
@@ -4081,7 +4092,7 @@ const buildSanctionLetterTemplateHtml = ({
         ? [borrowerNameWords[0], `${borrowerNameWords.slice(1).join(' ')},`]
         : [borrowerNameWords[0] || 'Customer', `${borrowerNameWords[0] || 'Customer'},`];
     const addressWords = normalizeWordList(safeAddress);
-    const amountWords = formatSignedAmountWords(sanctionedAmount);
+    const amountWords = formatSignedAmountWords(resolvedSanctionedAmount);
     const resolvedSupportEmailHtml = supportEmailHtml || escapeHtml(String(process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'care@example.com').trim());
     const resolvedGrievanceEmailHtml = grievanceEmailHtml || escapeHtml(String(process.env.GRIEVANCE_EMAIL || process.env.SENDCLEAN_FROM_EMAIL || process.env.SMTP_FROM || 'grievance@example.com').trim());
     const resolvedSignatoryNameHtml = signatoryNameHtml || escapeHtml('Rahul Sharma');
@@ -4143,7 +4154,7 @@ const buildSanctionLetterTemplateHtml = ({
         `Date: ${today}`,
         `Borrower: ${safeName}`,
         `Loan ID: ${loanId || '--'}`,
-        `Loan Amount: Rs. ${principalAmountText} (${convertNumberToIndianWords(Math.round(Number(sanctionedAmount || 0)))} Rupees Only)`,
+        `Loan Amount: Rs. ${principalAmountText} (${convertNumberToIndianWords(Math.round(resolvedSanctionedAmount))} Rupees Only)`,
         `Interest Rate: ${(resolvedDailyInterestRate * 100).toFixed(2)}% per day`,
         `Processing Fee: INR ${processingFeeAmountText}`,
         `GST: INR ${gstAmountText}`,
@@ -4166,10 +4177,10 @@ const buildSanctionLetterTemplateHtml = ({
         bankName,
         ifscCode,
         accountLast4,
-        sanctionedAmount,
-        processingFee,
-        gstAmount,
-        finalDisbursement,
+        sanctionedAmount: resolvedSanctionedAmount,
+        processingFee: resolvedProcessingFee,
+        gstAmount: resolvedGstAmount,
+        finalDisbursement: displayedDisbursedAmount,
         today,
         totalFees,
         repaymentDate,
@@ -4177,7 +4188,7 @@ const buildSanctionLetterTemplateHtml = ({
         baseTenureDays: requestedTenureDays,
         interestPerDay: resolvedDailyInterestRate,
         penalInterestRate: resolvedPenalInterestRate,
-        baseInterestCharge: Math.round(Number(sanctionedAmount || 0) * resolvedDailyInterestRate * requestedTenureDays),
+        baseInterestCharge: Math.round(resolvedSanctionedAmount * resolvedDailyInterestRate * requestedTenureDays),
         overdueInterestCharge: 0,
         totalInterestCharge,
         totalRepaymentAmount
@@ -4412,7 +4423,6 @@ const buildSanctionLetterContent = ({
         });
     const displayedGstAmount = Math.round(resolvedProcessingFee * GST_ON_FEE_RATE);
     const totalFees = Math.round(resolvedProcessingFee + displayedGstAmount);
-    const totalFeesDisplayText = `Rs. ${Number(resolvedProcessingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} + Rs. ${Number(displayedGstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     const aprBaseAmount = Math.max(1, Number(sanctionedAmount || 0));
     const aprChargeAmount = Math.max(0, Number(totalInterestCharge || 0) + Number(resolvedProcessingFee || 0));
     const aprPercent = (aprChargeAmount / aprBaseAmount) * (365 / Math.max(1, requestedTenureDays)) * 100;
@@ -4454,7 +4464,7 @@ const buildSanctionLetterContent = ({
         ['(m)', 'Total Interest charge during the entire Tenure of the loan', `Rs. ${totalInterestChargeText}`],
         ['(n)', 'Processing Fee', `Rs. ${processingFeeAmountText}`],
         ['(o)', 'GST', `Rs. ${gstAmountText}`],
-        ['(p)', 'Total Fees (n + o)', totalFeesDisplayText],
+        ['(p)', 'Total Fees (Processing Fee + GST)', `Rs. ${totalFeesText}`],
         ['(q)', 'Net Disbursed Amount', `Rs. ${netDisbursedAmountText}`],
         ['(r)', 'Total Repayment Amount', `Rs. ${totalRepaymentAmountText}`],
         ['(s)', 'Repayment Date', escapeHtml(repaymentDateText)],
@@ -10940,7 +10950,9 @@ registerAuthRoutes(app, {
     DIGITAP_PAN_CACHE_HOURS,
     insertOfferDecisionAuditLog,
     getFriendlyDecisionReason,
-    issueUserAccessToken: userAccessTokenService.issueToken
+    issueUserAccessToken: userAccessTokenService.issueToken,
+    buildSanctionLetterViewUrl,
+    buildSanctionLetterDownloadUrl
 });
 
 registerSupportRoutes(app, {

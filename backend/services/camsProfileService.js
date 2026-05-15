@@ -276,7 +276,7 @@ async function getLatestCamsSalaryProfileFromWebhookLogs({
   if (!normalizedMobile && !normalizedPan) return null
 
   try {
-    const conditions = [`payload LIKE ?`]
+    const conditions = []
     const params = []
     const identityClauses = []
 
@@ -288,12 +288,14 @@ async function getLatestCamsSalaryProfileFromWebhookLogs({
     }
 
     if (!identityClauses.length) return null
-    params.push(`%${identityClauses.join('%')}%`)
+    conditions.push(`(${identityClauses.map(() => 'payload LIKE ?').join(' OR ')})`)
+    identityClauses.forEach((term) => params.push(`%${term}%`))
 
     const rows = await queryWebhookDb(
       `SELECT id, source, payload, status, created_at
        FROM general_webhook_logs
        WHERE ${conditions.join(' AND ')}
+       ORDER BY created_at DESC, id DESC
        LIMIT 5`,
       params
     )
@@ -464,7 +466,7 @@ async function getLatestCamsPushDataRecord({ mobileNumber, panNumber, queryWebho
 
     if (rows[0]) return rows[0]
 
-    const fallbackConditions = [`payload LIKE ?`]
+    const fallbackConditions = []
     const fallbackParams = []
     const identityClauses = []
 
@@ -476,12 +478,14 @@ async function getLatestCamsPushDataRecord({ mobileNumber, panNumber, queryWebho
     }
 
     if (!identityClauses.length) return null
-    fallbackParams.push(`%${identityClauses.join('%')}%`)
+    fallbackConditions.push(`(${identityClauses.map(() => 'payload LIKE ?').join(' OR ')})`)
+    identityClauses.forEach((term) => fallbackParams.push(`%${term}%`))
 
     const webhookRows = await queryWebhookDb(
       `SELECT id, source, payload, created_at
        FROM general_webhook_logs
        WHERE ${fallbackConditions.join(' AND ')}
+       ORDER BY created_at DESC, id DESC
        LIMIT 10`,
       fallbackParams
     )

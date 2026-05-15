@@ -68,6 +68,8 @@ function registerAuthRoutes(app, deps) {
     insertOfferDecisionAuditLog,
     getFriendlyDecisionReason,
     issueUserAccessToken,
+    buildSanctionLetterViewUrl,
+    buildSanctionLetterDownloadUrl,
     DIGITAP_PAN_CACHE_HOURS
   } = deps
   let otpUsageCountSupported = null
@@ -222,6 +224,18 @@ function registerAuthRoutes(app, deps) {
     return Boolean(String(html || '').trim())
   }
 
+  const buildLatestSanctionLetterUrls = (loanId) => {
+    const normalizedLoanId = String(loanId || '').trim()
+    return {
+      viewUrl: normalizedLoanId && typeof buildSanctionLetterViewUrl === 'function'
+        ? buildSanctionLetterViewUrl(normalizedLoanId)
+        : null,
+      downloadUrl: normalizedLoanId && typeof buildSanctionLetterDownloadUrl === 'function'
+        ? buildSanctionLetterDownloadUrl(normalizedLoanId)
+        : null
+    }
+  }
+
   async function getLatestSanctionLetterSummary({ userId, mobile }) {
     const rows = await db.query(
       `SELECT loan_id, customer_name, customer_address, date_of_birth, email, mobile_number, pan_number, aadhaar_last4,
@@ -257,6 +271,8 @@ function registerAuthRoutes(app, deps) {
       }
     }
 
+    const urls = buildLatestSanctionLetterUrls(latestJourney.loan_id)
+
     return {
       loanId: latestJourney.loan_id || null,
       customerName: latestJourney.customer_name || null,
@@ -265,8 +281,8 @@ function registerAuthRoutes(app, deps) {
       repaymentDate: latestJourney.repayment_date || null,
       html: html || null,
       sentAt: latestJourney.sanction_letter_sent_at || null,
-      viewUrl: latestJourney.loan_id || null,
-      downloadUrl: latestJourney.loan_id || null
+      viewUrl: urls.viewUrl,
+      downloadUrl: urls.downloadUrl
     }
   }
 
@@ -556,66 +572,29 @@ function registerAuthRoutes(app, deps) {
       ...(creditReport || {}),
       dateOfBirth: panVerification?.dob || panVerification?.responseJson?.result?.dob || null
     }
-    const breConfig = await getBreRuleConfigFromDb()
-    const latestCamsProfile = await getLatestCamsSalaryProfile({
-      mobileNumber: mobile,
-      panNumber,
-      queryWebhookDb,
-      parseJsonObject,
-      buildCamsProcessedDataModel,
-      buildCamsSalaryProfile
-    })
-    const aaSignals = await getRecentCamsSalarySignal({
-      mobileNumber: mobile,
-      panNumber,
-      latestCamsProfile,
-      queryWebhookDb,
-      getLatestCamsSalaryProfile: async () => latestCamsProfile,
-      parseJsonObject
-    })
+    const aaSignals = {}
     const crifSignals = deriveCrifUnderwritingSignals(breInput)
     const underwritingSnapshot = buildFinncubeUnderwritingSnapshot({
       creditReport: breInput,
       extra: {
         ...crifSignals,
-        ...aaSignals,
-        hasProvidedAaAccount: Boolean(latestCamsProfile)
+        hasProvidedAaAccount: false
       }
     })
     const {
       underwritingSnapshot: effectiveUnderwritingSnapshot,
       appliedOverrides: brePassFeatureOverrides
     } = applyBrePassToUnderwritingSnapshot(underwritingSnapshot, brePassRow)
-    const hasAaSalary = Number(aaSignals?.monthlySalary || aaSignals?.totalSalary || 0) > 0
-    const shouldWaitForAa = !hasAaSalary && !latestCamsProfile
-    let decision
     let shadowDecision = null
     let activeEngineVersion = ACTIVE_BRE_ENGINE_VERSION
-    let effectiveDecision
-
-    if (shouldWaitForAa) {
-      decision = buildAaPendingCurrentOfferDecision({ sourceContext: 'auth_login' })
-      effectiveDecision = normalizeOfferDecisionSafely(decision, {
-        underwritingSnapshot: effectiveUnderwritingSnapshot,
-        creditScore: breInput?.creditScore ?? null,
-        salaryAmount: null,
-        salarySource: null,
-        salaryDetectionMode: null
-      })
-    } else {
-      ({ decision, shadowDecision, activeEngineVersion } = evaluateEligibilityDecision({
-        creditReport: breInput,
-        legacyConfig: breConfig,
-        underwritingSnapshot: effectiveUnderwritingSnapshot
-      }))
-      effectiveDecision = normalizeOfferDecisionSafely(decision, {
-        underwritingSnapshot: effectiveUnderwritingSnapshot,
-        creditScore: breInput?.creditScore ?? null,
-        salaryAmount: aaSignals?.monthlySalary ?? effectiveUnderwritingSnapshot?.monthlySalary ?? effectiveUnderwritingSnapshot?.totalSalary ?? null,
-        salarySource: aaSignals?.salarySource || effectiveUnderwritingSnapshot?.salarySource || null,
-        salaryDetectionMode: aaSignals?.salaryDetectionMode || effectiveUnderwritingSnapshot?.salaryDetectionMode || null
-      })
-    }
+    const decision = buildAaPendingCurrentOfferDecision({ sourceContext: 'auth_login' })
+    const effectiveDecision = normalizeOfferDecisionSafely(decision, {
+      underwritingSnapshot: effectiveUnderwritingSnapshot,
+      creditScore: breInput?.creditScore ?? null,
+      salaryAmount: null,
+      salarySource: null,
+      salaryDetectionMode: null
+    })
 
     return {
       breInput,

@@ -584,6 +584,47 @@
     background: #fffbeb;
 }
 
+.aa-fetch-status {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    max-width: 560px;
+    margin: 0 0 22px;
+    padding: 12px 14px;
+    border: 1px solid rgba(120, 53, 15, 0.16);
+    border-radius: 14px;
+    background: rgba(255, 251, 235, 0.78);
+    color: #431407;
+}
+
+.aa-fetch-status strong,
+.aa-fetch-status small {
+    display: block;
+}
+
+.aa-fetch-status small {
+    margin-top: 2px;
+    color: #7c2d12;
+    font-size: 0.84rem;
+    line-height: 1.35;
+}
+
+.aa-fetch-spinner {
+    width: 28px;
+    height: 28px;
+    border: 3px solid rgba(234, 88, 12, 0.24);
+    border-top-color: #ea580c;
+    border-radius: 50%;
+    flex: 0 0 auto;
+    animation: aaSpin 0.9s linear infinite;
+}
+
+@keyframes aaSpin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
 .hero-ghost-btn span:first-child {
     text-align: center;
 }
@@ -685,8 +726,8 @@
 .repayment-empty-card {
     background: #fff;
     border: 1px solid #e2e8f0;
-    border-radius: 22px;
-    padding: 24px;
+    border-radius: 14px;
+    padding: 20px;
     box-shadow: 0 10px 24px rgba(15, 23, 42, 0.05);
 }
 
@@ -706,12 +747,14 @@
     justify-content: space-between;
     gap: 16px;
     align-items: flex-start;
-    margin-bottom: 18px;
+    margin-bottom: 14px;
 }
 
 .repayment-loan-head h3 {
     margin: 0 0 4px;
     color: #0f172a;
+    font-size: 1rem;
+    overflow-wrap: anywhere;
 }
 
 .repayment-loan-head p {
@@ -721,7 +764,7 @@
 
 .repayment-status-pill {
     border-radius: 999px;
-    padding: 6px 12px;
+    padding: 5px 10px;
     font-size: 0.78rem;
     font-weight: 700;
     border: 1px solid #cbd5e1;
@@ -747,66 +790,81 @@
     color: #1d4ed8;
 }
 
+.repayment-due-strip {
+    display: grid;
+    grid-template-columns: minmax(180px, 1fr) minmax(220px, 360px);
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 14px;
+    padding: 14px;
+    border: 1px solid #fed7aa;
+    border-radius: 12px;
+    background: #fff7ed;
+}
+
+.repayment-due-strip span {
+    display: block;
+    margin-bottom: 3px;
+    color: #9a3412;
+    font-size: 0.78rem;
+    font-weight: 800;
+    text-transform: uppercase;
+}
+
+.repayment-due-strip strong {
+    color: #111827;
+    font-size: 1.65rem;
+    font-weight: 900;
+}
+
 .repayment-loan-metrics {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 12px;
-    margin-bottom: 18px;
+    gap: 10px;
+    margin-bottom: 16px;
 }
 
-.repayment-loan-metrics div {
+.repayment-loan-metrics .repayment-metric-card {
     background: #f8fafc;
     border: 1px solid #e2e8f0;
-    border-radius: 16px;
-    padding: 14px;
+    border-radius: 10px;
+    padding: 12px;
+    min-height: 76px;
+}
+
+.repayment-loan-metrics .repayment-metric-card.primary {
+    background: #f8fafc;
+    border-color: #cbd5e1;
 }
 
 .repayment-loan-metrics span,
 .repayment-footer-label {
     display: block;
-    font-size: 0.78rem;
+    font-size: 0.72rem;
     color: #64748b;
     margin-bottom: 6px;
     text-transform: uppercase;
-    letter-spacing: 0.04em;
+    letter-spacing: 0;
+    font-weight: 800;
 }
 
 .repayment-loan-metrics strong,
 .repayment-loan-footer strong {
     color: #0f172a;
+    font-size: 0.98rem;
+    overflow-wrap: anywhere;
 }
 
 .repayment-loan-footer {
     display: flex;
     justify-content: space-between;
-    align-items: flex-end;
+    align-items: center;
     gap: 16px;
+    padding-top: 2px;
 }
 
 .repayment-loan-footer-meta {
     min-width: 120px;
-}
-
-.repayment-payment-box {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    flex: 1;
-    align-items: stretch;
-}
-
-.repayment-payment-label {
-    font-size: 0.78rem;
-    font-weight: 700;
-    color: #475569;
-}
-
-.repayment-payment-controls {
-    display: flex;
-    gap: 10px;
-    width: 100%;
-    justify-content: stretch;
-    align-items: stretch;
 }
 
 .repayment-payment-hint {
@@ -814,14 +872,17 @@
     font-size: 0.78rem;
     line-height: 1.5;
     color: #64748b;
-    text-align: left;
+    text-align: right;
 }
 
 .repayment-pay-btn {
     width: 100%;
     margin-top: 0;
-    padding-inline: 22px;
-    min-height: 48px;
+    padding: 12px 18px;
+    min-height: 46px;
+    justify-content: center;
+    font-size: 0.95rem;
+    white-space: normal;
 }
 
 .repayment-pay-btn-full {
@@ -904,6 +965,19 @@
     box-shadow: 0 15px 30px rgba(0, 0, 0, 0.2);
 }
 
+.apply-btn:disabled {
+    cursor: wait;
+    color: #9a3412;
+    background: rgba(255, 255, 255, 0.76);
+    box-shadow: none;
+    transform: none;
+}
+
+.apply-btn:disabled:hover {
+    transform: none;
+    box-shadow: none;
+}
+
 .hero-visual {
     position: absolute;
     right: -20px;
@@ -911,6 +985,11 @@
     opacity: 0.1;
     font-size: 15rem;
     transform: rotate(-15deg);
+}
+
+.hero-visual-waiting {
+    font-size: 11rem;
+    opacity: 0.13;
 }
 
 /* Quick Stats Row */
@@ -1218,6 +1297,12 @@
 .insight-icon-info {
     background: #fff7ed;
     color: #c2410c;
+}
+
+.insight-icon-waiting {
+    background: #fffbeb;
+    color: #c2410c;
+    font-size: 0.78rem;
 }
 
 .insight-item h4 {
@@ -1844,24 +1929,14 @@
         grid-template-columns: 1fr;
     }
 
+    .repayment-due-strip {
+        grid-template-columns: 1fr;
+    }
+
     .repayment-loan-footer,
     .repayment-loan-head {
         flex-direction: column;
         align-items: flex-start;
-    }
-
-    .repayment-payment-box,
-    .repayment-payment-controls {
-        width: 100%;
-        align-items: stretch;
-    }
-
-    .repayment-payment-box {
-        align-items: stretch;
-    }
-
-    .repayment-payment-input {
-        width: 100%;
     }
 
     .repayment-payment-hint {
@@ -2056,6 +2131,17 @@
 
 .repayment-header-card {
     align-items: flex-start;
+    background: linear-gradient(135deg, #9a3412 0%, #ea580c 100%);
+    border-radius: 14px;
+    padding: 24px;
+    box-shadow: 0 16px 30px rgba(154, 52, 18, 0.18);
+}
+
+.repayment-avatar {
+    background: rgba(255, 255, 255, 0.18);
+    color: white;
+    box-shadow: none;
+    border-color: rgba(255, 255, 255, 0.3);
 }
 
 .repayment-header-info {
@@ -2073,11 +2159,17 @@
 .repayment-badge {
     margin-top: 0;
     flex-shrink: 0;
+    background: rgba(255, 255, 255, 0.14);
+    color: white;
+    border: 1px solid rgba(255, 255, 255, 0.28);
 }
 
 .repayment-header-copy {
     max-width: 680px;
     line-height: 1.5;
+    color: rgba(255, 255, 255, 0.78);
+    margin: 6px 0 0;
+    font-size: 0.9rem;
 }
 
 .kyc-badge {
@@ -2154,6 +2246,23 @@
     box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.04);
 }
 
+.repayment-stats-row {
+    border-radius: 14px;
+    padding: 22px 24px;
+}
+
+.repayment-stat-total {
+    color: #059669;
+}
+
+.repayment-stat-payable {
+    color: #2563eb;
+}
+
+.repayment-stat-count {
+    color: #d97706;
+}
+
 .profile-stat {
     text-align: center;
     flex: 1;
@@ -2199,6 +2308,10 @@
 
 .dashboard-wrapper.sidebar-expanded .profile-header-card {
     padding: 44px 20px;
+}
+
+.dashboard-wrapper.sidebar-expanded .repayment-header-card {
+    padding: 24px;
 }
 
 .dashboard-wrapper.sidebar-expanded .profile-header-info {

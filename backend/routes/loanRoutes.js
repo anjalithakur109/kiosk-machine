@@ -110,6 +110,108 @@ function registerLoanRoutes(app, deps) {
     return Number.isFinite(parsed) && parsed > 0 ? parsed : 0
   }
 
+  const toNullableText = (value) => {
+    const text = String(value ?? '').trim()
+    if (!text || ['null', 'undefined', 'nan'].includes(text.toLowerCase())) return null
+    return text
+  }
+
+  const MIN_EARLY_REPAYMENT_INTEREST_DAYS = 7
+  const DEFAULT_DAILY_INTEREST_RATE = 0.01
+
+  const parseLoanDate = (value) => {
+    if (value instanceof Date) {
+      return Number.isNaN(value.getTime()) ? null : new Date(value)
+    }
+
+    const text = String(value || '').trim()
+    if (!text) return null
+
+    const isoMatch = text.match(/^(\d{4})[-/](\d{2})[-/](\d{2})/)
+    if (isoMatch) {
+      const [, year, month, day] = isoMatch
+      const parsed = new Date(Number(year), Number(month) - 1, Number(day))
+      return Number.isNaN(parsed.getTime()) ? null : parsed
+    }
+
+    const dmyMatch = text.match(/^(\d{2})[-/](\d{2})[-/](\d{4})/)
+    if (dmyMatch) {
+      const [, day, month, year] = dmyMatch
+      const parsed = new Date(Number(year), Number(month) - 1, Number(day))
+      return Number.isNaN(parsed.getTime()) ? null : parsed
+    }
+
+    const direct = new Date(text)
+    return Number.isNaN(direct.getTime()) ? null : direct
+  }
+
+  const getCalendarDayDiff = (startValue, endValue = new Date()) => {
+    const startDate = parseLoanDate(startValue)
+    const endDate = parseLoanDate(endValue) || new Date()
+    if (!startDate) return null
+
+    const startDay = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate())
+    const endDay = new Date(endDate.getFullYear(), endDate.getMonth(), endDate.getDate())
+    return Math.max(0, Math.floor((endDay.getTime() - startDay.getTime()) / (24 * 60 * 60 * 1000)))
+  }
+
+  const resolveRepaymentAmountBreakdown = (loan = {}, ledgerSnapshot = null, { asOf = new Date() } = {}) => {
+    const sanctionedAmount = Math.max(0, Number(loan.sanctioned_amount || loan.sanctionedAmount || 0))
+    const storedTotalRepayment = Math.max(0, Number(loan.total_repayment_amount || loan.totalRepaymentAmount || 0))
+    const tenureDays = Math.max(
+      1,
+      Number(loan.selected_tenure_days || loan.selectedTenureDays || loan.tenure_days || loan.tenureDays || DEFAULT_TENURE_DAYS || 1)
+    )
+    const explicitStoredInterestAmount = Math.max(
+      0,
+      Number(loan.total_interest_charge || loan.totalInterestCharge || 0),
+      storedTotalRepayment > sanctionedAmount ? storedTotalRepayment - sanctionedAmount : 0
+    )
+    const storedInterestAmount = explicitStoredInterestAmount > 0
+      ? explicitStoredInterestAmount
+      : Math.round(sanctionedAmount * DEFAULT_DAILY_INTEREST_RATE * tenureDays)
+    const dailyInterestAmount = tenureDays > 0 ? storedInterestAmount / tenureDays : 0
+    const disbursedAt = toNullableText(loan.disbursed_at) || toNullableText(loan.disbursedAt) || ledgerSnapshot?.latestDisbursal?.createdAt || null
+    const elapsedDays = getCalendarDayDiff(disbursedAt, asOf)
+    const regularInterestCapDays = Math.max(tenureDays, MIN_EARLY_REPAYMENT_INTEREST_DAYS)
+    const billableInterestDays = dailyInterestAmount > 0
+      ? Math.min(regularInterestCapDays, Math.max(MIN_EARLY_REPAYMENT_INTEREST_DAYS, elapsedDays ?? tenureDays))
+      : 0
+    const interestAmount = Math.round(dailyInterestAmount * billableInterestDays)
+    const totalRepaymentAmount = Math.round(sanctionedAmount + interestAmount)
+    const totalPaid = ledgerSnapshot ? Math.max(0, Number(ledgerSnapshot.totalPaid || 0)) : 0
+    const baseRepaymentDue = Math.max(0, totalRepaymentAmount - totalPaid)
+    const collectionOutstanding = resolveRepaymentCollectionOutstanding(loan, ledgerSnapshot) || null
+    const calculatedDueAmount = collectionOutstanding == null
+      ? baseRepaymentDue
+      : Math.max(baseRepaymentDue, collectionOutstanding)
+    const penaltyLateInterest = Math.max(0, calculatedDueAmount - baseRepaymentDue)
+    const overpaidAmount = Math.max(0, totalPaid - calculatedDueAmount)
+    const dueAmount = overpaidAmount > 0
+      ? 0
+      : calculatedDueAmount
+
+    return {
+      sanctionedAmount,
+      tenureDays,
+      disbursedAt,
+      elapsedDays: elapsedDays ?? null,
+      minimumInterestDays: MIN_EARLY_REPAYMENT_INTEREST_DAYS,
+      billableInterestDays,
+      dailyInterestAmount,
+      interestAmount,
+      totalRepaymentAmount,
+      totalPaid,
+      baseRepaymentDue,
+      collectionOutstanding,
+      collectionDueAmount: collectionOutstanding == null ? 0 : collectionOutstanding,
+      penaltyLateInterest,
+      dueAmount,
+      overpaidAmount,
+      paymentState: overpaidAmount > 0 ? 'OVERPAID' : dueAmount > 0 ? 'PENDING' : 'PAID'
+    }
+  }
+
   const resolveRepaymentCollectionOutstanding = (loan = {}, ledgerSnapshot = null) => {
     const snapshotAmount = ledgerSnapshot?.latestCollection?.amount != null
       ? toPositiveNumber(ledgerSnapshot.latestCollection.amount)
@@ -1315,7 +1417,11 @@ function registerLoanRoutes(app, deps) {
       `SELECT lj.loan_id, lj.repayment_date,
               COALESCE(lj.total_repayment_amount, lj.sanctioned_amount, 0) AS stored_total_repayment_amount,
               COALESCE(lj.sanctioned_amount, 0) AS sanctioned_amount,
+              COALESCE(lj.final_disbursement, lj.sanctioned_amount, 0) AS final_disbursement,
               COALESCE(lj.total_interest_charge, 0) AS total_interest_charge,
+              COALESCE(lj.selected_tenure_days, lj.tenure_days, ?) AS tenure_days,
+              lj.selected_tenure_days,
+              lj.disbursed_at,
               COALESCE(lj.payment_status, '') AS payment_status,
               lj.closed_at
        FROM loan_journeys lj
@@ -1325,35 +1431,26 @@ function registerLoanRoutes(app, deps) {
          AND UPPER(COALESCE(lj.payment_status, '')) NOT IN ('PAID', 'OVERPAID', 'CLOSED')
        ORDER BY lj.created_at DESC, lj.id DESC
       LIMIT 1`,
-      params
+      [DEFAULT_TENURE_DAYS, ...params]
     )
 
     const loan = rows[0] || null
     if (!loan) return null
 
-    const storedTotalRepayment = Math.max(0, Number(loan.stored_total_repayment_amount || 0))
-    const sanctionedAmount = Math.max(0, Number(loan.sanctioned_amount || 0))
-    const totalInterestCharge = Math.max(0, Number(loan.total_interest_charge || 0))
-    const expectedRepaymentAmount = Math.max(storedTotalRepayment, sanctionedAmount + totalInterestCharge)
     const ledgerSnapshot = await loadLoanLedgerSnapshot(loan.loan_id)
-    const totalPaid = ledgerSnapshot ? Math.max(0, Number(ledgerSnapshot.totalPaid || 0)) : 0
-    const baseRepaymentDue = Math.max(0, expectedRepaymentAmount - totalPaid)
-    const collectionDueAmount = ledgerSnapshot?.latestCollection?.amount != null
-      ? Math.max(0, Number(ledgerSnapshot.latestCollection.amount || 0))
-      : baseRepaymentDue
-    const penaltyLateInterest = Math.max(0, collectionDueAmount - baseRepaymentDue)
-    const dueAmount = collectionDueAmount
-    const overpaidAmount = Math.max(0, totalPaid - collectionDueAmount)
+    const repaymentBreakdown = resolveRepaymentAmountBreakdown(loan, ledgerSnapshot)
 
     return {
       ...loan,
-      total_repayment_amount: expectedRepaymentAmount,
-      due_amount: dueAmount,
-      base_repayment_due: baseRepaymentDue,
-      collection_due_amount: collectionDueAmount,
-      penalty_late_interest: penaltyLateInterest,
-      overpaid_amount: overpaidAmount,
-      payment_state: overpaidAmount > 0 ? 'OVERPAID' : dueAmount > 0 ? 'PENDING' : 'PAID'
+      total_repayment_amount: repaymentBreakdown.totalRepaymentAmount,
+      due_amount: repaymentBreakdown.dueAmount,
+      base_repayment_due: repaymentBreakdown.baseRepaymentDue,
+      collection_due_amount: repaymentBreakdown.collectionDueAmount,
+      penalty_late_interest: repaymentBreakdown.penaltyLateInterest,
+      early_repayment_interest_days: repaymentBreakdown.billableInterestDays,
+      minimum_interest_days: repaymentBreakdown.minimumInterestDays,
+      overpaid_amount: repaymentBreakdown.overpaidAmount,
+      payment_state: repaymentBreakdown.paymentState
     }
   }
 
@@ -1443,6 +1540,7 @@ function registerLoanRoutes(app, deps) {
           lj.last_payment_at,
           lj.payment_status,
           lj.tenure_days,
+          lj.selected_tenure_days,
           lj.processing_fee,
           lj.gst_amount,
           cc.id AS collection_case_id,
@@ -1488,13 +1586,6 @@ function registerLoanRoutes(app, deps) {
       return loans
     }
 
-    const resolveExpectedRepaymentAmount = (loan = {}) => {
-      const storedTotalRepayment = Math.max(0, Number(loan.total_repayment_amount || 0))
-      const sanctionedAmount = Math.max(0, Number(loan.sanctioned_amount || 0))
-      const totalInterestCharge = Math.max(0, Number(loan.total_interest_charge || 0))
-      return Math.max(storedTotalRepayment, sanctionedAmount + totalInterestCharge)
-    }
-
     try {
       let loans = await loadRepaymentLoans()
 
@@ -1514,26 +1605,10 @@ function registerLoanRoutes(app, deps) {
       const snapshotMap = new Map(snapshotEntries)
 
       const rows = loans.map((loan) => {
-        const expectedRepaymentAmount = resolveExpectedRepaymentAmount(loan)
         const ledgerSnapshot = snapshotMap.get(String(loan.loan_id || '')) || null
-        const totalPaid = ledgerSnapshot ? Math.max(0, Number(ledgerSnapshot.totalPaid || 0)) : 0
-        const baseRepaymentDue = Math.max(0, expectedRepaymentAmount - totalPaid)
-        const collectionOutstanding = resolveRepaymentCollectionOutstanding(loan, ledgerSnapshot) || null
-        const calculatedDueAmount = collectionOutstanding == null ? baseRepaymentDue : collectionOutstanding
-        const penaltyLateInterest = Math.max(0, calculatedDueAmount - baseRepaymentDue)
-        const overpaidAmount = Math.max(0, totalPaid - calculatedDueAmount)
-        const sanitizedDueAmount = overpaidAmount > 0
-          ? 0
-          : (collectionOutstanding == null
-            ? calculatedDueAmount
-            : Math.max(collectionOutstanding, calculatedDueAmount))
+        const repaymentBreakdown = resolveRepaymentAmountBreakdown(loan, ledgerSnapshot)
         const collectionCustomerName = String(loan.collection_customer_name || '').trim()
         const collectionMobile = String(loan.collection_mobile_number || '').trim()
-        const paymentState = overpaidAmount > 0
-          ? 'OVERPAID'
-          : sanitizedDueAmount > 0
-            ? 'PENDING'
-            : 'PAID'
 
         return {
           loanId: loan.loan_id,
@@ -1545,13 +1620,15 @@ function registerLoanRoutes(app, deps) {
           aadhaarLast4: loan.collection_aadhaar_last4 || loan.aadhaar_last4 || null,
           sanctionedAmount: Number(loan.collection_sanctioned_amount || loan.sanctioned_amount || 0),
           disbursedAmount: Number(loan.collection_disbursed_amount || loan.final_disbursement || loan.sanctioned_amount || 0),
-          totalRepaymentAmount: expectedRepaymentAmount,
-          baseRepaymentDue,
-          collectionDueAmount: calculatedDueAmount,
-          penaltyLateInterest,
-          totalPaid,
-          dueAmount: sanitizedDueAmount,
-          overpaidAmount,
+          totalRepaymentAmount: repaymentBreakdown.totalRepaymentAmount,
+          baseRepaymentDue: repaymentBreakdown.baseRepaymentDue,
+          collectionDueAmount: repaymentBreakdown.collectionDueAmount,
+          penaltyLateInterest: repaymentBreakdown.penaltyLateInterest,
+          totalPaid: repaymentBreakdown.totalPaid,
+          lastPaymentAmount: ledgerSnapshot ? Math.max(0, Number(ledgerSnapshot.lastPaymentAmount || 0)) : 0,
+          dueAmount: repaymentBreakdown.dueAmount,
+          overpaidAmount: repaymentBreakdown.overpaidAmount,
+          disbursedAt: toNullableText(loan.collection_disbursed_at) || toNullableText(loan.disbursed_at) || repaymentBreakdown.disbursedAt || null,
           repaymentDate: loan.collection_due_date || loan.repayment_date || null,
           dueDate: loan.collection_due_date || loan.repayment_date || null,
           stage: loan.stage || null,
@@ -1564,13 +1641,15 @@ function registerLoanRoutes(app, deps) {
           chargesOutstanding: Number(loan.collection_charges_outstanding || 0),
           interestRateValue: loan.interest_rate_value != null ? Number(loan.interest_rate_value) : null,
           interestRateUnit: loan.interest_rate_unit || null,
-          interestAmount: Number(loan.interest_amount || loan.total_interest_charge || 0),
+          interestAmount: repaymentBreakdown.interestAmount,
+          earlyRepaymentInterestDays: repaymentBreakdown.billableInterestDays,
+          minimumInterestDays: repaymentBreakdown.minimumInterestDays,
           penaltyRateValue: loan.penalty_rate_value != null ? Number(loan.penalty_rate_value) : null,
           penaltyRateUnit: loan.penalty_rate_unit || null,
           penaltyAmount: Number(loan.penalty_amount || 0),
           createdAt: loan.created_at || null,
           latestPaymentAt: ledgerSnapshot?.lastPaymentAt || loan.last_payment_at || null,
-          paymentStatus: paymentState
+          paymentStatus: repaymentBreakdown.paymentState
         }
       })
 
@@ -1610,7 +1689,9 @@ function registerLoanRoutes(app, deps) {
       }
 
       const loans = await db.query(
-        `SELECT loan_id, user_id, mobile_number, email, customer_name, total_repayment_amount, sanctioned_amount
+        `SELECT loan_id, user_id, mobile_number, email, customer_name,
+                total_repayment_amount, sanctioned_amount, final_disbursement,
+                total_interest_charge, tenure_days, selected_tenure_days, repayment_date, disbursed_at
          FROM loan_journeys
          WHERE ${conditions.join(' AND ')}
          LIMIT 1`,
@@ -1623,14 +1704,13 @@ function registerLoanRoutes(app, deps) {
 
       const loan = loans[0]
       const paymentSnapshot = await loadLoanLedgerSnapshot(loanId)
-      const totalRepaymentAmount = Number(loan.total_repayment_amount || loan.sanctioned_amount || 0)
-      const totalPaid = Number(paymentSnapshot?.totalPaid || 0)
-      const baseRepaymentDue = Math.max(0, totalRepaymentAmount - totalPaid)
-      const collectionDueAmount = paymentSnapshot?.latestCollection?.amount != null
-        ? Math.max(0, Number(paymentSnapshot.latestCollection.amount || 0))
-        : baseRepaymentDue
-      const penaltyLateInterest = Math.max(0, collectionDueAmount - baseRepaymentDue)
-      const dueAmount = collectionDueAmount
+      const repaymentBreakdown = resolveRepaymentAmountBreakdown(loan, paymentSnapshot)
+      const totalRepaymentAmount = repaymentBreakdown.totalRepaymentAmount
+      const totalPaid = repaymentBreakdown.totalPaid
+      const baseRepaymentDue = repaymentBreakdown.baseRepaymentDue
+      const collectionDueAmount = repaymentBreakdown.collectionDueAmount
+      const penaltyLateInterest = repaymentBreakdown.penaltyLateInterest
+      const dueAmount = repaymentBreakdown.dueAmount
 
       if (!(dueAmount > 0)) {
         return res.status(409).json({ success: false, message: 'This loan is already fully paid', totalPaid, dueAmount: 0 })
@@ -1680,6 +1760,9 @@ function registerLoanRoutes(app, deps) {
         penaltyLateInterest,
         totalPaid,
         dueAmount,
+        interestAmount: repaymentBreakdown.interestAmount,
+        earlyRepaymentInterestDays: repaymentBreakdown.billableInterestDays,
+        minimumInterestDays: repaymentBreakdown.minimumInterestDays,
         requestedPaymentAmount: requestedPaymentAmount > 0 ? requestedPaymentAmount : dueAmount,
         payableAmount: resolvedPaymentAmount,
         action: PAYU_PAYMENT_URL,
@@ -1721,7 +1804,9 @@ function registerLoanRoutes(app, deps) {
       }
 
       const loans = await db.query(
-        `SELECT loan_id, user_id, mobile_number, email, customer_name, total_repayment_amount, sanctioned_amount
+        `SELECT loan_id, user_id, mobile_number, email, customer_name,
+                total_repayment_amount, sanctioned_amount, final_disbursement,
+                total_interest_charge, tenure_days, selected_tenure_days, repayment_date, disbursed_at
          FROM loan_journeys
          WHERE ${conditions.join(' AND ')}
          LIMIT 1`,
@@ -1734,14 +1819,8 @@ function registerLoanRoutes(app, deps) {
 
       const loan = loans[0]
       const paymentSnapshot = await loadLoanLedgerSnapshot(loanId)
-      const totalRepaymentAmount = Number(loan.total_repayment_amount || loan.sanctioned_amount || 0)
-      const totalPaid = Number(paymentSnapshot?.totalPaid || 0)
-      const baseRepaymentDue = Math.max(0, totalRepaymentAmount - totalPaid)
-      const collectionDueAmount = paymentSnapshot?.latestCollection?.amount != null
-        ? Math.max(0, Number(paymentSnapshot.latestCollection.amount || 0))
-        : baseRepaymentDue
-      const penaltyLateInterest = Math.max(0, collectionDueAmount - baseRepaymentDue)
-      const dueAmount = collectionDueAmount
+      const repaymentBreakdown = resolveRepaymentAmountBreakdown(loan, paymentSnapshot)
+      const dueAmount = repaymentBreakdown.dueAmount
 
       if (!(dueAmount > 0)) {
         return res.status(409).send('This loan is already fully paid')

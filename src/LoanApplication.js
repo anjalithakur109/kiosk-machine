@@ -36,7 +36,7 @@ const DEMO_DISBURSAL_MOBILE = '9000000001';
 const JOURNEY_COMPLETION_STORAGE_PREFIX = 'loanJourneyCompleted:';
 const AA_PENDING_WAIT_MAX_MS = 2 * 60 * 1000;
 const AA_OFFER_REFRESH_TOTAL_MS = 2 * 60 * 1000;
-const AA_DATA_TIMEOUT_LOGOUT_MESSAGE = 'We are still waiting for the AA data. Please try after some time or our team will reach you soon.';
+const AA_DATA_TIMEOUT_LOGOUT_MESSAGE = 'Thanks for choosing Finncube!. Our team will reach you soon.';
 const JOURNEY_STAGES = [
     { id: 1, title: 'Offer Details',       icon: '📋' },
     { id: 2, title: 'Account Aggregator',  icon: '🏦' },

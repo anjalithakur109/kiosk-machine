@@ -3042,6 +3042,28 @@ function normalizeCamsProcessedTransaction(txn = {}, txnIndex = 0, defaults = {}
     };
 }
 
+async function bulkInsertWebhookRows({ tableName, columns, rows = [], chunkSize = 100 }) {
+    if (!tableName || !Array.isArray(columns) || !columns.length || !Array.isArray(rows) || !rows.length) {
+        return 0;
+    }
+
+    const safeChunkSize = Math.max(1, Number(chunkSize) || 100);
+    let insertedRows = 0;
+
+    for (let start = 0; start < rows.length; start += safeChunkSize) {
+        const chunk = rows.slice(start, start + safeChunkSize);
+        const placeholders = chunk.map(() => `(${columns.map(() => '?').join(', ')})`).join(', ');
+        const values = chunk.flat();
+        await executeWebhookDb(
+            `INSERT INTO ${tableName} (${columns.join(', ')}) VALUES ${placeholders}`,
+            values
+        );
+        insertedRows += chunk.length;
+    }
+
+    return insertedRows;
+}
+
 function collectCamsProcessedEntities(txnData = {}) {
     const candidates = [
         txnData?.data?.entity,
@@ -3331,54 +3353,77 @@ async function ingestCamsProcessedData(payload = {}, normalized = {}, refs = {})
             if (!accountId) continue;
             insertedAccountIds.push(accountId);
 
+            const categoryRows = account.categories.map((category) => ([
+                accountId,
+                category.categoryIndex,
+                category.categoryName,
+                category.totalAmount,
+                category.transactionCount
+            ]));
             const categoryIdByName = new Map();
-
-            for (const category of account.categories) {
+            if (categoryRows.length) {
                 const categoryResult = await executeWebhookDb(
                     `INSERT INTO cams_processed_category_summaries
                      (account_id, category_index, category_name, total_amount, transaction_count)
-                     VALUES (?, ?, ?, ?, ?)`,
-                    [
-                        accountId,
-                        category.categoryIndex,
-                        category.categoryName,
-                        category.totalAmount,
-                        category.transactionCount
-                    ]
+                     VALUES ${categoryRows.map(() => '(?, ?, ?, ?, ?)').join(', ')}`,
+                    categoryRows.flat()
                 );
-                const categoryId = Number(categoryResult?.insertId || 0);
-                const categoryKey = `${category.categoryGroup || 'UNKNOWN'}::${category.categoryName || ''}`;
-                if (categoryId && category.categoryName) {
-                    categoryIdByName.set(categoryKey, categoryId);
+                const firstCategoryId = Number(categoryResult?.insertId || 0);
+                if (firstCategoryId) {
+                    account.categories.forEach((category, index) => {
+                        const categoryKey = `${category.categoryGroup || 'UNKNOWN'}::${category.categoryName || ''}`;
+                        if (category.categoryName) {
+                            categoryIdByName.set(categoryKey, firstCategoryId + index);
+                        }
+                    });
                 }
             }
 
-            for (const txn of account.transactions) {
+            const transactionRows = account.transactions.map((txn) => {
                 const categoryKey = `${txn.categoryGroup || 'UNKNOWN'}::${txn.categoryName || ''}`;
-                await executeWebhookDb(
-                    `INSERT INTO cams_processed_transactions
-                     (account_id, category_summary_id, category_name, txn_index, txn_id, transaction_timestamp, txn_type, amount, classification, counter_party, current_balance, instrument, txn_mode, narration, purpose, reference_id)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                    [
-                        accountId,
-                        txn.categoryName ? (categoryIdByName.get(categoryKey) || null) : null,
-                        txn.categoryName,
-                        txn.txnIndex,
-                        txn.txnId,
-                        txn.transactionTimestamp,
-                        txn.txnType,
-                        txn.amount,
-                        txn.classification,
-                        txn.counterParty,
-                        txn.currentBalance,
-                        txn.instrument,
-                        txn.txnMode,
-                        txn.narration,
-                        txn.purpose,
-                        txn.referenceId
-                    ]
-                );
-            }
+                return [
+                    accountId,
+                    txn.categoryName ? (categoryIdByName.get(categoryKey) || null) : null,
+                    txn.categoryName,
+                    txn.txnIndex,
+                    txn.txnId,
+                    txn.transactionTimestamp,
+                    txn.txnType,
+                    txn.amount,
+                    txn.classification,
+                    txn.counterParty,
+                    txn.currentBalance,
+                    txn.instrument,
+                    txn.txnMode,
+                    txn.narration,
+                    txn.purpose,
+                    txn.referenceId
+                ];
+            });
+
+            await bulkInsertWebhookRows({
+                tableName: 'cams_processed_transactions',
+                columns: [
+                    'account_id',
+                    'category_summary_id',
+                    'category_name',
+                    'txn_index',
+                    'txn_id',
+                    'transaction_timestamp',
+                    'txn_type',
+                    'amount',
+                    'classification',
+                    'counter_party',
+                    'current_balance',
+                    'instrument',
+                    'txn_mode',
+                    'narration',
+                    'purpose',
+                    'reference_id'
+                ],
+                rows: transactionRows,
+                chunkSize: 100
+            });
         }
 
         const salaryProfile = buildCamsSalaryProfile(payload, normalized, model);

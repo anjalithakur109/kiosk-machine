@@ -502,11 +502,12 @@ function buildAaPendingCurrentOfferDecision({ sourceContext = 'unknown', aaSigna
   const latestSalaryLikeAmount = Number(aaSignals?.latestSalaryAmount || 0)
   const latestSalaryNarration = String(aaSignals?.latestSalaryNarration || '').trim()
   const hasPartialSalaryEvidence = salaryLikeCreditCount > 0
+  const processingMessage = 'Your bank data is being verified. This usually takes a few seconds.'
   const salaryEvidenceSummary = hasPartialSalaryEvidence
     ? `${salaryLikeCreditCount} salary-like AA credit${salaryLikeCreditCount === 1 ? '' : 's'} detected${latestSalaryLikeAmount > 0 ? `, latest Rs.${latestSalaryLikeAmount.toLocaleString('en-IN')}` : ''}${latestSalaryNarration ? ` (${latestSalaryNarration})` : ''}. At least 3 salary credits are required for final offer.`
     : null
   const reason = salaryEvidenceSummary || 'Waiting for AA data before final offer'
-  const explanation = salaryEvidenceSummary || 'We are waiting for your AA data to complete before final offer.'
+  const explanation = salaryEvidenceSummary || processingMessage
   return {
     approved: false,
     isEligible: false,
@@ -516,7 +517,7 @@ function buildAaPendingCurrentOfferDecision({ sourceContext = 'unknown', aaSigna
     ruleCode: 'AA_PENDING',
     reason,
     displayReason: explanation,
-    decisionExplanationTitle: hasPartialSalaryEvidence ? 'Salary history incomplete' : 'Waiting for AA data',
+    decisionExplanationTitle: hasPartialSalaryEvidence ? 'Salary history incomplete' : 'Verifying bank data',
     decisionExplanation: explanation,
     decisionMethod: 'PENDING_AA',
     decisionSignalSummary: hasPartialSalaryEvidence

@@ -55,6 +55,7 @@ function registerEligibilityRoutes(app, deps) {
   const PAN_BLACKLIST_REJECTION_MESSAGE = 'Thank you. We are unable to continue with this application at the moment.'
 
   function buildAaPendingCurrentOfferDecision({ sourceContext = 'unknown' } = {}) {
+    const processingMessage = 'Your bank data is being verified. This usually takes a few seconds.'
     return {
       approved: false,
       isEligible: false,
@@ -63,9 +64,9 @@ function registerEligibilityRoutes(app, deps) {
       decisionStatus: 'PENDING',
       ruleCode: 'AA_PENDING',
       reason: 'Waiting for AA data before final offer',
-      displayReason: 'We are waiting for your AA data to complete before final offer.',
-      decisionExplanationTitle: 'Waiting for AA data',
-      decisionExplanation: 'We are waiting for your AA data to complete before final offer.',
+      displayReason: processingMessage,
+      decisionExplanationTitle: 'Verifying bank data',
+      decisionExplanation: processingMessage,
       decisionMethod: 'PENDING_AA',
       decisionSignalSummary: `AA salary verification is still pending for ${sourceContext}.`,
       segmentCode: null,
@@ -308,7 +309,7 @@ function registerEligibilityRoutes(app, deps) {
         appliedOverrides: brePassFeatureOverrides
       } = applyBrePassToUnderwritingSnapshot(underwritingSnapshot, brePassRow)
       const hasAaSalary = Number(aaSignals?.monthlySalary || aaSignals?.totalSalary || 0) > 0
-      const shouldWaitForAa = !hasAaSalary && !latestCamsProfile
+      const shouldWaitForAa = !hasAaSalary
       let rawOfferDecision
       let shadowDecision = null
       let activeEngineVersion = ACTIVE_BRE_ENGINE_VERSION

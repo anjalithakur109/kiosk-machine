@@ -2330,7 +2330,18 @@ function LoanApplication() {
         const remainingMs = deadline - now;
         if (remainingMs <= 0) {
             resetMoneyoneFetchRetryWait();
-            logoutAfterSessionEnd(AA_DATA_TIMEOUT_LOGOUT_MESSAGE);
+            refreshUserData({ withLoading: false })
+                .then((latestData) => {
+                    const amount = Number(latestData?.currentOffer?.offeredAmount || latestData?.currentOffer?.amount || 0);
+                    const approved = Boolean(latestData?.currentOffer?.isEligible || latestData?.currentOffer?.approved) && amount > 0;
+                    if (approved) {
+                        closePopup(true);
+                        setStep(3);
+                        return;
+                    }
+                    logoutAfterSessionEnd(AA_DATA_TIMEOUT_LOGOUT_MESSAGE);
+                })
+                .catch(() => logoutAfterSessionEnd(AA_DATA_TIMEOUT_LOGOUT_MESSAGE));
             return;
         }
 
@@ -2339,7 +2350,18 @@ function LoanApplication() {
         moneyOneFetchRetryRef.current = window.setTimeout(() => {
             if (Date.now() >= moneyOneFetchRetryDeadlineRef.current) {
                 resetMoneyoneFetchRetryWait();
-                logoutAfterSessionEnd(AA_DATA_TIMEOUT_LOGOUT_MESSAGE);
+                refreshUserData({ withLoading: false })
+                    .then((latestData) => {
+                        const amount = Number(latestData?.currentOffer?.offeredAmount || latestData?.currentOffer?.amount || 0);
+                        const approved = Boolean(latestData?.currentOffer?.isEligible || latestData?.currentOffer?.approved) && amount > 0;
+                        if (approved) {
+                            closePopup(true);
+                            setStep(3);
+                            return;
+                        }
+                        logoutAfterSessionEnd(AA_DATA_TIMEOUT_LOGOUT_MESSAGE);
+                    })
+                    .catch(() => logoutAfterSessionEnd(AA_DATA_TIMEOUT_LOGOUT_MESSAGE));
                 return;
             }
             retryFn();
@@ -2899,6 +2921,9 @@ function LoanApplication() {
                     nextCurrentOffer?.isEligible
                     || nextCurrentOffer?.approved
                 ) && nextCurrentOfferAmount > 0;
+                const nextCurrentOfferStatus = String(nextCurrentOffer?.decisionStatus || '').trim().toUpperCase();
+                const nextCurrentOfferRule = String(nextCurrentOffer?.ruleCode || '').trim().toUpperCase();
+                const nextCurrentOfferPendingAa = nextCurrentOfferStatus === 'PENDING' || nextCurrentOfferRule === 'AA_PENDING';
                 const priorCurrentOffer = fetchedData?.currentOffer || null;
                 const priorCurrentOfferAmount = Number(
                     priorCurrentOffer?.offeredAmount
@@ -2917,7 +2942,7 @@ function LoanApplication() {
                     || moneyOneState.accountFetchComplete
                     || moneyOneState.accountFetchBlocked
                     || Boolean(moneyOneState.consentId);
-                if (nextCurrentOffer && !nextCurrentOfferApproved && shouldForceDeclinedOfferExit && !priorCurrentOfferApproved) {
+                if (nextCurrentOffer && !nextCurrentOfferApproved && !nextCurrentOfferPendingAa && shouldForceDeclinedOfferExit && !priorCurrentOfferApproved) {
                     clearPersistedLoanApplicationState();
                     const completionKey = getJourneyCompletionStorageKey(mobile);
                     if (completionKey) {

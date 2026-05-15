@@ -81,13 +81,24 @@ function findStableConsecutiveMonthlyWindow(items = [], windowMonths = 3, maxVar
       .map((entry) => entry.txn?.amount)
       .filter((value) => value != null)
     if (amounts.length < windowMonths) continue
-    if (amountVarianceRatio(amounts) > maxVarianceRatio) continue
+
+    const medianAmount = median(amounts)
+    const amountSpread = amountVarianceRatio(amounts)
+    const withinMedianBandCount = medianAmount && medianAmount > 0
+      ? amounts.filter((value) => Math.abs(value - medianAmount) / medianAmount <= maxVarianceRatio).length
+      : 0
+    const hasSinglePartialMonth = windowMonths >= 5 && withinMedianBandCount >= windowMonths - 1
+    if (amountSpread > maxVarianceRatio && !hasSinglePartialMonth) continue
+
+    const stableAmount = hasSinglePartialMonth
+      ? medianAmount
+      : Number((amounts.reduce((sum, value) => sum + value, 0) / amounts.length).toFixed(2))
 
     const candidate = {
       entries: windowItems,
       monthsCount: windowItems.length,
       windowMonths,
-      averageAmount: Number((amounts.reduce((sum, value) => sum + value, 0) / amounts.length).toFixed(2)),
+      averageAmount: stableAmount,
       latestMonthIndex: windowItems[windowItems.length - 1].monthIndex
     }
 
@@ -396,16 +407,11 @@ function analyzeAaSalaryTransactions(transactions = [], options = {}) {
 
   const groupedBySource = new Map()
   for (const txn of candidateTransactions) {
-    const sourceKey = hasExplicitSalaryKeyword(txn.combinedText)
-      ? 'salary'
-      : (
-        getKnownSalaryEmployerSourceKey(txn.sourceLabel)
-        || normalizeSalarySourceText(txn.sourceLabel)
-        || normalizeSalarySourceText(txn.counterParty)
-        || normalizeSalarySourceText(txn.narration)
-        || normalizeSalarySourceText(txn.classification)
-        || ''
-      )
+    const sourceKey = getKnownSalaryEmployerSourceKey(txn.sourceLabel)
+      || normalizeSalarySourceText(txn.sourceLabel)
+      || normalizeSalarySourceText(txn.counterParty)
+      || normalizeSalarySourceText(txn.narration)
+      || (hasExplicitSalaryKeyword(txn.combinedText) ? 'salary' : '')
     if (!sourceKey) continue
     const current = groupedBySource.get(sourceKey) || []
     current.push(txn)

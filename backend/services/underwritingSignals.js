@@ -502,51 +502,82 @@ async function getRecentCamsSalarySignal({
   latestCamsProfile = null,
   queryWebhookDb,
   getLatestCamsSalaryProfile,
-  parseJsonObject
+  parseJsonObject,
+  buildCamsProcessedDataModel,
+  buildCamsSalaryProfile,
+  waitForMs = 0,
+  pollIntervalMs = 1500
 } = {}) {
-  const profile = latestCamsProfile || await getLatestCamsSalaryProfile({ mobileNumber, panNumber })
-  const batchId = Number(profile?.batch_id || 0)
+  const startedAt = Date.now()
+  const maxWaitMs = Math.max(0, Number(waitForMs) || 0)
+  const retryDelayMs = Math.max(250, Number(pollIntervalMs) || 1500)
+  let profile = latestCamsProfile || null
+  let fallbackSignal = null
 
-  if (batchId) {
-    try {
-      const rows = await queryWebhookDb(
-        `SELECT t.transaction_timestamp, t.txn_type, t.amount, t.classification, t.counter_party, t.narration, t.purpose
-         FROM cams_processed_transactions t
-         INNER JOIN cams_processed_accounts a ON a.id = t.account_id
-         WHERE a.batch_id = ?
-         ORDER BY t.transaction_timestamp DESC, t.id DESC
-         LIMIT 1000`,
-        [batchId]
-      )
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-      const transactions = (rows || []).map((row) => ({
-        transactionTimestamp: row.transaction_timestamp || null,
-        txnType: row.txn_type || null,
-        amount: row.amount,
-        classification: row.classification || null,
-        counterParty: row.counter_party || null,
-        narration: row.narration || null,
-        purpose: row.purpose || null
-      }))
-  const inferredFromBatch = buildAaCompositeSignal(transactions, null)
+  do {
+    profile = profile || await getLatestCamsSalaryProfile({
+      mobileNumber,
+      panNumber,
+      queryWebhookDb,
+      parseJsonObject,
+      buildCamsProcessedDataModel,
+      buildCamsSalaryProfile
+    })
+    const batchId = Number(profile?.batch_id || 0)
 
-      if (inferredFromBatch?.monthlySalary != null || inferredFromBatch?.averageEligibleAaCreditsLast6Months != null) {
-        return inferredFromBatch
+    if (batchId) {
+      try {
+        const rows = await queryWebhookDb(
+          `SELECT t.transaction_timestamp, t.txn_type, t.amount, t.classification, t.counter_party, t.narration, t.purpose
+           FROM cams_processed_transactions t
+           INNER JOIN cams_processed_accounts a ON a.id = t.account_id
+           WHERE a.batch_id = ?
+           ORDER BY t.transaction_timestamp DESC, t.id DESC
+           LIMIT 1000`,
+          [batchId]
+        )
+
+        const transactions = (rows || []).map((row) => ({
+          transactionTimestamp: row.transaction_timestamp || null,
+          txnType: row.txn_type || null,
+          amount: row.amount,
+          classification: row.classification || null,
+          counterParty: row.counter_party || null,
+          narration: row.narration || null,
+          purpose: row.purpose || null
+        }))
+        const inferredFromBatch = buildAaCompositeSignal(transactions, null)
+
+        if (inferredFromBatch?.monthlySalary != null || inferredFromBatch?.averageEligibleAaCreditsLast6Months != null) {
+          return inferredFromBatch
+        }
+      } catch (error) {
+        console.error('CAMS Salary Signal Lookup Error:', error.message)
       }
-    } catch (error) {
-      console.error('CAMS Salary Signal Lookup Error:', error.message)
     }
-  }
 
-  const rawWebhookSignal = await getRawProcessedDataSalarySignal({
-    mobileNumber,
-    panNumber,
-    queryWebhookDb,
-    parseJsonObject
-  })
-  if (rawWebhookSignal) return rawWebhookSignal
+    const rawWebhookSignal = await getRawProcessedDataSalarySignal({
+      mobileNumber,
+      panNumber,
+      queryWebhookDb,
+      parseJsonObject
+    })
+    if (rawWebhookSignal) return rawWebhookSignal
 
-  return buildAaCompositeSignal([], profile)
+    fallbackSignal = buildAaCompositeSignal([], profile)
+    if (fallbackSignal?.monthlySalary != null || fallbackSignal?.averageEligibleAaCreditsLast6Months != null) {
+      return fallbackSignal
+    }
+
+    profile = null
+    const elapsedMs = Date.now() - startedAt
+    if (elapsedMs >= maxWaitMs) break
+    await sleep(Math.min(retryDelayMs, maxWaitMs - elapsedMs))
+  } while (Date.now() - startedAt < maxWaitMs)
+
+  return fallbackSignal || buildAaCompositeSignal([], profile)
 }
 
 function hasStatusKeyword(statusText, keywords) {

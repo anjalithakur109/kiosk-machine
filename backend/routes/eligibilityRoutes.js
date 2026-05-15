@@ -280,7 +280,11 @@ function registerEligibilityRoutes(app, deps) {
         latestCamsProfile,
         queryWebhookDb,
         getLatestCamsSalaryProfile,
-        parseJsonObject
+        parseJsonObject,
+        buildCamsProcessedDataModel,
+        buildCamsSalaryProfile,
+        waitForMs: 45000,
+        pollIntervalMs: 1500
       })
       const crifSignals = deriveCrifUnderwritingSignals(breInput)
       const underwritingSnapshot = buildFinncubeUnderwritingSnapshot({

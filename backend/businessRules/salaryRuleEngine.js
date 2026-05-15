@@ -162,6 +162,7 @@ function normalizeSalarySourceText(value) {
 // Curated from recurring labels observed in processed AA/CAMS transactions.
 const KNOWN_SALARY_EMPLOYER_PATTERNS = [
   'naman finlease',
+  'naman finl',
   'brandloom consulting',
   'aint sterling software',
   'works llp',
@@ -177,10 +178,16 @@ const KNOWN_SALARY_EMPLOYER_PATTERNS = [
   'salary payroll'
 ]
 
+function getKnownSalaryEmployerSourceKey(text = '') {
+  const normalized = normalizeSalarySourceText(text)
+  if (!normalized) return null
+  return KNOWN_SALARY_EMPLOYER_PATTERNS.find((pattern) => normalized.includes(pattern)) || null
+}
+
 function looksLikeCompanySource(text = '') {
   const normalized = normalizeSalarySourceText(text)
   if (!normalized) return false
-  if (KNOWN_SALARY_EMPLOYER_PATTERNS.some((pattern) => normalized.includes(pattern))) return true
+  if (getKnownSalaryEmployerSourceKey(text)) return true
   const companyTerms = [
     'pvt ltd', 'private limited', 'limited', 'ltd', 'llp', 'technologies', 'technology',
     'solutions', 'services', 'industries', 'enterprise', 'enterprises', 'software',
@@ -201,11 +208,24 @@ function hasExplicitSalaryKeyword(text = '') {
 
 function isLikelyNonSalaryCredit(text = '') {
   const normalized = String(text || '').toLowerCase()
-  const nonSalaryTerms = [
-    'cash', 'atm', 'interest', 'refund', 'reversal', 'chargeback', 'wallet',
-    'self', 'own account', 'sweep', 'fd', 'maturity', 'rent', 'upi', 'imps', 'rtgs'
+  const nonSalaryPatterns = [
+    /\bcash\b/,
+    /\batm\b/,
+    /\bupi\b/,
+    /\bimps\b/,
+    /\binterest\b/,
+    /\brefund\b/,
+    /\breversal\b/,
+    /\bchargeback\b/,
+    /\bwallet\b/,
+    /\bself\b/,
+    /\bown account\b/,
+    /\bsweep\b/,
+    /\bfd\b/,
+    /\bmaturity\b/,
+    /\brent\b/
   ]
-  return nonSalaryTerms.some((term) => normalized.includes(term))
+  return nonSalaryPatterns.some((pattern) => pattern.test(normalized))
 }
 
 function amountVarianceRatio(values = []) {
@@ -250,6 +270,7 @@ function buildExplicitSalaryFallback(transactions = []) {
         && amount != null
         && amount >= MIN_SALARY_CREDIT_AMOUNT
         && transactionDate
+        && !isLikelyNonSalaryCredit([counterParty, narration, classification, purpose].join(' '))
         && hasExplicitSalaryKeyword(combinedText)
     })
     .sort((a, b) => parseFlexibleTimestamp(b.transactionTimestamp).getTime() - parseFlexibleTimestamp(a.transactionTimestamp).getTime())
@@ -330,7 +351,7 @@ function buildSalaryEvidence(transactions = []) {
     latestSalaryLikeAmount: latest.amount,
     latestSalaryLikeDate: latest.transactionTimestamp,
     latestSalaryLikeNarration: latest.narration || latest.counterParty || null,
-    inferredEmployerName: normalizeSalarySourceText(latest.sourceLabel) || null
+    inferredEmployerName: getKnownSalaryEmployerSourceKey(latest.sourceLabel) || normalizeSalarySourceText(latest.sourceLabel) || null
   }
 }
 
@@ -377,11 +398,14 @@ function analyzeAaSalaryTransactions(transactions = [], options = {}) {
   for (const txn of candidateTransactions) {
     const sourceKey = hasExplicitSalaryKeyword(txn.combinedText)
       ? 'salary'
-      : normalizeSalarySourceText(txn.sourceLabel)
-      || normalizeSalarySourceText(txn.counterParty)
-      || normalizeSalarySourceText(txn.narration)
-      || normalizeSalarySourceText(txn.classification)
-      || ''
+      : (
+        getKnownSalaryEmployerSourceKey(txn.sourceLabel)
+        || normalizeSalarySourceText(txn.sourceLabel)
+        || normalizeSalarySourceText(txn.counterParty)
+        || normalizeSalarySourceText(txn.narration)
+        || normalizeSalarySourceText(txn.classification)
+        || ''
+      )
     if (!sourceKey) continue
     const current = groupedBySource.get(sourceKey) || []
     current.push(txn)

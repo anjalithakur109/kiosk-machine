@@ -125,11 +125,23 @@ function ReportPreview({ baseUrl, report }) {
 /* ═══════════════════════════════════════════════════════
    Offer Decision Audit Logs Tab
 ═══════════════════════════════════════════════════════ */
-function DecisionBadge({ approved, status }) {
-  const isApproved = Boolean(approved);
+function getDecisionDisplayState(row = {}) {
+  const status = String(row.decision_status || row.status || '').trim().toUpperCase();
+  if (Boolean(row.approved)) return 'approved';
+  if (status === 'PENDING' || status === 'AA_PENDING') return 'pending';
+  return 'declined';
+}
+
+function DecisionBadge({ row }) {
+  const displayState = getDecisionDisplayState(row);
+  const label = displayState === 'approved'
+    ? 'Approved'
+    : displayState === 'pending'
+      ? 'Pending'
+      : 'Declined';
   return (
-    <span className={`oda-badge ${isApproved ? 'oda-badge--approved' : 'oda-badge--declined'}`}>
-      {isApproved ? '✓ Approved' : '✕ Declined'}
+    <span className={`oda-badge oda-badge--${displayState}`}>
+      {label}
     </span>
   );
 }
@@ -147,6 +159,7 @@ function AuditRow({ row, index }) {
   const clientFacingMessage = metadata.clientFacingMessage || '';
   const clientFacingSalaryAmount = metadata.clientFacingSalaryAmount ?? metadata.salaryAmount ?? null;
   const displaySalaryAmount = row.salary_amount != null ? row.salary_amount : clientFacingSalaryAmount;
+  const decisionDisplayState = getDecisionDisplayState(row);
   const dt = (v) => {
     if (!v) return '—';
     return new Date(v).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -154,7 +167,7 @@ function AuditRow({ row, index }) {
   const hasRuleDetail = row.decision_basis_summary || row.decision_explanation_text || row.reason || row.decision_signal_summary || clientFacingMessage;
   return (
     <>
-      <tr className={`oda-row ${row.approved ? 'oda-row--approved' : 'oda-row--declined'}`}>
+      <tr className={`oda-row oda-row--${decisionDisplayState}`}>
         <td className="oda-cell oda-cell--num">{index}</td>
         <td className="oda-cell oda-cell--time">
           <div className="oda-time">{dt(row.created_at)}</div>
@@ -169,7 +182,7 @@ function AuditRow({ row, index }) {
           <div className="oda-mono oda-pan">{row.pan_number || '—'}</div>
         </td>
         <td className="oda-cell">
-          <DecisionBadge approved={row.approved} status={row.decision_status} />
+          <DecisionBadge row={row} />
           <div className="oda-sub" style={{ marginTop: 4 }}>{row.decision_status || ''}</div>
         </td>
         <td className="oda-cell oda-cell--amount">
@@ -315,8 +328,9 @@ function OfferAuditTab({ baseUrl, token }) {
   };
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const approvedCount = rows.filter(r => r.approved).length;
-  const declinedCount = rows.filter(r => !r.approved).length;
+  const approvedCount = rows.filter(r => getDecisionDisplayState(r) === 'approved').length;
+  const pendingCount = rows.filter(r => getDecisionDisplayState(r) === 'pending').length;
+  const declinedCount = rows.filter(r => getDecisionDisplayState(r) === 'declined').length;
 
   return (
     <div className="oda-tab">
@@ -334,6 +348,10 @@ function OfferAuditTab({ baseUrl, token }) {
           <div className="oda-stat oda-stat--approved">
             <span className="oda-stat-val">{approvedCount}</span>
             <span className="oda-stat-lbl">Approved</span>
+          </div>
+          <div className="oda-stat oda-stat--pending">
+            <span className="oda-stat-val">{pendingCount}</span>
+            <span className="oda-stat-lbl">Pending</span>
           </div>
           <div className="oda-stat oda-stat--declined">
             <span className="oda-stat-val">{declinedCount}</span>

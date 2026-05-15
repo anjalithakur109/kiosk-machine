@@ -1453,6 +1453,7 @@
 
 .oda-stat--total  { background: #f1f5f9; border-color: #e2e8f0; }
 .oda-stat--approved { background: #f0fdf4; border-color: #bbf7d0; }
+.oda-stat--pending { background: #fffbeb; border-color: #fde68a; }
 .oda-stat--declined { background: #fff1f2; border-color: #fecdd3; }
 
 .oda-stat-val {
@@ -1462,6 +1463,7 @@
     line-height: 1;
 }
 .oda-stat--approved .oda-stat-val { color: #15803d; }
+.oda-stat--pending .oda-stat-val { color: #b45309; }
 .oda-stat--declined .oda-stat-val { color: #be123c; }
 
 .oda-stat-lbl {
@@ -1615,6 +1617,7 @@
 .oda-row:last-child { border-bottom: none; }
 .oda-row:hover { background: #fafbff; }
 .oda-row--approved:hover { background: #f0fdf4; }
+.oda-row--pending:hover { background: #fffbeb; }
 .oda-row--declined:hover { background: #fff8f8; }
 
 .oda-cell {
@@ -1647,6 +1650,7 @@
     white-space: nowrap;
 }
 .oda-badge--approved { background: #dcfce7; color: #15803d; border: 1px solid #86efac; }
+.oda-badge--pending { background: #fef3c7; color: #b45309; border: 1px solid #fcd34d; }
 .oda-badge--declined { background: #ffe4e6; color: #be123c; border: 1px solid #fda4af; }
 
 /* Chips */

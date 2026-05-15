@@ -276,6 +276,63 @@ function buildExplicitSalaryFallback(transactions = []) {
   }
 }
 
+function buildSalaryEvidence(transactions = []) {
+  const minimumSalaryEvidenceAmount = 5000
+  const seenTransactionKeys = new Set()
+  const candidateTransactions = transactions
+    .map((txn) => {
+      const amount = normalizeDecimal(txn.amount)
+      const transactionDate = parseFlexibleTimestamp(txn.transactionTimestamp)
+      const narration = String(txn.narration || '').trim()
+      const counterParty = String(txn.counterParty || '').trim()
+      const classification = String(txn.classification || '').trim()
+      const purpose = String(txn.purpose || '').trim()
+      const txnType = String(txn.txnType || '').trim().toUpperCase()
+      const combinedText = [narration, counterParty, classification, purpose].join(' ').toLowerCase()
+      const sourceLabel = getSourceLabel({ counterParty, narration, classification, purpose })
+      return {
+        amount,
+        transactionDate,
+        transactionTimestamp: txn.transactionTimestamp || null,
+        narration,
+        counterParty,
+        classification,
+        purpose,
+        txnType,
+        combinedText,
+        sourceLabel
+      }
+    })
+    .filter((txn) => txn.txnType === 'CREDIT')
+    .filter((txn) => txn.amount != null && txn.amount > 0 && txn.transactionDate)
+    .filter((txn) => txn.amount >= minimumSalaryEvidenceAmount)
+    .filter((txn) => !isLikelyNonSalaryCredit(`${txn.counterParty} ${txn.narration} ${txn.classification}`))
+    .filter((txn) => hasExplicitSalaryKeyword(txn.combinedText) || looksLikeCompanySource(txn.sourceLabel))
+    .filter((txn) => {
+      const key = [
+        txn.transactionDate ? txn.transactionDate.getTime() : txn.transactionTimestamp,
+        txn.amount,
+        String(txn.narration || '').replace(/\s+/g, ' ').trim(),
+        String(txn.counterParty || '').replace(/\s+/g, ' ').trim()
+      ].join('|').toLowerCase()
+      if (seenTransactionKeys.has(key)) return false
+      seenTransactionKeys.add(key)
+      return true
+    })
+    .sort((a, b) => b.transactionDate.getTime() - a.transactionDate.getTime())
+
+  if (!candidateTransactions.length) return null
+
+  const latest = candidateTransactions[0]
+  return {
+    salaryLikeCreditCount: candidateTransactions.length,
+    latestSalaryLikeAmount: latest.amount,
+    latestSalaryLikeDate: latest.transactionTimestamp,
+    latestSalaryLikeNarration: latest.narration || latest.counterParty || null,
+    inferredEmployerName: normalizeSalarySourceText(latest.sourceLabel) || null
+  }
+}
+
 function analyzeAaSalaryTransactions(transactions = [], options = {}) {
   const {
     preferredWindowMonths = [3, 5],
@@ -414,5 +471,6 @@ function analyzeAaSalaryTransactions(transactions = [], options = {}) {
 }
 
 module.exports = {
-  analyzeAaSalaryTransactions
+  analyzeAaSalaryTransactions,
+  buildSalaryEvidence
 }

@@ -7,7 +7,7 @@
  * - expose a stronger set of CRIF-derived underwriting fields
  * - keep heuristics out of route files so the flow stays readable
  */
-const { analyzeAaSalaryTransactions } = require('../businessRules/salaryRuleEngine')
+const { analyzeAaSalaryTransactions, buildSalaryEvidence } = require('../businessRules/salaryRuleEngine')
 
 const SMALL_CREDIT_LENDER_KEYWORDS = [
   'salary advance',
@@ -318,6 +318,7 @@ function buildAaBounceSignals(transactions = []) {
 
 function buildAaCompositeSignal(transactions = [], fallbackProfile = null) {
   const inferredSalary = analyzeAaSalaryTransactions(transactions)
+  const salaryEvidence = buildSalaryEvidence(transactions)
   const supplementalSignals = buildAaSmallCreditSignals(transactions)
   const bounceSignals = buildAaBounceSignals(transactions)
   const fallbackSalaryAmount = toNumber(
@@ -397,10 +398,11 @@ function buildAaCompositeSignal(transactions = [], fallbackProfile = null) {
     salaryCreditCountLastWindowMonths: 0,
     salaryWindowMonths: 0,
     matchedMonthCount: 0,
-    inferredEmployerName: null,
-    latestSalaryAmount: null,
-    latestSalaryDate: null,
-    latestSalaryNarration: null,
+    inferredEmployerName: salaryEvidence?.inferredEmployerName || null,
+    latestSalaryAmount: salaryEvidence?.latestSalaryLikeAmount || null,
+    latestSalaryDate: salaryEvidence?.latestSalaryLikeDate || null,
+    latestSalaryNarration: salaryEvidence?.latestSalaryLikeNarration || null,
+    salaryLikeCreditCount: Number(salaryEvidence?.salaryLikeCreditCount || 0),
     confidence: 'LOW',
     ...supplementalSignals,
     ...bounceSignals
@@ -471,7 +473,11 @@ async function getRawProcessedDataSalarySignal({
 
         const transactions = normalizeCamsTransactionsFromPayload(payload)
         const signal = buildAaCompositeSignal(transactions, null)
-        if (signal.monthlySalary != null || signal.averageEligibleAaCreditsLast6Months != null) {
+        if (
+          signal.monthlySalary != null
+          || signal.averageEligibleAaCreditsLast6Months != null
+          || Number(signal.salaryLikeCreditCount || 0) > 0
+        ) {
           const purpose = String(payload?.purpose || '').trim().toUpperCase()
           return {
             ...signal,

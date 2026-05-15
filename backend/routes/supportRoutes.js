@@ -497,7 +497,16 @@ function buildClientFacingOfferMessage({
   return 'Client did not receive a verified salary signal in the current offer refresh.'
 }
 
-function buildAaPendingCurrentOfferDecision({ sourceContext = 'unknown' } = {}) {
+function buildAaPendingCurrentOfferDecision({ sourceContext = 'unknown', aaSignals = null } = {}) {
+  const salaryLikeCreditCount = Number(aaSignals?.salaryLikeCreditCount || 0)
+  const latestSalaryLikeAmount = Number(aaSignals?.latestSalaryAmount || 0)
+  const latestSalaryNarration = String(aaSignals?.latestSalaryNarration || '').trim()
+  const hasPartialSalaryEvidence = salaryLikeCreditCount > 0
+  const salaryEvidenceSummary = hasPartialSalaryEvidence
+    ? `${salaryLikeCreditCount} salary-like AA credit${salaryLikeCreditCount === 1 ? '' : 's'} detected${latestSalaryLikeAmount > 0 ? `, latest Rs.${latestSalaryLikeAmount.toLocaleString('en-IN')}` : ''}${latestSalaryNarration ? ` (${latestSalaryNarration})` : ''}. At least 3 salary credits are required for final offer.`
+    : null
+  const reason = salaryEvidenceSummary || 'Waiting for AA data before final offer'
+  const explanation = salaryEvidenceSummary || 'We are waiting for your AA data to complete before final offer.'
   return {
     approved: false,
     isEligible: false,
@@ -505,12 +514,14 @@ function buildAaPendingCurrentOfferDecision({ sourceContext = 'unknown' } = {}) 
     offeredAmount: 0,
     decisionStatus: 'PENDING',
     ruleCode: 'AA_PENDING',
-    reason: 'Waiting for AA data before final offer',
-    displayReason: 'We are waiting for your AA data to complete before final offer.',
-    decisionExplanationTitle: 'Waiting for AA data',
-    decisionExplanation: 'We are waiting for your AA data to complete before final offer.',
+    reason,
+    displayReason: explanation,
+    decisionExplanationTitle: hasPartialSalaryEvidence ? 'Salary history incomplete' : 'Waiting for AA data',
+    decisionExplanation: explanation,
     decisionMethod: 'PENDING_AA',
-    decisionSignalSummary: `AA salary verification is still pending for ${sourceContext}.`,
+    decisionSignalSummary: hasPartialSalaryEvidence
+      ? `AA salary verification is pending for ${sourceContext}: ${salaryEvidenceSummary}`
+      : `AA salary verification is still pending for ${sourceContext}.`,
     segmentCode: null,
     productCode: null,
     pricing: null,
@@ -1308,7 +1319,7 @@ function registerSupportRoutes(app, deps) {
           [user.id || null, mobile]
         )
         const offerDecisionSalarySignal = resolveOfferDecisionSalarySignal(latestOfferSalaryRows[0] || null)
-        const resolvedAaSignals = aaSignals?.monthlySalary != null || aaSignals?.totalSalary != null
+        const resolvedAaSignals = aaSignals?.monthlySalary != null || aaSignals?.totalSalary != null || Number(aaSignals?.salaryLikeCreditCount || 0) > 0
           ? aaSignals
           : offerDecisionSalarySignal
         const crifSignals = deriveCrifUnderwritingSignals(breInput)
@@ -1371,7 +1382,10 @@ function registerSupportRoutes(app, deps) {
 
         const aaSalaryAmount = Number(resolvedAaSignals?.monthlySalary || resolvedAaSignals?.totalSalary || 0)
         if (aaSalaryAmount <= 0) {
-          rawCurrentOfferDecision = buildAaPendingCurrentOfferDecision({ sourceContext: 'user_data_current_offer' })
+          rawCurrentOfferDecision = buildAaPendingCurrentOfferDecision({
+            sourceContext: 'user_data_current_offer',
+            aaSignals: resolvedAaSignals
+          })
           activeEngineVersion = ACTIVE_BRE_ENGINE_VERSION
         } else {
           try {
@@ -1407,46 +1421,50 @@ function registerSupportRoutes(app, deps) {
           resolvedAaSignals,
           effectiveUnderwritingSnapshot
         })
-        try {
-          await insertOfferDecisionAuditLog({
-            userId: user.id || null,
-            mobileNumber: mobile,
-            panNumber: user.pan_number || null,
-            sourceContext: 'user_data_current_offer',
-            engineVersion: currentOfferDecision?.engineVersion || null,
-            approved: Boolean(currentOfferDecision?.approved),
-            offeredAmount: currentOfferedAmount,
-            decisionStatus: currentOfferDecision?.decisionStatus || null,
-            ruleCode: currentOfferDecision?.ruleCode || null,
-            reason: currentOfferDecision?.reason || null,
-            segmentCode: currentOfferDecision?.segment || currentOfferDecision?.segmentCode || null,
-            productCode: currentOfferDecision?.product || currentOfferDecision?.productCode || null,
-            creditScore: latestCreditReport?.creditScore ?? null,
-            salaryAmount: resolvedAaSignals?.monthlySalary ?? effectiveUnderwritingSnapshot?.salaryAmount ?? null,
-            salarySource: resolvedAaSignals?.salarySource || effectiveUnderwritingSnapshot?.salarySource || null,
-            salaryDetectionMode: resolvedAaSignals?.salaryDetectionMode || null,
-            underwritingSnapshot: effectiveUnderwritingSnapshot,
-            decisionPayload: currentOfferDecision,
-            metadata: {
-              route: '/api/user-data',
-              inquiryRefNo: latestCreditReport?.inquiryRefNo || null,
-              bureauStatus: latestCreditReport?.bureauStatus || null,
-              activeEngineVersion,
-              aaStatus: aaStatusPayload?.status || null,
-              aaPhase: aaStatusPayload?.phase || null,
-              brePassApplied: Boolean(brePassRow),
-              brePassId: brePassRow?.id || null,
-              brePassMode: brePassRow?.pass_mode || null,
-              brePassFeatureOverridesApplied: Object.keys(brePassFeatureOverrides || {}).length > 0,
-              brePassFeatureOverrideFields: Object.keys(brePassFeatureOverrides || {}),
-              clientFacingMessage,
-              clientFacingOfferStatus: currentOfferDecision?.approved ? 'APPROVED' : 'NOT_APPROVED',
-              clientFacingOfferAmount: currentOfferedAmount,
-              clientFacingSalaryAmount: resolvedAaSignals?.monthlySalary ?? effectiveUnderwritingSnapshot?.monthlySalary ?? effectiveUnderwritingSnapshot?.totalSalary ?? null
-            }
-          })
-        } catch (error) {
-          console.error('Offer decision audit log error:', error.message)
+        const isInterimAaPendingDecision = String(currentOfferDecision?.decisionStatus || '').trim().toUpperCase() === 'PENDING'
+          && String(currentOfferDecision?.ruleCode || '').trim().toUpperCase() === 'AA_PENDING'
+        if (!isInterimAaPendingDecision) {
+          try {
+            await insertOfferDecisionAuditLog({
+              userId: user.id || null,
+              mobileNumber: mobile,
+              panNumber: user.pan_number || null,
+              sourceContext: 'user_data_current_offer',
+              engineVersion: currentOfferDecision?.engineVersion || null,
+              approved: Boolean(currentOfferDecision?.approved),
+              offeredAmount: currentOfferedAmount,
+              decisionStatus: currentOfferDecision?.decisionStatus || null,
+              ruleCode: currentOfferDecision?.ruleCode || null,
+              reason: currentOfferDecision?.reason || null,
+              segmentCode: currentOfferDecision?.segment || currentOfferDecision?.segmentCode || null,
+              productCode: currentOfferDecision?.product || currentOfferDecision?.productCode || null,
+              creditScore: latestCreditReport?.creditScore ?? null,
+              salaryAmount: resolvedAaSignals?.monthlySalary ?? effectiveUnderwritingSnapshot?.salaryAmount ?? null,
+              salarySource: resolvedAaSignals?.salarySource || effectiveUnderwritingSnapshot?.salarySource || null,
+              salaryDetectionMode: resolvedAaSignals?.salaryDetectionMode || null,
+              underwritingSnapshot: effectiveUnderwritingSnapshot,
+              decisionPayload: currentOfferDecision,
+              metadata: {
+                route: '/api/user-data',
+                inquiryRefNo: latestCreditReport?.inquiryRefNo || null,
+                bureauStatus: latestCreditReport?.bureauStatus || null,
+                activeEngineVersion,
+                aaStatus: aaStatusPayload?.status || null,
+                aaPhase: aaStatusPayload?.phase || null,
+                brePassApplied: Boolean(brePassRow),
+                brePassId: brePassRow?.id || null,
+                brePassMode: brePassRow?.pass_mode || null,
+                brePassFeatureOverridesApplied: Object.keys(brePassFeatureOverrides || {}).length > 0,
+                brePassFeatureOverrideFields: Object.keys(brePassFeatureOverrides || {}),
+                clientFacingMessage,
+                clientFacingOfferStatus: currentOfferDecision?.approved ? 'APPROVED' : 'NOT_APPROVED',
+                clientFacingOfferAmount: currentOfferedAmount,
+                clientFacingSalaryAmount: resolvedAaSignals?.monthlySalary ?? effectiveUnderwritingSnapshot?.monthlySalary ?? effectiveUnderwritingSnapshot?.totalSalary ?? null
+              }
+            })
+          } catch (error) {
+            console.error('Offer decision audit log error:', error.message)
+          }
         }
 
         res.json({

@@ -3868,6 +3868,25 @@ function LoanApplication() {
     const handleMoneyoneFetchAccounts = async () => {
         const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
         const consentId = String(moneyOneState.consentId || '').trim();
+        const scheduleAaDataRetry = () => {
+            setMoneyOneState((prev) => ({
+                ...prev,
+                fetchingData: false,
+                accountFetchComplete: false,
+                accountFetchBlocked: false,
+                status: prev.status || 'DATA_PENDING',
+                polling: Boolean(prev.polling || prev.consentId),
+                consentWindowOpen: Boolean(prev.consentWindowOpen),
+                accounts: [],
+                selectedLinkRefNumber: '',
+                selectedAccount: null
+            }));
+            scheduleMoneyoneFetchRetry(() => {
+                if (step === 2) {
+                    handleMoneyoneFetchAccountsEvent();
+                }
+            });
+        };
 
         if (!consentId) {
             logoutAfterSessionEnd("We are unable to approve the offer right now. Our team will reach out to you soon.", 4000, 'info', false);
@@ -3890,27 +3909,7 @@ function LoanApplication() {
             });
             const data = await response.json();
             if (!response.ok || !data.success) {
-                logoutAfterSalaryNotFound(
-                    data?.errorCode === 'SALARY_NOT_FOUND'
-                        ? "We are unable to approve the offer right now. Our team will reach out to you soon."
-                        : "We are unable to approve the offer right now. Our team will reach out to you soon."
-                );
-                setMoneyOneState((prev) => ({
-                    ...prev,
-                    fetchingData: false,
-                    accountFetchComplete: true,
-                    accountFetchBlocked: true,
-                    consentHandle: '',
-                    consentId: '',
-                    redirectUrl: '',
-                    status: 'FAILED',
-                    polling: false,
-                    consentWindowOpen: false,
-                    accounts: [],
-                    selectedLinkRefNumber: '',
-                    selectedAccount: null,
-                    session: null
-                }));
+                scheduleAaDataRetry();
                 return;
             }
 
@@ -3932,70 +3931,24 @@ function LoanApplication() {
                 });
 
                 if (pendingAaData) {
-                    setMoneyOneState((prev) => ({
-                        ...prev,
-                        fetchingData: false,
-                        accountFetchComplete: false,
-                        accountFetchBlocked: false,
-                        status: prev.status || 'DATA_PENDING',
-                        polling: Boolean(prev.polling || prev.consentId),
-                        consentWindowOpen: Boolean(prev.consentWindowOpen),
-                        accounts: [],
-                        selectedLinkRefNumber: '',
-                        selectedAccount: null
-                    }));
-                    scheduleMoneyoneFetchRetry(() => {
-                        if (step === 2) {
-                            handleMoneyoneFetchAccountsEvent();
-                        }
-                    });
+                    scheduleAaDataRetry();
                     return;
                 }
 
-                logoutAfterSalaryNotFound("We are unable to approve the offer right now. Our team will reach out to you soon.");
                 console.warn('No accounts were returned for this consent.', {
                     userId: storedUser.id || null,
                     mobile: storedUser.mobile_number || fetchedData?.mobile || '',
                     consentId,
                     step
                 });
-                setMoneyOneState((prev) => ({
-                    ...prev,
-                    consentHandle: '',
-                    consentId: '',
-                    redirectUrl: '',
-                    status: 'FAILED',
-                    polling: false,
-                    consentWindowOpen: false,
-                    accountFetchBlocked: true,
-                    accounts: [],
-                    selectedLinkRefNumber: '',
-                    selectedAccount: null,
-                    session: null
-                }));
+                scheduleAaDataRetry();
                 return;
             }
 
             showPopup("Linked accounts fetched successfully.", "success");
         } catch (error) {
             console.error('Account fetch failed:', error);
-            logoutAfterSalaryNotFound("We are unable to approve the offer right now. Our team will reach out to you soon.");
-            setMoneyOneState((prev) => ({
-                ...prev,
-                fetchingData: false,
-                accountFetchComplete: true,
-                accountFetchBlocked: true,
-                consentHandle: '',
-                consentId: '',
-                redirectUrl: '',
-                status: 'FAILED',
-                polling: false,
-                consentWindowOpen: false,
-                accounts: [],
-                selectedLinkRefNumber: '',
-                selectedAccount: null,
-                session: null
-            }));
+            scheduleAaDataRetry();
         }
     };
     const handleMoneyoneFetchAccountsEvent = useEffectEvent(() => {
@@ -4439,6 +4392,12 @@ function LoanApplication() {
                 const remainingMs = refreshDeadline - Date.now();
                 if (remainingMs <= 0) break;
                 await waitForMs(Math.min(AA_OFFER_REFRESH_INTERVAL_MS, remainingMs));
+            }
+
+            if (!refreshedEligible) {
+                latestData = await refreshUserData({ withLoading: false });
+                refreshedOfferAmount = Number(latestData?.currentOffer?.offeredAmount || 0);
+                refreshedEligible = Boolean(latestData?.currentOffer?.isEligible && refreshedOfferAmount > 0);
             }
 
             const latestCurrentOffer = latestData?.currentOffer || null;

@@ -2975,27 +2975,12 @@ function extractSalaryFromTransactions(accounts = []) {
 }
 
 
-function extractSalaryHintFromPayload(payload = {}) {
-    const salaryKeys = new Set([
-        'salary', 'salaryamount', 'salary_amount', 'monthlysalary', 'monthly_salary',
-        'averagesalary', 'average_salary', 'netsalary', 'net_salary', 'income', 'monthlyincome', 'monthly_income'
-    ]);
-
-    const value = findNestedFirstValue(payload, (key, currentValue) => {
-        const normalizedKey = String(key || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
-        return salaryKeys.has(normalizedKey) && (typeof currentValue === 'number' || typeof currentValue === 'string');
-    });
-
-    return normalizeDecimal(value);
-}
-
 function buildCamsSalaryProfile(payload = {}, normalized = {}, model = null) {
     if (!model?.accounts?.length) return null;
 
     const accounts = model.accounts;
     const txnSalary = extractSalaryFromTransactions(accounts);
     const salaryAccount = txnSalary.salaryAccount || accounts[0] || null;
-    const salaryHintAmount = extractSalaryHintFromPayload(payload);
     const ifscCode = extractIfscCodeFromPayload(payload);
     const mobileNumber = normalized?.mobileNumber || null;
     const accountLast4 = getMaskedAccountLast4(
@@ -3018,7 +3003,7 @@ function buildCamsSalaryProfile(payload = {}, normalized = {}, model = null) {
         accountNumberMasked: salaryAccount?.accountNumberMasked || accounts[0]?.accountNumberMasked || normalized?.maskedAccountNumber || null,
         accountLast4,
         ifscCode,
-        salaryAmount: txnSalary.salaryAmount != null ? txnSalary.salaryAmount : salaryHintAmount,
+        salaryAmount: txnSalary.salaryAmount,
         latestSalaryAmount: txnSalary.latestSalaryAmount,
         latestSalaryDate: txnSalary.latestSalaryDate,
         latestSalaryNarration: txnSalary.latestSalaryNarration,

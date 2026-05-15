@@ -1,3 +1,5 @@
+const MIN_SALARY_CREDIT_AMOUNT = 10000
+
 function normalizeDecimal(value) {
   if (value === null || typeof value === 'undefined' || value === '') return null
   const parsed = Number(value)
@@ -246,7 +248,7 @@ function buildExplicitSalaryFallback(transactions = []) {
       const combinedText = [narration, counterParty, classification, purpose].join(' ').toLowerCase()
       return String(txn.txnType || '').trim().toUpperCase() === 'CREDIT'
         && amount != null
-        && amount > 0
+        && amount >= MIN_SALARY_CREDIT_AMOUNT
         && transactionDate
         && hasExplicitSalaryKeyword(combinedText)
     })
@@ -277,7 +279,6 @@ function buildExplicitSalaryFallback(transactions = []) {
 }
 
 function buildSalaryEvidence(transactions = []) {
-  const minimumSalaryEvidenceAmount = 5000
   const seenTransactionKeys = new Set()
   const candidateTransactions = transactions
     .map((txn) => {
@@ -305,7 +306,7 @@ function buildSalaryEvidence(transactions = []) {
     })
     .filter((txn) => txn.txnType === 'CREDIT')
     .filter((txn) => txn.amount != null && txn.amount > 0 && txn.transactionDate)
-    .filter((txn) => txn.amount >= minimumSalaryEvidenceAmount)
+    .filter((txn) => txn.amount >= MIN_SALARY_CREDIT_AMOUNT)
     .filter((txn) => !isLikelyNonSalaryCredit(`${txn.counterParty} ${txn.narration} ${txn.classification}`))
     .filter((txn) => hasExplicitSalaryKeyword(txn.combinedText) || looksLikeCompanySource(txn.sourceLabel))
     .filter((txn) => {
@@ -367,6 +368,7 @@ function analyzeAaSalaryTransactions(transactions = [], options = {}) {
     .filter((txn) => txn.amount != null && txn.amount > 0 && txn.transactionDate)
 
   const candidateTransactions = normalizedTransactions.filter((txn) => {
+    if (txn.amount < MIN_SALARY_CREDIT_AMOUNT) return false
     if (isLikelyNonSalaryCredit(`${txn.counterParty} ${txn.narration} ${txn.classification}`)) return false
     return hasExplicitSalaryKeyword(txn.combinedText) || looksLikeCompanySource(txn.sourceLabel)
   })

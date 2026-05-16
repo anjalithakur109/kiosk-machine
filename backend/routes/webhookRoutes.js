@@ -42,7 +42,8 @@ function registerWebhookRoutes(app, deps) {
     ingestCamsProcessedData,
     reprocessGeneralWebhookLogIntoCamsProcessedData,
     reprocessAllGeneralWebhookLogsIntoCamsProcessedData,
-    logAaEvent
+    logAaEvent,
+    recomputeOfferDecisionFromAaWebhook
   } = deps
 
   const runWebhookBackgroundTask = (taskName, task) => {
@@ -478,6 +479,16 @@ function registerWebhookRoutes(app, deps) {
                 mobileNumber: normalizedCams.mobileNumber || null
               })
             }
+            if (batchId && normalizedCams.purpose === 'Processed_Data' && typeof recomputeOfferDecisionFromAaWebhook === 'function') {
+              await recomputeOfferDecisionFromAaWebhook({
+                sourceContext: 'webhook_general_ingest_processed_data',
+                mobileNumber: normalizedCams.mobileNumber || null,
+                panNumber: String(payload?.pan || '').trim().toUpperCase() || null,
+                customerId: normalizedCams.customerId || null,
+                consentId: normalizedCams.consentId || null,
+                batchId
+              })
+            }
           } catch (processingError) {
             console.error('CAMS general-ingest post-log processing error:', {
               message: processingError.message,
@@ -693,6 +704,16 @@ function registerWebhookRoutes(app, deps) {
           consentId: normalized.consentId || null,
           consentHandle: normalized.consentHandle || null,
           mobileNumber: normalized.mobileNumber || null
+        })
+      }
+      if (batchId && normalized.purpose === 'Processed_Data' && typeof recomputeOfferDecisionFromAaWebhook === 'function') {
+        await recomputeOfferDecisionFromAaWebhook({
+          sourceContext: 'webhook_cams_processed_data',
+          mobileNumber: normalized.mobileNumber || null,
+          panNumber: String(payload?.pan || '').trim().toUpperCase() || null,
+          customerId: normalized.customerId || null,
+          consentId: normalized.consentId || null,
+          batchId
         })
       }
     })

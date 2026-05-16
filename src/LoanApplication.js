@@ -1369,6 +1369,8 @@ function LoanApplication() {
     const isHindi = language === 'hi';
     const entryLoaderMessage = useRouteEntryLoader('Opening your loan application...');
     const requestedAmountFromState = Number(location.state?.requestedAmount || 0);
+    const salaryCompanyNameHint = String(location.state?.salaryCompanyName || '').trim();
+    const salaryBracketHint = String(location.state?.salaryBracket || '').trim();
     const resumeLoanJourneyId = String(
         location.state?.resumeLoanJourney
         || location.state?.resumeLoanJourneyId
@@ -2756,7 +2758,10 @@ function LoanApplication() {
                 return fallbackData;
             }
 
-            const r = await fetchUserDataWithAuth(mobile);
+            const r = await fetchUserDataWithAuth(mobile, {
+                salaryCompanyName: salaryCompanyNameHint,
+                salaryBracket: salaryBracketHint
+            });
             if (r.status === 401 || r.status === 403 || r.status === 404) {
                 clearLoanApplicationProgress(mobile).catch((_error) => { });
                 clearPersistedLoanApplicationState();

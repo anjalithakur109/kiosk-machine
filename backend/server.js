@@ -8867,6 +8867,166 @@ async function insertOfferDecisionAuditLog(payload = {}) {
     );
 }
 
+async function recomputeOfferDecisionFromAaWebhook(payload = {}) {
+    const sourceContext = String(payload.sourceContext || 'aa_processed_data_webhook').trim() || 'aa_processed_data_webhook';
+    const mobileFromCustomer = String(payload.customerId || '').includes('@')
+        ? String(payload.customerId).split('@')[0].trim()
+        : '';
+    const mobileNumber = String(payload.mobileNumber || mobileFromCustomer || '').trim();
+    const panNumber = String(payload.panNumber || '').trim().toUpperCase();
+
+    if (!mobileNumber && !panNumber) {
+        return { success: false, reason: 'missing_identifier' };
+    }
+
+    const userRows = await db.query(
+        `SELECT id, mobile_number, pan_number
+         FROM users
+         WHERE mobile_number = ? OR UPPER(COALESCE(pan_number, '')) = ?
+         ORDER BY id DESC
+         LIMIT 1`,
+        [mobileNumber || '', panNumber || '']
+    );
+    const user = userRows[0] || null;
+    const resolvedMobile = String(user?.mobile_number || mobileNumber || '').trim();
+    const resolvedPan = String(user?.pan_number || panNumber || '').trim().toUpperCase();
+
+    if (!resolvedMobile) {
+        return { success: false, reason: 'user_not_found' };
+    }
+
+    const creditRows = await db.query(
+        `SELECT inquiry_ref_no, bureau_status, credit_score, applicant_name, report_generated_at, parsed_summary
+         FROM credit_bureau_checks
+         WHERE (user_id = ? OR pan_number = ?)
+           AND (
+             credit_score IS NOT NULL
+             OR bureau_status = 'SUCCESS'
+             OR report_html IS NOT NULL
+             OR decoded_report_type IS NOT NULL
+           )
+         ORDER BY created_at DESC, id DESC
+         LIMIT 1`,
+        [user?.id || null, resolvedPan || '']
+    );
+    const latestCreditReport = creditRows[0] || null;
+    const parsedCreditSummary = parseJsonObject(latestCreditReport?.parsed_summary) || {};
+    const breInput = latestCreditReport
+        ? {
+            creditScore: latestCreditReport?.credit_score ?? parsedCreditSummary?.creditScore ?? null,
+            ...parsedCreditSummary,
+            bureauStatus: latestCreditReport?.bureau_status || parsedCreditSummary?.bureauStatus || null,
+            inquiryRefNo: latestCreditReport?.inquiry_ref_no || parsedCreditSummary?.inquiryRefNo || null,
+            applicantName: latestCreditReport?.applicant_name || parsedCreditSummary?.applicantName || null,
+            reportGeneratedAt: latestCreditReport?.report_generated_at || null
+        }
+        : {};
+
+    const latestCamsProfile = await getLatestCamsSalaryProfile({
+        mobileNumber: resolvedMobile,
+        panNumber: resolvedPan,
+        queryWebhookDb,
+        parseJsonObject
+    });
+
+    const aaSignals = await getRecentCamsSalarySignal({
+        mobileNumber: resolvedMobile,
+        panNumber: resolvedPan,
+        latestCamsProfile,
+        queryWebhookDb,
+        getLatestCamsSalaryProfile: async () => latestCamsProfile,
+        parseJsonObject
+    });
+    const aaSalaryAmount = Number(aaSignals?.monthlySalary || aaSignals?.totalSalary || 0);
+    if (!(aaSalaryAmount > 0)) {
+        return { success: false, reason: 'aa_salary_not_ready' };
+    }
+
+    const crifSignals = deriveCrifUnderwritingSignals(breInput);
+    const underwritingSnapshot = buildFinncubeUnderwritingSnapshot({
+        creditReport: breInput,
+        extra: {
+            ...crifSignals,
+            ...(aaSignals || {}),
+            hasProvidedAaAccount: Boolean(latestCamsProfile)
+        }
+    });
+    const breConfig = await getBreRuleConfigFromDb();
+    const brePassRow = await findActiveBrePass({
+        userId: user?.id || null,
+        mobileNumber: resolvedMobile,
+        panNumber: resolvedPan || null,
+        sourceContext,
+        engineVersion: ACTIVE_BRE_ENGINE_VERSION
+    });
+    const {
+        underwritingSnapshot: effectiveUnderwritingSnapshot,
+        appliedOverrides: brePassFeatureOverrides
+    } = applyBrePassToUnderwritingSnapshot(underwritingSnapshot, brePassRow);
+
+    const { decision, shadowDecision, activeEngineVersion } = evaluateEligibilityDecision({
+        creditReport: breInput,
+        legacyConfig: breConfig || undefined,
+        underwritingSnapshot: effectiveUnderwritingSnapshot,
+        fallbackToLegacyOnInsufficientData: false
+    });
+    const offerDecision = normalizeFinalOfferDecision(applyBrePassToDecision(decision, brePassRow), {
+        underwritingSnapshot: effectiveUnderwritingSnapshot,
+        creditScore: latestCreditReport?.credit_score ?? null,
+        salaryAmount: aaSignals?.monthlySalary ?? effectiveUnderwritingSnapshot?.monthlySalary ?? effectiveUnderwritingSnapshot?.totalSalary ?? null,
+        salarySource: aaSignals?.salarySource || effectiveUnderwritingSnapshot?.salarySource || null,
+        salaryDetectionMode: aaSignals?.salaryDetectionMode || effectiveUnderwritingSnapshot?.salaryDetectionMode || null
+    });
+
+    if (brePassRow) {
+        await noteBrePassUsage(brePassRow);
+    }
+
+    await insertOfferDecisionAuditLog({
+        userId: user?.id || null,
+        mobileNumber: resolvedMobile,
+        panNumber: resolvedPan || null,
+        sourceContext,
+        engineVersion: offerDecision?.engineVersion || activeEngineVersion || null,
+        approved: Boolean(offerDecision?.approved),
+        offeredAmount: Number(offerDecision?.offeredAmount || offerDecision?.amount || 0),
+        decisionStatus: offerDecision?.decisionStatus || null,
+        ruleCode: offerDecision?.ruleCode || null,
+        reason: offerDecision?.reason || null,
+        segmentCode: offerDecision?.segment || offerDecision?.segmentCode || null,
+        productCode: offerDecision?.product || offerDecision?.productCode || null,
+        creditScore: latestCreditReport?.credit_score ?? null,
+        salaryAmount: aaSignals?.monthlySalary ?? effectiveUnderwritingSnapshot?.salaryAmount ?? null,
+        salarySource: aaSignals?.salarySource || effectiveUnderwritingSnapshot?.salarySource || null,
+        salaryDetectionMode: aaSignals?.salaryDetectionMode || null,
+        underwritingSnapshot: effectiveUnderwritingSnapshot,
+        decisionPayload: offerDecision,
+        shadowDecisionPayload: shadowDecision || null,
+        metadata: {
+            trigger: 'AA_PROCESSED_DATA_WEBHOOK',
+            customerId: payload.customerId || null,
+            consentId: payload.consentId || null,
+            batchId: payload.batchId || null,
+            activeEngineVersion: activeEngineVersion || null,
+            brePassApplied: Boolean(brePassRow),
+            brePassId: brePassRow?.id || null,
+            brePassMode: brePassRow?.pass_mode || null,
+            brePassFeatureOverridesApplied: Object.keys(brePassFeatureOverrides || {}).length > 0,
+            brePassFeatureOverrideFields: Object.keys(brePassFeatureOverrides || {})
+        }
+    });
+
+    return {
+        success: true,
+        mobileNumber: resolvedMobile,
+        panNumber: resolvedPan || null,
+        decisionStatus: offerDecision?.decisionStatus || null,
+        ruleCode: offerDecision?.ruleCode || null,
+        approved: Boolean(offerDecision?.approved),
+        offeredAmount: Number(offerDecision?.offeredAmount || offerDecision?.amount || 0)
+    };
+}
+
 async function ensureAdminOpsTables() {
     const safeMigrationExecute = async (sql) => {
         try {
@@ -10804,7 +10964,8 @@ registerWebhookRoutes(app, {
     ingestCamsProcessedData,
     reprocessGeneralWebhookLogIntoCamsProcessedData,
     reprocessAllGeneralWebhookLogsIntoCamsProcessedData,
-    logAaEvent
+    logAaEvent,
+    recomputeOfferDecisionFromAaWebhook
 });
 
 registerBankVerificationRoutes(app, {

@@ -107,6 +107,23 @@ const JOURNEY_COMPLETION_STORAGE_PREFIX = 'loanJourneyCompleted:';
 const DASHBOARD_CONGRATS_DISMISSED_PREFIX = 'dashboardCongratsDismissed:';
 const DASHBOARD_SIDEBAR_EXPANDED_STORAGE_KEY = 'dashboardSidebarExpanded';
 const DASHBOARD_PREVIEW_OFFER_AMOUNT = 100000;
+const SALARY_BRACKET_OPTIONS = [
+    { value: '25K_40K', label: '25k to 40k' },
+    { value: '40K_60K', label: '40k to 60k' },
+    { value: '60K_80K', label: '60k to 80k' },
+    { value: 'ABOVE_80K', label: 'Above 80k' }
+];
+const COMPANY_NAME_OPTIONS = [
+    'NAMAN FINLEASE',
+    'HUEY TECH',
+    'TATA CONSULTANCY SERVICES',
+    'INFOSYS',
+    'WIPRO',
+    'HCL TECHNOLOGIES',
+    'ICICI BANK',
+    'HDFC BANK',
+    'OTHER'
+];
 const getJourneyCompletionStorageKey = (mobile) => {
     const normalizedMobile = String(mobile || '').replace(/\D/g, '').trim();
     return normalizedMobile ? `${JOURNEY_COMPLETION_STORAGE_PREFIX}${normalizedMobile}` : '';
@@ -451,6 +468,8 @@ function Dashboard() {
     const { language } = useLanguage();
     const isHindi = language === 'hi';
     const payuPopupRef = useRef(null);
+    const companyInputRef = useRef(null);
+    const salaryHintModalRef = useRef(null);
     const entryLoaderMessage = useRouteEntryLoader('Opening your dashboard...');
     const [confetti, setConfetti] = useState([]);
     const [user, setUser] = useState(() => {
@@ -636,6 +655,11 @@ function Dashboard() {
     });
     const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
     const [showSupportModal, setShowSupportModal] = useState(false);
+    const [showSalaryHintModal, setShowSalaryHintModal] = useState(false);
+    const [selectedCompanyName, setSelectedCompanyName] = useState('');
+    const [companySearchQuery, setCompanySearchQuery] = useState('');
+    const [showCompanySuggestions, setShowCompanySuggestions] = useState(false);
+    const [selectedSalaryBracket, setSelectedSalaryBracket] = useState('');
     const [showCreditScore, setShowCreditScore] = useState(false);
     const [supportToast, setSupportToast] = useState({ show: false, message: '' });
     const [kioskRuntime, setKioskRuntime] = useState({
@@ -652,6 +676,18 @@ function Dashboard() {
     const [sanctionLetterPreviewDocument, setSanctionLetterPreviewDocument] = useState('');
     const [sanctionLetterPreviewText, setSanctionLetterPreviewText] = useState('');
     const [showSanctionLetterPreviewModal, setShowSanctionLetterPreviewModal] = useState(false);
+
+    useEffect(() => {
+        if (!showSalaryHintModal || !showCompanySuggestions) return undefined;
+        const handleOutsideClick = (event) => {
+            if (!salaryHintModalRef.current) return;
+            if (!salaryHintModalRef.current.contains(event.target)) {
+                setShowCompanySuggestions(false);
+            }
+        };
+        document.addEventListener('mousedown', handleOutsideClick);
+        return () => document.removeEventListener('mousedown', handleOutsideClick);
+    }, [showSalaryHintModal, showCompanySuggestions]);
     const creditScoreMetaBase = getCreditScoreMeta(user.cibilScore);
     const creditScoreMeta = {
         ...creditScoreMetaBase,
@@ -1049,11 +1085,29 @@ function Dashboard() {
         if (dashboardCongratsDismissedKey) {
             sessionStorage.setItem(dashboardCongratsDismissedKey, '1');
         }
+        setShowSalaryHintModal(true);
+    };
+
+    const handleProceedLoanJourneyWithSalaryHint = () => {
+        const typedCompanyName = String(companyInputRef.current?.value || '').trim();
+        const resolvedCompanyName = String(selectedCompanyName || typedCompanyName || companySearchQuery || '').trim();
+        if (!resolvedCompanyName || !selectedSalaryBracket) {
+            setSupportToast({
+                show: true,
+                message: isHindi
+                    ? 'कंपनी और सैलरी ब्रैकेट चुनें।'
+                    : 'Please select company name and salary bracket.'
+            });
+            return;
+        }
         const resumeLoanJourneyId = String(latestLoanJourney?.loanId || '').trim();
+        setShowSalaryHintModal(false);
         navigate('/apply-loan', {
             state: {
                 requestedAmount: displayedCongratsAmount,
-                resumeLoanJourney: hasPendingLoanJourney ? resumeLoanJourneyId : ''
+                resumeLoanJourney: hasPendingLoanJourney ? resumeLoanJourneyId : '',
+                salaryCompanyName: resolvedCompanyName,
+                salaryBracket: selectedSalaryBracket
             }
         });
     };
@@ -2215,6 +2269,139 @@ function Dashboard() {
                             onCancel={() => setShowSupportModal(false)}
                             onSuccess={handleSupportSuccess}
                         />
+                    </div>
+                </div>
+            )}
+
+            {showSalaryHintModal && (
+                <div
+                    className="popup-overlay"
+                    style={{
+                        zIndex: 10,
+                        alignItems: 'flex-start',
+                        paddingTop: 'max(12px, env(safe-area-inset-top))',
+                        paddingBottom: 'max(12px, env(safe-area-inset-bottom))',
+                        overflowY: 'auto',
+                        pointerEvents: 'auto'
+                    }}
+                >
+                    <div
+                        className="popup-box"
+                        ref={salaryHintModalRef}
+                        style={{
+                            position: 'relative',
+                            zIndex: 11,
+                            maxWidth: '680px',
+                            width: 'calc(100vw - 28px)',
+                            padding: '30px 34px',
+                            maxHeight: 'calc(100dvh - 24px)',
+                            overflowY: 'auto',
+                            margin: '0 auto',
+                            pointerEvents: 'auto'
+                        }}
+                    >
+                        <h3 style={{ marginTop: 0, color: '#0f172a' }}>
+                            {isHindi ? 'कंपनी और सैलरी चुनें' : 'Select Company & Salary'}
+                        </h3>
+                        <p style={{ marginTop: 0, color: '#475569', fontSize: '0.92rem' }}>
+                            {isHindi
+                                ? 'AA डेटा आने के बाद इसी जानकारी से सैलरी मिलान किया जाएगा।'
+                                : 'Once AA data arrives, salary matching will use this selection.'}
+                        </p>
+                        <div style={{ display: 'grid', gap: '12px' }}>
+                            <label
+                                style={{
+                                    display: 'grid',
+                                    gap: '6px',
+                                    textAlign: 'left',
+                                    marginBottom: showCompanySuggestions ? '188px' : '0'
+                                }}
+                            >
+                                <span style={{ fontWeight: 600, color: '#1e293b' }}>{isHindi ? 'कंपनी नाम' : 'Company Name'}</span>
+                                <div style={{ position: 'relative' }}>
+                                    <input
+                                        ref={companyInputRef}
+                                        onChange={(event) => {
+                                            const next = event.target.value;
+                                            setCompanySearchQuery(next);
+                                            setSelectedCompanyName(next);
+                                            setShowCompanySuggestions(true);
+                                        }}
+                                        onInput={(event) => {
+                                            const next = event.target.value;
+                                            setCompanySearchQuery(next);
+                                            setSelectedCompanyName(next);
+                                        }}
+                                        onFocus={() => setShowCompanySuggestions(true)}
+                                        onBlur={() => {
+                                            window.setTimeout(() => {
+                                                setShowCompanySuggestions(false);
+                                            }, 120);
+                                        }}
+                                        placeholder={isHindi ? 'कंपनी नाम लिखें' : 'Type company name'}
+                                        style={{ width: '100%', minHeight: '46px', borderRadius: '10px', border: '1px solid #cbd5e1', padding: '0 12px', boxSizing: 'border-box', color: '#0f172a', caretColor: '#0f172a' }}
+                                    />
+                                    {showCompanySuggestions && (
+                                        <div style={{ position: 'absolute', top: '50px', left: 0, right: 0, maxHeight: '180px', overflowY: 'auto', background: '#fff', border: '1px solid #cbd5e1', borderRadius: '10px', boxShadow: '0 14px 30px rgba(15,23,42,0.14)', zIndex: 5 }}>
+                                            {COMPANY_NAME_OPTIONS
+                                                .filter((name) => name.toLowerCase().includes(String(companySearchQuery || '').toLowerCase()))
+                                                .slice(0, 8)
+                                                .map((name) => (
+                                                    <button
+                                                        key={name}
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setSelectedCompanyName(name);
+                                                            setCompanySearchQuery(name);
+                                                            if (companyInputRef.current) {
+                                                                companyInputRef.current.value = name;
+                                                            }
+                                                            setShowCompanySuggestions(false);
+                                                        }}
+                                                        style={{ width: '100%', textAlign: 'left', background: '#fff', border: 'none', borderBottom: '1px solid #e2e8f0', padding: '10px 12px', cursor: 'pointer' }}
+                                                    >
+                                                        {name}
+                                                    </button>
+                                                ))}
+                                            {!COMPANY_NAME_OPTIONS.some((name) => name.toLowerCase().includes(String(companySearchQuery || '').toLowerCase())) && (
+                                                <div style={{ padding: '10px 12px', color: '#64748b', fontSize: '0.9rem' }}>
+                                                    {isHindi ? 'कोई सुझाव नहीं मिला' : 'No suggestions found'}
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+                            </label>
+                            <label style={{ display: 'grid', gap: '6px', textAlign: 'left' }}>
+                                <span style={{ fontWeight: 600, color: '#1e293b' }}>{isHindi ? 'सैलरी ब्रैकेट' : 'Salary Bracket'}</span>
+                                <select
+                                    value={selectedSalaryBracket}
+                                    onChange={(event) => setSelectedSalaryBracket(event.target.value)}
+                                    style={{ minHeight: '44px', borderRadius: '10px', border: '1px solid #cbd5e1', padding: '0 12px' }}
+                                >
+                                    <option value="">{isHindi ? 'चुनें' : 'Select'}</option>
+                                    {SALARY_BRACKET_OPTIONS.map((item) => (
+                                        <option key={item.value} value={item.value}>{item.label}</option>
+                                    ))}
+                                </select>
+                            </label>
+                        </div>
+                        <div style={{ display: 'flex', gap: '10px', marginTop: '16px' }}>
+                            <button
+                                type="button"
+                                onClick={() => setShowSalaryHintModal(false)}
+                                style={{ flex: 1, background: '#e2e8f0', color: '#0f172a', border: 'none', borderRadius: '10px', padding: '11px 12px', fontWeight: 700 }}
+                            >
+                                {isHindi ? 'रद्द करें' : 'Cancel'}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleProceedLoanJourneyWithSalaryHint}
+                                style={{ flex: 1, background: '#ea580c', color: '#fff', border: 'none', borderRadius: '10px', padding: '11px 12px', fontWeight: 700 }}
+                            >
+                                {isHindi ? 'जारी रखें' : 'Continue'}
+                            </button>
+                        </div>
                     </div>
                 </div>
             )}

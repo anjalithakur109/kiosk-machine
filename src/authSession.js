@@ -4,10 +4,12 @@ const USER_DATA_CACHE_TTL_MS = 15000;
 const userDataResponseCache = new Map();
 const userDataRequestInflight = new Map();
 
-const buildUserDataCacheKey = (mobile) => {
+const buildUserDataCacheKey = (mobile, options = {}) => {
     const normalizedMobile = String(mobile || '').trim();
+    const normalizedCompany = String(options.salaryCompanyName || '').trim().toUpperCase();
+    const normalizedBracket = String(options.salaryBracket || '').trim().toUpperCase();
     const token = getUserAccessToken();
-    return `${normalizedMobile}::${token}`;
+    return `${normalizedMobile}::${normalizedCompany}::${normalizedBracket}::${token}`;
 };
 
 const buildJsonResponse = (status, body, headers = {}) => {
@@ -78,8 +80,8 @@ export function buildAuthHeaders(extraHeaders = {}) {
         : { ...extraHeaders };
 }
 
-export async function fetchUserDataWithAuth(mobile) {
-    const cacheKey = buildUserDataCacheKey(mobile);
+export async function fetchUserDataWithAuth(mobile, options = {}) {
+    const cacheKey = buildUserDataCacheKey(mobile, options);
     const cached = userDataResponseCache.get(cacheKey);
     if (cached && (Date.now() - cached.cachedAt) < USER_DATA_CACHE_TTL_MS) {
         return buildJsonResponse(cached.status, cached.body, cached.headers);
@@ -92,8 +94,16 @@ export async function fetchUserDataWithAuth(mobile) {
 
     const baseUrl = getApiBaseUrl();
     const requestPromise = (async () => {
-        const response = await fetch(`${baseUrl}/api/user-data?mobile=${encodeURIComponent(mobile)}`, {
-        headers: buildAuthHeaders()
+        const params = new URLSearchParams();
+        params.set('mobile', String(mobile || '').trim());
+        if (options.salaryCompanyName) {
+            params.set('salaryCompanyName', String(options.salaryCompanyName || '').trim());
+        }
+        if (options.salaryBracket) {
+            params.set('salaryBracket', String(options.salaryBracket || '').trim());
+        }
+        const response = await fetch(`${baseUrl}/api/user-data?${params.toString()}`, {
+            headers: buildAuthHeaders()
         });
 
         const payload = await cloneResponsePayload(response);

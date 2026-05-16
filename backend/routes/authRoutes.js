@@ -557,6 +557,116 @@ function registerAuthRoutes(app, deps) {
     return TROUBLE_LOGIN_ALLOWED_EMAIL_SUFFIXES.some((suffix) => domain.endsWith(suffix))
   }
 
+  function normalizeSalaryBracketRange(bracket = '') {
+    const normalized = String(bracket || '').trim().toUpperCase()
+    if (normalized === '25K_40K') return { min: 25000, max: 40000, label: '25K_40K' }
+    if (normalized === '40K_60K') return { min: 40000, max: 60000, label: '40K_60K' }
+    if (normalized === '60K_80K') return { min: 60000, max: 80000, label: '60K_80K' }
+    if (normalized === 'ABOVE_80K') return { min: 80000, max: null, label: 'ABOVE_80K' }
+    return null
+  }
+
+  async function getLatestUserSalaryHintByMobile(mobile) {
+    const normalizedMobile = String(mobile || '').trim()
+    if (!normalizedMobile) return null
+    try {
+      const rows = await db.query(
+        `SELECT company_name, salary_bracket
+         FROM user_salary_hints
+         WHERE mobile_number = ?
+         ORDER BY updated_at DESC, id DESC
+         LIMIT 1`,
+        [normalizedMobile]
+      )
+      const row = rows[0] || null
+      if (!row) return null
+      const companyName = String(row.company_name || '').trim()
+      const salaryBracket = String(row.salary_bracket || '').trim().toUpperCase()
+      if (!companyName || !normalizeSalaryBracketRange(salaryBracket)) return null
+      return { companyName, salaryBracket }
+    } catch (error) {
+      console.error('Auth user salary hint fetch error:', error.message)
+      return null
+    }
+  }
+
+  async function buildAaSignalFromUserHint({
+    mobile,
+    panNumber,
+    companyName,
+    salaryBracket
+  }) {
+    const company = String(companyName || '').trim()
+    const bracketRange = normalizeSalaryBracketRange(salaryBracket)
+    if (!mobile || !company || !bracketRange) return null
+
+    const minAmount = Number(bracketRange.min || 0)
+    const maxAmount = Number(bracketRange.max || 0)
+    const amountSql = maxAmount > 0
+      ? 'AND t.amount >= ? AND t.amount <= ?'
+      : 'AND t.amount >= ?'
+
+    const params = [
+      `${mobile}@%`,
+      String(panNumber || '').trim().toUpperCase(),
+      `%${company}%`,
+      `%${company}%`,
+      minAmount
+    ]
+    if (maxAmount > 0) params.push(maxAmount)
+
+    const rows = await queryWebhookDb(
+      `SELECT t.transaction_timestamp, t.amount, t.narration, t.counter_party, t.txn_id, t.reference_id
+       FROM cams_processed_transactions t
+       INNER JOIN cams_processed_accounts a ON a.id = t.account_id
+       INNER JOIN cams_processed_data_batches b ON b.id = a.batch_id
+       WHERE t.txn_type = 'CREDIT'
+         AND (b.customer_id LIKE ? OR UPPER(COALESCE(b.pan, '')) = ?)
+         AND (UPPER(COALESCE(t.counter_party, '')) LIKE UPPER(?) OR UPPER(COALESCE(t.narration, '')) LIKE UPPER(?))
+         ${amountSql}
+       ORDER BY t.transaction_timestamp DESC, t.id DESC
+       LIMIT 20`,
+      params
+    )
+
+    if (!rows.length) return null
+
+    const seenKeys = new Set()
+    const dedupedRows = rows.filter((item) => {
+      const key = [
+        String(item.txn_id || '').trim(),
+        String(item.reference_id || '').trim(),
+        String(item.transaction_timestamp || '').trim(),
+        String(item.amount || '').trim()
+      ].join('|')
+      if (seenKeys.has(key)) return false
+      seenKeys.add(key)
+      return true
+    })
+    if (!dedupedRows.length) return null
+
+    const amounts = dedupedRows
+      .map((item) => Number(item.amount || 0))
+      .filter((value) => Number.isFinite(value) && value > 0)
+    if (!amounts.length) return null
+
+    const avg = Number((amounts.reduce((sum, value) => sum + value, 0) / amounts.length).toFixed(2))
+    return {
+      monthlySalary: avg,
+      totalSalary: avg,
+      salarySource: 'ACCOUNT_AGGREGATOR',
+      salaryDetectionMode: `AA_USER_HINT_${bracketRange.label}`,
+      salaryCreditCountLast3Months: Math.min(dedupedRows.length, 3),
+      salaryCreditCountLastWindowMonths: dedupedRows.length,
+      salaryWindowMonths: 3,
+      latestSalaryAmount: amounts[0] || null,
+      latestSalaryDate: dedupedRows[0]?.transaction_timestamp || null,
+      latestSalaryNarration: dedupedRows[0]?.narration || dedupedRows[0]?.counter_party || null,
+      inferredEmployerName: company,
+      confidence: 'MEDIUM'
+    }
+  }
+
   async function rejectIfPanBlacklisted(panNumber, res) {
     return false
   }
@@ -581,18 +691,34 @@ function registerAuthRoutes(app, deps) {
       buildCamsProcessedDataModel,
       buildCamsSalaryProfile
     })
-    const aaSignals = await getRecentCamsSalarySignal({
-      mobileNumber: mobile,
-      panNumber,
-      latestCamsProfile,
-      queryWebhookDb,
-      getLatestCamsSalaryProfile,
-      parseJsonObject,
-      buildCamsProcessedDataModel,
-      buildCamsSalaryProfile,
-      waitForMs: 45000,
-      pollIntervalMs: 1500
-    })
+    const userHint = await getLatestUserSalaryHintByMobile(mobile)
+    let aaSignals = null
+    if (userHint?.companyName && userHint?.salaryBracket) {
+      try {
+        aaSignals = await buildAaSignalFromUserHint({
+          mobile,
+          panNumber,
+          companyName: userHint.companyName,
+          salaryBracket: userHint.salaryBracket
+        })
+      } catch (error) {
+        console.error('Auth AA user-hint salary lookup error:', error.message)
+      }
+    }
+    if (!aaSignals || Number(aaSignals?.monthlySalary || aaSignals?.totalSalary || 0) <= 0) {
+      aaSignals = await getRecentCamsSalarySignal({
+        mobileNumber: mobile,
+        panNumber,
+        latestCamsProfile,
+        queryWebhookDb,
+        getLatestCamsSalaryProfile,
+        parseJsonObject,
+        buildCamsProcessedDataModel,
+        buildCamsSalaryProfile,
+        waitForMs: 45000,
+        pollIntervalMs: 1500
+      })
+    }
     const crifSignals = deriveCrifUnderwritingSignals(breInput)
     const underwritingSnapshot = buildFinncubeUnderwritingSnapshot({
       creditReport: breInput,

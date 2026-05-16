@@ -1482,21 +1482,9 @@ function registerSupportRoutes(app, deps) {
               dateOfBirth: panRows[0]?.dob || null
             }
           : { dateOfBirth: panRows[0]?.dob || null }
-        let aaSignals = null
-        try {
-          aaSignals = await getRecentCamsSalarySignal({
-            mobileNumber: mobile,
-            panNumber: user.pan_number || '',
-            latestCamsProfile: latestCamsProfileRaw || latestCamsProfile,
-            queryWebhookDb,
-            getLatestCamsSalaryProfile: async () => latestCamsProfileRaw || latestCamsProfile,
-            parseJsonObject
-          })
-        } catch (error) {
-          console.error('AA salary signal lookup error:', error.message)
-        }
         const aaDataArrived = Boolean(aaStatusPayload?.hasFreshProfile || aaStatusPayload?.hasPushData || aaStatusPayload?.camsProfile)
-        if (aaDataArrived && (!aaSignals || Number(aaSignals?.monthlySalary || aaSignals?.totalSalary || 0) <= 0) && salaryCompanyName && salaryBracket) {
+        let aaSignals = null
+        if (aaDataArrived && salaryCompanyName && salaryBracket) {
           try {
             const hintSignal = await buildAaSignalFromUserHint({
               mobile,
@@ -1513,6 +1501,20 @@ function registerSupportRoutes(app, deps) {
             }
           } catch (error) {
             console.error('AA user-hint salary lookup error:', error.message)
+          }
+        }
+        if (!aaSignals || Number(aaSignals?.monthlySalary || aaSignals?.totalSalary || 0) <= 0) {
+          try {
+            aaSignals = await getRecentCamsSalarySignal({
+              mobileNumber: mobile,
+              panNumber: user.pan_number || '',
+              latestCamsProfile: latestCamsProfileRaw || latestCamsProfile,
+              queryWebhookDb,
+              getLatestCamsSalaryProfile: async () => latestCamsProfileRaw || latestCamsProfile,
+              parseJsonObject
+            })
+          } catch (error) {
+            console.error('AA salary signal lookup error:', error.message)
           }
         }
         const latestOfferSalaryRows = await db.query(

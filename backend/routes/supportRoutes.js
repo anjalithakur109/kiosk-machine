@@ -150,18 +150,29 @@ async function buildAaSignalFromUserHint({
 
   const minAmount = Number(bracketRange.min || 0)
   const maxAmount = Number(bracketRange.max || 0)
-  const amountSql = maxAmount > 0
+  const toleratedMin = Math.max(0, Math.floor(minAmount * 0.65))
+  const toleratedMax = maxAmount > 0 ? Math.ceil(maxAmount * 1.35) : null
+  const amountSql = toleratedMax != null
     ? 'AND t.amount >= ? AND t.amount <= ?'
     : 'AND t.amount >= ?'
 
   const params = [
     `${mobile}@%`,
     String(panNumber || '').trim().toUpperCase(),
-    `%${company}%`,
-    `%${company}%`,
-    minAmount
+    toleratedMin
   ]
-  if (maxAmount > 0) params.push(maxAmount)
+  if (toleratedMax != null) params.push(toleratedMax)
+
+  const normalize = (text = '') => String(text || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9 ]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const stopWords = new Set(['PRIVATE', 'PVT', 'LTD', 'LIMITED', 'COMPANY', 'SERVICES', 'SERVICE', 'INDIA'])
+  const companyTokens = normalize(company)
+    .split(' ')
+    .map((token) => token.trim())
+    .filter((token) => token.length >= 3 && !stopWords.has(token))
 
   const rows = await queryWebhookDb(
     `SELECT t.transaction_timestamp, t.amount, t.narration, t.counter_party, t.txn_id, t.reference_id
@@ -170,17 +181,44 @@ async function buildAaSignalFromUserHint({
      INNER JOIN cams_processed_data_batches b ON b.id = a.batch_id
      WHERE t.txn_type = 'CREDIT'
        AND (b.customer_id LIKE ? OR UPPER(COALESCE(b.pan, '')) = ?)
-       AND (UPPER(COALESCE(t.counter_party, '')) LIKE UPPER(?) OR UPPER(COALESCE(t.narration, '')) LIKE UPPER(?))
        ${amountSql}
      ORDER BY t.transaction_timestamp DESC, t.id DESC
-     LIMIT 20`,
+     LIMIT 200`,
     params
   )
 
   if (!rows.length) return null
 
+  const scoredRows = rows
+    .map((item) => {
+      const amount = Number(item.amount || 0)
+      if (!Number.isFinite(amount) || amount <= 0) return null
+
+      const counterParty = normalize(item.counter_party)
+      const narration = normalize(item.narration)
+      const combined = `${counterParty} ${narration}`.trim()
+      if (!combined) return null
+
+      let score = 0
+      for (const token of companyTokens) {
+        if (combined.includes(token)) score += 3
+        else if (token.length >= 5 && combined.includes(token.slice(0, 5))) score += 1
+      }
+      if (combined.includes(normalize(company))) score += 4
+      if (score <= 0) return null
+
+      return { ...item, _score: score }
+    })
+    .filter(Boolean)
+    .sort((a, b) => {
+      if (b._score !== a._score) return b._score - a._score
+      return new Date(b.transaction_timestamp).getTime() - new Date(a.transaction_timestamp).getTime()
+    })
+
+  if (!scoredRows.length) return null
+
   const seenKeys = new Set()
-  const dedupedRows = rows.filter((item) => {
+  const dedupedRows = scoredRows.filter((item) => {
     const key = [
       String(item.txn_id || '').trim(),
       String(item.reference_id || '').trim(),
@@ -198,7 +236,7 @@ async function buildAaSignalFromUserHint({
     .filter((value) => Number.isFinite(value) && value > 0)
   if (!amounts.length) return null
 
-  const avg = Number((amounts.reduce((sum, value) => sum + value, 0) / amounts.length).toFixed(2))
+  const avg = Number((amounts.slice(0, 3).reduce((sum, value) => sum + value, 0) / Math.min(amounts.length, 3)).toFixed(2))
   return {
     monthlySalary: avg,
     totalSalary: avg,

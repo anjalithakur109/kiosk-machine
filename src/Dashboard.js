@@ -666,6 +666,17 @@ function Dashboard() {
     const [sanctionLetterPreviewDocument, setSanctionLetterPreviewDocument] = useState('');
     const [sanctionLetterPreviewText, setSanctionLetterPreviewText] = useState('');
     const [showSanctionLetterPreviewModal, setShowSanctionLetterPreviewModal] = useState(false);
+    const handleCompanySuggestionSelect = useCallback((name) => {
+        const resolved = String(name || '').trim();
+        if (!resolved) return;
+        setSelectedCompanyName(resolved);
+        setCompanySearchQuery(resolved);
+        if (companyInputRef.current) {
+            companyInputRef.current.value = resolved;
+            companyInputRef.current.focus();
+        }
+        setShowCompanySuggestions(false);
+    }, []);
 
     useEffect(() => {
         if (!showSalaryHintModal || !showCompanySuggestions) return undefined;
@@ -2546,14 +2557,3 @@ function Dashboard() {
 }
 
 export default Dashboard;
-    const handleCompanySuggestionSelect = useCallback((name) => {
-        const resolved = String(name || '').trim();
-        if (!resolved) return;
-        setSelectedCompanyName(resolved);
-        setCompanySearchQuery(resolved);
-        if (companyInputRef.current) {
-            companyInputRef.current.value = resolved;
-            companyInputRef.current.focus();
-        }
-        setShowCompanySuggestions(false);
-    }, []);

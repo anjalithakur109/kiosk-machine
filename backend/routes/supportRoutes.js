@@ -908,8 +908,6 @@ function registerSupportRoutes(app, deps) {
 
   app.get('/api/loan-progress', async (req, res) => {
     const { mobile } = req.query
-    let salaryCompanyName = String(req.query?.salaryCompanyName || '').trim()
-    let salaryBracket = String(req.query?.salaryBracket || '').trim()
     if (!mobile) return res.status(400).json({ success: false, message: 'Mobile is required' })
 
     try {
@@ -1105,6 +1103,8 @@ function registerSupportRoutes(app, deps) {
 
   app.get('/api/user-data', async (req, res) => {
     const { mobile } = req.query
+    let salaryCompanyName = String(req.query?.salaryCompanyName || '').trim()
+    let salaryBracket = String(req.query?.salaryBracket || '').trim()
     if (!mobile) return res.status(400).json({ message: 'Mobile is required' })
 
     const accessToken = extractBearerToken(req.headers.authorization)

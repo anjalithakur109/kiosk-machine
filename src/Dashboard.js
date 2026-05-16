@@ -15,6 +15,7 @@ import { useLanguage } from './languageContext';
 import { getLocalizedName } from './nameLocalization';
 import SupportRequestForm from './SupportRequestForm';
 import { FullPageLoader, useRouteEntryLoader } from './navigationLoader';
+import { COMPANY_NAME_OPTIONS } from './companyNameOptions';
 
 const formatCurrentOfferReason = (offer) => {
     const explanation = String(offer?.decisionExplanationTitle || offer?.decisionExplanation || '').trim();
@@ -112,31 +113,6 @@ const SALARY_BRACKET_OPTIONS = [
     { value: '40K_60K', label: '40k to 60k' },
     { value: '60K_80K', label: '60k to 80k' },
     { value: 'ABOVE_80K', label: 'Above 80k' }
-];
-const COMPANY_NAME_OPTIONS = [
-    'NAMAN FINLEASE',
-    'HUEY TECH',
-    'TATA CONSULTANCY SERVICES',
-    'INFOSYS',
-    'WIPRO',
-    'HCL TECHNOLOGIES',
-    'ICICI BANK',
-    'HDFC BANK',
-    'Capgemini India Pvt. Ltd',
-    'TCS',
-    'Cognizant',
-    'Cognizant Technology Solutions India Ltd',
-    'IBM',
-    'Capgemini',
-    'CTS',
-    'EY',
-    'KPMG',
-    'PwC',
-    'Deloitte',
-    'Capgemini Technology Services India Ltd',
-    'Capgemini India Technology Services',
-    'Fintech Cloud',
-    'OTHER'
 ];
 const getJourneyCompletionStorageKey = (mobile) => {
     const normalizedMobile = String(mobile || '').replace(/\D/g, '').trim();
@@ -2364,14 +2340,15 @@ function Dashboard() {
                                                     <button
                                                         key={name}
                                                         type="button"
-                                                        onClick={() => {
-                                                            setSelectedCompanyName(name);
-                                                            setCompanySearchQuery(name);
-                                                            if (companyInputRef.current) {
-                                                                companyInputRef.current.value = name;
-                                                            }
-                                                            setShowCompanySuggestions(false);
+                                                        onMouseDown={(event) => {
+                                                            event.preventDefault();
+                                                            handleCompanySuggestionSelect(name);
                                                         }}
+                                                        onTouchStart={(event) => {
+                                                            event.preventDefault();
+                                                            handleCompanySuggestionSelect(name);
+                                                        }}
+                                                        onClick={() => handleCompanySuggestionSelect(name)}
                                                         style={{ width: '100%', textAlign: 'left', background: '#fff', border: 'none', borderBottom: '1px solid #e2e8f0', padding: '10px 12px', cursor: 'pointer' }}
                                                     >
                                                         {name}
@@ -2569,3 +2546,14 @@ function Dashboard() {
 }
 
 export default Dashboard;
+    const handleCompanySuggestionSelect = useCallback((name) => {
+        const resolved = String(name || '').trim();
+        if (!resolved) return;
+        setSelectedCompanyName(resolved);
+        setCompanySearchQuery(resolved);
+        if (companyInputRef.current) {
+            companyInputRef.current.value = resolved;
+            companyInputRef.current.focus();
+        }
+        setShowCompanySuggestions(false);
+    }, []);

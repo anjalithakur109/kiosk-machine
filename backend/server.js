@@ -883,6 +883,9 @@ const originalConsole = {
     info: console.info.bind(console)
 };
 let backendConsoleLogsTableReady = false;
+let backendConsoleLogsDbCircuitOpenUntil = 0;
+const BACKEND_CONSOLE_LOG_DB_ENABLED = String(process.env.BACKEND_CONSOLE_LOG_DB_ENABLED || 'true').trim().toLowerCase() !== 'false';
+const BACKEND_CONSOLE_LOG_DB_COOLDOWN_MS = Number.parseInt(process.env.BACKEND_CONSOLE_LOG_DB_COOLDOWN_MS || '60000', 10) || 60000;
 
 function truncateLogValue(value, maxLength = 255) {
     if (value == null) return null;
@@ -1041,8 +1044,10 @@ const appendLineToDailyLog = (level, args) => {
 };
 
 const persistBackendConsoleLog = (level, args) => {
+    if (!BACKEND_CONSOLE_LOG_DB_ENABLED) return;
     if (!backendConsoleLogsTableReady) return;
     if (logPersistenceStorage.getStore()) return;
+    if (Date.now() < backendConsoleLogsDbCircuitOpenUntil) return;
 
     const context = requestContextStorage.getStore() || {};
     const serializedArgs = args.map((arg) => serializeForFileLog(arg));
@@ -1074,6 +1079,9 @@ const persistBackendConsoleLog = (level, args) => {
                 ]
             );
         } catch (error) {
+            if (error && (error.code === 'ETIMEDOUT' || error.code === 'PROTOCOL_SEQUENCE_TIMEOUT' || /timedout/i.test(String(error.message || '')))) {
+                backendConsoleLogsDbCircuitOpenUntil = Date.now() + BACKEND_CONSOLE_LOG_DB_COOLDOWN_MS;
+            }
             originalConsole.error('Backend Console Log DB Persist Error:', error.message);
         }
     });

@@ -122,6 +122,20 @@ const COMPANY_NAME_OPTIONS = [
     'HCL TECHNOLOGIES',
     'ICICI BANK',
     'HDFC BANK',
+    'Capgemini India Pvt. Ltd',
+    'TCS',
+    'Cognizant',
+    'Cognizant Technology Solutions India Ltd',
+    'IBM',
+    'Capgemini',
+    'CTS',
+    'EY',
+    'KPMG',
+    'PwC',
+    'Deloitte',
+    'Capgemini Technology Services India Ltd',
+    'Capgemini India Technology Services',
+    'Fintech Cloud',
     'OTHER'
 ];
 const getJourneyCompletionStorageKey = (mobile) => {
@@ -432,11 +446,11 @@ const getJourneyProgressMeta = ({ user, hasCurrentOffer, loanCount, hasJourneyCo
         ? { title: 'Repayment Active', subtitle: 'Review due amount and repayment status' }
         : hasPendingJourney
             ? { title: 'Journey Pending', subtitle: 'Resume the application to continue disbursement' }
-        : hasCurrentOffer
-            ? { title: 'Loan Summary', subtitle: 'Choose amount and tenure' }
-            : hasKyc
-                ? { title: 'Account Aggregator', subtitle: 'Final BRE eligibility is being prepared' }
-                : { title: 'Complete KYC', subtitle: 'Verify Aadhaar to continue' };
+            : hasCurrentOffer
+                ? { title: 'Loan Summary', subtitle: 'Choose amount and tenure' }
+                : hasKyc
+                    ? { title: 'Account Aggregator', subtitle: 'Final BRE eligibility is being prepared' }
+                    : { title: 'Complete KYC', subtitle: 'Verify Aadhaar to continue' };
 
     return {
         currentJourneyStep,
@@ -1424,10 +1438,10 @@ function Dashboard() {
                                     <section className="action-grid">
                                         <div className="action-card action-card-repayment" onClick={() => setActiveTab('repayment')}>
                                             <div className="icon-box" style={{ background: '#ecfdf5', color: '#10b981' }}><UiIcon name="pay" /></div>
-                                                <div className="action-info action-info-repayment">
-                                                    <div className="action-info-head">
-                                                        <h4>Repayment Service</h4>
-                                                        <span className="action-status-chip">
+                                            <div className="action-info action-info-repayment">
+                                                <div className="action-info-head">
+                                                    <h4>Repayment Service</h4>
+                                                    <span className="action-status-chip">
                                                         {hasDisbursedLoan
                                                             ? (activeLoanCount
                                                                 ? (isHindi ? `${activeLoanCount} सक्रिय ऋण` : `${activeLoanCount} Active Loan${activeLoanCount > 1 ? 's' : ''}`)
@@ -1436,7 +1450,7 @@ function Dashboard() {
                                                                 ? (isHindi ? 'यात्रा लंबित' : 'Journey Pending')
                                                                 : (isHindi ? 'कोई सक्रिय ऋण नहीं' : 'No Active Loan')}
                                                     </span>
-                                                    </div>
+                                                </div>
                                                 <p>
                                                     {hasDisbursedLoan
                                                         ? (isHindi ? 'पुनर्भुगतान राशि देखें और PayU होस्टेड चेकआउट पर जारी रखें।' : 'View repayment amount and continue to PayU hosted checkout.')
@@ -1444,7 +1458,7 @@ function Dashboard() {
                                                             ? (isHindi ? 'लोन जर्नी अभी पूरी नहीं हुई है। इसे पूरा करने के लिए वापस जारी रखें।' : 'Your loan journey is still pending. Continue it to complete disbursement.')
                                                             : (isHindi ? 'कोई पुनर्भुगतान उपलब्ध नहीं है।' : 'No repayment is available yet.')}
                                                 </p>
-                                                </div>
+                                            </div>
                                             <div className="action-arrow" aria-hidden="true">
                                                 →
                                             </div>

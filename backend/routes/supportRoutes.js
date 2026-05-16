@@ -16,6 +16,22 @@ function parseJsonObjectSafely(value) {
   }
 }
 
+async function executeWithTimeout(promise, timeoutMs = 8000, timeoutMessage = 'Operation timed out') {
+  let timerId = null
+  const timeoutPromise = new Promise((_, reject) => {
+    timerId = setTimeout(() => {
+      const error = new Error(timeoutMessage)
+      error.code = 'OP_TIMEOUT'
+      reject(error)
+    }, timeoutMs)
+  })
+  try {
+    return await Promise.race([promise, timeoutPromise])
+  } finally {
+    if (timerId) clearTimeout(timerId)
+  }
+}
+
 function hasMeaningfulSanctionLetterHtml(html) {
   const body = String(html || '').trim()
   if (!body) return false
@@ -871,10 +887,21 @@ function registerSupportRoutes(app, deps) {
       const sql = `INSERT INTO leads (mobile_number, pan_number, kiosk_id) 
                    VALUES (?, ?, ?) 
                    ON DUPLICATE KEY UPDATE pan_number = VALUES(pan_number), updated_at = CURRENT_TIMESTAMP`
-      await db.execute(sql, [mobile, pan || null, kioskId || null])
+      await executeWithTimeout(
+        db.execute(sql, [mobile, pan || null, kioskId || null]),
+        8000,
+        'Lead recording timed out'
+      )
       res.json({ success: true, message: 'Lead recorded' })
     } catch (err) {
       console.error('Lead recording error:', err.message)
+      if (err?.code === 'OP_TIMEOUT' || err?.code === 'ETIMEDOUT') {
+        return res.status(202).json({
+          success: true,
+          queued: true,
+          message: 'Lead save delayed due to DB timeout; please continue.'
+        })
+      }
       res.status(500).json({ error: err.message })
     }
   })

@@ -109,6 +109,7 @@ const DASHBOARD_CONGRATS_DISMISSED_PREFIX = 'dashboardCongratsDismissed:';
 const DASHBOARD_SIDEBAR_EXPANDED_STORAGE_KEY = 'dashboardSidebarExpanded';
 const DASHBOARD_PREVIEW_OFFER_AMOUNT = 100000;
 const SALARY_BRACKET_OPTIONS = [
+    { value: 'BELOW_20K', label: 'Below 20k' },
     { value: '25K_40K', label: '25k to 40k' },
     { value: '40K_60K', label: '40k to 60k' },
     { value: '60K_80K', label: '60k to 80k' },
@@ -646,6 +647,7 @@ function Dashboard() {
     const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
     const [showSupportModal, setShowSupportModal] = useState(false);
     const [showSalaryHintModal, setShowSalaryHintModal] = useState(false);
+    const [showLowSalaryIneligibleModal, setShowLowSalaryIneligibleModal] = useState(false);
     const [selectedCompanyName, setSelectedCompanyName] = useState('');
     const [companySearchQuery, setCompanySearchQuery] = useState('');
     const [showCompanySuggestions, setShowCompanySuggestions] = useState(false);
@@ -1101,6 +1103,11 @@ function Dashboard() {
             });
             return;
         }
+        if (selectedSalaryBracket === 'BELOW_20K') {
+            setShowSalaryHintModal(false);
+            setShowLowSalaryIneligibleModal(true);
+            return;
+        }
         const resumeLoanJourneyId = String(latestLoanJourney?.loanId || '').trim();
         setShowSalaryHintModal(false);
         navigate('/apply-loan', {
@@ -1154,6 +1161,15 @@ function Dashboard() {
         }, 2200);
         return () => window.clearTimeout(timer);
     }, [supportToast.show]);
+
+    useEffect(() => {
+        if (!showLowSalaryIneligibleModal) return undefined;
+        const timer = window.setTimeout(() => {
+            setShowLowSalaryIneligibleModal(false);
+            confirmLogout();
+        }, 5000);
+        return () => window.clearTimeout(timer);
+    }, [showLowSalaryIneligibleModal]);
 
     useEffect(() => {
         try {
@@ -2367,7 +2383,7 @@ function Dashboard() {
                                                 ))}
                                             {!COMPANY_NAME_OPTIONS.some((name) => name.toLowerCase().includes(String(companySearchQuery || '').toLowerCase())) && (
                                                 <div style={{ padding: '10px 12px', color: '#64748b', fontSize: '0.9rem' }}>
-                                                    {isHindi ? 'कोई सुझाव नहीं मिला' : 'No suggestions found'}
+                                                    {isHindi ? 'कोई सुझाव नहीं मिला, आप टाइप किया हुआ नाम वैसे ही जारी रख सकते हैं।' : 'No suggestions found. You can continue with the typed company name.'}
                                                 </div>
                                             )}
                                         </div>
@@ -2404,6 +2420,22 @@ function Dashboard() {
                                 {isHindi ? 'जारी रखें' : 'Continue'}
                             </button>
                         </div>
+                    </div>
+                </div>
+            )}
+
+            {showLowSalaryIneligibleModal && (
+                <div className="popup-overlay">
+                    <div
+                        className="popup-box"
+                        onClick={(event) => event.stopPropagation()}
+                        style={{ maxWidth: '480px', width: 'calc(100vw - 32px)', textAlign: 'center' }}
+                    >
+                        <p style={{ margin: '6px 0', color: '#475569', lineHeight: 1.6, fontWeight: 600 }}>
+                            {isHindi
+                                ? 'आपकी सैलरी 20,000 रुपये से कम है, इसलिए हम आपको लोन नहीं दे सकते।'
+                                : 'Your salary is below Rs. 20,000, so we are unable to offer you a loan.'}
+                        </p>
                     </div>
                 </div>
             )}

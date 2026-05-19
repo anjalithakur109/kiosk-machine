@@ -208,6 +208,19 @@ const formatDisplayDate = (value) => {
     if (['null', 'undefined', 'nan'].includes(raw.toLowerCase())) return '--';
     if (!raw) return '--';
 
+    const dmyMatch = raw.match(/^(\d{2})-(\d{2})-(\d{4})$/);
+    if (dmyMatch) {
+        const [, day, month, year] = dmyMatch;
+        const parsedDmy = new Date(Number(year), Number(month) - 1, Number(day));
+        if (!Number.isNaN(parsedDmy.getTime())) {
+            return parsedDmy.toLocaleDateString('en-IN', {
+                day: '2-digit',
+                month: 'short',
+                year: 'numeric'
+            });
+        }
+    }
+
     const parsed = new Date(raw);
     if (!Number.isNaN(parsed.getTime())) {
         return parsed.toLocaleDateString('en-IN', {

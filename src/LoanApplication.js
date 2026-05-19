@@ -211,6 +211,7 @@ const resolveLoanJourneyPrincipalAmount = (loanJourney, { requestedAmount = 0, a
 
 const resolveLoanJourneyTenureDays = (loanJourney, fetchedData = null, selectedTenure = null) => {
     const candidates = [
+        selectedTenure,
         loanJourney?.selectedTenureDays,
         loanJourney?.selected_tenure_days,
         loanJourney?.tenureDays,
@@ -218,8 +219,7 @@ const resolveLoanJourneyTenureDays = (loanJourney, fetchedData = null, selectedT
         fetchedData?.latestLoanJourney?.selectedTenureDays,
         fetchedData?.latestLoanJourney?.selected_tenure_days,
         fetchedData?.latestLoanJourney?.tenureDays,
-        fetchedData?.latestLoanJourney?.tenure_days,
-        selectedTenure
+        fetchedData?.latestLoanJourney?.tenure_days
     ];
 
     for (const candidate of candidates) {
@@ -227,7 +227,7 @@ const resolveLoanJourneyTenureDays = (loanJourney, fetchedData = null, selectedT
         if (numeric) return clampLoanTenureDays(numeric);
     }
 
-    return clampLoanTenureDays(30);
+    return null;
 };
 
 const patchSanctionLetterHtmlAmounts = (html, {
@@ -295,14 +295,16 @@ const patchSanctionLetterHtmlAmounts = (html, {
             'repayable (inr)'
         ], totalRepaymentAmount);
 
-        patchedHtml = patchedHtml.replace(
-            /(Tenure:\s*)(?:\d+\s*days?)/i,
-            (_match, prefix) => `${prefix}${formatPlainAmount(tenureDays)} days`
-        );
-        patchedHtml = patchedHtml.replace(
-            /(Tenure of the Loan \(in Days\)[\s\S]{0,200}?)(\d+)(\s*Days?)/i,
-            (_match, prefix, _value, suffix) => `${prefix}${formatPlainAmount(tenureDays)}${suffix}`
-        );
+        if (Number.isFinite(Number(tenureDays)) && Number(tenureDays) > 0) {
+            patchedHtml = patchedHtml.replace(
+                /(Tenure:\s*)(?:\d+\s*days?)/i,
+                (_match, prefix) => `${prefix}${formatPlainAmount(tenureDays)} days`
+            );
+            patchedHtml = patchedHtml.replace(
+                /(Tenure of the Loan \(in Days\)[\s\S]{0,200}?)(\d+)(\s*Days?)/i,
+                (_match, prefix, _value, suffix) => `${prefix}${formatPlainAmount(tenureDays)}${suffix}`
+            );
+        }
 
         return patchedHtml;
     };
@@ -1408,7 +1410,7 @@ function LoanApplication() {
     });
     const [selectedOffer, setSelectedOffer] = useState(null);
     const [selectedAmount, setSelectedAmount] = useState(requestedAmountFromState > 0 ? requestedAmountFromState : 0);
-    const [selectedTenure, setSelectedTenure] = useState(clampLoanTenureDays(30));
+    const [selectedTenure, setSelectedTenure] = useState(clampLoanTenureDays(MIN_LOAN_TENURE_DAYS));
     const [loanJourney, setLoanJourney] = useState(null);
     const [bankDetails, setBankDetails] = useState(DEFAULT_BANK_DETAILS);
     const [bankDetailsError, setBankDetailsError] = useState('');
@@ -1578,7 +1580,14 @@ function LoanApplication() {
             || fetchedData?.currentOffer?.amount
             || 50000
         );
-        const tenureDays = 30;
+        const tenureDays = clampLoanTenureDays(
+            fetchedData?.latestLoanJourney?.selectedTenureDays
+            || fetchedData?.latestLoanJourney?.selected_tenure_days
+            || fetchedData?.latestLoanJourney?.tenureDays
+            || fetchedData?.latestLoanJourney?.tenure_days
+            || selectedTenure
+            || MIN_LOAN_TENURE_DAYS
+        );
 
         setSelectedAmount(principal);
         setSelectedTenure(tenureDays);
@@ -2970,7 +2979,7 @@ function LoanApplication() {
                     setLoanJourney(null);
                     setSelectedOffer(null);
                     setSelectedAmount(DEFAULT_LOAN_PRINCIPAL_AMOUNT);
-                    setSelectedTenure(clampLoanTenureDays(30));
+                    setSelectedTenure(clampLoanTenureDays(MIN_LOAN_TENURE_DAYS));
                     logoutAfterSessionEnd('We are unable to approve the offer right now. Our team will reach out to you soon.');
                     return nextFetchedData;
                 }
@@ -2994,7 +3003,7 @@ function LoanApplication() {
                     setLoanJourney(null);
                     setSelectedOffer(null);
                     setSelectedAmount(requestedAmount || DEFAULT_LOAN_PRINCIPAL_AMOUNT);
-                    setSelectedTenure(clampLoanTenureDays(30));
+                    setSelectedTenure(clampLoanTenureDays(MIN_LOAN_TENURE_DAYS));
                     setStep(1);
                     lastAutoSavedSnapshotRef.current = '';
                     return;
@@ -3007,7 +3016,6 @@ function LoanApplication() {
                             || latestLoanJourney.tenureDays
                             || latestLoanJourney.tenure_days
                             || selectedTenure
-                            || 30
                         )
                     );
                     const hydratedCurrentOfferAmount = Number(
@@ -4247,12 +4255,12 @@ function LoanApplication() {
         });
         if (approvedLimitAmount <= 0) {
             setSelectedAmount(0);
-            setSelectedTenure(clampLoanTenureDays(30));
+            setSelectedTenure(clampLoanTenureDays(MIN_LOAN_TENURE_DAYS));
             setStep(2);
             return;
         }
         setSelectedAmount(requestedAmount > 0 ? requestedAmount : approvedOfferAmount);
-        setSelectedTenure(clampLoanTenureDays(30));
+        setSelectedTenure(clampLoanTenureDays(MIN_LOAN_TENURE_DAYS));
         setStep(2);
     };
 
@@ -5037,6 +5045,10 @@ function LoanApplication() {
             });
             const resolvedJourneyBankDetails = resolveLoanJourneyBankDetails(loanJourney, { ...fetchedData, savedBankSuggestion });
             const resolvedJourneyTenureDays = resolveLoanJourneyTenureDays(loanJourney, fetchedData, selectedTenureDays);
+            if (!resolvedJourneyTenureDays) {
+                showPopup('Tenure is missing. Please select tenure again and continue.', 'error');
+                return false;
+            }
             const resolvedProcessingFee = toPositiveNumber(loanJourney?.processingFee ?? breakdown?.processingFee) ?? 0;
             const resolvedGstAmount = toPositiveNumber(loanJourney?.gstAmount ?? breakdown?.gst) ?? 0;
             const resolvedFinalDisbursement = toPositiveNumber(

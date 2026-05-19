@@ -887,11 +887,11 @@ function registerSupportRoutes(app, deps) {
       startDate.setHours(0, 0, 0, 0)
       endDate.setHours(0, 0, 0, 0)
       const inferred = Math.max(1, Math.round((endDate.getTime() - startDate.getTime()) / (24 * 60 * 60 * 1000)))
-      if (Number.isFinite(inferred) && inferred > 0 && inferred !== 30) {
+      if (Number.isFinite(inferred) && inferred > 0) {
         return inferred
       }
     }
-    return explicitTenureDays || 30
+    return explicitTenureDays || null
   }
 
   app.get('/api/health', async (_req, res) => {

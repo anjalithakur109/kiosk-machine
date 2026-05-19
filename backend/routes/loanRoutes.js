@@ -28,7 +28,6 @@ function registerLoanRoutes(app, deps) {
     resolveKioskId,
     EMAIL_REGEX,
     normalizePan,
-    DEFAULT_TENURE_DAYS,
     createLoanReferenceId,
     fetchEAadhaarFromSignzy,
     parseEAadhaarResult,
@@ -155,13 +154,26 @@ function registerLoanRoutes(app, deps) {
     return Math.max(0, Math.floor((endDay.getTime() - startDay.getTime()) / (24 * 60 * 60 * 1000)))
   }
 
+  const inferTenureDaysFromDates = (disbursedAt, repaymentDate) => {
+    const disbursedDate = parseLoanDate(disbursedAt)
+    const dueDate = parseLoanDate(repaymentDate)
+    if (!disbursedDate || !dueDate) return null
+    const disbursedDay = new Date(disbursedDate.getFullYear(), disbursedDate.getMonth(), disbursedDate.getDate())
+    const dueDay = new Date(dueDate.getFullYear(), dueDate.getMonth(), dueDate.getDate())
+    const inferred = Math.max(1, Math.floor((dueDay.getTime() - disbursedDay.getTime()) / (24 * 60 * 60 * 1000)))
+    return Number.isFinite(inferred) && inferred > 0 ? inferred : null
+  }
+
   const resolveRepaymentAmountBreakdown = (loan = {}, ledgerSnapshot = null, { asOf = new Date() } = {}) => {
     const sanctionedAmount = Math.max(0, Number(loan.sanctioned_amount || loan.sanctionedAmount || 0))
     const storedTotalRepayment = Math.max(0, Number(loan.total_repayment_amount || loan.totalRepaymentAmount || 0))
-    const tenureDays = Math.max(
-      1,
-      Number(loan.selected_tenure_days || loan.selectedTenureDays || loan.tenure_days || loan.tenureDays || DEFAULT_TENURE_DAYS || 1)
-    )
+    const explicitTenureDays = Number(loan.selected_tenure_days || loan.selectedTenureDays || loan.tenure_days || loan.tenureDays || 0)
+    const tenureDays = Number.isFinite(explicitTenureDays) && explicitTenureDays > 0
+      ? Math.max(1, explicitTenureDays)
+      : inferTenureDaysFromDates(loan.disbursed_at || loan.disbursedAt || null, loan.repayment_date || loan.repaymentDate || null)
+    if (!tenureDays) {
+      throw new Error('Loan tenure is missing and cannot be inferred from dates')
+    }
     const explicitStoredInterestAmount = Math.max(
       0,
       Number(loan.total_interest_charge || loan.totalInterestCharge || 0),
@@ -752,14 +764,14 @@ function registerLoanRoutes(app, deps) {
           1,
           Math.round((parsedRepaymentDate.setHours(0, 0, 0, 0) - parsedDisbursedDate.setHours(0, 0, 0, 0)) / (24 * 60 * 60 * 1000))
         )
-        if (Number.isFinite(inferredTenureDays) && inferredTenureDays > 0 && inferredTenureDays !== DEFAULT_TENURE_DAYS) {
+        if (Number.isFinite(inferredTenureDays) && inferredTenureDays > 0) {
           return inferredTenureDays
         }
       }
       if (Number.isFinite(explicitTenureDays) && explicitTenureDays > 0) {
         return explicitTenureDays
       }
-      return DEFAULT_TENURE_DAYS
+      return null
     }
 
     const fallbackSanctionedAmount = Number(
@@ -1448,7 +1460,7 @@ function registerLoanRoutes(app, deps) {
               COALESCE(lj.sanctioned_amount, 0) AS sanctioned_amount,
               COALESCE(lj.final_disbursement, lj.sanctioned_amount, 0) AS final_disbursement,
               COALESCE(lj.total_interest_charge, 0) AS total_interest_charge,
-              COALESCE(lj.selected_tenure_days, lj.tenure_days, ?) AS tenure_days,
+              COALESCE(lj.selected_tenure_days, lj.tenure_days) AS tenure_days,
               lj.selected_tenure_days,
               lj.disbursed_at,
               COALESCE(lj.payment_status, '') AS payment_status,
@@ -1460,7 +1472,7 @@ function registerLoanRoutes(app, deps) {
          AND UPPER(COALESCE(lj.payment_status, '')) NOT IN ('PAID', 'OVERPAID', 'CLOSED')
        ORDER BY lj.created_at DESC, lj.id DESC
       LIMIT 1`,
-      [DEFAULT_TENURE_DAYS, ...params]
+      params
     )
 
     const loan = rows[0] || null
@@ -2010,10 +2022,11 @@ function registerLoanRoutes(app, deps) {
     const panNumber = normalizePan(req.body?.panNumber || '')
     const aadhaarRequestId = String(req.body?.aadhaarRequestId || '').trim()
     const requestedAmount = Number(req.body?.requestedAmount || 0)
-    const selectedTenureDays = Math.max(
-      1,
-      Number(req.body?.selectedTenureDays || req.body?.tenureDays || DEFAULT_TENURE_DAYS)
-    )
+    const tenureInput = req.body?.selectedTenureDays ?? req.body?.tenureDays
+    const selectedTenureDays = Number(tenureInput)
+    if (!Number.isFinite(selectedTenureDays) || selectedTenureDays <= 0) {
+      return res.status(400).json({ success: false, message: 'Valid selectedTenureDays is required' })
+    }
     const tenureDays = selectedTenureDays
     const bankName = String(req.body?.bankName || 'Pawansut Holding Limited').trim()
     const interestPerDay = req.body?.interestPerDay != null ? Number(req.body.interestPerDay) : null
@@ -2226,7 +2239,7 @@ function registerLoanRoutes(app, deps) {
       })
       const normalizedTenureDays = Number.isFinite(Number(sanctionLetter?.tenureDays))
         ? Number(sanctionLetter.tenureDays)
-        : Math.max(1, Number(tenureDays || DEFAULT_TENURE_DAYS))
+        : Math.max(1, Number(tenureDays))
       const normalizedInterestPerDay = Number.isFinite(Number(interestPerDay)) && Number(interestPerDay) > 0
         ? Number(interestPerDay)
         : 0.01

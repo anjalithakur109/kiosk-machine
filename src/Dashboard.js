@@ -1167,7 +1167,7 @@ function Dashboard() {
         const timer = window.setTimeout(() => {
             setShowLowSalaryIneligibleModal(false);
             confirmLogout();
-        }, 5000);
+        }, 10000);
         return () => window.clearTimeout(timer);
     }, [showLowSalaryIneligibleModal]);
 
@@ -2429,7 +2429,7 @@ function Dashboard() {
                     <div
                         className="popup-box"
                         onClick={(event) => event.stopPropagation()}
-                        style={{ maxWidth: '480px', width: 'calc(100vw - 32px)', textAlign: 'center' }}
+                        style={{ maxWidth: '860px', width: 'calc(100vw - 80px)', minHeight: '220px', display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: '48px 56px' }}
                     >
                         <p style={{ margin: '6px 0', color: '#475569', lineHeight: 1.6, fontWeight: 600 }}>
                             {isHindi

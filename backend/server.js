@@ -220,11 +220,17 @@ function buildSanctionLetterDocHtml({
     eventOfDefaultClauses,
     lenderRightsClauses,
     miscellaneousClauses,
-    acceptedAt
+    acceptedAt,
+    headerLogoSrc = SANCTION_LETTER_HEADER_LOGO_DATA_URI,
+    footerBannerSrc = SANCTION_LETTER_FOOTER_BANNER_DATA_URI,
+    signatorySignatureSrc = SANCTION_LETTER_SIGNATURE_DATA_URI
 }) {
-    const hasHeaderLogo = Boolean(SANCTION_LETTER_HEADER_LOGO_DATA_URI);
-    const hasFooterBanner = Boolean(SANCTION_LETTER_FOOTER_BANNER_DATA_URI);
-    const hasSignature = Boolean(SANCTION_LETTER_SIGNATURE_DATA_URI);
+    const resolvedHeaderLogoSrc = String(headerLogoSrc || '').trim();
+    const resolvedFooterBannerSrc = String(footerBannerSrc || '').trim();
+    const resolvedSignatorySignatureSrc = String(signatorySignatureSrc || '').trim();
+    const hasHeaderLogo = Boolean(resolvedHeaderLogoSrc);
+    const hasFooterBanner = Boolean(resolvedFooterBannerSrc);
+    const hasSignature = Boolean(resolvedSignatorySignatureSrc);
     const safeBorrowerSignatureDataUri = escapeHtml(String(borrowerSignatureDataUri || '').trim());
     const hasBorrowerSignature = Boolean(String(borrowerSignatureDataUri || '').trim());
     const renderList = (items) => `
@@ -242,7 +248,7 @@ function buildSanctionLetterDocHtml({
     const pageShell = (contentHtml, pageBreakAfter = true, showFooterBanner = false) => `
         <div style="page-break-after:${pageBreakAfter ? 'always' : 'auto'};width:210mm;margin:0 auto;background:#ffffff;box-sizing:border-box;padding:14mm 15mm 12mm;font-family:'Times New Roman', Times, serif;color:#111;">
             <div style="text-align:center;margin-bottom:12px;">
-                ${hasHeaderLogo ? `<img src="${SANCTION_LETTER_HEADER_LOGO_DATA_URI}" alt="Finncube" style="max-width:170mm;max-height:30mm;object-fit:contain;display:inline-block;" />` : ''}
+                ${hasHeaderLogo ? `<img src="${escapeHtml(resolvedHeaderLogoSrc)}" alt="Finncube" style="max-width:170mm;max-height:30mm;object-fit:contain;display:inline-block;" />` : ''}
             </div>
             <div style="font-size:11pt;line-height:1.45;">
                 ${contentHtml}
@@ -257,7 +263,7 @@ function buildSanctionLetterDocHtml({
                     </div>
                     <div style="min-width:220px;font-size:11pt;line-height:1.35;text-align:right;margin-left:auto;">
                         <div style="margin-bottom:6px;">Kind Regards</div>
-                        ${hasSignature ? `<div style="margin:2px 0 4px;"><img src="${SANCTION_LETTER_SIGNATURE_DATA_URI}" alt="Signatory signature" style="width:92px;height:auto;object-fit:contain;display:inline-block;" /></div>` : ''}
+                        ${hasSignature ? `<div style="margin:2px 0 4px;"><img src="${escapeHtml(resolvedSignatorySignatureSrc)}" alt="Signatory signature" style="width:92px;height:auto;object-fit:contain;display:inline-block;" /></div>` : ''}
                         <div><strong>Digitally Signed by:</strong> ${signatoryNameHtml}</div>
                         <div><strong>Role:</strong> ${signatoryRoleHtml}</div>
                         <div>Finncube on behalf of ${lenderNameHtml}</div>
@@ -265,7 +271,7 @@ function buildSanctionLetterDocHtml({
                 </div>
             </div>
             <div style="margin-top:10px;${showFooterBanner ? '' : 'display:none;'}">
-                ${hasFooterBanner ? `<img src="${SANCTION_LETTER_FOOTER_BANNER_DATA_URI}" alt="Pawansut Holdings Limited" style="width:100%;height:auto;display:block;object-fit:cover;" />` : ''}
+                ${hasFooterBanner ? `<img src="${escapeHtml(resolvedFooterBannerSrc)}" alt="Pawansut Holdings Limited" style="width:100%;height:auto;display:block;object-fit:cover;" />` : ''}
             </div>
         </div>
     `;
@@ -1428,7 +1434,10 @@ function getSanctionRetryDelayMinutes(nextAttemptCount) {
     return Math.min(240, SANCTION_EMAIL_RETRY_BASE_MINUTES * multiplier);
 }
 
-async function attemptSanctionEmailForLoan(loanId, { recipientEmailOverride = null } = {}) {
+async function attemptSanctionEmailForLoan(
+    loanId,
+    { recipientEmailOverride = null, preserveStage = false } = {}
+) {
     const rows = await db.query(
         `SELECT loan_id, email, mobile_number, customer_name, customer_address, date_of_birth, pan_number, aadhaar_last4,
                 sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days, selected_tenure_days,
@@ -1538,12 +1547,21 @@ async function attemptSanctionEmailForLoan(loanId, { recipientEmailOverride = nu
     } else {
         console.warn('[SANCTION_EMAIL] No email on file; skipping email delivery', { loanId: row.loan_id });
     }
-    await db.execute(
-        `UPDATE loan_journeys
-         SET stage = 'SUMMARY_CONFIRMED', sanction_letter_sent_at = NOW()
-         WHERE loan_id = ?`,
-        [loanId]
-    );
+    if (preserveStage) {
+        await db.execute(
+            `UPDATE loan_journeys
+             SET sanction_letter_sent_at = NOW()
+             WHERE loan_id = ?`,
+            [loanId]
+        );
+    } else {
+        await db.execute(
+            `UPDATE loan_journeys
+             SET stage = 'SUMMARY_CONFIRMED', sanction_letter_sent_at = NOW()
+             WHERE loan_id = ?`,
+            [loanId]
+        );
+    }
     await loanLedgerService.syncLoanOperationalState(loanId);
 
     return {
@@ -4147,7 +4165,7 @@ const buildSanctionLetterTemplateHtml = ({
             timeZoneName: 'short'
         })
         : null;
-    const html = buildSanctionLetterDocHtml({
+    const docHtmlParams = {
         borrowerNameHtml,
         borrowerAddressHtml,
         borrowerMobileHtml,
@@ -4185,6 +4203,18 @@ const buildSanctionLetterTemplateHtml = ({
         lenderRightsClauses,
         miscellaneousClauses,
         acceptedAt
+    };
+    const html = buildSanctionLetterDocHtml(docHtmlParams);
+
+    const sendcleanLogoUrl = String(process.env.SENDCLEAN_LOGO_URL || '').trim();
+    const safeEmailHeaderLogoUrl = /^https:\/\//i.test(sendcleanLogoUrl) ? sendcleanLogoUrl : '';
+    const emailHtml = buildSanctionLetterDocHtml({
+        ...docHtmlParams,
+        // Keep email-client-friendly version without embedded inline images.
+        borrowerSignatureDataUri: null,
+        headerLogoSrc: safeEmailHeaderLogoUrl || null,
+        footerBannerSrc: null,
+        signatorySignatureSrc: null
     });
 
     const text = [
@@ -4204,6 +4234,7 @@ const buildSanctionLetterTemplateHtml = ({
 
     return {
         html,
+        emailHtml,
         text,
         customerName: safeName,
         customerAddress: safeAddress,

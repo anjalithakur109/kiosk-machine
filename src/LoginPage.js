@@ -464,20 +464,19 @@ const LoginPage = () => {
                     );
                     // showPopup(congratsMsg, "success");
                     keepSubmitting = true;
-                    setTimeout(() => {
-                        if (data.demoDisbursalReady) {
-                            navigate('/dashboard', {
-                                state: withRouteLoaderState({
-                                    requestedAmount: offeredAmount,
-                                    demoDisbursal: true
-                                }, 'Opening your dashboard...')
-                            });
-                            return;
-                        }
+                    setIsSubmitting(false);
+                    if (data.demoDisbursalReady) {
                         navigate('/dashboard', {
-                            state: withRouteLoaderState({}, 'Opening your dashboard...')
+                            state: withRouteLoaderState({
+                                requestedAmount: offeredAmount,
+                                demoDisbursal: true
+                            }, 'Opening your dashboard...')
                         });
-                    }, 1400);
+                        return;
+                    }
+                    navigate('/dashboard', {
+                        state: withRouteLoaderState({}, 'Opening your dashboard...')
+                    });
                     return;
                 }
             } else if (data?.error === 'PAN_LOOKUP_UNAVAILABLE' || response.status === 503) {

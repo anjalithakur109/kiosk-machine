@@ -753,8 +753,9 @@ function registerAuthRoutes(app, deps) {
         parseJsonObject,
         buildCamsProcessedDataModel,
         buildCamsSalaryProfile,
-        waitForMs: 45000,
-        pollIntervalMs: 1500
+        // Keep login responsive while allowing brief AA signal wait.
+        waitForMs: 20000,
+        pollIntervalMs: 1000
       })
     }
     const crifSignals = deriveCrifUnderwritingSignals(breInput)

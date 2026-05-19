@@ -26,6 +26,46 @@ function createEmailService({
   escapeHtml,
   toCurrency
 } = {}) {
+  function convertDataUriImagesToCid(html) {
+    const rawHtml = String(html || '')
+    if (!rawHtml) return { html: rawHtml, attachments: [] }
+
+    const dataUriRegex = /data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=]+)/g
+    const entries = new Map()
+    let match
+    let index = 0
+    while ((match = dataUriRegex.exec(rawHtml)) !== null) {
+      const [full, mimeType, base64Data] = match
+      if (entries.has(full)) continue
+      const ext = String(mimeType.split('/')[1] || 'png').replace(/[^a-zA-Z0-9]/g, '') || 'png'
+      entries.set(full, {
+        cid: `sanction-inline-${index}@finncube`,
+        mimeType,
+        base64Data,
+        filename: `sanction-inline-${index}.${ext}`
+      })
+      index += 1
+    }
+
+    if (!entries.size) return { html: rawHtml, attachments: [] }
+
+    let processedHtml = rawHtml
+    const attachments = []
+    for (const [full, info] of entries.entries()) {
+      processedHtml = processedHtml.split(full).join(`cid:${info.cid}`)
+      attachments.push({
+        filename: info.filename,
+        content: info.base64Data,
+        encoding: 'base64',
+        cid: info.cid,
+        contentType: info.mimeType,
+        disposition: 'inline'
+      })
+    }
+
+    return { html: processedHtml, attachments }
+  }
+
   async function sendEmailOtp(email, otp) {
     const normalizedEmail = String(email || '').trim().toLowerCase()
     const otpExpiryMinutes = getConfiguredRateLimitNumber('otpExpiryMinutes')
@@ -150,7 +190,7 @@ function createEmailService({
     const smtpUserName = String(env.SENDCLEAN_SMTP_USER_NAME || env.SMTP_USER || '').trim()
     const fromEmail = String(env.SENDCLEAN_FROM_EMAIL || env.SMTP_FROM || '').trim()
     const fromName = String(env.SENDCLEAN_FROM_NAME || 'Finncube').trim()
-    const html = String(letterContent?.html || '').trim()
+    const html = String(letterContent?.emailHtml || letterContent?.html || '').trim()
     const text = String(letterContent?.text || `Your Finncube loan sanction letter. Loan ID: ${loanId}`).trim()
 
     const localName = normalizedEmail.split('@')[0] || 'Client'
@@ -231,17 +271,6 @@ function createEmailService({
     }
 
     try {
-      try {
-        await sendViaSendClean()
-        console.log('[SANCTION_EMAIL] Sent via SendClean API', {
-          loanId,
-          email: normalizedEmail
-        })
-        return
-      } catch (sendCleanError) {
-        console.error('[SANCTION_EMAIL] SendClean API failed, trying SMTP fallback:', sendCleanError.message)
-      }
-
       if (smtpHost && smtpPort && smtpUserName && smtpPass && fromEmail) {
         try {
           const transport = nodemailer.createTransport({
@@ -253,25 +282,33 @@ function createEmailService({
               pass: smtpPass
             }
           })
+          const smtpReady = convertDataUriImagesToCid(htmlWithSignedLink)
 
           await transport.sendMail({
             from: `"${fromName}" <${fromEmail}>`,
             to: normalizedEmail,
             subject: `Loan Sanction Letter - ${loanId}`,
             text: textWithSignedLink,
-            html: htmlWithSignedLink
+            html: smtpReady.html,
+            attachments: smtpReady.attachments
           })
-          console.log('[SANCTION_EMAIL] Sent via SMTP fallback', {
+          console.log('[SANCTION_EMAIL] Sent via SMTP', {
             loanId,
-            email: normalizedEmail
+            email: normalizedEmail,
+            inlineImages: smtpReady.attachments.length
           })
           return
         } catch (smtpError) {
-          console.error('[SANCTION_EMAIL] SMTP fallback failed:', smtpError.message)
+          console.error('[SANCTION_EMAIL] SMTP failed, trying SendClean fallback:', smtpError.message)
         }
       }
 
-      throw new Error('Sanction email delivery failed via SendClean API and SMTP fallback')
+      await sendViaSendClean()
+      console.log('[SANCTION_EMAIL] Sent via SendClean API fallback', {
+        loanId,
+        email: normalizedEmail
+      })
+      return
     } finally {
       await cleanupTemporaryFiles([generatedPdf?.tempDir])
     }

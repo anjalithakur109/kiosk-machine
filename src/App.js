@@ -21,6 +21,20 @@ import VirtualKeyboard from './VirtualKeyboard';
 import { LanguageProvider } from './languageContext';
 import './App.css';
 
+const PROTECTED_PATHS = new Set(['/dashboard', '/apply-loan', '/esign']);
+
+const hasActiveUserSession = () => {
+  try {
+    const storedUser = JSON.parse(localStorage.getItem('user') || 'null');
+    const token = String(localStorage.getItem('token') || '').trim();
+    return Boolean(storedUser && typeof storedUser === 'object' && Object.keys(storedUser).length > 0 && token);
+  } catch (_error) {
+    return false;
+  }
+};
+
+const isProtectedPath = (pathName) => PROTECTED_PATHS.has(String(pathName || '').trim());
+
 function App() {
   useEffect(() => {
     document.documentElement.classList.add('secure-kiosk-mode');
@@ -71,6 +85,40 @@ function App() {
       document.removeEventListener('selectstart', blockEvent);
       document.removeEventListener('keydown', blockShortcut, true);
       document.removeEventListener('selectionchange', clearSelection);
+    };
+  }, []);
+
+  useEffect(() => {
+    const enforceSessionGuard = () => {
+      const pathName = window.location.pathname;
+      if (!isProtectedPath(pathName)) return;
+      if (hasActiveUserSession()) return;
+      window.location.replace('/login');
+    };
+
+    const handlePageShow = () => {
+      enforceSessionGuard();
+    };
+
+    const handlePopState = () => {
+      enforceSessionGuard();
+    };
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        enforceSessionGuard();
+      }
+    };
+
+    enforceSessionGuard();
+    window.addEventListener('pageshow', handlePageShow);
+    window.addEventListener('popstate', handlePopState);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      window.removeEventListener('pageshow', handlePageShow);
+      window.removeEventListener('popstate', handlePopState);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, []);
 

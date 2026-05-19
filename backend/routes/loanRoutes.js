@@ -1381,6 +1381,35 @@ function registerLoanRoutes(app, deps) {
         context
       }
     })
+
+    const normalizedLoanEmail = String(loan?.email || '').trim().toLowerCase()
+    if (!normalizedLoanEmail) {
+      console.warn('[SANCTION_EMAIL] Loan disbursed without email; skipping sanction email', { loanId })
+      return
+    }
+
+    try {
+      const emailResult = await attemptSanctionEmailForLoan(loanId, { preserveStage: true })
+      if (!emailResult?.email_sent) {
+        await scheduleSanctionEmailRetry(
+          loanId,
+          emailResult?.email_delivery_error || 'Sanction email send was not confirmed after disbursal',
+          0
+        )
+      }
+      console.log('[SANCTION_EMAIL] Disbursal-triggered sanction email processed', {
+        loanId,
+        email: emailResult?.sent_email || normalizedLoanEmail,
+        emailSent: Boolean(emailResult?.email_sent),
+        emailDeliveryStatus: emailResult?.email_delivery_status || null
+      })
+    } catch (error) {
+      await scheduleSanctionEmailRetry(loanId, error.message, 0)
+      console.error('[SANCTION_EMAIL] Disbursal-triggered sanction email failed; retry scheduled', {
+        loanId,
+        error: error.message
+      })
+    }
   }
 
   const refreshAllCollectionCases = async () => loanLedgerService.syncEligibleLoanStates()
@@ -2385,6 +2414,7 @@ function registerLoanRoutes(app, deps) {
     const requestedLoanId = String(req.body?.loanId || '').trim()
     const mobileNumber = String(req.body?.mobileNumber || req.body?.mobile || '').trim()
     const recipientEmailOverride = String(req.body?.recipientEmail || '').trim().toLowerCase()
+    let loanId = requestedLoanId
     if (!requestedLoanId && !mobileNumber) {
       return res.status(400).json({ success: false, message: 'loanId or mobileNumber is required' })
     }
@@ -2393,7 +2423,6 @@ function registerLoanRoutes(app, deps) {
     }
 
     try {
-      let loanId = requestedLoanId
       if (!loanId && mobileNumber) {
         const rows = await db.query(
           `SELECT loan_id
@@ -3341,7 +3370,7 @@ function registerLoanRoutes(app, deps) {
 
     try {
       const loanRows = await db.query(
-        `SELECT loan_id, user_id, mobile_number, stage, disbursed_at
+        `SELECT loan_id, user_id, mobile_number, email, stage, disbursed_at
          FROM loan_journeys
          WHERE loan_id = ?
          LIMIT 1`,

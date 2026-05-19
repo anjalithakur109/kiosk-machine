@@ -90,6 +90,8 @@ const resolveBankNameFromIfsc = (ifscCode = '') => {
     return IFSC_BANK_NAME_OVERRIDES[bankCode] || '';
 };
 
+const IFSC_CODE_PATTERN = /^[A-Z]{4}0[A-Z0-9]{6}$/;
+
 const DEFAULT_MONEYONE_CONFIG = {
     aaHandle: DEFAULT_MONEYONE_AA_HANDLE
 };
@@ -1410,6 +1412,7 @@ function LoanApplication() {
     const [loanJourney, setLoanJourney] = useState(null);
     const [bankDetails, setBankDetails] = useState(DEFAULT_BANK_DETAILS);
     const [bankDetailsError, setBankDetailsError] = useState('');
+    const [ifscCodeError, setIfscCodeError] = useState('');
     const [savedBankSuggestion, setSavedBankSuggestion] = useState(null);
     const [moneyOneConfig] = useState(DEFAULT_MONEYONE_CONFIG);
     const [moneyOneState, setMoneyOneState] = useState(DEFAULT_MONEYONE_STATE);
@@ -4255,9 +4258,11 @@ function LoanApplication() {
     const handleBankDetailsSubmit = async (e) => {
         e.preventDefault();
         setBankDetailsError('');
+        setIfscCodeError('');
         const resolvedJourneyBankDetails = resolveLoanJourneyBankDetails(loanJourney, { ...fetchedData, savedBankSuggestion });
+        const savedIfscCode = String(resolvedJourneyBankDetails.ifscCode || '').trim().toUpperCase();
         const accountNumber = String(bankDetails.accountNumber || resolvedJourneyBankDetails.accountNumber || '').trim();
-        const ifscCode = String(bankDetails.ifscCode || resolvedJourneyBankDetails.ifscCode || '').trim().toUpperCase();
+        const ifscCode = String(bankDetails.ifscCode || '').trim().toUpperCase();
         const resolvedIdentity = getResolvedVerifiedIdentity({
             fetchedData,
             storedUserSnapshot,
@@ -4282,8 +4287,18 @@ function LoanApplication() {
             return;
         }
 
-        if (accountNumber.length < 10 || accountNumber.length > 20 || ifscCode.length !== 11) {
-            setBankDetailsError("Please enter a valid salaried account number of up to 20 digits and an 11-digit IFSC code.");
+        if (!IFSC_CODE_PATTERN.test(ifscCode)) {
+            setIfscCodeError("Please enter your correct IFSC code.");
+            return;
+        }
+
+        if (savedIfscCode && ifscCode !== savedIfscCode) {
+            setIfscCodeError("Please enter your correct IFSC code.");
+            return;
+        }
+
+        if (accountNumber.length < 10 || accountNumber.length > 20) {
+            setBankDetailsError("Please enter a valid salaried account number of up to 20 digits.");
             return;
         }
         if (
@@ -4361,9 +4376,9 @@ function LoanApplication() {
                 || 50000
             );
             setSavedBankSuggestion({
-                accountNumber: bankDetails.accountNumber,
-                accountLast4: bankDetails.accountNumber.slice(-4),
-                ifscCode: bankDetails.ifscCode,
+                accountNumber,
+                accountLast4: accountNumber.slice(-4),
+                ifscCode,
                 beneficiaryName: fetchedData?.name || storedUserSnapshot.full_name || '',
                 verifiedAt: new Date().toISOString()
             });
@@ -4381,8 +4396,8 @@ function LoanApplication() {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    beneficiaryAccount: bankDetails.accountNumber,
-                    beneficiaryIFSC: bankDetails.ifscCode,
+                    beneficiaryAccount: accountNumber,
+                    beneficiaryIFSC: ifscCode,
                     beneficiaryMobile,
                     beneficiaryName,
                     email: String(storedUser.email || '').trim(),
@@ -4396,9 +4411,9 @@ function LoanApplication() {
             }
 
             setSavedBankSuggestion({
-                accountNumber: bankDetails.accountNumber,
-                accountLast4: bankDetails.accountNumber.slice(-4),
-                ifscCode: bankDetails.ifscCode,
+                accountNumber,
+                accountLast4: accountNumber.slice(-4),
+                ifscCode,
                 beneficiaryName: fetchedData?.name || storedUser.full_name || '',
                 verifiedAt: new Date().toISOString()
             });
@@ -5876,6 +5891,7 @@ function LoanApplication() {
                                         value={bankDetails.ifscCode}
                                         onChange={(e) => {
                                             setBankDetailsError('');
+                                            setIfscCodeError('');
                                             setBankDetails({ ...bankDetails, ifscCode: e.target.value.toUpperCase().slice(0, 11) });
                                         }}
                                         onFocus={() => {
@@ -5896,6 +5912,11 @@ function LoanApplication() {
                                         <VisibilityIcon visible={showSensitiveFields.ifscCode} />
                                     </button>
                                 </div>
+                                {ifscCodeError ? (
+                                    <div className="bank-validation-error" style={{ marginTop: '8px' }}>
+                                        {ifscCodeError}
+                                    </div>
+                                ) : null}
                             </div>
                             {bankDetailsError && (
                                 <div className="bank-validation-error">

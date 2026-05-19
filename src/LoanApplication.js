@@ -1412,6 +1412,7 @@ function LoanApplication() {
     const [loanJourney, setLoanJourney] = useState(null);
     const [bankDetails, setBankDetails] = useState(DEFAULT_BANK_DETAILS);
     const [bankDetailsError, setBankDetailsError] = useState('');
+    const [accountNumberError, setAccountNumberError] = useState('');
     const [ifscCodeError, setIfscCodeError] = useState('');
     const [savedBankSuggestion, setSavedBankSuggestion] = useState(null);
     const [moneyOneConfig] = useState(DEFAULT_MONEYONE_CONFIG);
@@ -4258,10 +4259,11 @@ function LoanApplication() {
     const handleBankDetailsSubmit = async (e) => {
         e.preventDefault();
         setBankDetailsError('');
+        setAccountNumberError('');
         setIfscCodeError('');
         const resolvedJourneyBankDetails = resolveLoanJourneyBankDetails(loanJourney, { ...fetchedData, savedBankSuggestion });
         const savedIfscCode = String(resolvedJourneyBankDetails.ifscCode || '').trim().toUpperCase();
-        const accountNumber = String(bankDetails.accountNumber || resolvedJourneyBankDetails.accountNumber || '').trim();
+        const accountNumber = String(bankDetails.accountNumber || '').trim();
         const ifscCode = String(bankDetails.ifscCode || '').trim().toUpperCase();
         const resolvedIdentity = getResolvedVerifiedIdentity({
             fetchedData,
@@ -4278,7 +4280,7 @@ function LoanApplication() {
         }
 
         if (!accountNumber) {
-            setBankDetailsError("Please enter your salaried account number.");
+            setAccountNumberError("Please enter your account number.");
             return;
         }
 
@@ -5860,6 +5862,7 @@ function LoanApplication() {
                                         value={bankDetails.accountNumber}
                                         onChange={(e) => {
                                             setBankDetailsError('');
+                                            setAccountNumberError('');
                                             setBankDetails({ ...bankDetails, accountNumber: e.target.value.replace(/\D/g, '').slice(0, 20) });
                                         }}
                                         onFocus={() => {
@@ -5880,6 +5883,11 @@ function LoanApplication() {
                                         <VisibilityIcon visible={showSensitiveFields.accountNumber} />
                                     </button>
                                 </div>
+                                {accountNumberError ? (
+                                    <div className="bank-validation-error" style={{ marginTop: '8px' }}>
+                                        {accountNumberError}
+                                    </div>
+                                ) : null}
                             </div>
                             <div className="form-group" ref={ifscFieldRef}>
                                 <label htmlFor="ifscCode" className="bank-field-heading">IFSC Code</label>

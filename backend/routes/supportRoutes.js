@@ -841,7 +841,7 @@ function registerSupportRoutes(app, deps) {
         processingFee: toPositiveNumber(row.processing_fee ?? row.processingFee),
         gstAmount: toPositiveNumber(row.gst_amount ?? row.gstAmount),
         finalDisbursement: toPositiveNumber(row.final_disbursement ?? row.finalDisbursement),
-        tenureDays: row.tenure_days,
+        tenureDays: resolveJourneyTenureDays(row),
         totalInterestCharge: toPositiveNumber(row.total_interest_charge ?? row.totalInterestCharge),
         totalRepaymentAmount: toPositiveNumber(row.total_repayment_amount ?? row.totalRepaymentAmount),
         repaymentDate: row.repayment_date,

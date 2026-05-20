@@ -289,7 +289,7 @@ CREATE TABLE IF NOT EXISTS loan_journeys (
     processing_fee DECIMAL(15, 2) NOT NULL,
     gst_amount DECIMAL(15, 2) NOT NULL,
     final_disbursement DECIMAL(15, 2) NOT NULL,
-    tenure_days INT NOT NULL DEFAULT 30,
+    tenure_days INT NOT NULL,
     total_interest_charge DECIMAL(15, 2) NOT NULL DEFAULT 0,
     total_repayment_amount DECIMAL(15, 2) NOT NULL DEFAULT 0,
     repayment_date VARCHAR(32) NULL,

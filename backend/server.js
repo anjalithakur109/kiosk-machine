@@ -1482,7 +1482,12 @@ async function attemptSanctionEmailForLoan(
         || Math.round(resolvedProcessingFee * GST_ON_FEE_RATE)
         || 0
     );
-    const resolvedTenureDays = Math.max(1, Number(row.selected_tenure_days || row.tenure_days || DEFAULT_TENURE_DAYS));
+    const resolvedTenureDays = resolveSanctionTenureDays({
+        tenureDays: row.selected_tenure_days || row.tenure_days || null
+    });
+    if (!Number.isFinite(resolvedTenureDays) || resolvedTenureDays <= 0) {
+        throw new Error('Unable to resolve loan tenure for sanction letter');
+    }
     const resolvedTotalInterestCharge = Number.isFinite(Number(row.total_interest_charge)) && Number(row.total_interest_charge) > 0
         ? Number(row.total_interest_charge)
         : (
@@ -4055,7 +4060,7 @@ const buildSanctionLetterTemplateHtml = ({
     sanctionDateText,
     amountWordsHtml,
     repaymentDateText,
-    tenureDays = DEFAULT_TENURE_DAYS,
+    tenureDays = null,
     interestPerDay = null,
     processingFeeRate = null,
     penalInterestRate = DEFAULT_PENAL_INTEREST_RATE,
@@ -4082,7 +4087,12 @@ const buildSanctionLetterTemplateHtml = ({
         timeZoneName: 'short'
     });
 
-    const requestedTenureDays = Math.max(1, Number(tenureDays || DEFAULT_TENURE_DAYS));
+    const requestedTenureDays = Number.isFinite(Number(tenureDays)) && Number(tenureDays) > 0
+        ? Math.max(1, Number(tenureDays))
+        : null;
+    if (!requestedTenureDays) {
+        throw new Error('Loan tenure is missing or invalid. Use user-selected tenure only.');
+    }
     const resolvedDisbursedAt = disbursedAt ? new Date(disbursedAt) : null;
     const sanctionDate = resolvedDisbursedAt && !Number.isNaN(resolvedDisbursedAt.getTime())
         ? resolvedDisbursedAt
@@ -4263,7 +4273,6 @@ const buildSanctionLetterTemplateHtml = ({
         totalRepaymentAmount
     };
 };
-const DEFAULT_TENURE_DAYS = 30;
 const DEFAULT_DAILY_INTEREST_RATE = 0.01;
 const DEFAULT_PENAL_INTEREST_RATE = 0.02;
 const loanLedgerService = createLoanLedgerService({
@@ -4315,7 +4324,10 @@ const inferInterestPerDayRate = ({ interestPerDay, totalInterestCharge, sanction
         return normalizeInterestPerDayRate(interestPerDay);
     }
     const principal = toFiniteNumber(sanctionedAmount, 0);
-    const resolvedTenureDays = Math.max(1, toFiniteNumber(tenureDays, DEFAULT_TENURE_DAYS));
+    const resolvedTenureDays = Number.isFinite(Number(tenureDays)) && Number(tenureDays) > 0
+        ? Math.max(1, Number(tenureDays))
+        : null;
+    if (!resolvedTenureDays) return DEFAULT_DAILY_INTEREST_RATE;
     if (principal <= 0) return DEFAULT_DAILY_INTEREST_RATE;
     const normalizedTotalInterestCharge = Number(totalInterestCharge);
     if (!Number.isFinite(normalizedTotalInterestCharge) || normalizedTotalInterestCharge <= 0) {
@@ -4358,16 +4370,11 @@ const getDaysUntilDate = (startDate, endDate) => {
     end.setHours(0, 0, 0, 0);
     return Math.max(1, Math.round((end.getTime() - start.getTime()) / (24 * 60 * 60 * 1000)));
 };
-const resolveSanctionTenureDays = ({ tenureDays, repaymentDate = null, disbursedAt = null } = {}) => {
-    const explicitTenureDays = Math.max(1, Math.round(Number(tenureDays || DEFAULT_TENURE_DAYS)));
-    const parsedDisbursedDate = parseFlexibleDate(disbursedAt);
-    const parsedRepaymentDate = parseFlexibleDate(repaymentDate);
-    if (parsedDisbursedDate && parsedRepaymentDate) {
-        const inferredTenureDays = getDaysUntilDate(parsedDisbursedDate, parsedRepaymentDate);
-        if (Number.isFinite(inferredTenureDays) && inferredTenureDays > 0 && inferredTenureDays !== DEFAULT_TENURE_DAYS) {
-            return inferredTenureDays;
-        }
-    }
+const resolveSanctionTenureDays = ({ tenureDays } = {}) => {
+    const parsedTenureDays = Number(tenureDays);
+    const explicitTenureDays = Number.isFinite(parsedTenureDays) && parsedTenureDays > 0
+        ? Math.max(1, Math.round(parsedTenureDays))
+        : null;
     return explicitTenureDays;
 };
 const getDateAfterDays = (baseDate = new Date(), days = 0) => {
@@ -4401,10 +4408,13 @@ const parseFlexibleDate = (value) => {
     const direct = new Date(text);
     return Number.isNaN(direct.getTime()) ? null : direct;
 };
-const formatRepaymentDateText = ({ repaymentDate = null, baseDate = new Date(), tenureDays = 30 } = {}) => {
+const formatRepaymentDateText = ({ repaymentDate = null, baseDate = new Date(), tenureDays = null } = {}) => {
     const parsedRepaymentDate = parseFlexibleDate(repaymentDate);
     if (parsedRepaymentDate) {
         return toDateDdMmYyyy(parsedRepaymentDate);
+    }
+    if (!Number.isFinite(Number(tenureDays)) || Number(tenureDays) <= 0) {
+        throw new Error('Loan tenure is missing or invalid. Use user-selected tenure only.');
     }
     return toDateDdMmYyyy(getDateAfterDays(baseDate, tenureDays));
 };
@@ -4428,7 +4438,7 @@ const buildSanctionLetterContent = ({
     gstAmount,
     finalDisbursement,
     repaymentDate = null,
-    tenureDays = DEFAULT_TENURE_DAYS,
+    tenureDays = null,
     interestPerDay = null,
     processingFeeRate = null,
     penalInterestRate = DEFAULT_PENAL_INTEREST_RATE,
@@ -4437,10 +4447,11 @@ const buildSanctionLetterContent = ({
     salaryCycleDueDay = 7
 }) => {
     const requestedTenureDays = resolveSanctionTenureDays({
-        tenureDays,
-        repaymentDate,
-        disbursedAt
+        tenureDays
     });
+    if (!Number.isFinite(requestedTenureDays) || requestedTenureDays <= 0) {
+        throw new Error('Loan tenure is missing or invalid. Use user-selected tenure only.')
+    }
     const disbursedDate = disbursedAt ? new Date(disbursedAt) : null;
     const today = toDateDdMmYyyy(disbursedDate && !Number.isNaN(disbursedDate.getTime()) ? disbursedDate : new Date());
     const acceptedAt = new Date().toLocaleString('en-IN', {
@@ -4465,11 +4476,19 @@ const buildSanctionLetterContent = ({
         Number.isFinite(Number(sanctionedAmount)) && Number(sanctionedAmount) > 0 ? Number(sanctionedAmount) : 0,
         Number.isFinite(Number(finalDisbursement)) && Number(finalDisbursement) > 0 ? Number(finalDisbursement) : 0
     );
-    const baseDefaultInterestCharge = Math.round(resolvedSanctionedAmount * DEFAULT_DAILY_INTEREST_RATE * Math.max(1, Number(tenureDays || DEFAULT_TENURE_DAYS)));
+    const explicitProvidedTenureDays = Number.isFinite(Number(tenureDays)) && Number(tenureDays) > 0
+        ? Math.max(1, Math.round(Number(tenureDays)))
+        : null
+    const baseDefaultInterestCharge = Math.round(
+        resolvedSanctionedAmount
+        * DEFAULT_DAILY_INTEREST_RATE
+        * (explicitProvidedTenureDays || requestedTenureDays)
+    );
     const shouldRecalculateInterestFromResolvedTenure = (
         Number.isFinite(Number(providedTotalInterestCharge))
         && Number(providedTotalInterestCharge) > 0
-        && requestedTenureDays !== Math.max(1, Number(tenureDays || DEFAULT_TENURE_DAYS))
+        && explicitProvidedTenureDays != null
+        && requestedTenureDays !== explicitProvidedTenureDays
         && Math.abs(Math.round(Number(providedTotalInterestCharge)) - baseDefaultInterestCharge) <= 1
     );
     const resolvedProcessingFee = Number.isFinite(Number(processingFee)) && Number(processingFee) > 0
@@ -5521,7 +5540,7 @@ async function ensureLoanJourneysTable() {
             processing_fee DECIMAL(15, 2) NOT NULL,
             gst_amount DECIMAL(15, 2) NOT NULL,
             final_disbursement DECIMAL(15, 2) NOT NULL,
-            tenure_days INT NOT NULL DEFAULT 30,
+            tenure_days INT NOT NULL,
             total_interest_charge DECIMAL(15, 2) NOT NULL DEFAULT 0,
             total_repayment_amount DECIMAL(15, 2) NOT NULL DEFAULT 0,
             repayment_date VARCHAR(32) NULL,
@@ -5557,7 +5576,7 @@ async function ensureLoanJourneysTable() {
     await ensureTableColumn('loan_journeys', 'date_of_birth', 'VARCHAR(50) NULL');
     await ensureTableColumn('loan_journeys', 'email', 'VARCHAR(255) NULL');
     await ensureTableColumn('loan_journeys', 'aadhaar_request_id', 'VARCHAR(100) NULL');
-    await ensureTableColumn('loan_journeys', 'tenure_days', 'INT NOT NULL DEFAULT 30');
+    await ensureTableColumn('loan_journeys', 'tenure_days', 'INT NOT NULL');
     await ensureTableColumn('loan_journeys', 'selected_tenure_days', 'INT NULL');
     await ensureTableColumn('loan_journeys', 'total_interest_charge', 'DECIMAL(15, 2) NOT NULL DEFAULT 0');
     await ensureTableColumn('loan_journeys', 'total_repayment_amount', 'DECIMAL(15, 2) NOT NULL DEFAULT 0');
@@ -5757,7 +5776,9 @@ async function backfillSanctionLetterHtmlTable() {
                 processingFee: resolvedProcessingFee,
                 gstAmount: resolvedGstAmount,
                 finalDisbursement: resolvedFinalDisbursement,
-                tenureDays: row.selected_tenure_days || row.tenure_days,
+                tenureDays: resolveSanctionTenureDays({
+                    tenureDays: row.selected_tenure_days || row.tenure_days || null
+                }),
                 totalInterestCharge: resolvedTotalInterestCharge,
                 totalRepaymentAmount: resolvedTotalRepaymentAmount,
                 repaymentDate: row.repayment_date,
@@ -10934,7 +10955,6 @@ registerLoanRoutes(app, {
     resolveKioskId,
     EMAIL_REGEX,
     normalizePan,
-    DEFAULT_TENURE_DAYS,
     DEFAULT_PENAL_INTEREST_RATE,
     createLoanReferenceId,
     fetchEAadhaarFromSignzy,

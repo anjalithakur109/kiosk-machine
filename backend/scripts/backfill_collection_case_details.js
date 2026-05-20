@@ -129,7 +129,10 @@ async function main() {
   for (const row of rows) {
     const sanctionedAmount = roundMoney(row.journey_sanctioned_amount || row.loan_amount || 0)
     const disbursedAmount = roundMoney(row.final_disbursement || sanctionedAmount)
-    const tenureDays = Math.max(1, toNumber(row.tenure_days, Math.max(1, toNumber(row.tenure_months, 1) * 30)))
+    const tenureDays = Math.max(0, toNumber(row.tenure_days, 0))
+    if (tenureDays <= 0) {
+      continue
+    }
     const dailyInterestRate = sanctionedAmount > 0 ? 0.01 : null
     const applicationStatus = String(row.application_status || '').trim().toUpperCase()
     const sourceDisbursedAt = row.disbursed_at

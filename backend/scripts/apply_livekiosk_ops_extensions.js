@@ -353,7 +353,7 @@ async function main() {
     const legacyFallbackInterestChargeExpr = `COALESCE(
       NULLIF(lj.total_interest_charge, 0),
       CASE
-        WHEN la.loan_id IS NOT NULL THEN ROUND(COALESCE(la.loan_amount, 0) * 0.01 * COALESCE(NULLIF(lj.tenure_days, 0), COALESCE(NULLIF(la.tenure_months, 0), 1) * 30))
+        WHEN la.loan_id IS NOT NULL AND COALESCE(NULLIF(lj.tenure_days, 0), 0) > 0 THEN ROUND(COALESCE(la.loan_amount, 0) * 0.01 * lj.tenure_days)
         ELSE 0
       END,
       0
@@ -380,7 +380,7 @@ async function main() {
         lj.final_disbursement,
         ${legacyFallbackInterestChargeExpr} AS total_interest_charge,
         ${legacyFallbackRepaymentAmountExpr} AS total_repayment_amount,
-        COALESCE(lj.tenure_days, 30) AS collection_tenure_days,
+        lj.tenure_days AS collection_tenure_days,
         COALESCE(SUM(CASE WHEN pt.status = 'SUCCESS' THEN pt.amount ELSE 0 END), 0) AS total_paid,
         COALESCE(SUM(CASE WHEN pa.allocation_type = 'PRINCIPAL' THEN pa.allocated_amount ELSE 0 END), 0) AS principal_paid,
         COALESCE(SUM(CASE WHEN pa.allocation_type = 'INTEREST' THEN pa.allocated_amount ELSE 0 END), 0) AS interest_paid,

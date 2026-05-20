@@ -168,17 +168,30 @@ function registerLoanRoutes(app, deps) {
     const sanctionedAmount = Math.max(0, Number(loan.sanctioned_amount || loan.sanctionedAmount || 0))
     const storedTotalRepayment = Math.max(0, Number(loan.total_repayment_amount || loan.totalRepaymentAmount || 0))
     const explicitTenureDays = Number(loan.selected_tenure_days || loan.selectedTenureDays || loan.tenure_days || loan.tenureDays || 0)
-    const tenureDays = Number.isFinite(explicitTenureDays) && explicitTenureDays > 0
-      ? Math.max(1, explicitTenureDays)
-      : inferTenureDaysFromDates(loan.disbursed_at || loan.disbursedAt || null, loan.repayment_date || loan.repaymentDate || null)
+    const inferredTenureDays = inferTenureDaysFromDates(
+      loan.disbursed_at || loan.disbursedAt || null,
+      loan.repayment_date || loan.repaymentDate || null
+    )
+    const hasTenureMismatch = Number.isFinite(explicitTenureDays)
+      && explicitTenureDays > 0
+      && Number.isFinite(inferredTenureDays)
+      && inferredTenureDays > 0
+      && Math.max(1, explicitTenureDays) !== Math.max(1, inferredTenureDays)
+    const tenureDays = hasTenureMismatch
+      ? Math.max(1, inferredTenureDays)
+      : (Number.isFinite(explicitTenureDays) && explicitTenureDays > 0
+        ? Math.max(1, explicitTenureDays)
+        : inferredTenureDays)
     if (!tenureDays) {
       throw new Error('Loan tenure is missing and cannot be inferred from dates')
     }
-    const explicitStoredInterestAmount = Math.max(
-      0,
-      Number(loan.total_interest_charge || loan.totalInterestCharge || 0),
-      storedTotalRepayment > sanctionedAmount ? storedTotalRepayment - sanctionedAmount : 0
-    )
+    const explicitStoredInterestAmount = hasTenureMismatch
+      ? 0
+      : Math.max(
+        0,
+        Number(loan.total_interest_charge || loan.totalInterestCharge || 0),
+        storedTotalRepayment > sanctionedAmount ? storedTotalRepayment - sanctionedAmount : 0
+      )
     const storedInterestAmount = explicitStoredInterestAmount > 0
       ? explicitStoredInterestAmount
       : Math.round(sanctionedAmount * DEFAULT_DAILY_INTEREST_RATE * tenureDays)
@@ -194,9 +207,20 @@ function registerLoanRoutes(app, deps) {
     const totalPaid = ledgerSnapshot ? Math.max(0, Number(ledgerSnapshot.totalPaid || 0)) : 0
     const baseRepaymentDue = Math.max(0, totalRepaymentAmount - totalPaid)
     const collectionOutstanding = resolveRepaymentCollectionOutstanding(loan, ledgerSnapshot) || null
+    const resolvedAsOfDate = parseLoanDate(asOf) || new Date()
+    const resolvedRepaymentDate = parseLoanDate(loan.repayment_date || loan.repaymentDate || null)
+    const asOfDay = new Date(resolvedAsOfDate.getFullYear(), resolvedAsOfDate.getMonth(), resolvedAsOfDate.getDate())
+    const repaymentDay = resolvedRepaymentDate
+      ? new Date(resolvedRepaymentDate.getFullYear(), resolvedRepaymentDate.getMonth(), resolvedRepaymentDate.getDate())
+      : null
+    const isOverdueByDate = Boolean(repaymentDay && asOfDay.getTime() > repaymentDay.getTime())
+    const isOverdueBySnapshot = Number(loan.days_past_due || loan.daysPastDue || 0) > 0
+    const allowCollectionPenalty = isOverdueByDate || isOverdueBySnapshot
     const calculatedDueAmount = collectionOutstanding == null
       ? baseRepaymentDue
-      : Math.max(baseRepaymentDue, collectionOutstanding)
+      : (allowCollectionPenalty
+        ? Math.max(baseRepaymentDue, collectionOutstanding)
+        : baseRepaymentDue)
     const penaltyLateInterest = Math.max(0, calculatedDueAmount - baseRepaymentDue)
     const overpaidAmount = Math.max(0, totalPaid - calculatedDueAmount)
     const dueAmount = overpaidAmount > 0
@@ -731,43 +755,7 @@ function registerLoanRoutes(app, deps) {
       : (Number.isFinite(Number(row.tenure_days)) && Number(row.tenure_days) > 0
         ? Number(row.tenure_days)
         : null)
-    const parseDateLike = (value) => {
-      if (value instanceof Date) {
-        return Number.isNaN(value.getTime()) ? null : new Date(value)
-      }
-
-      const text = String(value || '').trim()
-      if (!text) return null
-
-      const isoMatch = text.match(/^(\d{4})[-/](\d{2})[-/](\d{2})$/)
-      if (isoMatch) {
-        const [, year, month, day] = isoMatch
-        const parsed = new Date(Number(year), Number(month) - 1, Number(day))
-        return Number.isNaN(parsed.getTime()) ? null : parsed
-      }
-
-      const dmyMatch = text.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/)
-      if (dmyMatch) {
-        const [, day, month, year] = dmyMatch
-        const parsed = new Date(Number(year), Number(month) - 1, Number(day))
-        return Number.isNaN(parsed.getTime()) ? null : parsed
-      }
-
-      const direct = new Date(text)
-      return Number.isNaN(direct.getTime()) ? null : direct
-    }
     const resolveTenureDays = () => {
-      const parsedDisbursedDate = parseDateLike(row.disbursed_at || latestDisbursal?.createdAt || collectionMeta.disbursedAt || null)
-      const parsedRepaymentDate = parseDateLike(row.repayment_date || collectionMeta.dueDate || null)
-      if (parsedDisbursedDate && parsedRepaymentDate) {
-        const inferredTenureDays = Math.max(
-          1,
-          Math.round((parsedRepaymentDate.setHours(0, 0, 0, 0) - parsedDisbursedDate.setHours(0, 0, 0, 0)) / (24 * 60 * 60 * 1000))
-        )
-        if (Number.isFinite(inferredTenureDays) && inferredTenureDays > 0) {
-          return inferredTenureDays
-        }
-      }
       if (Number.isFinite(explicitTenureDays) && explicitTenureDays > 0) {
         return explicitTenureDays
       }
@@ -791,6 +779,9 @@ function registerLoanRoutes(app, deps) {
       || 0
     )
     const fallbackTenureDays = resolveTenureDays()
+    if (!Number.isFinite(fallbackTenureDays) || fallbackTenureDays <= 0) {
+      throw new Error('Loan tenure is missing or invalid for sanction letter render')
+    }
     const fallbackProcessingFee = Number.isFinite(Number(row.processing_fee)) && Number(row.processing_fee) > 0
       ? Number(row.processing_fee)
       : (Number.isFinite(Number(collectionCaseMeta.processingFee)) && Number(collectionCaseMeta.processingFee) > 0
@@ -833,6 +824,9 @@ function registerLoanRoutes(app, deps) {
       || (fallbackSanctionedAmount - fallbackProcessingFee - fallbackGstAmount)
       || 0
     )
+    const shouldRecalculateFromInferredTenure = false
+
+    const minimumDerivedRepaymentAmount = Math.round(fallbackSanctionedAmount + Math.max(0, fallbackTotalInterestCharge))
     const fallbackTotalRepaymentAmount = Number.isFinite(Number(row.total_repayment_amount)) && Number(row.total_repayment_amount) > 0
       ? Number(row.total_repayment_amount)
       : (Number.isFinite(Number(collectionCaseMeta.totalRepaymentAmount)) && Number(collectionCaseMeta.totalRepaymentAmount) > 0
@@ -841,7 +835,10 @@ function registerLoanRoutes(app, deps) {
           ? readMetaNumber(collectionMeta, ['total_repayment_amount', 'totalRepaymentAmount'])
           : (readMetaNumber(collectionCaseMeta, ['total_repayment_amount', 'totalRepaymentAmount']) > 0
             ? readMetaNumber(collectionCaseMeta, ['total_repayment_amount', 'totalRepaymentAmount'])
-            : Math.max(toPositiveNumber(collectionCaseRow?.amount), Math.round(fallbackSanctionedAmount + fallbackTotalInterestCharge)))))
+            : Math.max(toPositiveNumber(collectionCaseRow?.amount), minimumDerivedRepaymentAmount))))
+    const normalizedTotalRepaymentAmount = shouldRecalculateFromInferredTenure
+      ? minimumDerivedRepaymentAmount
+      : Math.max(fallbackTotalRepaymentAmount, minimumDerivedRepaymentAmount)
     const fallbackRepaymentDate = row.repayment_date
       || collectionMeta.dueDate
       || readMetaText(collectionMeta, ['due_date', 'dueDate'])
@@ -866,7 +863,7 @@ function registerLoanRoutes(app, deps) {
       final_disbursement: fallbackFinalDisbursement,
       tenure_days: fallbackTenureDays,
       total_interest_charge: fallbackTotalInterestCharge,
-      total_repayment_amount: fallbackTotalRepaymentAmount,
+      total_repayment_amount: normalizedTotalRepaymentAmount,
       repayment_date: fallbackRepaymentDate,
       disbursed_at: fallbackDisbursedAt
     }
@@ -1670,8 +1667,8 @@ function registerLoanRoutes(app, deps) {
           dueAmount: repaymentBreakdown.dueAmount,
           overpaidAmount: repaymentBreakdown.overpaidAmount,
           disbursedAt: toNullableText(loan.collection_disbursed_at) || toNullableText(loan.disbursed_at) || repaymentBreakdown.disbursedAt || null,
-          repaymentDate: loan.collection_due_date || loan.repayment_date || null,
-          dueDate: loan.collection_due_date || loan.repayment_date || null,
+          repaymentDate: loan.repayment_date || loan.collection_due_date || null,
+          dueDate: loan.repayment_date || loan.collection_due_date || null,
           stage: loan.stage || null,
           collectionStatus: loan.collection_status || null,
           collectionCaseId: loan.collection_case_id || null,
@@ -1687,7 +1684,7 @@ function registerLoanRoutes(app, deps) {
           minimumInterestDays: repaymentBreakdown.minimumInterestDays,
           penaltyRateValue: loan.penalty_rate_value != null ? Number(loan.penalty_rate_value) : null,
           penaltyRateUnit: loan.penalty_rate_unit || null,
-          penaltyAmount: Number(loan.penalty_amount || 0),
+          penaltyAmount: repaymentBreakdown.penaltyLateInterest,
           createdAt: loan.created_at || null,
           latestPaymentAt: ledgerSnapshot?.lastPaymentAt || loan.last_payment_at || null,
           paymentStatus: repaymentBreakdown.paymentState

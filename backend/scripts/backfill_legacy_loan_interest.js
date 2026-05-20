@@ -30,7 +30,7 @@ async function recreateCollectionViews() {
   const legacyInterestExpr = `COALESCE(
     NULLIF(lj.total_interest_charge, 0),
     CASE
-      WHEN la.loan_id IS NOT NULL THEN ROUND(COALESCE(la.loan_amount, 0) * 0.01 * COALESCE(NULLIF(lj.tenure_days, 0), COALESCE(NULLIF(la.tenure_months, 0), 1) * 30))
+      WHEN la.loan_id IS NOT NULL AND COALESCE(NULLIF(lj.tenure_days, 0), 0) > 0 THEN ROUND(COALESCE(la.loan_amount, 0) * 0.01 * lj.tenure_days)
       ELSE 0
     END,
     0
@@ -56,29 +56,41 @@ async function recreateCollectionViews() {
       COALESCE(lj.sanctioned_amount, la.loan_amount) AS sanctioned_amount,
       COALESCE(lj.final_disbursement, la.loan_amount) AS disbursed_amount,
       lj.final_disbursement AS final_disbursement,
-      COALESCE(lj.tenure_days, (la.tenure_months * 30), 30) AS tenure_days,
-      COALESCE(lj.tenure_days, (la.tenure_months * 30), 30) AS collection_tenure_days,
+      lj.tenure_days AS tenure_days,
+      lj.tenure_days AS collection_tenure_days,
       ${legacyInterestExpr} AS total_interest_charge,
       ${legacyRepaymentExpr} AS total_repayment_amount,
       COALESCE(lj.disbursed_at, la.applied_at) AS disbursed_at,
       COALESCE(
         lj.repayment_date,
         DATE_FORMAT(
-          COALESCE(lj.disbursed_at, la.applied_at) + INTERVAL COALESCE(lj.tenure_days, (la.tenure_months * 30), 30) DAY,
+              CASE
+                WHEN COALESCE(lj.tenure_days, 0) > 0
+                  THEN COALESCE(lj.disbursed_at, la.applied_at) + INTERVAL lj.tenure_days DAY
+                ELSE NULL
+              END,
           '%Y-%m-%d'
         )
       ) AS repayment_date,
       COALESCE(
         lj.repayment_date,
         DATE_FORMAT(
-          COALESCE(lj.disbursed_at, la.applied_at) + INTERVAL COALESCE(lj.tenure_days, (la.tenure_months * 30), 30) DAY,
+              CASE
+                WHEN COALESCE(lj.tenure_days, 0) > 0
+                  THEN COALESCE(lj.disbursed_at, la.applied_at) + INTERVAL lj.tenure_days DAY
+                ELSE NULL
+              END,
           '%Y-%m-%d'
         )
       ) AS due_date,
       COALESCE(
         lj.repayment_date,
         DATE_FORMAT(
-          COALESCE(lj.disbursed_at, la.applied_at) + INTERVAL COALESCE(lj.tenure_days, (la.tenure_months * 30), 30) DAY,
+              CASE
+                WHEN COALESCE(lj.tenure_days, 0) > 0
+                  THEN COALESCE(lj.disbursed_at, la.applied_at) + INTERVAL lj.tenure_days DAY
+                ELSE NULL
+              END,
           '%Y-%m-%d'
         )
       ) AS repayment_due_date,
@@ -98,7 +110,11 @@ async function recreateCollectionViews() {
             COALESCE(
               lj.repayment_date,
               DATE_FORMAT(
-                COALESCE(lj.disbursed_at, la.applied_at) + INTERVAL COALESCE(lj.tenure_days, (la.tenure_months * 30), 30) DAY,
+                CASE
+                  WHEN COALESCE(lj.tenure_days, 0) > 0
+                    THEN COALESCE(lj.disbursed_at, la.applied_at) + INTERVAL lj.tenure_days DAY
+                  ELSE NULL
+                END,
                 '%Y-%m-%d'
               )
             ),
@@ -210,6 +226,7 @@ async function backfillLoanInterest(loanId) {
         la.loan_amount,
         la.interest_rate,
         la.tenure_months,
+        lj.tenure_days,
         la.application_status,
         la.applied_at,
         u.full_name,
@@ -217,6 +234,7 @@ async function backfillLoanInterest(loanId) {
         u.pan_number,
         u.email
       FROM loan_applications la
+      LEFT JOIN loan_journeys lj ON lj.loan_id = la.loan_id
       INNER JOIN users u ON u.id = la.user_id
       WHERE la.loan_id = ?
       LIMIT 1
@@ -233,8 +251,10 @@ async function backfillLoanInterest(loanId) {
   }
 
   const sanctionedAmount = roundMoney(loan.loan_amount)
-  const tenureMonths = Math.max(1, toNumber(loan.tenure_months, 1))
-  const tenureDays = Math.max(1, tenureMonths * 30)
+  const tenureDays = Math.max(0, toNumber(loan.tenure_days, 0))
+  if (tenureDays <= 0) {
+    throw new Error(`Loan ${normalizedLoanId} does not have a valid selected tenure_days`)
+  }
   const dailyInterestRate = sanctionedAmount > 0 ? 0.01 : 0
   const interestCharge = roundMoney(sanctionedAmount * dailyInterestRate * tenureDays)
   const totalRepaymentAmount = sanctionedAmount + interestCharge

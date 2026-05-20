@@ -337,7 +337,7 @@ CREATE TABLE IF NOT EXISTS loan_accounts (
   processing_fee DECIMAL(15,2) NOT NULL DEFAULT 0,
   gst_amount DECIMAL(15,2) NOT NULL DEFAULT 0,
   net_disbursed_amount DECIMAL(15,2) NOT NULL DEFAULT 0,
-  tenure_days INT NOT NULL DEFAULT 30,
+  tenure_days INT NOT NULL,
   interest_rate_daily DECIMAL(8,5) NOT NULL DEFAULT 0,
   total_interest_charge DECIMAL(15,2) NOT NULL DEFAULT 0,
   total_repayment_amount DECIMAL(15,2) NOT NULL DEFAULT 0,

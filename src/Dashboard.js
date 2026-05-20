@@ -1798,7 +1798,7 @@ function Dashboard() {
                                             </div>
                                             <div className="repayment-metric-card">
                                                 <span>{isHindi ? 'पेनल्टी' : 'Penalty'}</span>
-                                                <strong>{formatCurrencyAmount(loan.penaltyLateInterest || loan.penaltyAmount)}</strong>
+                                                <strong>{formatCurrencyAmount(loan.penaltyLateInterest)}</strong>
                                             </div>
                                             <div className="repayment-metric-card">
                                                 <span>{isHindi ? 'पुनर्भुगतान तिथि' : 'Repayment Date'}</span>

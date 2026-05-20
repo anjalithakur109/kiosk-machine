@@ -3009,15 +3009,8 @@ function LoanApplication() {
                     return;
                 }
                 if (hasPendingLoanJourney && (!resumeLoanJourneyId || latestLoanJourneyId === resumeLoanJourneyId)) {
-                    const resolvedJourneyTenureDays = clampLoanTenureDays(
-                        Number(
-                            latestLoanJourney.selectedTenureDays
-                            || latestLoanJourney.selected_tenure_days
-                            || latestLoanJourney.tenureDays
-                            || latestLoanJourney.tenure_days
-                            || selectedTenure
-                        )
-                    );
+                    const resolvedJourneyTenureDays = resolveLoanJourneyTenureDays(latestLoanJourney, nextFetchedData, selectedTenure)
+                        || clampLoanTenureDays(selectedTenure || MIN_LOAN_TENURE_DAYS);
                     const hydratedCurrentOfferAmount = Number(
                         nextCurrentOffer?.offeredAmount
                         || nextCurrentOffer?.amount

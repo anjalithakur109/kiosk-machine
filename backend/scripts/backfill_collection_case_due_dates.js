@@ -9,10 +9,13 @@ async function main() {
       SET cc.due_date = COALESCE(
             STR_TO_DATE(lj.repayment_date, '%d-%m-%Y'),
             STR_TO_DATE(lj.repayment_date, '%Y-%m-%d'),
-            DATE_ADD(
-              DATE(COALESCE(lj.disbursed_at, cc.disbursed_at, la.applied_at)),
-              INTERVAL COALESCE(lj.tenure_days, la.tenure_months * 30, 30) DAY
-            )
+            CASE
+              WHEN COALESCE(lj.tenure_days, 0) > 0 THEN DATE_ADD(
+                DATE(COALESCE(lj.disbursed_at, cc.disbursed_at, la.applied_at)),
+                INTERVAL lj.tenure_days DAY
+              )
+              ELSE NULL
+            END
           ),
           cc.updated_at = NOW()
       WHERE la.loan_id IS NOT NULL

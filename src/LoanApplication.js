@@ -2075,6 +2075,7 @@ function LoanApplication() {
     const aaCompletionRefreshRef = useRef({ timerId: null, attempts: 0, key: '' });
     const aaStatusPollRef = useRef(null);
     const aaStatusRequestRef = useRef(false);
+    const aaStatusRefreshAtRef = useRef(0);
     const aaVerifiedSyncRef = useRef('');
     const userDataRefreshAtRef = useRef(0);
     const [borrowerSignaturePresent, setBorrowerSignaturePresent] = useState(false);
@@ -2336,7 +2337,7 @@ function LoanApplication() {
         clearMoneyoneFetchRetry();
         moneyOneFetchRetryDeadlineRef.current = 0;
     });
-    const scheduleMoneyoneFetchRetry = useEffectEvent((retryFn, waitMessage = 'We are still waiting for your AA data. Please wait a moment.') => {
+    const scheduleMoneyoneFetchRetry = useEffectEvent((retryFn, waitMessage = 'We are fetching the records please wait for a while.') => {
         const now = Date.now();
         const currentDeadline = Number(moneyOneFetchRetryDeadlineRef.current || 0);
         const deadline = currentDeadline > now ? currentDeadline : (now + AA_PENDING_WAIT_MAX_MS);
@@ -3234,14 +3235,19 @@ function LoanApplication() {
             return null;
         }
     });
-    const refreshAaStatus = useEffectEvent(async () => {
+    const refreshAaStatus = useEffectEvent(async ({ force = false } = {}) => {
         if (aaStatusRequestRef.current) return null;
+        const now = Date.now();
+        if (!force && aaStatusRefreshAtRef.current && (now - aaStatusRefreshAtRef.current) < 3000) {
+            return null;
+        }
 
         const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
         const mobile = String(storedUser.mobile_number || fetchedData?.mobile || '').trim();
         if (!mobile) return null;
 
         aaStatusRequestRef.current = true;
+        aaStatusRefreshAtRef.current = now;
 
         try {
             const baseUrl = getApiBaseUrl();
@@ -3373,8 +3379,7 @@ function LoanApplication() {
         }
         bankStepSyncRef.current = true;
         refreshUserData({ withLoading: false });
-        refreshAaStatus();
-    }, [step, refreshUserData, refreshAaStatus]);
+    }, [step, refreshUserData]);
 
     useEffect(() => {
         if (step !== 2) {
@@ -3399,14 +3404,12 @@ function LoanApplication() {
 
         aaVerifiedSyncRef.current = verificationKey;
         refreshUserData({ withLoading: false });
-        refreshAaStatus();
     }, [
         step,
         hasVerifiedAaData,
         fetchedData?.aaStatus?.consentId,
         fetchedData?.camsProfile?.createdAt,
         refreshUserData,
-        refreshAaStatus,
         clearMoneyoneFetchRetry
     ]);
 
@@ -3417,7 +3420,6 @@ function LoanApplication() {
 
         const syncBankStepState = () => {
             refreshUserData({ withLoading: false });
-            refreshAaStatus();
         };
 
         const handleVisibilityChange = () => {
@@ -3432,7 +3434,7 @@ function LoanApplication() {
             window.removeEventListener('focus', syncBankStepState);
             document.removeEventListener('visibilitychange', handleVisibilityChange);
         };
-    }, [step, refreshUserData, refreshAaStatus]);
+    }, [step, refreshUserData]);
 
     useEffect(() => {
         if (step !== 2) {
@@ -4359,7 +4361,7 @@ function LoanApplication() {
                 accountFetchBlocked: false,
                 accountFetchComplete: false
             }));
-            showPopup("We are still waiting for your AA data. Please wait a moment.", "loading");
+            showPopup("We are fetching the records please wait for a while.", "loading");
             moneyOneFetchRetryRef.current = window.setTimeout(() => {
                 if (step === 2) {
                     handleMoneyoneFetchAccountsEvent();

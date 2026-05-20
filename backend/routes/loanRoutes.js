@@ -126,18 +126,24 @@ function registerLoanRoutes(app, deps) {
     const text = String(value || '').trim()
     if (!text) return null
 
-    const isoMatch = text.match(/^(\d{4})[-/](\d{2})[-/](\d{2})/)
+    const isoMatch = text.match(/^(\d{4})[-/](\d{2})[-/](\d{2})$/)
     if (isoMatch) {
       const [, year, month, day] = isoMatch
       const parsed = new Date(Number(year), Number(month) - 1, Number(day))
-      return Number.isNaN(parsed.getTime()) ? null : parsed
+      const isExactDate = parsed.getFullYear() === Number(year)
+        && parsed.getMonth() === Number(month) - 1
+        && parsed.getDate() === Number(day)
+      return Number.isNaN(parsed.getTime()) || !isExactDate ? null : parsed
     }
 
-    const dmyMatch = text.match(/^(\d{2})[-/](\d{2})[-/](\d{4})/)
+    const dmyMatch = text.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/)
     if (dmyMatch) {
       const [, day, month, year] = dmyMatch
       const parsed = new Date(Number(year), Number(month) - 1, Number(day))
-      return Number.isNaN(parsed.getTime()) ? null : parsed
+      const isExactDate = parsed.getFullYear() === Number(year)
+        && parsed.getMonth() === Number(month) - 1
+        && parsed.getDate() === Number(day)
+      return Number.isNaN(parsed.getTime()) || !isExactDate ? null : parsed
     }
 
     const direct = new Date(text)
@@ -160,7 +166,7 @@ function registerLoanRoutes(app, deps) {
     if (!disbursedDate || !dueDate) return null
     const disbursedDay = new Date(disbursedDate.getFullYear(), disbursedDate.getMonth(), disbursedDate.getDate())
     const dueDay = new Date(dueDate.getFullYear(), dueDate.getMonth(), dueDate.getDate())
-    const inferred = Math.max(1, Math.floor((dueDay.getTime() - disbursedDay.getTime()) / (24 * 60 * 60 * 1000)))
+    const inferred = Math.floor((dueDay.getTime() - disbursedDay.getTime()) / (24 * 60 * 60 * 1000))
     return Number.isFinite(inferred) && inferred > 0 ? inferred : null
   }
 

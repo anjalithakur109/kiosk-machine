@@ -1552,6 +1552,9 @@ async function attemptSanctionEmailForLoan(
     } else {
         console.warn('[SANCTION_EMAIL] No email on file; skipping email delivery', { loanId: row.loan_id });
     }
+    if (normalizedEmail && emailDeliveryStatus !== 'SENT') {
+        throw new Error(emailDeliveryError || 'Sanction email delivery failed');
+    }
     if (preserveStage) {
         await db.execute(
             `UPDATE loan_journeys

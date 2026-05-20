@@ -2447,6 +2447,20 @@ function registerLoanRoutes(app, deps) {
       if (!loanId) {
         return res.status(404).json({ success: false, message: 'No loan journey found for the provided mobile number' })
       }
+      const loanRows = await db.query(
+        `SELECT email
+         FROM loan_journeys
+         WHERE loan_id = ?
+         LIMIT 1`,
+        [loanId]
+      )
+      const storedEmail = String(loanRows[0]?.email || '').trim().toLowerCase()
+      if (!recipientEmailOverride && !storedEmail) {
+        return res.status(400).json({
+          success: false,
+          message: 'Email is required to send the sanction letter'
+        })
+      }
 
       console.log('[SANCTION_EMAIL] Send requested', {
         loanId,

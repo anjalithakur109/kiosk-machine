@@ -678,6 +678,7 @@ function Dashboard() {
         error: ''
     });
     const [sanctionDownloadBusy, setSanctionDownloadBusy] = useState(false);
+    const [sanctionEmailBusy, setSanctionEmailBusy] = useState(false);
     const [sanctionLetterPreviewDocument, setSanctionLetterPreviewDocument] = useState('');
     const [sanctionLetterPreviewText, setSanctionLetterPreviewText] = useState('');
     const [showSanctionLetterPreviewModal, setShowSanctionLetterPreviewModal] = useState(false);
@@ -921,6 +922,66 @@ function Dashboard() {
 
         event.preventDefault();
         setShowSanctionLetterPreviewModal(true);
+    };
+
+    const handleSendSanctionEmail = async () => {
+        const loanId = String(latestSanctionLetter?.loanId || '').trim();
+        if (!loanId || sanctionEmailBusy) return;
+        const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+        let recipientEmail = String(user?.email || '').trim().toLowerCase();
+        if (!recipientEmail) {
+            const prompted = window.prompt(
+                isHindi
+                    ? 'कृपया स्वीकृति पत्र भेजने के लिए ईमेल दर्ज करें'
+                    : 'Please enter email address to send the sanction letter'
+            );
+            recipientEmail = String(prompted || '').trim().toLowerCase();
+        }
+        if (!recipientEmail) {
+            setSupportToast({
+                show: true,
+                message: isHindi ? 'ईमेल आवश्यक है।' : 'Email is required.'
+            });
+            setTimeout(() => setSupportToast({ show: false, message: '' }), 2500);
+            return;
+        }
+        if (!emailPattern.test(recipientEmail)) {
+            setSupportToast({
+                show: true,
+                message: isHindi ? 'कृपया सही ईमेल दर्ज करें।' : 'Please enter a valid email address.'
+            });
+            setTimeout(() => setSupportToast({ show: false, message: '' }), 2500);
+            return;
+        }
+        setSanctionEmailBusy(true);
+        try {
+            const baseUrl = getApiBaseUrl();
+            const response = await fetch(`${baseUrl}/api/loan-journey/send-sanction-email`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    loanId,
+                    mobileNumber: user.mobile || undefined,
+                    recipientEmail
+                })
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || !data?.success) {
+                throw new Error(data?.message || 'Unable to send sanction letter email. Please try again.');
+            }
+            setSupportToast({
+                show: true,
+                message: data?.message || 'Sanction letter email sent successfully.'
+            });
+        } catch (error) {
+            setSupportToast({
+                show: true,
+                message: error?.message || 'Unable to send sanction letter email. Please try again.'
+            });
+        } finally {
+            setSanctionEmailBusy(false);
+            setTimeout(() => setSupportToast({ show: false, message: '' }), 3500);
+        }
     };
 
     const sidebarItems = [
@@ -1893,6 +1954,19 @@ function Dashboard() {
                                                 onClick={handleSanctionHtmlPreview}
                                             >
                                                 {isHindi ? 'स्वीकृति पत्र देखें' : 'Preview Sanction Letter'}
+                                            </button>
+                                        )}
+                                        {latestSanctionLetter?.loanId && (
+                                            <button
+                                                className="hero-ghost-btn"
+                                                type="button"
+                                                onClick={handleSendSanctionEmail}
+                                                disabled={sanctionEmailBusy}
+                                                aria-busy={sanctionEmailBusy ? 'true' : 'false'}
+                                            >
+                                                {sanctionEmailBusy
+                                                    ? (isHindi ? 'भेजा जा रहा है…' : 'Sending…')
+                                                    : (isHindi ? 'ईमेल भेजें' : 'Send Sanction Letter')}
                                             </button>
                                         )}
                                         {sanctionLetterDownloadUrl && (

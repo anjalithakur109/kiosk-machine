@@ -2109,7 +2109,28 @@ function registerAdminRoutes(app, deps) {
           LIMIT ? OFFSET ?
       `
       const results = await db.query(sql, [...params, pageSize, offset])
-      const paged = buildPagedResponse(results, totalRows[0]?.total || 0, page, pageSize)
+      const normalizedRows = results.map((row) => {
+        const applicationStatus = String(row.application_status || '').trim().toUpperCase()
+        const isDisbursed = applicationStatus === 'DISBURSED'
+        const sanctionedAmount = Number(row.loan_amount || 0)
+        const tenureMonths = Number(row.tenure_months || 0)
+
+        return {
+          ...row,
+          is_disbursed: isDisbursed,
+          is_pre_disbursal: !isDisbursed,
+          sanctioned_amount: sanctionedAmount,
+          tentative_tenure_months: tenureMonths > 0 ? tenureMonths : null,
+          // Final financials should only exist after disbursement.
+          disbursed_amount: isDisbursed ? sanctionedAmount : null,
+          repayment_date: isDisbursed ? (row.repayment_date || null) : null,
+          collection_amount: isDisbursed ? sanctionedAmount : null,
+          outstanding_amount: isDisbursed ? sanctionedAmount : null,
+          interest_amount: isDisbursed ? Number(row.total_interest_charge || 0) : null,
+          penalty_amount: isDisbursed ? Number(row.penalty_amount || 0) : null
+        }
+      })
+      const paged = buildPagedResponse(normalizedRows, totalRows[0]?.total || 0, page, pageSize)
       res.json({ success: true, applications: paged.rows, rows: paged.rows, pagination: paged })
     } catch (err) {
       res.status(500).json({ success: false, error: err.message })

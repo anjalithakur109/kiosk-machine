@@ -90,6 +90,10 @@ function resolveOfferDecisionSalarySignal(row = {}) {
   }
 }
 
+function isLoanJourneyDisbursed(stage) {
+  return String(stage || '').trim().toUpperCase() === 'DISBURSED'
+}
+
 function normalizeSalaryBracketRange(bracket = '') {
   const normalized = String(bracket || '').trim().toUpperCase()
   if (normalized === '25K_40K') return { min: 25000, max: 40000, label: '25K_40K' }
@@ -1752,26 +1756,30 @@ function registerSupportRoutes(app, deps) {
             credit_report: latestCreditReport,
             aadhaar_verification: aadhaarVerificationRows[0] ? mapEAadhaarRowToResponse(aadhaarVerificationRows[0]) : null,
             saved_bank_suggestion: savedBankSuggestion,
-            latest_loan_journey: latestLoanJourneyRow ? {
-              loanId: latestLoanJourneyRow.loan_id || null,
-              stage: latestLoanJourneyRow.stage || null,
-              paymentStatus: latestLoanJourneyRow.payment_status || null,
-              disbursedAt: latestLoanJourneyRow.disbursed_at || null,
-              closedAt: latestLoanJourneyRow.closed_at || null,
-              sanctionedAmount: resolveLoanJourneyPrincipalAmount(latestLoanJourneyRow),
-              processingFee: toPositiveNumber(latestLoanJourneyRow.processing_fee ?? latestLoanJourneyRow.processingFee),
-              gstAmount: toPositiveNumber(latestLoanJourneyRow.gst_amount ?? latestLoanJourneyRow.gstAmount),
-              finalDisbursement: toPositiveNumber(latestLoanJourneyRow.final_disbursement ?? latestLoanJourneyRow.finalDisbursement),
-              selectedTenureDays: latestLoanJourneyRow.selected_tenure_days ?? null,
-              tenureDays: resolveJourneyTenureDays(latestLoanJourneyRow),
-              totalInterestCharge: toPositiveNumber(latestLoanJourneyRow.total_interest_charge ?? latestLoanJourneyRow.totalInterestCharge),
-              totalRepaymentAmount: toPositiveNumber(latestLoanJourneyRow.total_repayment_amount ?? latestLoanJourneyRow.totalRepaymentAmount),
-              repaymentDate: latestLoanJourneyRow.repayment_date || null,
-              sanctionDate: latestLoanJourneyRow.sanction_letter_sent_at || null,
-              productCode: latestLoanJourneyRow.product_code || null,
-              createdAt: latestLoanJourneyRow.created_at || null,
-              updatedAt: latestLoanJourneyRow.updated_at || null
-            } : null,
+            latest_loan_journey: latestLoanJourneyRow ? (() => {
+              const isDisbursedJourney = isLoanJourneyDisbursed(latestLoanJourneyRow.stage)
+              return {
+                loanId: latestLoanJourneyRow.loan_id || null,
+                stage: latestLoanJourneyRow.stage || null,
+                paymentStatus: latestLoanJourneyRow.payment_status || null,
+                disbursedAt: isDisbursedJourney ? (latestLoanJourneyRow.disbursed_at || null) : null,
+                closedAt: latestLoanJourneyRow.closed_at || null,
+                sanctionedAmount: resolveLoanJourneyPrincipalAmount(latestLoanJourneyRow),
+                processingFee: toPositiveNumber(latestLoanJourneyRow.processing_fee ?? latestLoanJourneyRow.processingFee),
+                gstAmount: toPositiveNumber(latestLoanJourneyRow.gst_amount ?? latestLoanJourneyRow.gstAmount),
+                // Disbursal and repayment financials are final only after DISBURSED stage.
+                finalDisbursement: isDisbursedJourney ? toPositiveNumber(latestLoanJourneyRow.final_disbursement ?? latestLoanJourneyRow.finalDisbursement) : null,
+                selectedTenureDays: latestLoanJourneyRow.selected_tenure_days ?? null,
+                tenureDays: resolveJourneyTenureDays(latestLoanJourneyRow),
+                totalInterestCharge: isDisbursedJourney ? toPositiveNumber(latestLoanJourneyRow.total_interest_charge ?? latestLoanJourneyRow.totalInterestCharge) : null,
+                totalRepaymentAmount: isDisbursedJourney ? toPositiveNumber(latestLoanJourneyRow.total_repayment_amount ?? latestLoanJourneyRow.totalRepaymentAmount) : null,
+                repaymentDate: isDisbursedJourney ? (latestLoanJourneyRow.repayment_date || null) : null,
+                sanctionDate: latestLoanJourneyRow.sanction_letter_sent_at || null,
+                productCode: latestLoanJourneyRow.product_code || null,
+                createdAt: latestLoanJourneyRow.created_at || null,
+                updatedAt: latestLoanJourneyRow.updated_at || null
+              }
+            })() : null,
             has_pending_loan_journey: hasPendingLoanJourney,
             latest_sanction_letter: resolvedSanctionLetter
               ? {

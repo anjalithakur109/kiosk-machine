@@ -1463,11 +1463,17 @@ async function attemptSanctionEmailForLoan(
         || latestCollection?.amount
         || 0
     );
+    const fb = resolvedFinalDisbursement;
+    const pf = Number.isFinite(Number(row.processing_fee)) ? Number(row.processing_fee) : 0;
+    const gst = Number.isFinite(Number(row.gst_amount)) ? Number(row.gst_amount) : 0;
+    const derivedSanctioned = fb > 0 
+        ? ((pf > 0 && gst > 0) ? (fb + pf + gst) : Math.round(fb / (1 - PROCESSING_FEE_RATE - (PROCESSING_FEE_RATE * GST_ON_FEE_RATE))))
+        : 0;
     const resolvedSanctionedAmount = Number(
         row.sanctioned_amount
         || latestCollection?.metadata?.sanctionedAmount
         || latestDisbursal?.metadata?.sanctionedAmount
-        || resolvedFinalDisbursement
+        || derivedSanctioned
         || 0
     );
     const resolvedProcessingFee = Number(
@@ -4113,7 +4119,9 @@ const buildSanctionLetterTemplateHtml = ({
     const fb = Number.isFinite(Number(finalDisbursement)) && Number(finalDisbursement) > 0 ? Number(finalDisbursement) : 0;
     const pf = Number.isFinite(Number(processingFee)) && Number(processingFee) > 0 ? Number(processingFee) : 0;
     const gst = Number.isFinite(Number(gstAmount)) && Number(gstAmount) > 0 ? Number(gstAmount) : 0;
-    const derivedSanctioned = fb > 0 ? (fb + pf + gst) : 0;
+    const derivedSanctioned = fb > 0 
+        ? ((pf > 0 && gst > 0) ? (fb + pf + gst) : Math.round(fb / (1 - PROCESSING_FEE_RATE - (PROCESSING_FEE_RATE * GST_ON_FEE_RATE))))
+        : 0;
     const resolvedSanctionedAmount = Math.max(
         0,
         Number.isFinite(Number(sanctionedAmount)) && Number(sanctionedAmount) > 0 ? Number(sanctionedAmount) : 0,
@@ -4481,7 +4489,9 @@ const buildSanctionLetterContent = ({
     const fb = Number.isFinite(Number(finalDisbursement)) && Number(finalDisbursement) > 0 ? Number(finalDisbursement) : 0;
     const pf = Number.isFinite(Number(processingFee)) && Number(processingFee) > 0 ? Number(processingFee) : 0;
     const gst = Number.isFinite(Number(gstAmount)) && Number(gstAmount) > 0 ? Number(gstAmount) : 0;
-    const derivedSanctioned = fb > 0 ? (fb + pf + gst) : 0;
+    const derivedSanctioned = fb > 0 
+        ? ((pf > 0 && gst > 0) ? (fb + pf + gst) : Math.round(fb / (1 - PROCESSING_FEE_RATE - (PROCESSING_FEE_RATE * GST_ON_FEE_RATE))))
+        : 0;
     const resolvedSanctionedAmount = Math.max(
         0,
         Number.isFinite(Number(sanctionedAmount)) && Number(sanctionedAmount) > 0 ? Number(sanctionedAmount) : 0,

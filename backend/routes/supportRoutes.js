@@ -64,8 +64,11 @@ function resolveLoanJourneyPrincipalAmount(row = {}) {
   const finalDisbursement = toPositiveNumber(row.final_disbursement ?? row.finalDisbursement)
   const processingFee = toPositiveNumber(row.processing_fee ?? row.processingFee)
   const gstAmount = toPositiveNumber(row.gst_amount ?? row.gstAmount)
-  if (finalDisbursement != null && processingFee != null && gstAmount != null) {
-    return finalDisbursement + processingFee + gstAmount
+  if (finalDisbursement != null) {
+    if (processingFee != null && gstAmount != null) {
+      return finalDisbursement + processingFee + gstAmount
+    }
+    return Math.round(finalDisbursement / 0.882)
   }
 
   const totalRepaymentAmount = toPositiveNumber(row.total_repayment_amount ?? row.totalRepaymentAmount)

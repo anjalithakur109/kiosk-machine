@@ -4303,7 +4303,7 @@ const normalizeProcessingFeeRate = (value) => {
     if (!Number.isFinite(numeric) || numeric < 0) {
         return PROCESSING_FEE_RATE;
     }
-    return numeric > 1 ? numeric / 100 : numeric;
+    return numeric >= 1 ? numeric / 100 : numeric;
 };
 
 const normalizeInterestPerDayRate = (value) => {
@@ -4312,7 +4312,7 @@ const normalizeInterestPerDayRate = (value) => {
     if (!Number.isFinite(numeric) || numeric <= 0) {
         return DEFAULT_DAILY_INTEREST_RATE;
     }
-    return numeric > 1 ? numeric / 100 : numeric;
+    return numeric >= 1 ? numeric / 100 : numeric;
 };
 
 const inferProcessingFeeRate = ({ processingFee, sanctionedAmount } = {}) => {

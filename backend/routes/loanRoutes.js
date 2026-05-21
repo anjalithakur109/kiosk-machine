@@ -971,7 +971,7 @@ function registerLoanRoutes(app, deps) {
           ifscCode: renderRow.ifsc_code
         })
 
-        html = String(sanctionLetter?.html || '').trim()
+        html = String(req.body?.html || sanctionLetter?.html || '').trim()
         if (html) {
           await db.execute(
             `UPDATE loan_journeys
@@ -3001,43 +3001,48 @@ function registerLoanRoutes(app, deps) {
         borrower_signature_signed_at: row.borrower_signature_signed_at || null
       })
 
-      const sanctionLetterContent = buildSanctionLetterContent({
-        loanId: renderRow.loan_id,
-        customerName: renderRow.customer_name,
-        customerAddress: renderRow.customer_address,
-        dateOfBirth: renderRow.date_of_birth,
-        disbursedAt: renderRow.disbursed_at,
-        borrowerSignatureDataUri: renderRow.borrower_signature_data || null,
-        borrowerSignatureSignedAt: renderRow.borrower_signature_signed_at || null,
-        email: renderRow.email,
-        mobile: renderRow.mobile_number,
-        panNumber: renderRow.pan_number,
-        aadhaarLast4: renderRow.aadhaar_last4,
-        sanctionedAmount: renderRow.sanctioned_amount,
-        processingFee: renderRow.processing_fee,
-        gstAmount: renderRow.gst_amount,
-        finalDisbursement: renderRow.final_disbursement,
-        tenureDays: renderRow.tenure_days,
-        totalInterestCharge: renderRow.total_interest_charge,
-        totalRepaymentAmount: renderRow.total_repayment_amount,
-        repaymentDate: renderRow.repayment_date,
-        bankName: renderRow.bank_name,
-        accountLast4: renderRow.account_last4,
-        ifscCode: renderRow.ifsc_code
-      })
+      let html = row.sanction_letter_html
+
+      if (!hasMeaningfulSanctionLetterHtml(html)) {
+        const sanctionLetterContent = buildSanctionLetterContent({
+          loanId: renderRow.loan_id,
+          customerName: renderRow.customer_name,
+          customerAddress: renderRow.customer_address,
+          dateOfBirth: renderRow.date_of_birth,
+          disbursedAt: renderRow.disbursed_at,
+          borrowerSignatureDataUri: renderRow.borrower_signature_data || null,
+          borrowerSignatureSignedAt: renderRow.borrower_signature_signed_at || null,
+          email: renderRow.email,
+          mobile: renderRow.mobile_number,
+          panNumber: renderRow.pan_number,
+          aadhaarLast4: renderRow.aadhaar_last4,
+          sanctionedAmount: renderRow.sanctioned_amount,
+          processingFee: renderRow.processing_fee,
+          gstAmount: renderRow.gst_amount,
+          finalDisbursement: renderRow.final_disbursement,
+          tenureDays: renderRow.tenure_days,
+          totalInterestCharge: renderRow.total_interest_charge,
+          totalRepaymentAmount: renderRow.total_repayment_amount,
+          repaymentDate: renderRow.repayment_date,
+          bankName: renderRow.bank_name,
+          accountLast4: renderRow.account_last4,
+          ifscCode: renderRow.ifsc_code
+        })
+        html = sanctionLetterContent.html
+
+        if (hasMeaningfulSanctionLetterHtml(html)) {
+          await persistRenderedSanctionLetterHtml({
+            row: renderRow,
+            html,
+            generatedSource: 'VIEW_REFRESH'
+          })
+        }
+      }
 
       const sanctionLetterHtml = buildSanctionLetterHtmlDocument(
-        sanctionLetterContent.html,
+        html,
         loanId
       )
-
-      if (hasMeaningfulSanctionLetterHtml(sanctionLetterContent.html)) {
-        await persistRenderedSanctionLetterHtml({
-          row: renderRow,
-          html: sanctionLetterContent.html,
-          generatedSource: 'VIEW_REFRESH'
-        })
-      }
 
       generatedPdf = await createSanctionLetterPdf({
         loanId: renderRow.loan_id,
@@ -3114,37 +3119,41 @@ function registerLoanRoutes(app, deps) {
         borrower_signature_signed_at: row.borrower_signature_signed_at || null
       })
 
-      const html = buildSanctionLetterContent({
-        loanId: renderRow.loan_id,
-        customerName: renderRow.customer_name,
-        customerAddress: renderRow.customer_address,
-        dateOfBirth: renderRow.date_of_birth,
-        disbursedAt: renderRow.disbursed_at,
-        borrowerSignatureDataUri: renderRow.borrower_signature_data || null,
-        borrowerSignatureSignedAt: renderRow.borrower_signature_signed_at || null,
-        email: renderRow.email,
-        mobile: renderRow.mobile_number,
-        panNumber: renderRow.pan_number,
-        aadhaarLast4: renderRow.aadhaar_last4,
-        sanctionedAmount: renderRow.sanctioned_amount,
-        processingFee: renderRow.processing_fee,
-        gstAmount: renderRow.gst_amount,
-        finalDisbursement: renderRow.final_disbursement,
-        tenureDays: renderRow.tenure_days,
-        totalInterestCharge: renderRow.total_interest_charge,
-        totalRepaymentAmount: renderRow.total_repayment_amount,
-        repaymentDate: renderRow.repayment_date,
-        bankName: renderRow.bank_name,
-        accountLast4: renderRow.account_last4,
-        ifscCode: renderRow.ifsc_code
-      }).html
+      let html = row.sanction_letter_html
 
-      if (hasMeaningfulSanctionLetterHtml(html)) {
-        await persistRenderedSanctionLetterHtml({
-          row: renderRow,
-          html,
-          generatedSource: 'VIEW_REFRESH'
-        })
+      if (!hasMeaningfulSanctionLetterHtml(html)) {
+        html = buildSanctionLetterContent({
+          loanId: renderRow.loan_id,
+          customerName: renderRow.customer_name,
+          customerAddress: renderRow.customer_address,
+          dateOfBirth: renderRow.date_of_birth,
+          disbursedAt: renderRow.disbursed_at,
+          borrowerSignatureDataUri: renderRow.borrower_signature_data || null,
+          borrowerSignatureSignedAt: renderRow.borrower_signature_signed_at || null,
+          email: renderRow.email,
+          mobile: renderRow.mobile_number,
+          panNumber: renderRow.pan_number,
+          aadhaarLast4: renderRow.aadhaar_last4,
+          sanctionedAmount: renderRow.sanctioned_amount,
+          processingFee: renderRow.processing_fee,
+          gstAmount: renderRow.gst_amount,
+          finalDisbursement: renderRow.final_disbursement,
+          tenureDays: renderRow.tenure_days,
+          totalInterestCharge: renderRow.total_interest_charge,
+          totalRepaymentAmount: renderRow.total_repayment_amount,
+          repaymentDate: renderRow.repayment_date,
+          bankName: renderRow.bank_name,
+          accountLast4: renderRow.account_last4,
+          ifscCode: renderRow.ifsc_code
+        }).html
+
+        if (hasMeaningfulSanctionLetterHtml(html)) {
+          await persistRenderedSanctionLetterHtml({
+            row: renderRow,
+            html,
+            generatedSource: 'VIEW_REFRESH'
+          })
+        }
       }
 
       return res.type('html').send(html)

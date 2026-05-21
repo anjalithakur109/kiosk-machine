@@ -4683,8 +4683,8 @@ function LoanApplication() {
                 interestPerDay: interestPerDayRate,
                 processingFeePercent: processingFeeRate * 100,
                 gstApplicable: gstApplicableOnProcessingFee,
-                accountNumber: bankDetails.accountNumber,
-                ifscCode: bankDetails.ifscCode,
+                accountNumber: bankDetails.accountNumber || resolvedLoanJourneyBankDetails.accountNumber || '',
+                ifscCode: bankDetails.ifscCode || resolvedLoanJourneyBankDetails.ifscCode || '',
                 productCode: String(selectedOffer?.productCode || fetchedData?.currentOffer?.productCode || fetchedData?.currentOffer?.product || '').trim(),
                 customerName: customerNameForLoan,
                 customerAddress: fetchedData?.panAddress || '',
@@ -5134,7 +5134,8 @@ function LoanApplication() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     loanId: loanJourney.loanId,
-                    signatureDataUrl
+                    signatureDataUrl,
+                    html: resolvedSanctionLetterHtml
                 })
             });
             const data = await response.json().catch(() => ({}));

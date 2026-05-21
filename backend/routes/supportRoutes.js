@@ -1291,7 +1291,7 @@ function registerSupportRoutes(app, deps) {
                     sanction_letter_html, sanction_letter_sent_at, created_at
              FROM loan_journeys
              WHERE (user_id = ? OR mobile_number = ?)
-               AND UPPER(COALESCE(stage, '')) = 'DISBURSED'
+               AND (UPPER(COALESCE(stage, '')) = 'DISBURSED' OR (sanction_letter_html IS NOT NULL AND TRIM(sanction_letter_html) <> ''))
              ORDER BY created_at DESC, id DESC
              LIMIT 10`,
             [user.id, mobile]
@@ -1323,7 +1323,7 @@ function registerSupportRoutes(app, deps) {
                 `SELECT loan_id, sanction_letter_html, sanction_letter_sent_at, created_at
                  FROM loan_journeys
                  WHERE loan_id = ?
-                   AND UPPER(COALESCE(stage, '')) = 'DISBURSED'
+                   AND (UPPER(COALESCE(stage, '')) = 'DISBURSED' OR (sanction_letter_html IS NOT NULL AND TRIM(sanction_letter_html) <> ''))
                  LIMIT 1`,
                 [ledgerLoanId]
               )
@@ -1334,7 +1334,7 @@ function registerSupportRoutes(app, deps) {
                    FROM sanction_letter_documents sld
                    INNER JOIN loan_journeys lj ON lj.loan_id = sld.loan_id
                    WHERE sld.loan_id = ?
-                     AND UPPER(COALESCE(lj.stage, '')) = 'DISBURSED'
+                     AND (UPPER(COALESCE(lj.stage, '')) = 'DISBURSED' OR (sld.sanction_letter_html IS NOT NULL AND TRIM(sld.sanction_letter_html) <> ''))
                    ORDER BY sld.updated_at DESC, sld.id DESC
                    LIMIT 1`,
                   [ledgerLoanId]
@@ -1355,7 +1355,7 @@ function registerSupportRoutes(app, deps) {
                FROM sanction_letter_documents sld
                INNER JOIN loan_journeys lj ON lj.loan_id = sld.loan_id
                WHERE sld.user_id = ?
-                 AND UPPER(COALESCE(lj.stage, '')) = 'DISBURSED'
+                 AND (UPPER(COALESCE(lj.stage, '')) = 'DISBURSED' OR (sld.sanction_letter_html IS NOT NULL AND TRIM(sld.sanction_letter_html) <> ''))
                  AND sld.sanction_letter_html IS NOT NULL
                  AND TRIM(sld.sanction_letter_html) <> ''
                ORDER BY sld.updated_at DESC, sld.id DESC
@@ -1490,7 +1490,7 @@ function registerSupportRoutes(app, deps) {
                FROM sanction_letter_documents sld
                INNER JOIN loan_journeys lj ON lj.loan_id = sld.loan_id
                WHERE sld.loan_id = ?
-                 AND UPPER(COALESCE(lj.stage, '')) = 'DISBURSED'
+                 AND (UPPER(COALESCE(lj.stage, '')) = 'DISBURSED' OR (sld.sanction_letter_html IS NOT NULL AND TRIM(sld.sanction_letter_html) <> ''))
                ORDER BY sld.updated_at DESC, sld.id DESC
                LIMIT 1`,
               [latestSanctionLetterLoanId]

@@ -766,7 +766,7 @@ function Dashboard() {
         : hasPendingLoanJourney
             ? (isHindi ? 'डिस्बर्समेंट से पहले' : 'Before disbursement')
             : (isHindi ? 'कोई सक्रिय देनदारी नहीं' : 'No active liabilities');
-    const sanctionLetterPreviewHtml = hasDisbursedLoan ? latestSanctionLetterHtml : '';
+    const sanctionLetterPreviewHtml = latestSanctionLetterHtml;
     const rawSanctionLetterPreviewUrl = String(latestSanctionLetter?.viewUrl || '').trim();
     const sanctionLetterPreviewUrl = /^https?:\/\//i.test(rawSanctionLetterPreviewUrl) || rawSanctionLetterPreviewUrl.startsWith('/')
         ? rawSanctionLetterPreviewUrl
@@ -812,7 +812,7 @@ function Dashboard() {
                 return;
             }
 
-            if (!hasDisbursedLoan && sanctionLetterPreviewHtml) {
+            if (sanctionLetterPreviewHtml) {
                 setPreviewDocument(sanctionLetterPreviewHtml);
                 return;
             }
@@ -832,11 +832,11 @@ function Dashboard() {
         };
     }, [activeTab, hasDisbursedLoan, sanctionLetterPreviewHtml, sanctionLetterPreviewUrl, latestSanctionLetter?.loanId]);
 
-    const resolvedSanctionLetterPreviewDocument = sanctionLetterPreviewDocument || (!hasDisbursedLoan ? sanctionLetterPreviewHtml : '');
-    const hasRenderableSanctionLetter = hasDisbursedLoan && Boolean(sanctionLetterPreviewText || resolvedSanctionLetterPreviewDocument || sanctionLetterPreviewUrl);
+    const resolvedSanctionLetterPreviewDocument = sanctionLetterPreviewDocument || sanctionLetterPreviewHtml;
+    const hasRenderableSanctionLetter = Boolean(sanctionLetterPreviewText || resolvedSanctionLetterPreviewDocument || sanctionLetterPreviewUrl);
     const shouldShowSanctionLetterTab = Boolean(
         latestSanctionLetter?.loanId
-        || latestLoanJourney?.loan_id
+        || latestLoanJourney?.loanId
         || hasDisbursedLoan
     );
     const hasCurrentOffer = Number(user.currentOfferAmount || 0) > 0 && user.currentOfferEligible;
@@ -916,7 +916,7 @@ function Dashboard() {
     };
 
     const handleSanctionHtmlPreview = (event) => {
-        if (!sanctionLetterPreviewUrl && (!latestSanctionLetter?.html || hasDisbursedLoan)) {
+        if (!sanctionLetterPreviewUrl && !latestSanctionLetter?.html) {
             return;
         }
 
@@ -1903,7 +1903,7 @@ function Dashboard() {
                     </div>
                 );
             case 'sanction-letter':
-                if (!hasDisbursedLoan || !latestSanctionLetter?.loanId) {
+                if (!latestSanctionLetter?.loanId) {
                     return (
                         <div className="profile-section">
                             <div className="repayment-empty-card">
@@ -1911,8 +1911,8 @@ function Dashboard() {
                                 <h3>{isHindi ? 'स्वीकृति पत्र उपलब्ध नहीं' : 'No Sanction Letter Available'}</h3>
                                 <p>
                                     {isHindi
-                                        ? 'स्वीकृति पत्र केवल डिस्बर्समेंट के बाद दिखाई देगा।'
-                                        : 'The sanction letter will appear only after the loan is disbursed.'}
+                                        ? 'आपका स्वीकृति पत्र अभी तक तैयार नहीं हुआ है।'
+                                        : 'Your sanction letter is not available yet.'}
                                 </p>
                             </div>
                         </div>
@@ -1947,7 +1947,7 @@ function Dashboard() {
                                         </p>
                                     </div>
                                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
-                                        {(sanctionLetterPreviewUrl || (!hasDisbursedLoan && latestSanctionLetter.html)) && (
+                                        {(sanctionLetterPreviewUrl || latestSanctionLetter.html) && (
                                             <button
                                                 className="primary-btn"
                                                 type="button"

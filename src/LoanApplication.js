@@ -1279,7 +1279,7 @@ const hasRenderableBankJourneyDetails = (loanJourney, fetchedData, savedBankSugg
         details.ifscCode
         && details.ifscCode !== '--'
         && details.ifscCode.length === 11
-        && /^\d{4}$/.test(details.accountLast4)
+        && /^\d{2,4}$/.test(details.accountLast4)
     );
 };
 

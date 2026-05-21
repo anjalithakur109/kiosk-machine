@@ -484,7 +484,6 @@ function Dashboard() {
         const storedLatestLoanJourneyStage = String(storedLatestLoanJourney?.stage || '').trim().toUpperCase();
         const storedHasDisbursedLoan = !storedLatestLoanJourneyIsTerminal && (
             Boolean(storedUser.has_disbursed_loan)
-            || Boolean(storedLatestSanctionLetter)
             || storedLatestLoanJourneyStage === 'DISBURSED'
         );
         return {
@@ -569,7 +568,6 @@ function Dashboard() {
                     cibilScore: mergedUser.cibil_score ?? null,
                     hasDisbursedLoan: (
                         Boolean(mergedUser.has_disbursed_loan)
-                        || Boolean(mergedUser.latest_sanction_letter)
                         || String(mergedUser.latest_loan_journey?.stage || '').trim().toUpperCase() === 'DISBURSED'
                     ) && !isTerminalLoanJourney(mergedUser.latest_loan_journey),
                     latestSanctionLetter: mergedUser.latest_sanction_letter || null,

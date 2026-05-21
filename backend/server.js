@@ -4110,10 +4110,14 @@ const buildSanctionLetterTemplateHtml = ({
             baseDate: sanctionDate,
             tenureDays: requestedTenureDays
         });
+    const fb = Number.isFinite(Number(finalDisbursement)) && Number(finalDisbursement) > 0 ? Number(finalDisbursement) : 0;
+    const pf = Number.isFinite(Number(processingFee)) && Number(processingFee) > 0 ? Number(processingFee) : 0;
+    const gst = Number.isFinite(Number(gstAmount)) && Number(gstAmount) > 0 ? Number(gstAmount) : 0;
+    const derivedSanctioned = fb > 0 ? (fb + pf + gst) : 0;
     const resolvedSanctionedAmount = Math.max(
         0,
         Number.isFinite(Number(sanctionedAmount)) && Number(sanctionedAmount) > 0 ? Number(sanctionedAmount) : 0,
-        Number.isFinite(Number(finalDisbursement)) && Number(finalDisbursement) > 0 ? Number(finalDisbursement) : 0
+        derivedSanctioned
     );
     const displayedDisbursedAmount = Math.max(
         0,
@@ -4474,10 +4478,14 @@ const buildSanctionLetterContent = ({
         ? inferProcessingFeeRate({ processingFee, sanctionedAmount })
         : normalizeProcessingFeeRate(processingFeeRate);
     const resolvedPenalInterestRate = normalizeInterestPerDayRate(penalInterestRate);
+    const fb = Number.isFinite(Number(finalDisbursement)) && Number(finalDisbursement) > 0 ? Number(finalDisbursement) : 0;
+    const pf = Number.isFinite(Number(processingFee)) && Number(processingFee) > 0 ? Number(processingFee) : 0;
+    const gst = Number.isFinite(Number(gstAmount)) && Number(gstAmount) > 0 ? Number(gstAmount) : 0;
+    const derivedSanctioned = fb > 0 ? (fb + pf + gst) : 0;
     const resolvedSanctionedAmount = Math.max(
         0,
         Number.isFinite(Number(sanctionedAmount)) && Number(sanctionedAmount) > 0 ? Number(sanctionedAmount) : 0,
-        Number.isFinite(Number(finalDisbursement)) && Number(finalDisbursement) > 0 ? Number(finalDisbursement) : 0
+        derivedSanctioned
     );
     const explicitProvidedTenureDays = Number.isFinite(Number(tenureDays)) && Number(tenureDays) > 0
         ? Math.max(1, Math.round(Number(tenureDays)))
@@ -5761,7 +5769,7 @@ async function backfillSanctionLetterHtmlTable() {
             const resolvedTotalRepaymentAmount = Number(
                 row.total_repayment_amount
                 || latestCollection?.metadata?.totalRepaymentAmount
-                || (resolvedFinalDisbursement + resolvedTotalInterestCharge)
+                || (resolvedSanctionedAmount + resolvedTotalInterestCharge)
                 || 0
             );
             const sanctionLetter = buildSanctionLetterContent({

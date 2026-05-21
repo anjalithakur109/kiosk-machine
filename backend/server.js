@@ -4599,7 +4599,7 @@ const buildSanctionLetterContent = ({
         repaymentDateText: escapeHtml(repaymentDateText),
         borrowerSignatureDataUri: String(borrowerSignatureDataUri || '').trim() || null,
         borrowerSignatureSignedAt: borrowerSignatureSignedAt || null,
-        requestedTenureDays,
+        tenureDays: requestedTenureDays,
         aprText: `${aprPercent.toFixed(2)}%`,
         docKfsRows,
         legalDefinitions: [

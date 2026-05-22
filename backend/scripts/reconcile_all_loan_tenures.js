@@ -45,6 +45,14 @@ async function main() {
 
   let updated = 0
   let skipped = 0
+  let synced = 0
+  let syncFailed = 0
+
+  const loanLedgerService = createLoanLedgerService({
+    db,
+    defaultPenalInterestRate: 0.01,
+    appendLoanLedgerEntry: null
+  })
 
   for (const row of rows) {
     const explicitSelected = Number(row.selected_tenure_days || 0)
@@ -76,23 +84,26 @@ async function main() {
        WHERE loan_id = ?`,
       [resolvedTenure, resolvedTenure, totalInterestCharge, totalRepaymentAmount, row.loan_id]
     )
+    try {
+      await loanLedgerService.syncLoanOperationalState(row.loan_id)
+      synced += 1
+    } catch (_syncError) {
+      syncFailed += 1
+    }
     updated += 1
   }
 
-  const loanLedgerService = createLoanLedgerService({
-    db,
-    defaultPenalInterestRate: 0.01,
-    appendLoanLedgerEntry: null
-  })
   const syncResults = await loanLedgerService.syncEligibleLoanStates()
-  const syncFailed = syncResults.filter((entry) => entry && entry.success === false).length
+  const batchSyncFailed = syncResults.filter((entry) => entry && entry.success === false).length
 
   console.log(JSON.stringify({
     totalRows: rows.length,
     updated,
     skipped,
-    synced: syncResults.length,
-    syncFailed
+    synced,
+    syncFailed,
+    batchSynced: syncResults.length,
+    batchSyncFailed
   }, null, 2))
 }
 
@@ -102,4 +113,3 @@ main()
     console.error(error.stack || error.message || String(error))
     process.exit(1)
   })
-

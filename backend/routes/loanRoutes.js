@@ -251,6 +251,7 @@ function registerLoanRoutes(app, deps) {
         paymentStatus
       ]
     )
+    await refreshLoanOperationalState(normalizedLoanId)
 
     const refreshedRows = await db.query(
       `SELECT loan_id, user_id, mobile_number, email, stage

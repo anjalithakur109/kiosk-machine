@@ -1512,6 +1512,29 @@ function registerSupportRoutes(app, deps) {
           }
         }
 
+        const sanctionValueRow = {
+          ...(latestLoanJourneyRow || {}),
+          ...(resolvedSanctionLetter || {})
+        }
+        const resolvedSanctionedAmount = resolveLoanJourneyPrincipalAmount(sanctionValueRow)
+        const resolvedProcessingFee = toPositiveNumber(
+          sanctionValueRow.processing_fee ?? sanctionValueRow.processingFee
+        )
+        const resolvedGstAmount = toPositiveNumber(
+          sanctionValueRow.gst_amount ?? sanctionValueRow.gstAmount
+        )
+        const resolvedTenureDays = resolveJourneyTenureDays(sanctionValueRow)
+        const resolvedTotalInterestCharge = toPositiveNumber(
+          sanctionValueRow.total_interest_charge ?? sanctionValueRow.totalInterestCharge
+        )
+        const resolvedTotalRepaymentAmount = toPositiveNumber(
+          sanctionValueRow.total_repayment_amount ?? sanctionValueRow.totalRepaymentAmount
+        )
+        const resolvedFinalDisbursement = toPositiveNumber(
+          sanctionValueRow.final_disbursement ?? sanctionValueRow.finalDisbursement
+        )
+        const resolvedRepaymentDate = sanctionValueRow.repayment_date || sanctionValueRow.repaymentDate || null
+
         const resolvedCibilScore = eligibilityRows[0]?.cibil_score
           ?? latestCreditReport?.credit_score
           ?? parsedCreditSummary?.creditScore
@@ -1788,9 +1811,14 @@ function registerSupportRoutes(app, deps) {
               ? {
                   loanId: latestSanctionLetterLoanId || null,
                   customerName: resolvedSanctionLetter.customer_name || null,
-                  sanctionedAmount: resolvedSanctionLetter.sanctioned_amount ?? null,
-                  finalDisbursement: resolvedSanctionLetter.final_disbursement ?? null,
-                  repaymentDate: resolvedSanctionLetter.repayment_date || null,
+                  sanctionedAmount: resolvedSanctionedAmount,
+                  processingFee: resolvedProcessingFee,
+                  gstAmount: resolvedGstAmount,
+                  finalDisbursement: resolvedFinalDisbursement,
+                  tenureDays: resolvedTenureDays,
+                  totalInterestCharge: resolvedTotalInterestCharge,
+                  totalRepaymentAmount: resolvedTotalRepaymentAmount,
+                  repaymentDate: resolvedRepaymentDate,
                   html: resolvedSanctionLetterHtml || null,
                   sentAt: resolvedSanctionLetter.sanction_letter_sent_at || null,
                   viewUrl: latestSanctionLetterLoanId && typeof buildSanctionLetterViewUrl === 'function'

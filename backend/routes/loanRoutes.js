@@ -853,6 +853,34 @@ function registerLoanRoutes(app, deps) {
     return textOnly.length > 0
   }
 
+  const hasBorrowerSignatureEmbeddedInSanctionHtml = (html, borrowerSignatureDataUri = '') => {
+    const body = String(html || '').trim()
+    if (!body) return false
+
+    const normalizedSignatureDataUri = String(borrowerSignatureDataUri || '').trim()
+    if (normalizedSignatureDataUri) {
+      return body.includes(normalizedSignatureDataUri)
+    }
+
+    return /<img\b[^>]*alt=(["'])Borrower signature\1[^>]*>/i.test(body)
+      || (/Borrower\s+Signature/i.test(body) && /data:image\//i.test(body))
+  }
+
+  const shouldRegenerateSanctionLetterHtml = ({ html, renderRow } = {}) => {
+    if (!hasMeaningfulSanctionLetterHtml(html)) return true
+
+    const processingFee = Number(renderRow?.processing_fee || 0)
+    if (Number.isFinite(processingFee) && processingFee > 0) {
+      const hasZeroProcessingFeeText = /processing\s+fee\s+of\s+inr\s*0(?:\.0+)?/i.test(String(html || ''))
+      if (hasZeroProcessingFeeText) return true
+    }
+
+    const borrowerSignatureDataUri = String(renderRow?.borrower_signature_data || '').trim()
+    if (!borrowerSignatureDataUri) return false
+
+    return !hasBorrowerSignatureEmbeddedInSanctionHtml(html, borrowerSignatureDataUri)
+  }
+
   const loadSanctionLetterSource = async (loanId) => {
     const normalizedLoanId = String(loanId || '').trim()
     if (!normalizedLoanId) return null
@@ -3239,7 +3267,7 @@ function registerLoanRoutes(app, deps) {
 
       let html = row.sanction_letter_html
 
-      if (!hasMeaningfulSanctionLetterHtml(html)) {
+      if (shouldRegenerateSanctionLetterHtml({ html, renderRow })) {
         const sanctionLetterContent = buildSanctionLetterContent({
           loanId: renderRow.loan_id,
           customerName: renderRow.customer_name,
@@ -3357,7 +3385,7 @@ function registerLoanRoutes(app, deps) {
 
       let html = row.sanction_letter_html
 
-      if (!hasMeaningfulSanctionLetterHtml(html)) {
+      if (shouldRegenerateSanctionLetterHtml({ html, renderRow })) {
         html = buildSanctionLetterContent({
           loanId: renderRow.loan_id,
           customerName: renderRow.customer_name,

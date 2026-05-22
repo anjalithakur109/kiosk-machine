@@ -4158,7 +4158,14 @@ const buildSanctionLetterTemplateHtml = ({
         );
     const totalRepaymentAmount = Math.round(resolvedSanctionedAmount + totalInterestCharge);
     const totalFees = Math.round(resolvedProcessingFee + resolvedGstAmount);
-    const aprPercent = ((Math.max(0, Number(totalInterestCharge || 0) + Number(resolvedProcessingFee || 0)) / Math.max(1, resolvedSanctionedAmount)) * (365 / Math.max(1, requestedTenureDays)) * 100);
+    const aprChargeAmount = Math.max(0, Number(totalInterestCharge || 0) + Number(totalFees || 0));
+    const aprBaseAmount = Math.max(
+        1,
+        Number.isFinite(Number(finalDisbursement)) && Number(finalDisbursement) > 0
+            ? Number(finalDisbursement)
+            : resolvedSanctionedAmount
+    );
+    const aprPercent = (aprChargeAmount / aprBaseAmount) * (365 / Math.max(1, requestedTenureDays)) * 100;
     const principalAmountText = Math.round(resolvedSanctionedAmount).toLocaleString('en-IN');
     const resolvedFinalDisbursement = Math.round(displayedDisbursedAmount);
     const processingFeeAmountText = Number(resolvedProcessingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -4530,17 +4537,17 @@ const buildSanctionLetterContent = ({
             baseDate: disbursedDate && !Number.isNaN(disbursedDate.getTime()) ? disbursedDate : new Date(),
             tenureDays: requestedTenureDays
         });
-    const displayedGstAmount = Math.round(resolvedProcessingFee * GST_ON_FEE_RATE);
-    const totalFees = Math.round(resolvedProcessingFee + displayedGstAmount);
-    const aprBaseAmount = Math.max(1, Number(sanctionedAmount || 0));
-    const aprChargeAmount = Math.max(0, Number(totalInterestCharge || 0) + Number(resolvedProcessingFee || 0));
-    const aprPercent = (aprChargeAmount / aprBaseAmount) * (365 / Math.max(1, requestedTenureDays)) * 100;
     const displayDisbursedAmount = Math.max(
         0,
         Number.isFinite(Number(finalDisbursement)) && Number(finalDisbursement) > 0
             ? Number(finalDisbursement)
             : resolvedSanctionedAmount
     );
+    const displayedGstAmount = Math.round(resolvedProcessingFee * GST_ON_FEE_RATE);
+    const totalFees = Math.round(resolvedProcessingFee + displayedGstAmount);
+    const aprBaseAmount = Math.max(1, Number(displayDisbursedAmount || 0));
+    const aprChargeAmount = Math.max(0, Number(totalInterestCharge || 0) + Number(totalFees || 0));
+    const aprPercent = (aprChargeAmount / aprBaseAmount) * (365 / Math.max(1, requestedTenureDays)) * 100;
     const principalAmountText = Math.round(resolvedSanctionedAmount).toLocaleString('en-IN');
     const processingFeeAmountText = Number(resolvedProcessingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const gstAmountText = Number(displayedGstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });

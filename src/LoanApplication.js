@@ -5128,6 +5128,21 @@ function LoanApplication() {
                 return true;
             }
 
+            const baseSanctionLetterHtmlForSave = String(
+                fetchedData?.latestSanctionLetter?.html
+                || loanJourney?.sanctionLetterHtml
+                || ''
+            ).trim();
+            resolvedSanctionLetterHtml = patchSanctionLetterHtmlAmounts(baseSanctionLetterHtmlForSave, {
+                principalAmount: resolvedJourneyPrincipalAmount,
+                processingFee: resolvedProcessingFee,
+                gstAmount: resolvedGstAmount,
+                finalDisbursement: resolvedFinalDisbursement,
+                totalInterestCharge: resolvedTotalInterestCharge,
+                totalRepaymentAmount: resolvedTotalRepaymentAmount,
+                tenureDays: resolvedJourneyTenureDays
+            }) || baseSanctionLetterHtmlForSave || '';
+
             const baseUrl = getApiBaseUrl();
             const response = await fetch(`${baseUrl}/api/loan-journey/borrower-signature`, {
                 method: 'POST',

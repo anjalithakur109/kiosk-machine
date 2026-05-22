@@ -115,8 +115,202 @@ function registerLoanRoutes(app, deps) {
     return text
   }
 
+  const toDdMmYyyy = (value) => {
+    const date = value instanceof Date ? value : new Date(value)
+    if (Number.isNaN(date.getTime())) return null
+    const dd = String(date.getDate()).padStart(2, '0')
+    const mm = String(date.getMonth() + 1).padStart(2, '0')
+    const yyyy = String(date.getFullYear())
+    return `${dd}-${mm}-${yyyy}`
+  }
+
   const MIN_EARLY_REPAYMENT_INTEREST_DAYS = 7
   const DEFAULT_DAILY_INTEREST_RATE = 0.01
+
+  const upsertLoanJourneyFromCollectionCase = async (loanId) => {
+    const normalizedLoanId = String(loanId || '').trim()
+    if (!normalizedLoanId) return null
+
+    const existingRows = await db.query(
+      `SELECT loan_id, user_id, mobile_number, email, stage
+       FROM loan_journeys
+       WHERE loan_id = ?
+       LIMIT 1`,
+      [normalizedLoanId]
+    )
+    if (existingRows[0]) return existingRows[0]
+
+    const collectionRows = await db.query(
+      `SELECT loan_id, user_id, mobile_number, customer_name, pan_number, aadhaar_last4,
+              sanctioned_amount, disbursed_amount, interest_amount, total_outstanding,
+              collection_tenure_days, disbursed_at, due_date, status, updated_at
+       FROM collection_cases
+       WHERE loan_id = ?
+       LIMIT 1`,
+      [normalizedLoanId]
+    )
+    const collectionCase = collectionRows[0]
+    if (!collectionCase) return null
+
+    const userRows = Number.isFinite(Number(collectionCase.user_id))
+      ? await db.query(
+        `SELECT id, email, pan_number, full_name
+         FROM users
+         WHERE id = ?
+         LIMIT 1`,
+        [Number(collectionCase.user_id)]
+      )
+      : []
+    const user = userRows[0] || null
+
+    const sanctionedAmount = Math.max(0, Number(collectionCase.sanctioned_amount || 0))
+    const finalDisbursement = Math.max(0, Number(collectionCase.disbursed_amount || 0))
+    const inferredAdminFeeTotal = Math.max(0, sanctionedAmount - finalDisbursement)
+    const inferredProcessingFee = inferredAdminFeeTotal > 0 ? Math.round(inferredAdminFeeTotal / 1.18) : 0
+    const inferredGst = Math.max(0, inferredAdminFeeTotal - inferredProcessingFee)
+    const tenureDays = Math.max(1, Number(collectionCase.collection_tenure_days || 0) || 1)
+    const interestAmount = Math.max(
+      0,
+      Number(collectionCase.interest_amount || 0),
+      Number(collectionCase.total_outstanding || 0) > sanctionedAmount
+        ? Number(collectionCase.total_outstanding || 0) - sanctionedAmount
+        : 0
+    )
+    const totalRepaymentAmount = Math.max(
+      sanctionedAmount + interestAmount,
+      Number(collectionCase.total_outstanding || 0)
+    )
+    const repaymentDate = toDdMmYyyy(collectionCase.due_date) || null
+    let disbursedAt = toNullableText(collectionCase.disbursed_at) || null
+    if (!disbursedAt) {
+      const disbursalRows = await db.query(
+        `SELECT created_at
+         FROM loan_ledger_entries
+         WHERE loan_id = ?
+           AND entry_type = 'DISBURSAL'
+         ORDER BY id DESC
+         LIMIT 1`,
+        [normalizedLoanId]
+      )
+      disbursedAt = toNullableText(disbursalRows[0]?.created_at) || null
+    }
+    const stage = 'DISBURSED'
+    const paymentStatus = 'PENDING'
+    const customerName = String(collectionCase.customer_name || user?.full_name || '').trim() || null
+    const mobileNumber = String(collectionCase.mobile_number || '').trim() || null
+    const email = String(user?.email || '').trim().toLowerCase() || null
+    const panNumber = String(collectionCase.pan_number || user?.pan_number || '').trim().toUpperCase() || null
+    const aadhaarLast4 = String(collectionCase.aadhaar_last4 || '').trim() || null
+
+    await db.execute(
+      `INSERT INTO loan_journeys
+       (loan_id, user_id, mobile_number, email, pan_number, aadhaar_last4, stage,
+        sanctioned_amount, processing_fee, gst_amount, final_disbursement,
+        customer_name, tenure_days, selected_tenure_days, total_interest_charge, total_repayment_amount,
+        repayment_date, disbursed_at, payment_status, sanction_letter_sent_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), NOW())
+       ON DUPLICATE KEY UPDATE
+         user_id = VALUES(user_id),
+         mobile_number = VALUES(mobile_number),
+         email = COALESCE(VALUES(email), email),
+         pan_number = COALESCE(VALUES(pan_number), pan_number),
+         aadhaar_last4 = COALESCE(VALUES(aadhaar_last4), aadhaar_last4),
+         stage = VALUES(stage),
+         sanctioned_amount = VALUES(sanctioned_amount),
+         processing_fee = VALUES(processing_fee),
+         gst_amount = VALUES(gst_amount),
+         final_disbursement = VALUES(final_disbursement),
+         customer_name = COALESCE(VALUES(customer_name), customer_name),
+         tenure_days = VALUES(tenure_days),
+         selected_tenure_days = VALUES(selected_tenure_days),
+         total_interest_charge = VALUES(total_interest_charge),
+         total_repayment_amount = VALUES(total_repayment_amount),
+         repayment_date = VALUES(repayment_date),
+         disbursed_at = COALESCE(VALUES(disbursed_at), disbursed_at),
+         payment_status = VALUES(payment_status),
+         updated_at = NOW()`,
+      [
+        normalizedLoanId,
+        Number.isFinite(Number(collectionCase.user_id)) ? Number(collectionCase.user_id) : null,
+        mobileNumber,
+        email,
+        panNumber,
+        aadhaarLast4,
+        stage,
+        sanctionedAmount,
+        inferredProcessingFee,
+        inferredGst,
+        finalDisbursement,
+        customerName,
+        tenureDays,
+        tenureDays,
+        interestAmount,
+        totalRepaymentAmount,
+        repaymentDate,
+        disbursedAt,
+        paymentStatus
+      ]
+    )
+
+    const refreshedRows = await db.query(
+      `SELECT loan_id, user_id, mobile_number, email, stage
+       FROM loan_journeys
+       WHERE loan_id = ?
+       LIMIT 1`,
+      [normalizedLoanId]
+    )
+    return refreshedRows[0] || null
+  }
+
+  const backfillMissingDisbursedJourneysForActor = async ({ userId = null, mobile = '' } = {}) => {
+    const filters = []
+    const params = []
+    if (Number.isFinite(Number(userId))) {
+      filters.push('cc.user_id = ?')
+      params.push(Number(userId))
+    }
+    const normalizedMobile = String(mobile || '').trim()
+    if (normalizedMobile) {
+      filters.push('cc.mobile_number = ?')
+      params.push(normalizedMobile)
+    }
+    if (!filters.length) return 0
+
+    const missingRows = await db.query(
+      `SELECT cc.loan_id
+       FROM collection_cases cc
+       LEFT JOIN loan_journeys lj ON lj.loan_id = cc.loan_id
+       WHERE lj.loan_id IS NULL
+         AND UPPER(COALESCE(cc.status, '')) IN ('DISBURSED', 'OPEN')
+         AND (${filters.join(' OR ')})
+       ORDER BY cc.updated_at DESC, cc.id DESC
+       LIMIT 20`,
+      params
+    )
+
+    let repairedCount = 0
+    for (const row of missingRows) {
+      const loanId = String(row?.loan_id || '').trim()
+      if (!loanId) continue
+      const repaired = await upsertLoanJourneyFromCollectionCase(loanId)
+      if (repaired) repairedCount += 1
+    }
+    return repairedCount
+  }
+
+  const ensureLoanJourneyByLoanId = async (loanId) => {
+    const normalizedLoanId = String(loanId || '').trim()
+    if (!normalizedLoanId) return null
+    const rows = await db.query(
+      `SELECT loan_id, user_id, mobile_number, email, customer_name, stage, disbursed_at
+       FROM loan_journeys
+       WHERE loan_id = ?
+       LIMIT 1`,
+      [normalizedLoanId]
+    )
+    if (rows[0]) return rows[0]
+    return upsertLoanJourneyFromCollectionCase(normalizedLoanId)
+  }
 
   const parseLoanDate = (value) => {
     if (value instanceof Date) {
@@ -166,6 +360,7 @@ function registerLoanRoutes(app, deps) {
     if (!disbursedDate || !dueDate) return null
     const disbursedDay = new Date(disbursedDate.getFullYear(), disbursedDate.getMonth(), disbursedDate.getDate())
     const dueDay = new Date(dueDate.getFullYear(), dueDate.getMonth(), dueDate.getDate())
+    // Business rule: exclude disbursal day, include due/payment day.
     const inferred = Math.floor((dueDay.getTime() - disbursedDay.getTime()) / (24 * 60 * 60 * 1000))
     return Number.isFinite(inferred) && inferred > 0 ? inferred : null
   }
@@ -175,8 +370,16 @@ function registerLoanRoutes(app, deps) {
     const storedTotalRepayment = Math.max(0, Number(loan.total_repayment_amount || loan.totalRepaymentAmount || 0))
     const explicitTenureDays = Number(loan.selected_tenure_days || loan.selectedTenureDays || loan.tenure_days || loan.tenureDays || 0)
     const inferredTenureDays = inferTenureDaysFromDates(
-      loan.disbursed_at || loan.disbursedAt || null,
-      loan.repayment_date || loan.repaymentDate || null
+      loan.disbursed_at
+      || loan.disbursedAt
+      || loan.collection_disbursed_at
+      || ledgerSnapshot?.latestDisbursal?.createdAt
+      || null,
+      loan.repayment_date
+      || loan.repaymentDate
+      || loan.collection_due_date
+      || loan.due_date
+      || null
     )
     const hasTenureMismatch = Number.isFinite(explicitTenureDays)
       && explicitTenureDays > 0
@@ -1631,6 +1834,7 @@ function registerLoanRoutes(app, deps) {
     }
 
     try {
+      await backfillMissingDisbursedJourneysForActor({ userId, mobile })
       let loans = await loadRepaymentLoans()
 
       if (!loans.length && Number.isFinite(userId) && !mobile) {
@@ -1743,10 +1947,26 @@ function registerLoanRoutes(app, deps) {
       )
 
       if (!loans.length) {
+        await ensureLoanJourneyByLoanId(loanId)
+      }
+
+      const refreshedLoans = loans.length
+        ? loans
+        : await db.query(
+          `SELECT loan_id, user_id, mobile_number, email, customer_name,
+                  total_repayment_amount, sanctioned_amount, final_disbursement,
+                  total_interest_charge, tenure_days, selected_tenure_days, repayment_date, disbursed_at
+           FROM loan_journeys
+           WHERE ${conditions.join(' AND ')}
+           LIMIT 1`,
+          params
+        )
+
+      if (!refreshedLoans.length) {
         return res.status(404).json({ success: false, message: 'Loan not found for payment' })
       }
 
-      const loan = loans[0]
+      const loan = refreshedLoans[0]
       const paymentSnapshot = await loadLoanLedgerSnapshot(loanId)
       const repaymentBreakdown = resolveRepaymentAmountBreakdown(loan, paymentSnapshot)
       const totalRepaymentAmount = repaymentBreakdown.totalRepaymentAmount
@@ -1858,10 +2078,26 @@ function registerLoanRoutes(app, deps) {
       )
 
       if (!loans.length) {
+        await ensureLoanJourneyByLoanId(loanId)
+      }
+
+      const refreshedLoans = loans.length
+        ? loans
+        : await db.query(
+          `SELECT loan_id, user_id, mobile_number, email, customer_name,
+                  total_repayment_amount, sanctioned_amount, final_disbursement,
+                  total_interest_charge, tenure_days, selected_tenure_days, repayment_date, disbursed_at
+           FROM loan_journeys
+           WHERE ${conditions.join(' AND ')}
+           LIMIT 1`,
+          params
+        )
+
+      if (!refreshedLoans.length) {
         return res.status(404).send('Loan not found for payment')
       }
 
-      const loan = loans[0]
+      const loan = refreshedLoans[0]
       const paymentSnapshot = await loadLoanLedgerSnapshot(loanId)
       const repaymentBreakdown = resolveRepaymentAmountBreakdown(loan, paymentSnapshot)
       const dueAmount = repaymentBreakdown.dueAmount
@@ -3263,18 +3499,19 @@ function registerLoanRoutes(app, deps) {
     }
 
     try {
+      const ensuredLoan = await ensureLoanJourneyByLoanId(loanId)
+      if (!ensuredLoan) {
+        return res.status(404).json({ success: false, message: 'Loan not found' })
+      }
+
       const loanRows = await db.query(
-        `SELECT loan_id, user_id, mobile_number, email, customer_name, stage
+        `SELECT loan_id, user_id, mobile_number, email, customer_name, stage, product_code
          FROM loan_journeys
          WHERE loan_id = ?
          LIMIT 1`,
         [loanId]
       )
-      if (!loanRows.length) {
-        return res.status(404).json({ success: false, message: 'Loan not found' })
-      }
-
-      const loan = loanRows[0]
+      const loan = loanRows[0] || ensuredLoan
       const auditProductRows = await db.query(
         `SELECT product_code
          FROM offer_decision_audit_logs
@@ -3408,6 +3645,11 @@ function registerLoanRoutes(app, deps) {
     }
 
     try {
+      const ensuredLoan = await ensureLoanJourneyByLoanId(loanId)
+      if (!ensuredLoan) {
+        return res.status(404).json({ success: false, message: 'Loan not found' })
+      }
+
       const loanRows = await db.query(
         `SELECT loan_id, user_id, mobile_number, email, stage, disbursed_at
          FROM loan_journeys
@@ -3415,11 +3657,7 @@ function registerLoanRoutes(app, deps) {
          LIMIT 1`,
         [loanId]
       )
-      if (!loanRows.length) {
-        return res.status(404).json({ success: false, message: 'Loan not found' })
-      }
-
-      const loan = loanRows[0]
+      const loan = loanRows[0] || ensuredLoan
       const currentStage = String(loan.stage || '').trim().toUpperCase()
       if (!['SUMMARY_CONFIRMED', 'DISBURSEMENT_READY'].includes(currentStage)) {
         return res.status(409).json({

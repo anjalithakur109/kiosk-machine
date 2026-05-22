@@ -578,6 +578,7 @@ function Dashboard() {
 
                 return nextUserState;
             });
+            setLoanSignalsHydrated(true);
             return mergedUser;
         } catch (err) {
             console.error("Failed to fetch fresh user data:", err);
@@ -675,6 +676,7 @@ function Dashboard() {
         loans: [],
         error: ''
     });
+    const [loanSignalsHydrated, setLoanSignalsHydrated] = useState(false);
     const [sanctionDownloadBusy, setSanctionDownloadBusy] = useState(false);
     const [sanctionEmailBusy, setSanctionEmailBusy] = useState(false);
     const [sanctionLetterPreviewDocument, setSanctionLetterPreviewDocument] = useState('');
@@ -716,8 +718,8 @@ function Dashboard() {
             }[creditScoreMetaBase.label] || creditScoreMetaBase.label)
             : creditScoreMetaBase.label
     };
-    const latestSanctionLetter = user.latestSanctionLetter || null;
-    const latestLoanJourney = user.latestLoanJourney || null;
+    const latestSanctionLetter = loanSignalsHydrated ? (user.latestSanctionLetter || null) : null;
+    const latestLoanJourney = loanSignalsHydrated ? (user.latestLoanJourney || null) : null;
     const latestSanctionLetterHtml = String(latestSanctionLetter?.html || '').trim();
     const latestLoanJourneyStage = String(latestLoanJourney?.stage || '').trim().toUpperCase();
     const latestLoanJourneyPaymentStatus = String(latestLoanJourney?.paymentStatus || '').trim().toUpperCase();
@@ -728,7 +730,7 @@ function Dashboard() {
             || ['PAID', 'OVERPAID', 'CLOSED'].includes(latestLoanJourneyPaymentStatus)
         )
     );
-    const hasCurrentLoanJourney = Boolean(
+    const hasCurrentLoanJourney = loanSignalsHydrated && Boolean(
         user.hasDisbursedLoan
         || user.hasPendingLoanJourney
         || (latestLoanJourney?.loanId && !latestLoanJourneyIsTerminal)
@@ -744,10 +746,10 @@ function Dashboard() {
         : (fallbackRepaymentLoan ? [fallbackRepaymentLoan] : []))
         .map(normalizeRepaymentLoan)
         .filter((loan) => loan.loanId);
-    const hasDisbursedLoan = Boolean(user.hasDisbursedLoan) || Boolean(repaymentState.loans.length) || latestLoanJourneyIsDisbursed;
+    const hasDisbursedLoan = loanSignalsHydrated && (Boolean(user.hasDisbursedLoan) || Boolean(repaymentState.loans.length) || latestLoanJourneyIsDisbursed);
     const activeLoanCount = displayRepaymentLoans.length;
     const outstandingLoanCount = displayRepaymentLoans.filter((loan) => Number(loan.dueAmount || 0) > 0).length;
-    const hasPendingLoanJourney = Boolean(
+    const hasPendingLoanJourney = loanSignalsHydrated && Boolean(
         user.hasPendingLoanJourney
         || (
             latestLoanJourney
@@ -832,7 +834,7 @@ function Dashboard() {
 
     const resolvedSanctionLetterPreviewDocument = sanctionLetterPreviewDocument || sanctionLetterPreviewHtml;
     const hasRenderableSanctionLetter = Boolean(sanctionLetterPreviewText || resolvedSanctionLetterPreviewDocument || sanctionLetterPreviewUrl);
-    const shouldShowSanctionLetterTab = Boolean(
+    const shouldShowSanctionLetterTab = loanSignalsHydrated && Boolean(
         latestSanctionLetter?.loanId
         || latestLoanJourney?.loanId
         || hasDisbursedLoan
@@ -1043,6 +1045,7 @@ function Dashboard() {
                     loans: Array.isArray(data.loans) ? data.loans : [],
                     error: ''
                 }));
+                setLoanSignalsHydrated(true);
 
                 const activeLoan = Array.isArray(data.loans)
                     ? data.loans.find((loan) => String(loan?.stage || '').trim().toUpperCase() === 'DISBURSED')
@@ -1079,6 +1082,7 @@ function Dashboard() {
                     loans: [],
                     error: error.message || 'Unable to load repayment data'
                 }));
+                setLoanSignalsHydrated(true);
             }
         };
         fetchRepayments();

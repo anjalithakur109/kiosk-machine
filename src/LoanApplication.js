@@ -780,12 +780,14 @@ const formatElapsedAaTime = (seconds) => {
 const getAaStatusViewModel = ({ aaStatus, hasFreshAaProfile, moneyOneState, trackingElapsedSeconds = 0 }) => {
     const backendStatus = String(aaStatus?.status || '').trim().toUpperCase();
     const backendPhase = String(aaStatus?.phase || '').trim().toUpperCase();
+    const hasLinkedAccountsWithConsent = moneyOneState.accounts.length > 0
+        && Boolean(String(moneyOneState.consentId || aaStatus?.consentId || '').trim());
     const hasVerifiedAaData = hasFreshAaProfile
         || Boolean(aaStatus?.hasFreshProfile)
         || Boolean(aaStatus?.hasPushData)
         || backendPhase === 'VERIFIED'
         || backendStatus === SIMPLE_AA_STATUS.VERIFIED
-        || moneyOneState.accounts.length > 0;
+        || hasLinkedAccountsWithConsent;
     const formattedElapsed = formatElapsedAaTime(trackingElapsedSeconds);
     const hasPendingAaState = moneyOneState.connecting
         || moneyOneState.consentWindowOpen
@@ -855,12 +857,14 @@ const getAaStatusViewModel = ({ aaStatus, hasFreshAaProfile, moneyOneState, trac
 const isAaVerified = ({ aaStatus, hasFreshAaProfile, moneyOneState }) => {
     const backendStatus = String(aaStatus?.status || '').trim().toUpperCase();
     const backendPhase = String(aaStatus?.phase || '').trim().toUpperCase();
+    const hasLinkedAccountsWithConsent = moneyOneState.accounts.length > 0
+        && Boolean(String(moneyOneState.consentId || aaStatus?.consentId || '').trim());
     return hasFreshAaProfile
         || Boolean(aaStatus?.hasFreshProfile)
         || Boolean(aaStatus?.hasPushData)
         || backendPhase === 'VERIFIED'
         || backendStatus === SIMPLE_AA_STATUS.VERIFIED
-        || moneyOneState.accounts.length > 0;
+        || hasLinkedAccountsWithConsent;
 };
 
 const shouldResetStaleAaSession = ({ aaStatus = null, camsProfile = null, moneyOneState = null }) => {
@@ -1844,6 +1848,9 @@ function LoanApplication() {
                     redirectUrl: resetStaleAaSession ? '' : hydratedMoneyOneState.redirectUrl,
                     status: resetStaleAaSession ? '' : hydratedMoneyOneState.status,
                     session: resetStaleAaSession ? null : hydratedMoneyOneState.session,
+                    accounts: resetStaleAaSession ? [] : hydratedMoneyOneState.accounts,
+                    selectedAccount: resetStaleAaSession ? null : hydratedMoneyOneState.selectedAccount,
+                    selectedLinkRefNumber: resetStaleAaSession ? '' : hydratedMoneyOneState.selectedLinkRefNumber,
                     consentWindowOpen: false,
                     consentStartedAt: resetStaleAaSession ? '' : hydratedMoneyOneState.consentStartedAt,
                     lastStatusCheckAt: resetStaleAaSession ? '' : hydratedMoneyOneState.lastStatusCheckAt,
@@ -3332,6 +3339,11 @@ function LoanApplication() {
                 consentHandle: resetStaleAaSession ? '' : (data.aaStatus?.consentHandle || prev.consentHandle),
                 redirectUrl: resetStaleAaSession ? '' : prev.redirectUrl,
                 status: resetStaleAaSession ? '' : (data.aaStatus?.consentStatus || prev.status),
+                accounts: resetStaleAaSession ? [] : prev.accounts,
+                selectedAccount: resetStaleAaSession ? null : prev.selectedAccount,
+                selectedLinkRefNumber: resetStaleAaSession ? '' : prev.selectedLinkRefNumber,
+                accountFetchComplete: resetStaleAaSession ? false : prev.accountFetchComplete,
+                accountFetchBlocked: resetStaleAaSession ? false : prev.accountFetchBlocked,
                 consentStartedAt: resetStaleAaSession ? '' : (prev.consentStartedAt || (data.aaStatus?.consentId ? new Date().toISOString() : '')),
                 lastStatusCheckAt: resetStaleAaSession ? '' : new Date().toISOString(),
                 nextStatusCheckAt: resetStaleAaSession ? '' : (step === 2 && !hasVerifiedAaData ? new Date(Date.now() + AA_STATUS_POLL_INTERVAL_MS).toISOString() : ''),

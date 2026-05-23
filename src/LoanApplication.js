@@ -1069,6 +1069,20 @@ const isCompletedMoneyoneConsentStatus = (status) => {
     ].includes(normalized);
 };
 
+const isRejectedMoneyoneConsentStatus = (status) => {
+    const normalized = String(status || '').trim().toUpperCase();
+    return [
+        'CONSENT_REJECTED',
+        'REJECTED',
+        'DENIED',
+        'CANCELLED',
+        'CONSENT_REVOKED',
+        'CONSENT_EXPIRED',
+        'FAILED',
+        'ERROR'
+    ].includes(normalized);
+};
+
 const buildPersistedLoanApplicationState = ({
     userMobile,
     step,
@@ -2610,7 +2624,9 @@ function LoanApplication() {
         const sessionId = getFirstSearchParam(searchParams, ['sessionId', 'session_id', 'SessionID', 'sessionid', 'requestId', 'request_id']);
         const requestId = getFirstSearchParam(searchParams, ['requestId', 'request_id', 'RequestID']);
         const consentStatus = getFirstSearchParam(searchParams, ['status', 'eventStatus', 'consentStatus', 'event_status', 'consent_status']);
-        const hasCompletionSignal = Boolean(consentId || sessionId || requestId) || isCompletedMoneyoneConsentStatus(consentStatus);
+        const hasApprovedSignal = Boolean(consentId) || isCompletedMoneyoneConsentStatus(consentStatus);
+        const hasRejectedSignal = isRejectedMoneyoneConsentStatus(consentStatus);
+        const hasCompletionSignal = hasApprovedSignal || hasRejectedSignal;
 
         if (!consentId && !sessionId && !requestId && !consentStatus) {
             return false;
@@ -2628,6 +2644,15 @@ function LoanApplication() {
         });
 
         if (!hasCompletionSignal) {
+            setMoneyOneState((prev) => ({
+                ...prev,
+                connecting: false,
+                polling: false,
+                consentWindowOpen: false,
+                status: 'WAITING_FOR_CONSENT',
+                lastStatusCheckAt: '',
+                nextStatusCheckAt: ''
+            }));
             return false;
         }
 
@@ -2645,37 +2670,60 @@ function LoanApplication() {
         stopMoneyonePolling();
         moneyOnePollMetaRef.current = { attempts: 0 };
         const acceptedAtIso = new Date().toISOString();
-        setMoneyOneState((prev) => ({
-            ...prev,
-            connecting: false,
-            polling: true,
-            consentWindowOpen: false,
-            consentHandle: sessionId || requestId || prev.consentHandle,
-            consentId: consentId || prev.consentId,
-            status: 'DATA_PENDING',
-            consentStartedAt: prev.consentStartedAt || acceptedAtIso,
-            lastStatusCheckAt: acceptedAtIso,
-            nextStatusCheckAt: new Date(Date.now() + 2000).toISOString(),
-            session: {
-                ...(prev.session || {}),
-                consent_id: consentId || prev.session?.consent_id || '',
-                session_id: sessionId || requestId || prev.session?.session_id || ''
+        if (hasApprovedSignal) {
+            setMoneyOneState((prev) => ({
+                ...prev,
+                connecting: false,
+                polling: true,
+                consentWindowOpen: false,
+                consentHandle: sessionId || requestId || prev.consentHandle,
+                consentId: consentId || prev.consentId,
+                status: 'DATA_PENDING',
+                consentStartedAt: prev.consentStartedAt || acceptedAtIso,
+                lastStatusCheckAt: acceptedAtIso,
+                nextStatusCheckAt: new Date(Date.now() + 2000).toISOString(),
+                session: {
+                    ...(prev.session || {}),
+                    consent_id: consentId || prev.session?.consent_id || '',
+                    session_id: sessionId || requestId || prev.session?.session_id || ''
+                }
+            }));
+            setFetchedData((prev) => ({
+                ...prev,
+                aaStatus: {
+                    ...(prev?.aaStatus || {}),
+                    consentId: consentId || prev?.aaStatus?.consentId || '',
+                    consentHandle: sessionId || requestId || prev?.aaStatus?.consentHandle || '',
+                    status: SIMPLE_AA_STATUS.PENDING,
+                    phase: 'DATA_PENDING',
+                    consentStatus: consentStatus || prev?.aaStatus?.consentStatus || 'CONSENT_APPROVED'
+                }
+            }));
+            if (consentId) {
+                showPopup('Consent captured successfully. We are tracking your AA status automatically now.', 'success');
             }
-        }));
-        setFetchedData((prev) => ({
-            ...prev,
-            aaStatus: {
-                ...(prev?.aaStatus || {}),
-                consentId: consentId || prev?.aaStatus?.consentId || '',
-                consentHandle: sessionId || requestId || prev?.aaStatus?.consentHandle || '',
-                status: SIMPLE_AA_STATUS.PENDING,
-                phase: 'DATA_PENDING',
-                consentStatus: consentStatus || prev?.aaStatus?.consentStatus || 'CONSENT_APPROVED'
-            }
-        }));
-
-        if (consentId) {
-            showPopup('Consent captured successfully. We are tracking your AA status automatically now.', 'success');
+        } else {
+            setMoneyOneState((prev) => ({
+                ...prev,
+                connecting: false,
+                polling: false,
+                consentWindowOpen: false,
+                status: 'WAITING_FOR_CONSENT',
+                consentId: '',
+                lastStatusCheckAt: '',
+                nextStatusCheckAt: ''
+            }));
+            setFetchedData((prev) => ({
+                ...prev,
+                aaStatus: {
+                    ...(prev?.aaStatus || {}),
+                    consentId: '',
+                    status: SIMPLE_AA_STATUS.PENDING,
+                    phase: 'PENDING',
+                    consentStatus: consentStatus || prev?.aaStatus?.consentStatus || 'PENDING'
+                }
+            }));
+            showPopup('CAMS consent was not completed. Please tap Start Validation again.', 'warning');
         }
 
         if (replaceHistory) {

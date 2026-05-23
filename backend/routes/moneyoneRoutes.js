@@ -890,8 +890,10 @@ function registerMoneyoneRoutes(app, deps) {
       params.push(loanId)
     }
     if (consentHandle) {
-      conditions.push('consent_handle = ?')
-      params.push(consentHandle)
+      // Some providers/frontends send the same token as consentHandle while
+      // we persist it under session_id. Match both for resilient polling.
+      conditions.push('(consent_handle = ? OR session_id = ?)')
+      params.push(consentHandle, consentHandle)
     }
     if (consentId) {
       conditions.push('consent_id = ?')

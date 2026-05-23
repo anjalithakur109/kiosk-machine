@@ -5719,22 +5719,27 @@ function LoanApplication() {
                                     const isAaDataPending = aaPhase === 'DATA_PENDING';
                                     const hasReusableConsentLink = Boolean(moneyOneState.redirectUrl);
                                     const hasPendingConsentSession = Boolean(moneyOneState.consentHandle || moneyOneState.consentId);
+                                    const hasConfirmedConsent = Boolean(
+                                        String(moneyOneState.consentId || fetchedData?.aaStatus?.consentId || '').trim()
+                                    );
+                                    const isConsentAwaitingUserAction = !aaVerifiedToday
+                                        && hasPendingConsentSession
+                                        && !hasConfirmedConsent
+                                        && !moneyOneState.consentWindowOpen
+                                        && !moneyOneState.polling
+                                        && !moneyOneState.fetchingData;
                                     const isAaJourneyLocked = Boolean(
                                         moneyOneState.connecting ||
                                         moneyOneState.polling ||
-                                        moneyOneState.fetchingData ||
-                                        (hasPendingConsentSession && hasReusableConsentLink && !aaVerifiedToday && !moneyOneState.accountFetchComplete && !moneyOneState.accounts.length)
+                                        moneyOneState.fetchingData
                                     );
-                                    const hasBackendPendingAaState = ['PENDING', 'CONSENT_ACTIVE', 'DATA_PENDING'].includes(aaPhase)
-                                        || String(fetchedData?.aaStatus?.status || '').trim().toUpperCase() === SIMPLE_AA_STATUS.PENDING;
                                     const isAutoTracking = !aaVerifiedToday && (
                                         !moneyOneState.accountFetchBlocked && (
                                             moneyOneState.connecting ||
                                             moneyOneState.polling ||
                                             moneyOneState.fetchingData ||
                                             (!moneyOneState.accountFetchComplete && Boolean(moneyOneState.consentId)) ||
-                                            Boolean(moneyOneState.consentId) ||
-                                            hasBackendPendingAaState
+                                            Boolean(moneyOneState.consentId)
                                         )
                                     );
                                     const showAaWaitingLoader = !aaVerifiedToday && (
@@ -5742,7 +5747,6 @@ function LoanApplication() {
                                         moneyOneState.polling ||
                                         moneyOneState.fetchingData ||
                                         Boolean(moneyOneState.consentId) ||
-                                        hasBackendPendingAaState ||
                                         isAaDataPending
                                     );
                                     const trackerSubtext = aaVerifiedToday
@@ -5770,6 +5774,8 @@ function LoanApplication() {
                                                             ? 'Waiting for Data...'
                                                             : isAutoTracking
                                                                 ? 'Tracking Status...'
+                                                                : isConsentAwaitingUserAction
+                                                                    ? 'Start Validation'
                                                                 : 'Start Validation';
                                     return (
                                         <div className="moneyone-panel__header">

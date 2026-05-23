@@ -867,6 +867,21 @@ const isAaVerified = ({ aaStatus, hasFreshAaProfile, moneyOneState }) => {
         || hasLinkedAccountsWithConsent;
 };
 
+const hasConfirmedAaVerificationSignal = (aaStatus = null) => {
+    const backendStatus = String(aaStatus?.status || '').trim().toUpperCase();
+    const backendPhase = String(aaStatus?.phase || '').trim().toUpperCase();
+    return Boolean(
+        aaStatus?.hasFreshProfile
+        || aaStatus?.hasPushData
+        || backendPhase === 'VERIFIED'
+        || backendStatus === SIMPLE_AA_STATUS.VERIFIED
+    );
+};
+
+const hasConfirmedAaConsentSignal = (aaStatus = null) => {
+    return Boolean(String(aaStatus?.consentId || '').trim());
+};
+
 const shouldResetStaleAaSession = ({ aaStatus = null, camsProfile = null, moneyOneState = null }) => {
     const consentStatus = String(
         moneyOneState?.status ||
@@ -1836,8 +1851,11 @@ function LoanApplication() {
                     polling: false,
                     fetchingData: false
                 };
+                const savedAaStatus = savedState.fetchedData?.aaStatus || null;
+                const shouldClearHydratedAaArtifacts = !hasConfirmedAaVerificationSignal(savedAaStatus)
+                    && !hasConfirmedAaConsentSignal(savedAaStatus);
                 const resetStaleAaSession = shouldResetStaleAaSession({
-                    aaStatus: savedState.fetchedData?.aaStatus || null,
+                    aaStatus: savedAaStatus,
                     camsProfile: savedState.fetchedData?.camsProfile || null,
                     moneyOneState: hydratedMoneyOneState
                 });
@@ -1848,15 +1866,15 @@ function LoanApplication() {
                     redirectUrl: resetStaleAaSession ? '' : hydratedMoneyOneState.redirectUrl,
                     status: resetStaleAaSession ? '' : hydratedMoneyOneState.status,
                     session: resetStaleAaSession ? null : hydratedMoneyOneState.session,
-                    accounts: resetStaleAaSession ? [] : hydratedMoneyOneState.accounts,
-                    selectedAccount: resetStaleAaSession ? null : hydratedMoneyOneState.selectedAccount,
-                    selectedLinkRefNumber: resetStaleAaSession ? '' : hydratedMoneyOneState.selectedLinkRefNumber,
+                    accounts: (resetStaleAaSession || shouldClearHydratedAaArtifacts) ? [] : hydratedMoneyOneState.accounts,
+                    selectedAccount: (resetStaleAaSession || shouldClearHydratedAaArtifacts) ? null : hydratedMoneyOneState.selectedAccount,
+                    selectedLinkRefNumber: (resetStaleAaSession || shouldClearHydratedAaArtifacts) ? '' : hydratedMoneyOneState.selectedLinkRefNumber,
                     consentWindowOpen: false,
                     consentStartedAt: resetStaleAaSession ? '' : hydratedMoneyOneState.consentStartedAt,
                     lastStatusCheckAt: resetStaleAaSession ? '' : hydratedMoneyOneState.lastStatusCheckAt,
                     nextStatusCheckAt: resetStaleAaSession ? '' : hydratedMoneyOneState.nextStatusCheckAt,
-                    accountFetchComplete: resetStaleAaSession ? false : Boolean(hydratedMoneyOneState.accountFetchComplete),
-                    accountFetchBlocked: resetStaleAaSession ? false : Boolean(hydratedMoneyOneState.accountFetchBlocked)
+                    accountFetchComplete: (resetStaleAaSession || shouldClearHydratedAaArtifacts) ? false : Boolean(hydratedMoneyOneState.accountFetchComplete),
+                    accountFetchBlocked: (resetStaleAaSession || shouldClearHydratedAaArtifacts) ? false : Boolean(hydratedMoneyOneState.accountFetchBlocked)
                 });
                 lastAutoSavedSnapshotRef.current = JSON.stringify(savedState);
             } catch (error) {

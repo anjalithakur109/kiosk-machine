@@ -21,6 +21,7 @@ const DIGILOCKER_MAX_POLL_DURATION_MS = 15 * 60 * 1000;
 const DIGILOCKER_POPUP_NAME = 'finncube-digilocker-verification';
 const MONEYONE_POLL_INTERVAL_MS = 5000;
 const MONEYONE_MAX_POLL_ATTEMPTS = 24;
+const MONEYONE_CONSENT_REQUEST_TIMEOUT_MS = 30000;
 const DEFAULT_MONEYONE_AA_HANDLE = 'onemoney';
 const SIMPLE_AA_STATUS = Object.freeze({
     VERIFIED: 'VERIFIED',
@@ -1655,7 +1656,7 @@ function LoanApplication() {
             principal,
             tenureDays
         }));
-    }, [isDemoDisbursalFlow, isDemoDisbursalUser, fetchedData, requestedAmountFromState, step, storedUserSnapshotEmail, storedUserSnapshotFullName, storedUserSnapshotMobile, storedUserSnapshotPan]);
+    }, [isDemoDisbursalFlow, isDemoDisbursalUser, fetchedData, requestedAmountFromState, selectedTenure, step, storedUserSnapshotEmail, storedUserSnapshotFullName, storedUserSnapshotMobile, storedUserSnapshotPan]);
 
     const applyDemoAadhaarBypass = useEffectEvent(() => {
         if (!isDemoAadhaarBypassEnabled || !fetchedData) {
@@ -3915,10 +3916,11 @@ function LoanApplication() {
             const timeoutPromise = new Promise((_, reject) => {
                 timeoutId = window.setTimeout(() => {
                     if (controller) controller.abort();
-                    const timeoutError = new Error('Consent request timed out after 10 seconds.');
+                    const timeoutSeconds = Math.max(1, Math.round(MONEYONE_CONSENT_REQUEST_TIMEOUT_MS / 1000));
+                    const timeoutError = new Error(`Consent request timed out after ${timeoutSeconds} seconds.`);
                     timeoutError.name = 'TimeoutError';
                     reject(timeoutError);
-                }, 10000);
+                }, MONEYONE_CONSENT_REQUEST_TIMEOUT_MS);
             });
 
             const response = await Promise.race([fetchPromise, timeoutPromise]);
@@ -3987,9 +3989,9 @@ function LoanApplication() {
             }
         } catch (error) {
             console.error('Salary account consent creation failed:', error);
-            showPopup(
-                error?.name === 'AbortError' || error?.name === 'TimeoutError'
-                    ? "Consent request timed out after 10 seconds. Check backend terminal logs and try again."
+                showPopup(
+                    error?.name === 'AbortError' || error?.name === 'TimeoutError'
+                    ? `Consent request timed out after ${Math.max(1, Math.round(MONEYONE_CONSENT_REQUEST_TIMEOUT_MS / 1000))} seconds. Please try again.`
                     : "Unable to start salary account validation right now. Please try again.",
                 "error"
             );

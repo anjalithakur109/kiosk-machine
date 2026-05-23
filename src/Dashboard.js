@@ -1196,12 +1196,12 @@ function Dashboard() {
         });
     };
 
-    const confirmLogout = () => {
+    const confirmLogout = useCallback(() => {
         localStorage.removeItem('user');
         localStorage.removeItem('token');
         sessionStorage.clear();
         navigate('/login', { replace: true });
-    };
+    }, [navigate]);
 
     const handleLogout = () => {
         setShowLogoutConfirm(true);
@@ -1245,7 +1245,7 @@ function Dashboard() {
             confirmLogout();
         }, 10000);
         return () => window.clearTimeout(timer);
-    }, [showLowSalaryIneligibleModal]);
+    }, [showLowSalaryIneligibleModal, confirmLogout]);
 
     useEffect(() => {
         try {

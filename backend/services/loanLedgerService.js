@@ -212,14 +212,17 @@ function createLoanLedgerService({
 
     const successfulPayments = await db.query(
       `SELECT
-          COALESCE(payment_transaction_id, id) AS ledger_event_id,
-          reference_id AS txnid,
-          amount
-       FROM loan_ledger_entries
-       WHERE loan_id = ?
-         AND entry_type = 'PAYMENT_EVENT'
-         AND status = 'SUCCESS'
-       ORDER BY created_at ASC, id ASC`,
+          COALESCE(lle.payment_transaction_id, pt.id) AS ledger_event_id,
+          lle.reference_id AS txnid,
+          lle.amount
+       FROM loan_ledger_entries lle
+       LEFT JOIN payment_transactions pt
+         ON pt.txnid = lle.reference_id
+        AND pt.loan_id = lle.loan_id
+       WHERE lle.loan_id = ?
+         AND lle.entry_type = 'PAYMENT_EVENT'
+         AND lle.status = 'SUCCESS'
+       ORDER BY lle.created_at ASC, lle.id ASC`,
       [normalizedLoanId]
     )
 
@@ -229,12 +232,18 @@ function createLoanLedgerService({
     let remainingPenalty = safeNumber(loan.penalty_amount)
 
     for (const payment of successfulPayments) {
+      const paymentTransactionId = Number(payment.ledger_event_id || 0)
+      if (!paymentTransactionId) {
+        continue
+      }
+
       let remaining = safeNumber(payment.amount)
 
       const interestAllocation = Math.min(remaining, remainingInterest)
       if (interestAllocation > 0) {
         allocations.push({
           paymentLedgerEventId: payment.ledger_event_id,
+          paymentTransactionId,
           loanId: normalizedLoanId,
           allocationType: 'INTEREST',
           amount: interestAllocation,
@@ -248,6 +257,7 @@ function createLoanLedgerService({
       if (principalAllocation > 0) {
         allocations.push({
           paymentLedgerEventId: payment.ledger_event_id,
+          paymentTransactionId,
           loanId: normalizedLoanId,
           allocationType: 'PRINCIPAL',
           amount: principalAllocation,
@@ -261,6 +271,7 @@ function createLoanLedgerService({
       if (penaltyAllocation > 0) {
         allocations.push({
           paymentLedgerEventId: payment.ledger_event_id,
+          paymentTransactionId,
           loanId: normalizedLoanId,
           allocationType: 'PENALTY',
           amount: penaltyAllocation,
@@ -273,6 +284,7 @@ function createLoanLedgerService({
       if (remaining > 0) {
         allocations.push({
           paymentLedgerEventId: payment.ledger_event_id,
+          paymentTransactionId,
           loanId: normalizedLoanId,
           allocationType: 'EXTRA',
           amount: remaining,
@@ -300,7 +312,7 @@ function createLoanLedgerService({
          (payment_transaction_id, loan_id, allocation_type, allocated_amount)
          VALUES (?, ?, ?, ?)`,
         [
-          allocation.paymentLedgerEventId,
+          allocation.paymentTransactionId,
           allocation.loanId,
           allocation.allocationType,
           allocation.amount

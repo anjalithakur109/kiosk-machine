@@ -667,9 +667,17 @@ const SIGNZY_PAN_EXTENSIVE_GET_STATUS_INFO = String(
     || 'true'
 ).trim().toLowerCase() !== 'false';
 const SIGNZY_BANK_VERIFICATION_URL = String(process.env.SIGNZY_BANK_VERIFICATION_URL || '').trim();
-const SIGNZY_PENNY_DROP_URL = String(process.env.SIGNZY_PENNY_DROP_URL || '').trim();
+const SIGNZY_PENNY_DROP_URL = String(
+    process.env.SIGNZY_PENNY_DROP_URL
+    || 'https://api.signzy.app/api/v3/bankaccountverification/pennydrop-v1'
+).trim();
 const SIGNZY_UPLOAD_DOC_SIGN_CONFIG_URL = String(process.env.SIGNZY_UPLOAD_DOC_SIGN_CONFIG_URL || '').trim();
 const SIGNZY_BANK_VERIFICATION_AUTH_TOKEN = String(process.env.SIGNZY_BANK_VERIFICATION_AUTH_TOKEN || '').trim();
+const SIGNZY_PENNY_DROP_AUTH_TOKEN = String(
+    process.env.SIGNZY_PENNY_DROP_AUTH_TOKEN
+    || process.env.SIGNZY_BANK_VERIFICATION_AUTH_TOKEN
+    || ''
+).trim();
 const SIGNZY_DOC_SIGNER_URL = String(process.env.SIGNZY_DOC_SIGNER_URL || '').trim();
 const SIGNZY_DOC_SIGNER_AUTH_TOKEN = String(process.env.SIGNZY_DOC_SIGNER_AUTH_TOKEN || '').trim();
 const SIGNZY_DIGILOCKER_GET_EAADHAAR_URL = String(process.env.SIGNZY_DIGILOCKER_GET_EAADHAAR_URL || '').trim();
@@ -892,6 +900,39 @@ let backendConsoleLogsTableReady = false;
 let backendConsoleLogsDbCircuitOpenUntil = 0;
 const BACKEND_CONSOLE_LOG_DB_ENABLED = String(process.env.BACKEND_CONSOLE_LOG_DB_ENABLED || 'true').trim().toLowerCase() !== 'false';
 const BACKEND_CONSOLE_LOG_DB_COOLDOWN_MS = Number.parseInt(process.env.BACKEND_CONSOLE_LOG_DB_COOLDOWN_MS || '60000', 10) || 60000;
+const FILE_LOGGING_ENABLED = String(process.env.FILE_LOGGING_ENABLED || 'false').trim().toLowerCase() === 'true';
+const LOG_SUPPRESSION_WINDOW_MS = Math.max(1000, Number.parseInt(process.env.LOG_SUPPRESSION_WINDOW_MS || '30000', 10) || 30000);
+const NOISY_LOG_SIGNATURE_TTL_MS = Math.max(1000, Number.parseInt(process.env.NOISY_LOG_SIGNATURE_TTL_MS || '120000', 10) || 120000);
+const noisyLogSignatures = new Map();
+
+function isWriteEpipeValue(value) {
+    if (!value) return false;
+    if (value instanceof Error) {
+        const message = String(value.message || '');
+        const stack = String(value.stack || '');
+        return /write\s+epipe/i.test(message) || /write\s+epipe/i.test(stack) || value.code === 'EPIPE';
+    }
+    const text = typeof value === 'string' ? value : JSON.stringify(serializeForFileLog(value));
+    return /write\s+epipe/i.test(String(text || ''));
+}
+
+function isWriteEpipeArgs(args = []) {
+    return Array.isArray(args) && args.some((item) => isWriteEpipeValue(item));
+}
+
+function shouldSuppressNoisyLog(level, args = []) {
+    if (!isWriteEpipeArgs(args)) return false;
+    const signature = `${level}:write-epipe`;
+    const now = Date.now();
+    const lastSeenAt = noisyLogSignatures.get(signature) || 0;
+    noisyLogSignatures.set(signature, now);
+    if (lastSeenAt && (now - lastSeenAt) < LOG_SUPPRESSION_WINDOW_MS) return true;
+
+    for (const [key, seenAt] of noisyLogSignatures.entries()) {
+        if ((now - seenAt) > NOISY_LOG_SIGNATURE_TTL_MS) noisyLogSignatures.delete(key);
+    }
+    return false;
+}
 
 function truncateLogValue(value, maxLength = 255) {
     if (value == null) return null;
@@ -1035,6 +1076,7 @@ const serializeForFileLog = (value, depth = 0) => {
 };
 
 const appendLineToDailyLog = (level, args) => {
+    if (!FILE_LOGGING_ENABLED) return;
     try {
         const timestamp = new Date().toISOString();
         const message = args
@@ -1108,21 +1150,25 @@ const logAaEvent = (event, details = {}) => {
 };
 
 console.log = (...args) => {
+    if (shouldSuppressNoisyLog('LOG', args)) return;
     appendLineToDailyLog('LOG', args);
     persistBackendConsoleLog('LOG', args);
     originalConsole.log(...args);
 };
 console.warn = (...args) => {
+    if (shouldSuppressNoisyLog('WARN', args)) return;
     appendLineToDailyLog('WARN', args);
     persistBackendConsoleLog('WARN', args);
     originalConsole.warn(...args);
 };
 console.error = (...args) => {
+    if (shouldSuppressNoisyLog('ERROR', args)) return;
     appendLineToDailyLog('ERROR', args);
     persistBackendConsoleLog('ERROR', args);
     originalConsole.error(...args);
 };
 console.info = (...args) => {
+    if (shouldSuppressNoisyLog('INFO', args)) return;
     appendLineToDailyLog('INFO', args);
     persistBackendConsoleLog('INFO', args);
     originalConsole.info(...args);
@@ -1426,6 +1472,7 @@ process.on('unhandledRejection', (reason) => {
 });
 
 process.on('uncaughtException', (error) => {
+    if (isWriteEpipeValue(error)) return;
     console.error('[SYSTEM_UNCAUGHT_EXCEPTION]', error);
 });
 
@@ -6168,6 +6215,21 @@ async function ensurePennyDropLogsTable() {
             failure_stage VARCHAR(64) NULL,
             reason VARCHAR(255) NULL,
             provider_reference_id VARCHAR(128) NULL,
+            provider_active VARCHAR(16) NULL,
+            provider_reason VARCHAR(255) NULL,
+            provider_name_match VARCHAR(32) NULL,
+            provider_mobile_match VARCHAR(32) NULL,
+            provider_name_match_score DECIMAL(5,4) NULL,
+            provider_bank_response VARCHAR(255) NULL,
+            provider_bank_rrn VARCHAR(128) NULL,
+            provider_bene_name VARCHAR(255) NULL,
+            provider_bene_mobile VARCHAR(20) NULL,
+            provider_bene_ifsc VARCHAR(11) NULL,
+            provider_ifsc_status VARCHAR(32) NULL,
+            provider_ifsc_bank_name VARCHAR(255) NULL,
+            provider_audit_nature VARCHAR(64) NULL,
+            provider_audit_value VARCHAR(128) NULL,
+            provider_audit_timestamp VARCHAR(64) NULL,
             request_payload JSON NULL,
             response_payload JSON NULL,
             ip_address VARCHAR(64) NULL,
@@ -6181,6 +6243,21 @@ async function ensurePennyDropLogsTable() {
         )
     `;
     await db.execute(sql);
+    await ensureTableColumn('penny_drop_logs', 'provider_active', 'VARCHAR(16) NULL');
+    await ensureTableColumn('penny_drop_logs', 'provider_reason', 'VARCHAR(255) NULL');
+    await ensureTableColumn('penny_drop_logs', 'provider_name_match', 'VARCHAR(32) NULL');
+    await ensureTableColumn('penny_drop_logs', 'provider_mobile_match', 'VARCHAR(32) NULL');
+    await ensureTableColumn('penny_drop_logs', 'provider_name_match_score', 'DECIMAL(5,4) NULL');
+    await ensureTableColumn('penny_drop_logs', 'provider_bank_response', 'VARCHAR(255) NULL');
+    await ensureTableColumn('penny_drop_logs', 'provider_bank_rrn', 'VARCHAR(128) NULL');
+    await ensureTableColumn('penny_drop_logs', 'provider_bene_name', 'VARCHAR(255) NULL');
+    await ensureTableColumn('penny_drop_logs', 'provider_bene_mobile', 'VARCHAR(20) NULL');
+    await ensureTableColumn('penny_drop_logs', 'provider_bene_ifsc', 'VARCHAR(11) NULL');
+    await ensureTableColumn('penny_drop_logs', 'provider_ifsc_status', 'VARCHAR(32) NULL');
+    await ensureTableColumn('penny_drop_logs', 'provider_ifsc_bank_name', 'VARCHAR(255) NULL');
+    await ensureTableColumn('penny_drop_logs', 'provider_audit_nature', 'VARCHAR(64) NULL');
+    await ensureTableColumn('penny_drop_logs', 'provider_audit_value', 'VARCHAR(128) NULL');
+    await ensureTableColumn('penny_drop_logs', 'provider_audit_timestamp', 'VARCHAR(64) NULL');
 }
 
 async function ensureFaceMatchLogsTable() {
@@ -11061,6 +11138,7 @@ registerBankVerificationRoutes(app, {
     SIGNZY_BANK_VERIFICATION_URL,
     SIGNZY_PENNY_DROP_URL,
     SIGNZY_BANK_VERIFICATION_AUTH_TOKEN,
+    SIGNZY_PENNY_DROP_AUTH_TOKEN,
     logBankVerificationEvent,
     logBankVerificationDetails,
     insertBankVerificationLog,

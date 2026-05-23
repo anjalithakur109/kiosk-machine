@@ -14,6 +14,7 @@ function registerBankVerificationRoutes(app, deps) {
     SIGNZY_BANK_VERIFICATION_URL,
     SIGNZY_PENNY_DROP_URL,
     SIGNZY_BANK_VERIFICATION_AUTH_TOKEN,
+    SIGNZY_PENNY_DROP_AUTH_TOKEN,
     logBankVerificationEvent,
     logBankVerificationDetails,
     insertBankVerificationLog,
@@ -38,6 +39,30 @@ function registerBankVerificationRoutes(app, deps) {
   ])
 
   const PENNY_DROP_COOLDOWN_DAYS = 15
+
+  function buildPennyDropResponseFields(result = {}) {
+    const bankTransfer = result?.bankTransfer || {}
+    const auditTrail = result?.auditTrail || {}
+    const ifscCodeData = result?.ifscCodeData || {}
+    return {
+      providerReferenceId: result?.signzyReferenceId || null,
+      providerActive: result?.active || null,
+      providerReason: result?.reason || null,
+      providerNameMatch: result?.nameMatch || null,
+      providerMobileMatch: result?.mobileMatch || null,
+      providerNameMatchScore: result?.nameMatchScore ?? null,
+      providerBankResponse: bankTransfer?.response || null,
+      providerBankRrn: bankTransfer?.bankRRN || auditTrail?.value || null,
+      providerBeneName: bankTransfer?.beneName || null,
+      providerBeneMobile: bankTransfer?.beneMobile || null,
+      providerBeneIfsc: bankTransfer?.beneIFSC || null,
+      providerIfscStatus: ifscCodeData?.status || null,
+      providerIfscBankName: ifscCodeData?.bankName || null,
+      providerAuditNature: auditTrail?.nature || null,
+      providerAuditValue: auditTrail?.value || null,
+      providerAuditTimestamp: auditTrail?.timestamp || null
+    }
+  }
 
   async function findRecentSuccessfulPennyDrop({ userId = null, mobileNumber = '', panNumber = '' } = {}) {
     const conditions = [`penny_drop_status IN ('VALID', 'SUCCESS')`, `created_at >= DATE_SUB(NOW(), INTERVAL ${PENNY_DROP_COOLDOWN_DAYS} DAY)`]
@@ -523,13 +548,15 @@ function registerBankVerificationRoutes(app, deps) {
     const panNumber = String(req.body?.panNumber || linkedUser?.pan_number || '').trim().toUpperCase() || null
     const userId = linkedUser?.id || null
     const userValidationStatus = linkedUser ? 'VALID_USER' : 'INVALID_USER'
+    const nameMatchScore = String(req.body?.nameMatchScore || '0.9').trim() || '0.9'
     const requestPayload = {
       beneficiaryAccount,
       beneficiaryIFSC,
       beneficiaryMobile,
       beneficiaryName,
       email,
-      nameFuzzy: true
+      nameFuzzy: 'true',
+      nameMatchScore
     }
 
     if (
@@ -696,7 +723,7 @@ function registerBankVerificationRoutes(app, deps) {
       })
     }
 
-    if (!SIGNZY_BANK_VERIFICATION_AUTH_TOKEN) {
+    if (!SIGNZY_PENNY_DROP_AUTH_TOKEN) {
       await insertPennyDropLog(req, {
         userId,
         mobileNumber: beneficiaryMobile,
@@ -708,11 +735,11 @@ function registerBankVerificationRoutes(app, deps) {
         userValidationStatus,
         pennyDropStatus: 'INVALID',
         failureStage: 'CONFIGURATION',
-        reason: 'Signzy bank verification token is not configured',
+        reason: 'Signzy penny drop token is not configured',
         requestPayload,
         responsePayload: {}
       })
-      return res.status(500).json({ success: false, message: 'Signzy bank verification token is not configured' })
+      return res.status(500).json({ success: false, message: 'Signzy penny drop token is not configured' })
     }
 
     try {
@@ -720,7 +747,8 @@ function registerBankVerificationRoutes(app, deps) {
         beneficiaryAccount,
         beneficiaryIFSC,
         beneficiaryName,
-        nameFuzzy: true
+        nameFuzzy: 'true',
+        nameMatchScore
       }
 
       if (beneficiaryMobile) pennyDropPayload.beneficiaryMobile = beneficiaryMobile
@@ -730,7 +758,7 @@ function registerBankVerificationRoutes(app, deps) {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: SIGNZY_BANK_VERIFICATION_AUTH_TOKEN
+          Authorization: SIGNZY_PENNY_DROP_AUTH_TOKEN
         },
         body: JSON.stringify(pennyDropPayload)
       })
@@ -780,7 +808,7 @@ function registerBankVerificationRoutes(app, deps) {
           pennyDropStatus: 'INVALID',
           failureStage: 'PROVIDER_HTTP',
           reason: pennyDropMessage,
-          providerReferenceId: pennyDropData?.result?.signzyReferenceId || null,
+          ...buildPennyDropResponseFields(pennyDropData?.result || {}),
           requestPayload,
           responsePayload: pennyDropData
         })
@@ -788,6 +816,7 @@ function registerBankVerificationRoutes(app, deps) {
       }
 
       const pennyDropResult = pennyDropData?.result || {}
+      const pennyDropResponseFields = buildPennyDropResponseFields(pennyDropResult)
       const pennyDropActive = String(pennyDropResult.active || '').toLowerCase() === 'yes'
       const finalMessage = pennyDropActive ? 'Penny drop completed successfully.' : (pennyDropResult.reason || 'Penny drop failed')
       logBankVerificationDetails('penny_drop_response', {
@@ -836,7 +865,7 @@ function registerBankVerificationRoutes(app, deps) {
         pennyDropStatus: pennyDropActive ? 'VALID' : 'INVALID',
         failureStage: pennyDropActive ? null : 'PROVIDER_RESPONSE',
         reason: finalMessage,
-        providerReferenceId: pennyDropResult.signzyReferenceId || null,
+        ...pennyDropResponseFields,
         requestPayload,
         responsePayload: pennyDropData
       })

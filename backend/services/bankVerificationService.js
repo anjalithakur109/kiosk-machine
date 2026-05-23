@@ -53,8 +53,8 @@ async function insertPennyDropLog(req, details = {}, { db, getClientIp }) {
   try {
     await db.execute(
       `INSERT INTO penny_drop_logs
-       (user_id, mobile_number, pan_number, account_number, ifsc_code, beneficiary_name, email, user_validation_status, penny_drop_status, failure_stage, reason, provider_reference_id, request_payload, response_payload, ip_address, user_agent)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (user_id, mobile_number, pan_number, account_number, ifsc_code, beneficiary_name, email, user_validation_status, penny_drop_status, failure_stage, reason, provider_reference_id, provider_active, provider_reason, provider_name_match, provider_mobile_match, provider_name_match_score, provider_bank_response, provider_bank_rrn, provider_bene_name, provider_bene_mobile, provider_bene_ifsc, provider_ifsc_status, provider_ifsc_bank_name, provider_audit_nature, provider_audit_value, provider_audit_timestamp, request_payload, response_payload, ip_address, user_agent)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         details.userId || null,
         details.mobileNumber || null,
@@ -68,6 +68,21 @@ async function insertPennyDropLog(req, details = {}, { db, getClientIp }) {
         details.failureStage || null,
         details.reason || null,
         details.providerReferenceId || null,
+        details.providerActive || null,
+        details.providerReason || null,
+        details.providerNameMatch || null,
+        details.providerMobileMatch || null,
+        Number.isFinite(Number(details.providerNameMatchScore)) ? Number(details.providerNameMatchScore) : null,
+        details.providerBankResponse || null,
+        details.providerBankRrn || null,
+        details.providerBeneName || null,
+        details.providerBeneMobile || null,
+        details.providerBeneIfsc || null,
+        details.providerIfscStatus || null,
+        details.providerIfscBankName || null,
+        details.providerAuditNature || null,
+        details.providerAuditValue || null,
+        details.providerAuditTimestamp || null,
         JSON.stringify(details.requestPayload || {}),
         JSON.stringify(details.responsePayload || {}),
         getClientIp(req),

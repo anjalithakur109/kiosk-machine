@@ -1772,7 +1772,26 @@ function LoanApplication() {
                     ? Math.max(5, resumeDisbursement ? 1 : (savedStep || 1))
                     : (resumeDisbursement ? 1 : savedStep || 1);
                 setStep(hydratedStep);
-                setFetchedData(savedState.fetchedData || null);
+                const savedAaStatus = savedState.fetchedData?.aaStatus || null;
+                const shouldClearHydratedAaArtifacts = !hasConfirmedAaVerificationSignal(savedAaStatus)
+                    && !hasConfirmedAaConsentSignal(savedAaStatus);
+                const sanitizedFetchedData = shouldClearHydratedAaArtifacts
+                    ? {
+                        ...(savedState.fetchedData || {}),
+                        aaStatus: {
+                            ...(savedState.fetchedData?.aaStatus || {}),
+                            status: SIMPLE_AA_STATUS.PENDING,
+                            phase: 'PENDING',
+                            hasFreshProfile: false,
+                            hasPushData: false,
+                            consentId: '',
+                            consentHandle: ''
+                        },
+                        camsProfile: null
+                    }
+                    : (savedState.fetchedData || null);
+
+                setFetchedData(sanitizedFetchedData);
                 setVerificationData(savedState.verificationData || DEFAULT_VERIFICATION_DATA);
                 setAadhaarFetchState(savedState.aadhaarFetchState
                     ? {
@@ -1851,12 +1870,9 @@ function LoanApplication() {
                     polling: false,
                     fetchingData: false
                 };
-                const savedAaStatus = savedState.fetchedData?.aaStatus || null;
-                const shouldClearHydratedAaArtifacts = !hasConfirmedAaVerificationSignal(savedAaStatus)
-                    && !hasConfirmedAaConsentSignal(savedAaStatus);
                 const resetStaleAaSession = shouldResetStaleAaSession({
                     aaStatus: savedAaStatus,
-                    camsProfile: savedState.fetchedData?.camsProfile || null,
+                    camsProfile: sanitizedFetchedData?.camsProfile || null,
                     moneyOneState: hydratedMoneyOneState
                 });
                 setMoneyOneState({

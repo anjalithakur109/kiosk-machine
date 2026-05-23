@@ -2069,11 +2069,12 @@ function LoanApplication() {
     );
     const hasFreshAaProfile = isWithinLast24Hours(fetchedData?.camsProfile?.createdAt);
     const hasRecoveredSalarySignal = Number(fetchedData?.currentOffer?.salaryAmount || 0) > 0;
-    const hasVerifiedAaData = isAaVerified({
+    const hasStrictAaVerified = isAaVerified({
         aaStatus: fetchedData?.aaStatus,
         hasFreshAaProfile,
         moneyOneState
-    }) || hasRecoveredSalarySignal;
+    });
+    const hasVerifiedAaData = hasStrictAaVerified || hasRecoveredSalarySignal;
     // Step 1 is a demo/indicative screen. Keep it fixed so backend offer decisions
     // only appear after AA verification on the later step.
     const offerDetailsPreviewAmount = OFFER_DETAILS_PREVIEW_MAX_AMOUNT;
@@ -3380,7 +3381,7 @@ function LoanApplication() {
                 accountFetchBlocked: resetStaleAaSession ? false : prev.accountFetchBlocked,
                 consentStartedAt: resetStaleAaSession ? '' : (prev.consentStartedAt || (data.aaStatus?.consentId ? new Date().toISOString() : '')),
                 lastStatusCheckAt: resetStaleAaSession ? '' : new Date().toISOString(),
-                nextStatusCheckAt: resetStaleAaSession ? '' : (step === 2 && !hasVerifiedAaData ? new Date(Date.now() + AA_STATUS_POLL_INTERVAL_MS).toISOString() : ''),
+                nextStatusCheckAt: resetStaleAaSession ? '' : (step === 2 && !hasStrictAaVerified ? new Date(Date.now() + AA_STATUS_POLL_INTERVAL_MS).toISOString() : ''),
                 session: resetStaleAaSession ? null : prev.session
             }));
 
@@ -3482,7 +3483,7 @@ function LoanApplication() {
             return;
         }
 
-        if (!hasVerifiedAaData) {
+        if (!hasStrictAaVerified) {
             aaVerifiedSyncRef.current = '';
             return;
         }
@@ -3500,7 +3501,7 @@ function LoanApplication() {
         refreshUserData({ withLoading: false });
     }, [
         step,
-        hasVerifiedAaData,
+        hasStrictAaVerified,
         fetchedData?.aaStatus?.consentId,
         fetchedData?.camsProfile?.createdAt,
         refreshUserData,
@@ -3547,7 +3548,7 @@ function LoanApplication() {
             hasBackendPendingAaState
         );
 
-        if (!shouldPollAaStatus || hasVerifiedAaData) {
+        if (!shouldPollAaStatus || hasStrictAaVerified) {
             stopAaStatusPolling();
             return;
         }
@@ -3566,7 +3567,7 @@ function LoanApplication() {
         moneyOneState.consentId,
         fetchedData?.aaStatus?.status,
         fetchedData?.aaStatus?.phase,
-        hasVerifiedAaData,
+        hasStrictAaVerified,
         refreshAaStatus,
         stopAaCompletionRefresh,
         stopAaStatusPolling
@@ -4058,7 +4059,7 @@ function LoanApplication() {
                 const pendingAaData = isAaBankDataPending({
                     aaStatus: fetchedData?.aaStatus,
                     moneyOneState: { ...moneyOneState, fetchingData: true },
-                    hasVerifiedAaData
+                    hasStrictAaVerified
                 });
 
                 if (pendingAaData) {
@@ -4116,7 +4117,7 @@ function LoanApplication() {
             moneyOneAutoFetchRef.current = '';
             return;
         }
-        if (hasVerifiedAaData || moneyOneState.fetchingData || moneyOneState.accounts.length > 0 || moneyOneState.accountFetchComplete) {
+        if (hasStrictAaVerified || moneyOneState.fetchingData || moneyOneState.accounts.length > 0 || moneyOneState.accountFetchComplete) {
             return;
         }
         if (moneyOneAutoFetchRef.current === moneyOneState.consentId) {
@@ -4130,7 +4131,7 @@ function LoanApplication() {
         moneyOneState.consentId,
         moneyOneState.fetchingData,
         moneyOneState.accounts.length,
-        hasVerifiedAaData,
+        hasStrictAaVerified,
         moneyOneState.accountFetchComplete,
         handleMoneyoneFetchAccountsEvent
     ]);
@@ -5796,7 +5797,7 @@ function LoanApplication() {
                         <form className="bank-form" onSubmit={handleBankDetailsSubmit} noValidate>
                             <div className="moneyone-panel">
                                 {(() => {
-                                    const aaVerifiedToday = hasVerifiedAaData;
+                                    const aaVerifiedToday = hasStrictAaVerified;
                                     const aaTrackingStartMs = moneyOneState.consentStartedAt
                                         ? new Date(moneyOneState.consentStartedAt).getTime()
                                         : 0;

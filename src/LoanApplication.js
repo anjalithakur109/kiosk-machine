@@ -5716,12 +5716,12 @@ function LoanApplication() {
                                         trackingElapsedSeconds
                                     });
                                     const aaPhase = String(fetchedData?.aaStatus?.phase || '').trim().toUpperCase();
-                                    const isAaDataPending = aaPhase === 'DATA_PENDING';
                                     const hasReusableConsentLink = Boolean(moneyOneState.redirectUrl);
                                     const hasPendingConsentSession = Boolean(moneyOneState.consentHandle || moneyOneState.consentId);
                                     const hasConfirmedConsent = Boolean(
                                         String(moneyOneState.consentId || fetchedData?.aaStatus?.consentId || '').trim()
                                     );
+                                    const isAaDataPending = aaPhase === 'DATA_PENDING' && hasConfirmedConsent;
                                     const isConsentAwaitingUserAction = !aaVerifiedToday
                                         && hasPendingConsentSession
                                         && !hasConfirmedConsent

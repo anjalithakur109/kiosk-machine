@@ -34,3 +34,4 @@ backend/scripts/setup-aws-webhook.sh
 backend/scripts/mark_loans_paid_closed.js
 docs/CODEX_PROJECT_MEMORY.md
 backend/scripts/delete-user-aa-data.js
+backend/scripts/_repair_fc202605231634079238.js

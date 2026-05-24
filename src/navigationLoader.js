@@ -46,7 +46,15 @@ export const useRouteEntryLoader = (fallbackMessage = 'Please wait...') => {
 export const FullPageLoader = ({ message = 'Please wait...' }) => (
     <div className="app-page-loader-overlay" aria-live="polite" aria-busy="true">
         <div className="app-page-loader-card">
-            <span className="app-page-loader-spinner" aria-hidden="true"></span>
+            <div className="app-page-loader-orbit" aria-hidden="true">
+                <span className="app-page-loader-core"></span>
+                <span className="app-page-loader-dot app-page-loader-dot--one"></span>
+                <span className="app-page-loader-dot app-page-loader-dot--two"></span>
+                <span className="app-page-loader-dot app-page-loader-dot--three"></span>
+            </div>
+            <div className="app-page-loader-progress" aria-hidden="true">
+                <span></span>
+            </div>
             <p>{message}</p>
         </div>
     </div>

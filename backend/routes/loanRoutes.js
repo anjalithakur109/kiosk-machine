@@ -869,12 +869,29 @@ function registerLoanRoutes(app, deps) {
 
   const shouldRegenerateSanctionLetterHtml = ({ html, renderRow } = {}) => {
     if (!hasMeaningfulSanctionLetterHtml(html)) return true
+    const htmlText = String(html || '')
+    const hasBorrowerAcceptedSignature = Boolean(
+      String(renderRow?.borrower_signature_data || '').trim()
+      && renderRow?.borrower_signature_signed_at
+    )
+
+    // Once borrower has signed and HTML is stored, preserve that exact accepted preview
+    // across view/download flows instead of rebuilding a different variant.
+    if (hasBorrowerAcceptedSignature) return false
 
     const processingFee = Number(renderRow?.processing_fee || 0)
     if (Number.isFinite(processingFee) && processingFee > 0) {
-      const hasZeroProcessingFeeText = /processing\s+fee\s+of\s+inr\s*0(?:\.0+)?/i.test(String(html || ''))
+      const hasZeroProcessingFeeText = /processing\s+fee\s+of\s+inr\s*0(?:\.0+)?/i.test(htmlText)
+        || /processing\s*fee[\s\S]{0,120}rs\.\s*0(?:\.0+)?/i.test(htmlText)
       if (hasZeroProcessingFeeText) return true
     }
+    const gstAmount = Number(renderRow?.gst_amount || 0)
+    if (Number.isFinite(gstAmount) && gstAmount > 0) {
+      const hasZeroGstText = /gst[\s\S]{0,120}rs\.\s*0(?:\.0+)?/i.test(htmlText)
+      if (hasZeroGstText) return true
+    }
+    const hasSignatoryImage = /<img\b[^>]*alt=(["'])Signatory signature\1[^>]*>/i.test(htmlText)
+    if (!hasSignatoryImage) return true
 
     const borrowerSignatureDataUri = String(renderRow?.borrower_signature_data || '').trim()
     if (!borrowerSignatureDataUri) return false
@@ -1203,7 +1220,10 @@ function registerLoanRoutes(app, deps) {
           ifscCode: renderRow.ifsc_code
         })
 
-        html = String(req.body?.html || sanctionLetter?.html || '').trim()
+        html = String(sanctionLetter?.html || '').trim()
+        if (String(req.body?.html || '').trim()) {
+          console.warn('[SANCTION_SIGNATURE] Ignoring client-provided sanction letter HTML; persisting server-rendered HTML', { loanId })
+        }
         if (html) {
           await db.execute(
             `UPDATE loan_journeys
@@ -1584,13 +1604,23 @@ function registerLoanRoutes(app, deps) {
   const loadLoanLedgerSnapshot = async (loanId) => loanLedgerService.loadLedgerSnapshot(loanId)
 
   const markLoanAsDisbursed = async ({ loan, loanId, productId, amount, referenceId, context = 'manual' }) => {
-    await db.execute(
+    let updateResult = await db.execute(
       `UPDATE loan_journeys
        SET stage = 'DISBURSED',
            disbursed_at = COALESCE(disbursed_at, NOW())
        WHERE loan_id = ?`,
       [loanId]
     )
+    if (!Number(updateResult?.affectedRows || 0)) {
+      await upsertLoanJourneyFromCollectionCase(loanId)
+      updateResult = await db.execute(
+        `UPDATE loan_journeys
+         SET stage = 'DISBURSED',
+             disbursed_at = COALESCE(disbursed_at, NOW())
+         WHERE loan_id = ?`,
+        [loanId]
+      )
+    }
     await refreshLoanOperationalState(loanId)
     if (typeof appendLoanLedgerEntry === 'function') {
       await appendLoanLedgerEntry({
@@ -1821,6 +1851,8 @@ function registerLoanRoutes(app, deps) {
           lj.gst_amount,
           cc.id AS collection_case_id,
           cc.status AS collection_status,
+          cc_case.disbursed_at AS collection_case_disbursed_at,
+          cc_case.due_date AS collection_case_due_date,
           JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.bucketCode')) AS bucket_code,
           JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.daysPastDue')) AS days_past_due,
           COALESCE(
@@ -1853,6 +1885,7 @@ function registerLoanRoutes(app, deps) {
            ) latest ON latest.loan_id = l1.loan_id AND latest.latest_id = l1.id
            WHERE l1.entry_type = 'COLLECTION_SNAPSHOT'
          ) cc ON cc.loan_id = lj.loan_id
+         LEFT JOIN collection_cases cc_case ON cc_case.loan_id = lj.loan_id
          WHERE (${conditions.join(' OR ')})
            AND lj.stage = 'DISBURSED'
          ORDER BY lj.created_at DESC, lj.id DESC`,
@@ -1905,9 +1938,9 @@ function registerLoanRoutes(app, deps) {
           lastPaymentAmount: ledgerSnapshot ? Math.max(0, Number(ledgerSnapshot.lastPaymentAmount || 0)) : 0,
           dueAmount: repaymentBreakdown.dueAmount,
           overpaidAmount: repaymentBreakdown.overpaidAmount,
-          disbursedAt: toNullableText(loan.collection_disbursed_at) || toNullableText(loan.disbursed_at) || repaymentBreakdown.disbursedAt || null,
-          repaymentDate: loan.repayment_date || loan.collection_due_date || null,
-          dueDate: loan.repayment_date || loan.collection_due_date || null,
+          disbursedAt: toNullableText(loan.collection_case_disbursed_at) || toNullableText(loan.collection_disbursed_at) || toNullableText(loan.disbursed_at) || repaymentBreakdown.disbursedAt || null,
+          repaymentDate: loan.collection_case_due_date || loan.collection_due_date || loan.repayment_date || null,
+          dueDate: loan.collection_case_due_date || loan.collection_due_date || loan.repayment_date || null,
           stage: loan.stage || null,
           collectionStatus: loan.collection_status || null,
           collectionCaseId: loan.collection_case_id || null,

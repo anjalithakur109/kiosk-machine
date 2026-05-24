@@ -67,6 +67,15 @@ function createLoanLedgerService({
     return `${year}-${month}-${day}`
   }
 
+  const formatDateForDmy = (value) => {
+    const date = safeDateFromRepaymentDate(value)
+    if (!date) return null
+    const day = String(date.getDate()).padStart(2, '0')
+    const month = String(date.getMonth() + 1).padStart(2, '0')
+    const year = String(date.getFullYear())
+    return `${day}-${month}-${year}`
+  }
+
   const calculateDaysPastDue = (repaymentDate) => {
     const dueDate = safeDateFromRepaymentDate(repaymentDate)
     if (!dueDate) return 0
@@ -356,6 +365,7 @@ function createLoanLedgerService({
       `SELECT lj.id, lj.loan_id, lj.user_id, lj.repayment_date, lj.stage,
               lj.sanctioned_amount, lj.total_interest_charge, lj.total_repayment_amount,
               lj.processing_fee, lj.gst_amount, lj.final_disbursement,
+              lj.customer_name, lj.mobile_number, lj.pan_number, lj.aadhaar_last4, lj.disbursed_at,
               lj.payment_status AS existing_payment_status,
               lj.last_payment_at AS existing_last_payment_at,
               lj.closed_at AS existing_closed_at
@@ -425,8 +435,12 @@ function createLoanLedgerService({
       const collectionMobileNumber = collectionMeta.mobileNumber || loan.mobile_number || null
       const collectionPanNumber = collectionMeta.panNumber || loan.pan_number || null
       const collectionAadhaarLast4 = collectionMeta.aadhaarLast4 || loan.aadhaar_last4 || null
-      const collectionDisbursedAt = collectionMeta.disbursedAt || loan.disbursed_at || null
+      const collectionDisbursedAt = collectionMeta.disbursedAt
+        || loan.disbursed_at
+        || ledgerSnapshot?.latestDisbursal?.createdAt
+        || null
       const collectionDueDate = formatDateForDb(repaymentDate)
+      const canonicalRepaymentDate = formatDateForDmy(collectionDueDate)
       const bucketCode = collectionMeta.bucketCode || buildBucketCode(daysPastDue)
       const disbursedAmount = safeNumber(collectionMeta.disbursedAmount || loan.final_disbursement || loan.sanctioned_amount)
 
@@ -444,6 +458,7 @@ function createLoanLedgerService({
                mobile_number = COALESCE(?, mobile_number),
                pan_number = COALESCE(?, pan_number),
                aadhaar_last4 = COALESCE(?, aadhaar_last4),
+               disbursed_at = COALESCE(?, disbursed_at),
                disbursed_amount = ?,
                sanctioned_amount = ?,
                interest_amount = ?,
@@ -463,6 +478,7 @@ function createLoanLedgerService({
             collectionMobileNumber,
             collectionPanNumber,
             collectionAadhaarLast4,
+            collectionDisbursedAt,
             isDisbursedLoan ? disbursedAmount : 0,
             sanctionedAmount,
             isDisbursedLoan ? totalInterestCharge : 0,
@@ -545,14 +561,46 @@ function createLoanLedgerService({
           principalOutstanding,
           interestOutstanding,
           chargesOutstanding,
+          disbursedAt: collectionDisbursedAt,
+          dueDate: collectionDueDate,
           disbursedAmount,
           sanctionedAmount,
           totalInterestCharge,
           lateInterestAccrued,
+          // Backward-compatible aliases for older readers.
           collectionDueDate,
           collectionStatus
         }
       })
+
+      // Canonicalize date fields across loan_journeys from collection snapshot source.
+      const currentRepaymentDbDate = formatDateForDb(loan.repayment_date)
+      // Freeze repayment_date once a loan is DISBURSED.
+      // For disbursed loans we only allow a one-time backfill when the field is empty.
+      const shouldUpdateRepaymentDate = Boolean(canonicalRepaymentDate)
+        && (
+          isDisbursedLoan
+            ? !currentRepaymentDbDate
+            : (!currentRepaymentDbDate || currentRepaymentDbDate !== collectionDueDate)
+        )
+      if (collectionDisbursedAt || shouldUpdateRepaymentDate) {
+        await db.execute(
+          `UPDATE loan_journeys
+           SET disbursed_at = COALESCE(disbursed_at, ?),
+               repayment_date = CASE
+                 WHEN ? THEN ?
+                 ELSE repayment_date
+               END,
+               updated_at = CURRENT_TIMESTAMP
+           WHERE loan_id = ?`,
+          [
+            collectionDisbursedAt,
+            shouldUpdateRepaymentDate ? 1 : 0,
+            canonicalRepaymentDate,
+            normalizedLoanId
+          ]
+        )
+      }
     }
 
     await rebuildPaymentAllocationsForLoan(normalizedLoanId)

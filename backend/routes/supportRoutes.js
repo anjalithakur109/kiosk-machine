@@ -1128,7 +1128,13 @@ function registerSupportRoutes(app, deps) {
           await db.execute(`DELETE FROM sanction_letter_links WHERE loan_id = ?`, [loanId])
           await db.execute(`DELETE FROM collection_cases WHERE loan_id = ?`, [loanId])
           await db.execute(`DELETE FROM loan_ledger_entries WHERE loan_id = ?`, [loanId])
-          await db.execute(`DELETE FROM loan_journeys WHERE loan_id = ?`, [loanId])
+          await db.execute(
+            `UPDATE loan_journeys
+             SET stage = 'APPLICATION_CLEARED',
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE loan_id = ?`,
+            [loanId]
+          )
           incompleteLoanCleanup = { loanId, stage: loanStage, cleared: true }
         } else if (loanRow) {
           incompleteLoanCleanup = { loanId, stage: loanStage || null, cleared: false }

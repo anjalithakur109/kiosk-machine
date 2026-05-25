@@ -245,7 +245,7 @@ function registerAuthRoutes(app, deps) {
               sanction_letter_html, sanction_letter_sent_at, created_at
        FROM loan_journeys
        WHERE (user_id = ? OR mobile_number = ?)
-         AND (UPPER(COALESCE(stage, '')) = 'DISBURSED' OR (sanction_letter_html IS NOT NULL AND TRIM(sanction_letter_html) <> ''))
+         AND UPPER(COALESCE(stage, '')) = 'DISBURSED'
        ORDER BY created_at DESC, id DESC
        LIMIT 10`,
       [userId || null, mobile]
@@ -261,7 +261,7 @@ function registerAuthRoutes(app, deps) {
          FROM sanction_letter_documents sld
          INNER JOIN loan_journeys lj ON lj.loan_id = sld.loan_id
          WHERE (sld.user_id = ? OR lj.user_id = ?)
-           AND (UPPER(COALESCE(lj.stage, '')) = 'DISBURSED' OR (sld.sanction_letter_html IS NOT NULL AND TRIM(sld.sanction_letter_html) <> ''))
+           AND UPPER(COALESCE(lj.stage, '')) = 'DISBURSED'
          ORDER BY sld.updated_at DESC, sld.id DESC
          LIMIT 1`,
         [userId || null, userId || null]

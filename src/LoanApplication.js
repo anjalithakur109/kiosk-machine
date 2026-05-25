@@ -1259,7 +1259,7 @@ const sanitizeHydratedLoanJourney = (loanJourney, { resumeDisbursement = false }
     };
 };
 
-const resolveLoanJourneyBankDetails = (loanJourney, fetchedData) => {
+const resolveLoanJourneyBankDetails = (loanJourney, fetchedData, manualBankDetails = null) => {
     const journeySnapshot = loanJourney
         || fetchedData?.latestLoanJourney
         || fetchedData?.latest_loan_journey
@@ -1292,23 +1292,43 @@ const resolveLoanJourneyBankDetails = (loanJourney, fetchedData) => {
         || camsProfile?.accountLast4
         || ''
     ).replace(/\D/g, '').slice(-4);
+    const manualBankName = String(
+        manualBankDetails?.bankName
+        || manualBankDetails?.bank_name
+        || ''
+    ).trim();
+    const manualIfsc = String(
+        manualBankDetails?.ifscCode
+        || manualBankDetails?.ifsc_code
+        || ''
+    ).trim().toUpperCase();
+    const manualAccountNumber = String(
+        manualBankDetails?.accountNumber
+        || manualBankDetails?.account_number
+        || ''
+    ).replace(/\D/g, '').trim();
+    const manualAccountLast4 = String(
+        manualBankDetails?.accountLast4
+        || manualBankDetails?.account_last4
+        || manualAccountNumber
+    ).replace(/\D/g, '').slice(-4);
     const derivedBankNameFromIfsc = resolveBankNameFromIfsc(
-        loanJourneyIfsc || suggestedIfsc || camsProfile?.ifscCode || savedBankSuggestion?.ifscCode || ''
+        loanJourneyIfsc || manualIfsc || suggestedIfsc || camsProfile?.ifscCode || savedBankSuggestion?.ifscCode || ''
     );
 
     return {
-        bankName: loanJourneyBankName || suggestedBankName || derivedBankNameFromIfsc || '',
-        ifscCode: loanJourneyIfsc || suggestedIfsc || '',
-        accountNumber: loanJourneyAccountNumber || suggestedAccountNumber || '',
-        accountLast4: loanJourneyAccountLast4 || suggestedAccountLast4 || ''
+        bankName: loanJourneyBankName || manualBankName || suggestedBankName || derivedBankNameFromIfsc || '',
+        ifscCode: loanJourneyIfsc || manualIfsc || suggestedIfsc || '',
+        accountNumber: loanJourneyAccountNumber || manualAccountNumber || suggestedAccountNumber || '',
+        accountLast4: loanJourneyAccountLast4 || manualAccountLast4 || suggestedAccountLast4 || ''
     };
 };
 
-const hasRenderableBankJourneyDetails = (loanJourney, fetchedData, savedBankSuggestion = null) => {
+const hasRenderableBankJourneyDetails = (loanJourney, fetchedData, savedBankSuggestion = null, manualBankDetails = null) => {
     const details = resolveLoanJourneyBankDetails(loanJourney, {
         ...fetchedData,
         savedBankSuggestion: savedBankSuggestion || fetchedData?.savedBankSuggestion || fetchedData?.saved_bank_suggestion || null
-    });
+    }, manualBankDetails);
     return Boolean(
         details.ifscCode
         && details.ifscCode !== '--'
@@ -4229,7 +4249,7 @@ function LoanApplication() {
             setStep(8);
             return;
         }
-        if (!hasRenderableBankJourneyDetails(loanJourney, fetchedData, savedBankSuggestion)) {
+        if (!hasRenderableBankJourneyDetails(loanJourney, fetchedData, savedBankSuggestion, bankDetails)) {
             setPennyDropStatus({ started: false, completed: false, message: 'Bank details are missing.' });
             showPopup('Bank details are missing or not fully loaded. Please refresh the journey and continue again.', 'error');
             return;
@@ -4241,7 +4261,7 @@ function LoanApplication() {
             setLoading(true);
             try {
                 const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
-                const resolvedJourneyBankDetails = resolveLoanJourneyBankDetails(loanJourney, { ...fetchedData, savedBankSuggestion });
+                const resolvedJourneyBankDetails = resolveLoanJourneyBankDetails(loanJourney, { ...fetchedData, savedBankSuggestion }, bankDetails);
                 const beneficiaryAccount = String(bankDetails.accountNumber || resolvedJourneyBankDetails.accountNumber || '').trim();
                 const beneficiaryIFSC = String(bankDetails.ifscCode || resolvedJourneyBankDetails.ifscCode || '').trim().toUpperCase();
                 const resolvedIdentity = getResolvedVerifiedIdentity({
@@ -5336,7 +5356,7 @@ function LoanApplication() {
             showPopup('Please provide the consent before moving to Penny Drop.', 'error');
             return;
         }
-        if (!hasRenderableBankJourneyDetails(loanJourney, fetchedData, savedBankSuggestion)) {
+        if (!hasRenderableBankJourneyDetails(loanJourney, fetchedData, savedBankSuggestion, bankDetails)) {
             showPopup('Bank details are missing or not fully loaded. Please refresh the journey and continue again.', 'error');
             return;
         }
@@ -5414,8 +5434,8 @@ function LoanApplication() {
         || loanJourney?.sanctionLetterHtml
         || ''
     ).trim();
-    const resolvedLoanJourneyBankDetails = resolveLoanJourneyBankDetails(loanJourney, { ...fetchedData, savedBankSuggestion });
-    const hasRenderableJourneyBankDetails = hasRenderableBankJourneyDetails(loanJourney, fetchedData, savedBankSuggestion);
+    const resolvedLoanJourneyBankDetails = resolveLoanJourneyBankDetails(loanJourney, { ...fetchedData, savedBankSuggestion }, bankDetails);
+    const hasRenderableJourneyBankDetails = hasRenderableBankJourneyDetails(loanJourney, fetchedData, savedBankSuggestion, bankDetails);
     const resolvedSanctionDate = String(
         loanJourney?.sanctionDate
         || loanJourney?.sanction_date

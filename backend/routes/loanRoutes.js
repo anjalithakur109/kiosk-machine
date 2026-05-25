@@ -202,16 +202,18 @@ function registerLoanRoutes(app, deps) {
     )
     const sanctionDate = sanctionRows[0]?.generated_at || collectionCase.updated_at || new Date()
 
-    const userRows = Number.isFinite(Number(collectionCase.user_id))
+    const candidateUserId = Number(collectionCase.user_id)
+    const userRows = Number.isFinite(candidateUserId)
       ? await db.query(
         `SELECT id, email, pan_number, full_name
          FROM users
          WHERE id = ?
          LIMIT 1`,
-        [Number(collectionCase.user_id)]
+        [candidateUserId]
       )
       : []
     const user = userRows[0] || null
+    const resolvedUserId = Number.isFinite(Number(user?.id)) ? Number(user.id) : null
 
     const sanctionedAmount = Math.max(0, Number(collectionCase.sanctioned_amount || 0))
     const finalDisbursement = Math.max(0, Number(collectionCase.disbursed_amount || 0))
@@ -270,7 +272,7 @@ function registerLoanRoutes(app, deps) {
          updated_at = NOW()`,
       [
         normalizedLoanId,
-        Number.isFinite(Number(collectionCase.user_id)) ? Number(collectionCase.user_id) : null,
+        resolvedUserId,
         mobileNumber,
         email,
         panNumber,

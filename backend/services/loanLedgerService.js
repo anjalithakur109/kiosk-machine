@@ -187,16 +187,18 @@ function createLoanLedgerService({
     )
     const sanctionDate = sanctionRows[0]?.generated_at || application?.applied_at || new Date()
 
-    const userRows = Number.isFinite(Number(collectionCase.user_id || application?.user_id))
+    const candidateUserId = Number(collectionCase.user_id || application?.user_id)
+    const userRows = Number.isFinite(candidateUserId)
       ? await db.query(
-        `SELECT email, pan_number, full_name
+        `SELECT id, email, pan_number, full_name
          FROM users
          WHERE id = ?
          LIMIT 1`,
-        [Number(collectionCase.user_id || application?.user_id)]
+        [candidateUserId]
       )
       : []
     const user = userRows[0] || null
+    const resolvedUserId = Number.isFinite(Number(user?.id)) ? Number(user.id) : null
 
     const sanctionedAmount = safeNumber(collectionCase.sanctioned_amount || application?.loan_amount)
     const disbursedAmount = safeNumber(collectionCase.disbursed_amount || sanctionedAmount)
@@ -250,7 +252,7 @@ function createLoanLedgerService({
          updated_at = NOW()`,
       [
         normalizedLoanId,
-        Number.isFinite(Number(collectionCase.user_id || application?.user_id)) ? Number(collectionCase.user_id || application?.user_id) : null,
+        resolvedUserId,
         normalizedMobileNumber,
         normalizedEmail,
         normalizedPanNumber,
@@ -403,11 +405,11 @@ function createLoanLedgerService({
 
     const successfulPayments = await db.query(
       `SELECT
-          COALESCE(lle.payment_transaction_id, pt.id) AS ledger_event_id,
+          pt.id AS payment_transaction_id,
           lle.reference_id AS txnid,
           lle.amount
        FROM loan_ledger_entries lle
-       LEFT JOIN payment_transactions pt
+       INNER JOIN payment_transactions pt
          ON pt.txnid = lle.reference_id
         AND pt.loan_id = lle.loan_id
        WHERE lle.loan_id = ?
@@ -423,7 +425,7 @@ function createLoanLedgerService({
     let remainingPenalty = safeNumber(loan.penalty_amount)
 
     for (const payment of successfulPayments) {
-      const paymentTransactionId = Number(payment.ledger_event_id || 0)
+      const paymentTransactionId = Number(payment.payment_transaction_id || 0)
       if (!paymentTransactionId) {
         continue
       }
@@ -433,7 +435,7 @@ function createLoanLedgerService({
       const interestAllocation = Math.min(remaining, remainingInterest)
       if (interestAllocation > 0) {
         allocations.push({
-          paymentLedgerEventId: payment.ledger_event_id,
+          paymentLedgerEventId: payment.payment_transaction_id,
           paymentTransactionId,
           loanId: normalizedLoanId,
           allocationType: 'INTEREST',
@@ -447,7 +449,7 @@ function createLoanLedgerService({
       const principalAllocation = Math.min(remaining, remainingPrincipal)
       if (principalAllocation > 0) {
         allocations.push({
-          paymentLedgerEventId: payment.ledger_event_id,
+          paymentLedgerEventId: payment.payment_transaction_id,
           paymentTransactionId,
           loanId: normalizedLoanId,
           allocationType: 'PRINCIPAL',
@@ -461,7 +463,7 @@ function createLoanLedgerService({
       const penaltyAllocation = Math.min(remaining, remainingPenalty)
       if (penaltyAllocation > 0) {
         allocations.push({
-          paymentLedgerEventId: payment.ledger_event_id,
+          paymentLedgerEventId: payment.payment_transaction_id,
           paymentTransactionId,
           loanId: normalizedLoanId,
           allocationType: 'PENALTY',
@@ -474,7 +476,7 @@ function createLoanLedgerService({
 
       if (remaining > 0) {
         allocations.push({
-          paymentLedgerEventId: payment.ledger_event_id,
+          paymentLedgerEventId: payment.payment_transaction_id,
           paymentTransactionId,
           loanId: normalizedLoanId,
           allocationType: 'EXTRA',
@@ -512,7 +514,9 @@ function createLoanLedgerService({
     }
 
     for (const payment of successfulPayments) {
-      const paymentAllocations = allocations.filter((allocation) => allocation.paymentLedgerEventId === payment.ledger_event_id)
+      const paymentTransactionId = Number(payment.payment_transaction_id || 0)
+      if (!paymentTransactionId) continue
+      const paymentAllocations = allocations.filter((allocation) => allocation.paymentLedgerEventId === paymentTransactionId)
       for (const allocation of paymentAllocations) {
         await recordLedgerEntry({
           loanId: normalizedLoanId,
@@ -522,8 +526,8 @@ function createLoanLedgerService({
           direction: 'CREDIT',
           amount: allocation.amount,
           referenceType: 'PAYMENT_TRANSACTION',
-          referenceId: allocation.txnid || payment.txnid || String(payment.ledger_event_id),
-          paymentTransactionId: payment.ledger_event_id,
+          referenceId: allocation.txnid || payment.txnid || String(paymentTransactionId),
+          paymentTransactionId,
           status: 'SUCCESS',
           sourceTable: 'payment_allocations',
           metadata: {

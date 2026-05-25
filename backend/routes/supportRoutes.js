@@ -1425,11 +1425,15 @@ function registerSupportRoutes(app, deps) {
 
           const beneficiaryAccount = String(requestPayload?.beneficiaryAccount || '').replace(/\D/g, '')
           const beneficiaryIFSC = String(bankVerificationRows[0].ifsc_code || requestPayload?.beneficiaryIFSC || '').trim().toUpperCase()
-          if (beneficiaryAccount && beneficiaryIFSC) {
+          const accountLast4 = String(
+            bankVerificationRows[0].account_last4
+            || (beneficiaryAccount ? beneficiaryAccount.slice(-4) : '')
+          ).replace(/\D/g, '').slice(-4)
+          if (beneficiaryIFSC || accountLast4) {
             savedBankSuggestion = {
-              accountNumber: beneficiaryAccount,
-              accountLast4: beneficiaryAccount.slice(-4),
-              ifscCode: beneficiaryIFSC,
+              accountNumber: beneficiaryAccount || null,
+              accountLast4: accountLast4 || null,
+              ifscCode: beneficiaryIFSC || null,
               beneficiaryName: String(bankVerificationRows[0].beneficiary_name || '').trim() || null,
               verifiedAt: bankVerificationRows[0].created_at || null
             }
@@ -1809,8 +1813,8 @@ function registerSupportRoutes(app, deps) {
                 totalRepaymentAmount: isDisbursedJourney ? toPositiveNumber(latestLoanJourneyRow.total_repayment_amount ?? latestLoanJourneyRow.totalRepaymentAmount) : null,
                 repaymentDate: isDisbursedJourney ? (latestLoanJourneyRow.repayment_date || null) : null,
                 bankName: latestLoanJourneyRow.bank_name || null,
-                ifscCode: latestLoanJourneyRow.ifsc_code || null,
-                accountLast4: latestLoanJourneyRow.account_last4 || null,
+                ifscCode: latestLoanJourneyRow.ifsc_code || savedBankSuggestion?.ifscCode || null,
+                accountLast4: latestLoanJourneyRow.account_last4 || savedBankSuggestion?.accountLast4 || null,
                 sanctionDate: latestLoanJourneyRow.sanction_letter_sent_at || null,
                 productCode: latestLoanJourneyRow.product_code || null,
                 createdAt: latestLoanJourneyRow.created_at || null,

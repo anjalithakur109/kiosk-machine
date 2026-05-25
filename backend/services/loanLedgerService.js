@@ -17,6 +17,51 @@ function createLoanLedgerService({
   }
 
   const safeNumber = (value) => Math.max(0, Number(value || 0))
+  const toCleanText = (value, { maxLength = 255, upper = false, digitsOnly = false } = {}) => {
+    let text = ''
+    if (Buffer.isBuffer(value)) {
+      text = value.toString('utf8')
+    } else if (value == null) {
+      text = ''
+    } else {
+      text = String(value)
+    }
+    text = text
+      .replace(/\u0000/g, '')
+      .replace(/[^\x20-\x7E]/g, '')
+      .trim()
+    if (digitsOnly) {
+      text = text.replace(/\D/g, '')
+    }
+    if (upper) {
+      text = text.toUpperCase()
+    }
+    if (Number.isFinite(Number(maxLength)) && Number(maxLength) > 0) {
+      text = text.slice(0, Number(maxLength))
+    }
+    return text || null
+  }
+  const normalizeEmail = (value) => {
+    const text = toCleanText(value, { maxLength: 255 })
+    if (!text) return null
+    const lower = text.toLowerCase()
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lower) ? lower : null
+  }
+  const normalizePanNumber = (value) => {
+    const text = toCleanText(value, { maxLength: 10, upper: true })
+    if (!text) return null
+    return /^[A-Z]{5}[0-9]{4}[A-Z]$/.test(text) ? text : null
+  }
+  const normalizeAadhaarLast4 = (value) => {
+    const text = toCleanText(value, { digitsOnly: true, maxLength: 16 })
+    if (!text || text.length < 4) return null
+    return text.slice(-4)
+  }
+  const normalizeMobileNumber = (value) => {
+    const text = toCleanText(value, { digitsOnly: true, maxLength: 15 })
+    if (!text || text.length < 10) return null
+    return text
+  }
   const recordLedgerEntry = async (entry = {}) => {
     if (typeof appendLoanLedgerEntry !== 'function') return null
     try {
@@ -169,6 +214,12 @@ function createLoanLedgerService({
       : 30
     const repaymentDate = formatDateForDmy(dueDate)
 
+    const normalizedMobileNumber = normalizeMobileNumber(collectionCase.mobile_number)
+    const normalizedEmail = normalizeEmail(user?.email)
+    const normalizedPanNumber = normalizePanNumber(collectionCase.pan_number || user?.pan_number)
+    const normalizedAadhaarLast4 = normalizeAadhaarLast4(collectionCase.aadhaar_last4)
+    const normalizedCustomerName = toCleanText(collectionCase.customer_name || user?.full_name, { maxLength: 255 })
+
     await db.execute(
       `INSERT INTO loan_journeys
        (loan_id, user_id, mobile_number, email, pan_number, aadhaar_last4, stage,
@@ -199,16 +250,16 @@ function createLoanLedgerService({
       [
         normalizedLoanId,
         Number.isFinite(Number(collectionCase.user_id || application?.user_id)) ? Number(collectionCase.user_id || application?.user_id) : null,
-        String(collectionCase.mobile_number || '').trim() || null,
-        String(user?.email || '').trim().toLowerCase() || null,
-        String(collectionCase.pan_number || user?.pan_number || '').trim().toUpperCase() || null,
-        String(collectionCase.aadhaar_last4 || '').trim() || null,
+        normalizedMobileNumber,
+        normalizedEmail,
+        normalizedPanNumber,
+        normalizedAadhaarLast4,
         'DISBURSEMENT_READY',
         sanctionedAmount,
         inferredProcessingFee,
         inferredGst,
         disbursedAmount,
-        String(collectionCase.customer_name || user?.full_name || '').trim() || null,
+        normalizedCustomerName,
         tenureDays,
         tenureDays,
         interestAmount,

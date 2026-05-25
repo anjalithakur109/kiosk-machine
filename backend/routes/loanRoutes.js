@@ -123,6 +123,47 @@ function registerLoanRoutes(app, deps) {
     const yyyy = String(date.getFullYear())
     return `${dd}-${mm}-${yyyy}`
   }
+  const toCleanText = (value, { maxLength = 255, upper = false, digitsOnly = false } = {}) => {
+    let text = ''
+    if (Buffer.isBuffer(value)) {
+      text = value.toString('utf8')
+    } else if (value == null) {
+      text = ''
+    } else {
+      text = String(value)
+    }
+    text = text
+      .replace(/\u0000/g, '')
+      .replace(/[^\x20-\x7E]/g, '')
+      .trim()
+    if (digitsOnly) text = text.replace(/\D/g, '')
+    if (upper) text = text.toUpperCase()
+    if (Number.isFinite(Number(maxLength)) && Number(maxLength) > 0) {
+      text = text.slice(0, Number(maxLength))
+    }
+    return text || null
+  }
+  const normalizeEmail = (value) => {
+    const text = toCleanText(value, { maxLength: 255 })
+    if (!text) return null
+    const lower = text.toLowerCase()
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lower) ? lower : null
+  }
+  const normalizePanNumber = (value) => {
+    const text = toCleanText(value, { maxLength: 10, upper: true })
+    if (!text) return null
+    return /^[A-Z]{5}[0-9]{4}[A-Z]$/.test(text) ? text : null
+  }
+  const normalizeAadhaarLast4 = (value) => {
+    const text = toCleanText(value, { digitsOnly: true, maxLength: 16 })
+    if (!text || text.length < 4) return null
+    return text.slice(-4)
+  }
+  const normalizeMobileNumber = (value) => {
+    const text = toCleanText(value, { digitsOnly: true, maxLength: 15 })
+    if (!text || text.length < 10) return null
+    return text
+  }
 
   const MIN_EARLY_REPAYMENT_INTEREST_DAYS = 7
   const DEFAULT_DAILY_INTEREST_RATE = 0.01
@@ -193,11 +234,11 @@ function registerLoanRoutes(app, deps) {
     const disbursedAt = null
     const stage = 'DISBURSEMENT_READY'
     const paymentStatus = 'PENDING'
-    const customerName = String(collectionCase.customer_name || user?.full_name || '').trim() || null
-    const mobileNumber = String(collectionCase.mobile_number || '').trim() || null
-    const email = String(user?.email || '').trim().toLowerCase() || null
-    const panNumber = String(collectionCase.pan_number || user?.pan_number || '').trim().toUpperCase() || null
-    const aadhaarLast4 = String(collectionCase.aadhaar_last4 || '').trim() || null
+    const customerName = toCleanText(collectionCase.customer_name || user?.full_name, { maxLength: 255 })
+    const mobileNumber = normalizeMobileNumber(collectionCase.mobile_number)
+    const email = normalizeEmail(user?.email)
+    const panNumber = normalizePanNumber(collectionCase.pan_number || user?.pan_number)
+    const aadhaarLast4 = normalizeAadhaarLast4(collectionCase.aadhaar_last4)
 
     await db.execute(
       `INSERT INTO loan_journeys

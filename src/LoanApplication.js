@@ -5293,7 +5293,8 @@ function LoanApplication() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     loanId: loanJourney.loanId,
-                    signatureDataUrl
+                    signatureDataUrl,
+                    html: resolvedSanctionLetterHtml
                 })
             });
             const data = await response.json().catch(() => ({}));

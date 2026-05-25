@@ -912,27 +912,8 @@ function registerLoanRoutes(app, deps) {
   const shouldRegenerateSanctionLetterHtml = ({ html, renderRow } = {}) => {
     if (!hasMeaningfulSanctionLetterHtml(html)) return true
     const htmlText = String(html || '')
-    const normalizeAmountText = (value) => {
-      const amount = Number(value || 0)
-      if (!Number.isFinite(amount) || amount <= 0) return []
-      const rounded = Math.round(amount)
-      return Array.from(new Set([
-        String(rounded),
-        rounded.toLocaleString('en-IN'),
-        rounded.toLocaleString('en-US')
-      ])).filter(Boolean)
-    }
-    const hasAnyAmountText = (amount) => normalizeAmountText(amount).some((variant) => htmlText.includes(variant))
     const processingFee = Number(renderRow?.processing_fee || 0)
     const gstAmount = Number(renderRow?.gst_amount || 0)
-    const finalDisbursement = Number(renderRow?.final_disbursement || 0)
-    const totalRepaymentAmount = Number(renderRow?.total_repayment_amount || 0)
-
-    // Keep HTML in sync with edited journey financials, even after signature acceptance.
-    if (processingFee > 0 && !hasAnyAmountText(processingFee)) return true
-    if (gstAmount > 0 && !hasAnyAmountText(gstAmount)) return true
-    if (finalDisbursement > 0 && !hasAnyAmountText(finalDisbursement)) return true
-    if (totalRepaymentAmount > 0 && !hasAnyAmountText(totalRepaymentAmount)) return true
 
     const hasBorrowerAcceptedSignature = Boolean(
       String(renderRow?.borrower_signature_data || '').trim()
@@ -1189,6 +1170,7 @@ function registerLoanRoutes(app, deps) {
   app.post('/api/loan-journey/borrower-signature', async (req, res) => {
     const loanId = String(req.body?.loanId || '').trim()
     const signatureDataUrl = String(req.body?.signatureDataUrl || '').trim()
+    const clientPreviewHtml = String(req.body?.html || '').trim()
 
     if (!loanId) {
       return res.status(400).json({ success: false, message: 'loanId is required' })
@@ -1282,10 +1264,7 @@ function registerLoanRoutes(app, deps) {
           ifscCode: renderRow.ifsc_code
         })
 
-        html = String(sanctionLetter?.html || '').trim()
-        if (String(req.body?.html || '').trim()) {
-          console.warn('[SANCTION_SIGNATURE] Ignoring client-provided sanction letter HTML; persisting server-rendered HTML', { loanId })
-        }
+        html = clientPreviewHtml || String(sanctionLetter?.html || '').trim()
         if (html) {
           await db.execute(
             `UPDATE loan_journeys

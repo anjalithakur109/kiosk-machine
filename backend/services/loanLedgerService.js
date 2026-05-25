@@ -100,6 +100,136 @@ function createLoanLedgerService({
     return Math.max(storedTotalRepayment, sanctionedAmount + totalInterestCharge)
   }
 
+  const ensureLoanJourneyExists = async (loanId) => {
+    const normalizedLoanId = String(loanId || '').trim()
+    if (!normalizedLoanId) return null
+
+    const existingRows = await db.query(
+      `SELECT loan_id
+       FROM loan_journeys
+       WHERE loan_id = ?
+       LIMIT 1`,
+      [normalizedLoanId]
+    )
+    if (existingRows[0]?.loan_id) return existingRows[0]
+
+    const collectionRows = await db.query(
+      `SELECT loan_id, user_id, mobile_number, customer_name, pan_number, aadhaar_last4,
+              sanctioned_amount, disbursed_amount, interest_amount, due_date, disbursed_at
+       FROM collection_cases
+       WHERE loan_id = ?
+       LIMIT 1`,
+      [normalizedLoanId]
+    )
+    const collectionCase = collectionRows[0] || null
+    if (!collectionCase) return null
+
+    const applicationRows = await db.query(
+      `SELECT user_id, loan_amount, applied_at
+       FROM loan_applications
+       WHERE loan_id = ?
+       LIMIT 1`,
+      [normalizedLoanId]
+    )
+    const application = applicationRows[0] || null
+    const sanctionRows = await db.query(
+      `SELECT generated_at
+       FROM sanction_letter_documents
+       WHERE loan_id = ?
+       ORDER BY id DESC
+       LIMIT 1`,
+      [normalizedLoanId]
+    )
+    const sanctionDate = sanctionRows[0]?.generated_at || application?.applied_at || new Date()
+
+    const userRows = Number.isFinite(Number(collectionCase.user_id || application?.user_id))
+      ? await db.query(
+        `SELECT email, pan_number, full_name
+         FROM users
+         WHERE id = ?
+         LIMIT 1`,
+        [Number(collectionCase.user_id || application?.user_id)]
+      )
+      : []
+    const user = userRows[0] || null
+
+    const sanctionedAmount = safeNumber(collectionCase.sanctioned_amount || application?.loan_amount)
+    const disbursedAmount = safeNumber(collectionCase.disbursed_amount || sanctionedAmount)
+    const interestAmount = safeNumber(collectionCase.interest_amount)
+    const totalRepaymentAmount = sanctionedAmount + interestAmount
+    const inferredAdminFeeTotal = Math.max(0, sanctionedAmount - disbursedAmount)
+    const inferredProcessingFee = inferredAdminFeeTotal > 0 ? Math.round(inferredAdminFeeTotal / 1.18) : 0
+    const inferredGst = Math.max(0, inferredAdminFeeTotal - inferredProcessingFee)
+
+    const disbursedAt = null
+    const dueDate = safeDateFromRepaymentDate(collectionCase.due_date)
+    const disbursedDate = safeDateFromRepaymentDate(application?.applied_at || collectionCase.disbursed_at)
+    const tenureDays = dueDate && disbursedDate
+      ? Math.max(1, Math.round((dueDate.getTime() - disbursedDate.getTime()) / (24 * 60 * 60 * 1000)))
+      : 30
+    const repaymentDate = formatDateForDmy(dueDate)
+
+    await db.execute(
+      `INSERT INTO loan_journeys
+       (loan_id, user_id, mobile_number, email, pan_number, aadhaar_last4, stage,
+        sanctioned_amount, processing_fee, gst_amount, final_disbursement,
+        customer_name, tenure_days, selected_tenure_days, total_interest_charge, total_repayment_amount,
+        repayment_date, disbursed_at, payment_status, sanction_letter_sent_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), NOW())
+       ON DUPLICATE KEY UPDATE
+         user_id = VALUES(user_id),
+         mobile_number = VALUES(mobile_number),
+         email = COALESCE(VALUES(email), email),
+         pan_number = COALESCE(VALUES(pan_number), pan_number),
+         aadhaar_last4 = COALESCE(VALUES(aadhaar_last4), aadhaar_last4),
+         stage = VALUES(stage),
+         sanctioned_amount = VALUES(sanctioned_amount),
+         processing_fee = VALUES(processing_fee),
+         gst_amount = VALUES(gst_amount),
+         final_disbursement = VALUES(final_disbursement),
+         customer_name = COALESCE(VALUES(customer_name), customer_name),
+         tenure_days = VALUES(tenure_days),
+         selected_tenure_days = VALUES(selected_tenure_days),
+         total_interest_charge = VALUES(total_interest_charge),
+         total_repayment_amount = VALUES(total_repayment_amount),
+         repayment_date = VALUES(repayment_date),
+         disbursed_at = COALESCE(VALUES(disbursed_at), disbursed_at),
+         payment_status = VALUES(payment_status),
+         updated_at = NOW()`,
+      [
+        normalizedLoanId,
+        Number.isFinite(Number(collectionCase.user_id || application?.user_id)) ? Number(collectionCase.user_id || application?.user_id) : null,
+        String(collectionCase.mobile_number || '').trim() || null,
+        String(user?.email || '').trim().toLowerCase() || null,
+        String(collectionCase.pan_number || user?.pan_number || '').trim().toUpperCase() || null,
+        String(collectionCase.aadhaar_last4 || '').trim() || null,
+        'DISBURSEMENT_READY',
+        sanctionedAmount,
+        inferredProcessingFee,
+        inferredGst,
+        disbursedAmount,
+        String(collectionCase.customer_name || user?.full_name || '').trim() || null,
+        tenureDays,
+        tenureDays,
+        interestAmount,
+        totalRepaymentAmount,
+        repaymentDate,
+        disbursedAt,
+        'PENDING',
+        sanctionDate
+      ]
+    )
+
+    const repairedRows = await db.query(
+      `SELECT loan_id
+       FROM loan_journeys
+       WHERE loan_id = ?
+       LIMIT 1`,
+      [normalizedLoanId]
+    )
+    return repairedRows[0] || null
+  }
+
   const loadLedgerSnapshot = async (loanId) => {
     const normalizedLoanId = String(loanId || '').trim()
     if (!normalizedLoanId) return null
@@ -361,6 +491,8 @@ function createLoanLedgerService({
     const normalizedLoanId = String(loanId || '').trim()
     if (!normalizedLoanId) return null
 
+    await ensureLoanJourneyExists(normalizedLoanId)
+
     const rows = await db.query(
       `SELECT lj.id, lj.loan_id, lj.user_id, lj.repayment_date, lj.stage,
               lj.sanctioned_amount, lj.total_interest_charge, lj.total_repayment_amount,
@@ -397,7 +529,11 @@ function createLoanLedgerService({
         : 'PAID'
 
     const loanTotalRepaymentAmount = expectedRepaymentAmount
-    const isDisbursedLoan = String(loan.stage || '').trim().toUpperCase() === 'DISBURSED'
+    const loanStage = String(loan.stage || '').trim().toUpperCase()
+    const isDisbursedLoan = loanStage === 'DISBURSED'
+      || Boolean(loan.disbursed_at)
+      || Boolean(ledgerSnapshot?.latestDisbursal)
+      || Boolean(ledgerSnapshot?.latestCollection)
     const shouldMaintainCollectionCase = Boolean(ledgerSnapshot?.latestCollection)
       || isDisbursedLoan
       || totalPaid > 0
@@ -619,16 +755,30 @@ function createLoanLedgerService({
 
   const syncEligibleLoanStates = async () => {
     const rows = await db.query(
-      `SELECT loan_id
-       FROM loan_journeys
-       WHERE stage IN ('SUMMARY_CONFIRMED', 'DISBURSEMENT_READY', 'DISBURSED')
-          OR EXISTS (
-            SELECT 1
-            FROM loan_ledger_entries lle
-            WHERE lle.loan_id = loan_journeys.loan_id
-              AND lle.entry_type = 'PAYMENT_EVENT'
-              AND lle.status = 'SUCCESS'
-          )`
+      `SELECT DISTINCT loan_id
+       FROM (
+         SELECT loan_id
+         FROM loan_journeys
+         WHERE stage IN ('SUMMARY_CONFIRMED', 'DISBURSEMENT_READY', 'DISBURSED')
+            OR EXISTS (
+              SELECT 1
+              FROM loan_ledger_entries lle
+              WHERE lle.loan_id = loan_journeys.loan_id
+                AND lle.entry_type = 'PAYMENT_EVENT'
+                AND lle.status = 'SUCCESS'
+            )
+         UNION
+         SELECT cc.loan_id
+         FROM collection_cases cc
+         WHERE cc.loan_id IS NOT NULL
+           AND COALESCE(cc.loan_id, '') <> ''
+         UNION
+         SELECT la.loan_id
+         FROM loan_applications la
+         WHERE la.application_status = 'DISBURSED'
+           AND la.loan_id IS NOT NULL
+           AND COALESCE(la.loan_id, '') <> ''
+       ) eligible_loans`
     )
 
     const results = []

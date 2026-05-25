@@ -151,6 +151,15 @@ function registerLoanRoutes(app, deps) {
     )
     const collectionCase = collectionRows[0]
     if (!collectionCase) return null
+    const sanctionRows = await db.query(
+      `SELECT generated_at
+       FROM sanction_letter_documents
+       WHERE loan_id = ?
+       ORDER BY id DESC
+       LIMIT 1`,
+      [normalizedLoanId]
+    )
+    const sanctionDate = sanctionRows[0]?.generated_at || collectionCase.updated_at || new Date()
 
     const userRows = Number.isFinite(Number(collectionCase.user_id))
       ? await db.query(
@@ -181,20 +190,8 @@ function registerLoanRoutes(app, deps) {
       Number(collectionCase.total_outstanding || 0)
     )
     const repaymentDate = toDdMmYyyy(collectionCase.due_date) || null
-    let disbursedAt = toNullableText(collectionCase.disbursed_at) || null
-    if (!disbursedAt) {
-      const disbursalRows = await db.query(
-        `SELECT created_at
-         FROM loan_ledger_entries
-         WHERE loan_id = ?
-           AND entry_type = 'DISBURSAL'
-         ORDER BY id DESC
-         LIMIT 1`,
-        [normalizedLoanId]
-      )
-      disbursedAt = toNullableText(disbursalRows[0]?.created_at) || null
-    }
-    const stage = 'DISBURSED'
+    const disbursedAt = null
+    const stage = 'DISBURSEMENT_READY'
     const paymentStatus = 'PENDING'
     const customerName = String(collectionCase.customer_name || user?.full_name || '').trim() || null
     const mobileNumber = String(collectionCase.mobile_number || '').trim() || null
@@ -248,7 +245,8 @@ function registerLoanRoutes(app, deps) {
         totalRepaymentAmount,
         repaymentDate,
         disbursedAt,
-        paymentStatus
+        paymentStatus,
+        sanctionDate
       ]
     )
     await refreshLoanOperationalState(normalizedLoanId)
@@ -3721,6 +3719,12 @@ function registerLoanRoutes(app, deps) {
       )
       const loan = loanRows[0] || ensuredLoan
       const currentStage = String(loan.stage || '').trim().toUpperCase()
+      if (currentStage === 'DISBURSED') {
+        return res.json({
+          success: true,
+          message: 'Loan is already marked as disbursed'
+        })
+      }
       if (!['SUMMARY_CONFIRMED', 'DISBURSEMENT_READY'].includes(currentStage)) {
         return res.status(409).json({
           success: false,

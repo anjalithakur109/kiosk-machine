@@ -246,7 +246,7 @@ function registerLoanRoutes(app, deps) {
         sanctioned_amount, processing_fee, gst_amount, final_disbursement,
         customer_name, tenure_days, selected_tenure_days, total_interest_charge, total_repayment_amount,
         repayment_date, disbursed_at, payment_status, sanction_letter_sent_at, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), NOW())
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
        ON DUPLICATE KEY UPDATE
          user_id = VALUES(user_id),
          mobile_number = VALUES(mobile_number),
@@ -266,6 +266,7 @@ function registerLoanRoutes(app, deps) {
          repayment_date = VALUES(repayment_date),
          disbursed_at = COALESCE(VALUES(disbursed_at), disbursed_at),
          payment_status = VALUES(payment_status),
+         sanction_letter_sent_at = COALESCE(VALUES(sanction_letter_sent_at), sanction_letter_sent_at),
          updated_at = NOW()`,
       [
         normalizedLoanId,

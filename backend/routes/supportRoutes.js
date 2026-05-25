@@ -1272,8 +1272,10 @@ function registerSupportRoutes(app, deps) {
           [user.id, mobile, user.email || '']
         )
         const latestLoanJourneyRows = await db.query(
-          `SELECT loan_id, stage, payment_status, disbursed_at, closed_at, sanctioned_amount, total_repayment_amount,
-                  repayment_date, selected_tenure_days, tenure_days, sanction_letter_sent_at, created_at, updated_at
+          `SELECT loan_id, stage, payment_status, disbursed_at, closed_at, sanctioned_amount, processing_fee, gst_amount,
+                  final_disbursement, total_interest_charge, total_repayment_amount, repayment_date,
+                  bank_name, account_last4, ifsc_code, product_code,
+                  selected_tenure_days, tenure_days, sanction_letter_sent_at, created_at, updated_at
            FROM loan_journeys
            WHERE (user_id = ? OR mobile_number = ?)
            ORDER BY created_at DESC, id DESC
@@ -1806,6 +1808,9 @@ function registerSupportRoutes(app, deps) {
                 totalInterestCharge: isDisbursedJourney ? toPositiveNumber(latestLoanJourneyRow.total_interest_charge ?? latestLoanJourneyRow.totalInterestCharge) : null,
                 totalRepaymentAmount: isDisbursedJourney ? toPositiveNumber(latestLoanJourneyRow.total_repayment_amount ?? latestLoanJourneyRow.totalRepaymentAmount) : null,
                 repaymentDate: isDisbursedJourney ? (latestLoanJourneyRow.repayment_date || null) : null,
+                bankName: latestLoanJourneyRow.bank_name || null,
+                ifscCode: latestLoanJourneyRow.ifsc_code || null,
+                accountLast4: latestLoanJourneyRow.account_last4 || null,
                 sanctionDate: latestLoanJourneyRow.sanction_letter_sent_at || null,
                 productCode: latestLoanJourneyRow.product_code || null,
                 createdAt: latestLoanJourneyRow.created_at || null,

@@ -99,6 +99,38 @@ async function runWithConnection(databaseName, operation, sql, params) {
     }
 }
 
+function extractDeleteTargetAndWhere(sql) {
+    const raw = String(sql || '').trim();
+    const match = raw.match(/^DELETE\s+FROM\s+`?([a-zA-Z0-9_]+)`?\s+WHERE\s+([\s\S]+)$/i);
+    if (!match) return null;
+    return {
+        table: String(match[1] || '').trim().toLowerCase(),
+        whereSql: String(match[2] || '').trim()
+    };
+}
+
+async function enforceDeleteGuards(databaseName, sql, params) {
+    const parsed = extractDeleteTargetAndWhere(sql);
+    if (!parsed) return;
+
+    // Hard guard: never allow deleting DISBURSED loan journeys.
+    if (parsed.table === 'loan_journeys') {
+        const disbursedRows = await runWithConnection(
+            databaseName,
+            'query',
+            `SELECT COUNT(*) AS c
+             FROM loan_journeys
+             WHERE (${parsed.whereSql})
+               AND UPPER(COALESCE(stage, '')) = 'DISBURSED'`,
+            params
+        );
+        const disbursedCount = Number(disbursedRows?.[0]?.c || 0);
+        if (disbursedCount > 0) {
+            throw new Error('Safety guard: DELETE blocked on loan_journeys for DISBURSED loan(s). Use a non-destructive flow.');
+        }
+    }
+}
+
 function createPoolForDatabase(databaseName) {
     const dbHost = String(process.env.DB_HOST || '').trim();
     const dbUser = String(process.env.DB_USER || '').trim();
@@ -159,6 +191,7 @@ function getPool() {
 module.exports = {
     execute: async (sql, params) => {
         try {
+            await enforceDeleteGuards(process.env.DB_NAME, sql, params);
             return await runWithConnection(process.env.DB_NAME, 'execute', sql, params);
         } catch (error) {
             logDbError('Execute', error, sql);
@@ -175,6 +208,7 @@ module.exports = {
     },
     executeOnDatabase: async (databaseName, sql, params) => {
         try {
+            await enforceDeleteGuards(databaseName, sql, params);
             return await runWithConnection(databaseName, 'execute', sql, params);
         } catch (error) {
             logDbError(`Execute:${databaseName}`, error, sql);

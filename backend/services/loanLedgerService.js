@@ -212,7 +212,7 @@ function createLoanLedgerService({
     const dueDate = safeDateFromRepaymentDate(collectionCase.due_date)
     const disbursedDate = safeDateFromRepaymentDate(application?.applied_at || collectionCase.disbursed_at)
     const tenureDays = dueDate && disbursedDate
-      ? Math.max(1, Math.round((dueDate.getTime() - disbursedDate.getTime()) / (24 * 60 * 60 * 1000)))
+      ? Math.max(1, Math.round((dueDate.getTime() - disbursedDate.getTime()) / (24 * 60 * 60 * 1000)) + 1)
       : 30
     const repaymentDate = formatDateForDmy(dueDate)
 
@@ -235,17 +235,17 @@ function createLoanLedgerService({
          email = COALESCE(VALUES(email), email),
          pan_number = COALESCE(VALUES(pan_number), pan_number),
          aadhaar_last4 = COALESCE(VALUES(aadhaar_last4), aadhaar_last4),
-         stage = VALUES(stage),
-         sanctioned_amount = VALUES(sanctioned_amount),
-         processing_fee = VALUES(processing_fee),
-         gst_amount = VALUES(gst_amount),
-         final_disbursement = VALUES(final_disbursement),
+         stage = CASE WHEN UPPER(COALESCE(stage, '')) = 'DISBURSED' THEN stage ELSE VALUES(stage) END,
+         sanctioned_amount = CASE WHEN UPPER(COALESCE(stage, '')) = 'DISBURSED' THEN sanctioned_amount ELSE VALUES(sanctioned_amount) END,
+         processing_fee = CASE WHEN UPPER(COALESCE(stage, '')) = 'DISBURSED' THEN processing_fee ELSE VALUES(processing_fee) END,
+         gst_amount = CASE WHEN UPPER(COALESCE(stage, '')) = 'DISBURSED' THEN gst_amount ELSE VALUES(gst_amount) END,
+         final_disbursement = CASE WHEN UPPER(COALESCE(stage, '')) = 'DISBURSED' THEN final_disbursement ELSE VALUES(final_disbursement) END,
          customer_name = COALESCE(VALUES(customer_name), customer_name),
-         tenure_days = VALUES(tenure_days),
-         selected_tenure_days = VALUES(selected_tenure_days),
-         total_interest_charge = VALUES(total_interest_charge),
-         total_repayment_amount = VALUES(total_repayment_amount),
-         repayment_date = VALUES(repayment_date),
+         tenure_days = CASE WHEN UPPER(COALESCE(stage, '')) = 'DISBURSED' THEN tenure_days ELSE VALUES(tenure_days) END,
+         selected_tenure_days = CASE WHEN UPPER(COALESCE(stage, '')) = 'DISBURSED' THEN selected_tenure_days ELSE VALUES(selected_tenure_days) END,
+         total_interest_charge = CASE WHEN UPPER(COALESCE(stage, '')) = 'DISBURSED' THEN total_interest_charge ELSE VALUES(total_interest_charge) END,
+         total_repayment_amount = CASE WHEN UPPER(COALESCE(stage, '')) = 'DISBURSED' THEN total_repayment_amount ELSE VALUES(total_repayment_amount) END,
+         repayment_date = CASE WHEN UPPER(COALESCE(stage, '')) = 'DISBURSED' THEN repayment_date ELSE VALUES(repayment_date) END,
          disbursed_at = COALESCE(VALUES(disbursed_at), disbursed_at),
          payment_status = VALUES(payment_status),
          sanction_letter_sent_at = COALESCE(VALUES(sanction_letter_sent_at), sanction_letter_sent_at),
@@ -325,6 +325,7 @@ function createLoanLedgerService({
        FROM loan_ledger_entries
        WHERE loan_id = ?
          AND entry_type = 'DISBURSAL'
+         AND status = 'SUCCESS'
        ORDER BY created_at DESC, id DESC
        LIMIT 1`,
       [normalizedLoanId]
@@ -586,9 +587,16 @@ function createLoanLedgerService({
 
     const loanTotalRepaymentAmount = expectedRepaymentAmount
     const loanStage = String(loan.stage || '').trim().toUpperCase()
+    const disbursalMetadata = ledgerSnapshot?.latestDisbursal?.metadata || {}
+    const disbursalAmountFromLedger = safeNumber(
+      ledgerSnapshot?.latestDisbursal?.amount
+      || disbursalMetadata.disbursedAmount
+      || disbursalMetadata.finalDisbursement
+    )
+    const hasSuccessfulDisbursal = disbursalAmountFromLedger > 0
     const isDisbursedLoan = loanStage === 'DISBURSED'
       || Boolean(loan.disbursed_at)
-      || Boolean(ledgerSnapshot?.latestDisbursal)
+      || hasSuccessfulDisbursal
       || Boolean(ledgerSnapshot?.latestCollection)
     const shouldMaintainCollectionCase = Boolean(ledgerSnapshot?.latestCollection)
       || isDisbursedLoan
@@ -612,8 +620,11 @@ function createLoanLedgerService({
     )
 
     if (shouldMaintainCollectionCase) {
+      const latestCollectionStatus = String(ledgerSnapshot?.latestCollection?.status || '').trim().toUpperCase()
       const collectionStatus = isDisbursedLoan
-        ? (ledgerSnapshot?.latestCollection?.status || (
+        ? ((latestCollectionStatus && latestCollectionStatus !== 'WAITING_ON_CUSTOMER')
+          ? latestCollectionStatus
+          : (
             dueAmount > 0
               ? 'OPEN'
               : (paymentStatus === 'OVERPAID' ? 'CLOSED' : 'RESOLVED')
@@ -634,7 +645,12 @@ function createLoanLedgerService({
       const collectionDueDate = formatDateForDb(repaymentDate)
       const canonicalRepaymentDate = formatDateForDmy(collectionDueDate)
       const bucketCode = collectionMeta.bucketCode || buildBucketCode(daysPastDue)
-      const disbursedAmount = safeNumber(collectionMeta.disbursedAmount || loan.final_disbursement || loan.sanctioned_amount)
+      const disbursedAmount = safeNumber(
+        collectionMeta.disbursedAmount
+        || disbursalAmountFromLedger
+        || loan.final_disbursement
+        || loan.sanctioned_amount
+      )
 
       if (ledgerSnapshot?.latestCollection) {
         await db.execute(
@@ -655,7 +671,7 @@ function createLoanLedgerService({
                sanctioned_amount = ?,
                interest_amount = ?,
                penalty_amount = ?,
-               due_date = ?,
+               due_date = COALESCE(?, due_date),
                updated_at = CURRENT_TIMESTAMP
            WHERE loan_id = ?`,
           [
@@ -706,7 +722,7 @@ function createLoanLedgerService({
              pan_number = VALUES(pan_number),
              aadhaar_last4 = VALUES(aadhaar_last4),
              disbursed_at = VALUES(disbursed_at),
-             due_date = VALUES(due_date),
+             due_date = COALESCE(VALUES(due_date), due_date),
              sanctioned_amount = VALUES(sanctioned_amount),
              disbursed_amount = VALUES(disbursed_amount),
              interest_amount = VALUES(interest_amount),

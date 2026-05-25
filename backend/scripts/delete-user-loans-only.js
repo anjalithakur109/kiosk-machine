@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /*
- * Delete only loan-related data for a user by mobile number.
- * This script NEVER deletes from `users`.
+ * Soft-clear loan-related data for a user by mobile number.
+ * This script NEVER deletes from `users`, and does not run hard DELETEs.
  *
  * Usage:
  *   node backend/scripts/delete-user-loans-only.js --mobile 8986566181 --dry-run
@@ -116,7 +116,27 @@ function buildLoanWhere({ mobile, userIds, loanIds }, columns, options = {}) {
   return { whereSql: clauses.join(' OR '), params };
 }
 
-async function runDelete(table, whereSql, params, mode) {
+function buildSoftUpdate(table, columns) {
+  const updates = [];
+
+  // Generic soft-delete markers.
+  if (columns.has('deleted_at')) updates.push('deleted_at = CURRENT_TIMESTAMP');
+  if (columns.has('is_deleted')) updates.push('is_deleted = 1');
+  if (columns.has('deleted')) updates.push('deleted = 1');
+  if (columns.has('updated_at')) updates.push('updated_at = CURRENT_TIMESTAMP');
+
+  // Table-specific safe clears.
+  if (table === 'loan_journeys' && columns.has('stage')) {
+    updates.push("stage = 'APPLICATION_CLEARED'");
+  }
+  if (table === 'loan_application_progress' && columns.has('status')) {
+    updates.push("status = 'CLEARED'");
+  }
+
+  return updates;
+}
+
+async function runSoftDelete(table, whereSql, params, mode, columns) {
   const exists = await tableExists(table);
   if (!exists) {
     return { table, skipped: true, reason: 'table_missing' };
@@ -130,15 +150,24 @@ async function runDelete(table, whereSql, params, mode) {
   }
 
   if (mode === 'dry-run') {
-    return { table, before, deleted: 0, after: before, dryRun: true };
+    const updates = buildSoftUpdate(table, columns);
+    if (!updates.length) {
+      return { table, before, affected: 0, after: before, dryRun: true, skipped: true, reason: 'soft_delete_not_supported' };
+    }
+    return { table, before, affected: before, after: before, dryRun: true, updates };
   }
 
-  const deleteSql = `DELETE FROM ${quoted(table)} WHERE ${whereSql}`;
-  const deleteResult = await db.execute(deleteSql, params);
-  const deleted = Number(deleteResult?.affectedRows || 0);
+  const updates = buildSoftUpdate(table, columns);
+  if (!updates.length) {
+    return { table, before, affected: 0, after: before, skipped: true, reason: 'soft_delete_not_supported' };
+  }
+
+  const updateSql = `UPDATE ${quoted(table)} SET ${updates.join(', ')} WHERE ${whereSql}`;
+  const updateResult = await db.execute(updateSql, params);
+  const affected = Number(updateResult?.affectedRows || 0);
   const afterRows = await db.query(countSql, params);
   const after = Number(afterRows?.[0]?.c || 0);
-  return { table, before, deleted, after };
+  return { table, before, affected, after, updates };
 }
 
 async function main() {
@@ -192,7 +221,7 @@ async function main() {
     }
     try {
       // eslint-disable-next-line no-await-in-loop
-      const result = await runDelete(rule.table, where.whereSql, where.params, mode);
+      const result = await runSoftDelete(rule.table, where.whereSql, where.params, mode, columns);
       results.push(result);
     } catch (error) {
       results.push({
@@ -211,11 +240,11 @@ async function main() {
 
   const summary = results.reduce((acc, item) => {
     acc.before += Number(item.before || 0);
-    acc.deleted += Number(item.deleted || 0);
+    acc.affected += Number(item.affected || 0);
     acc.after += Number(item.after || 0);
     if (item.error) acc.errors += 1;
     return acc;
-  }, { before: 0, deleted: 0, after: 0, errors: 0 });
+  }, { before: 0, affected: 0, after: 0, errors: 0 });
 
   // eslint-disable-next-line no-console
   console.log(JSON.stringify({

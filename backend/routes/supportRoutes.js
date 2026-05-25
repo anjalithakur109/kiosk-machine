@@ -1121,8 +1121,55 @@ function registerSupportRoutes(app, deps) {
         )
         const loanRow = loanRows[0] || null
         const loanStage = String(loanRow?.stage || '').trim().toUpperCase()
+        const disbursedEvidenceRows = await db.query(
+          `SELECT
+             EXISTS(
+               SELECT 1
+               FROM loan_journeys lj
+               WHERE lj.loan_id = ?
+                 AND (
+                   UPPER(COALESCE(lj.stage, '')) = 'DISBURSED'
+                   OR lj.disbursed_at IS NOT NULL
+                 )
+             ) AS has_journey_disbursed,
+             EXISTS(
+               SELECT 1
+               FROM loan_applications la
+               WHERE la.loan_id = ?
+                 AND UPPER(COALESCE(la.application_status, '')) = 'DISBURSED'
+             ) AS has_application_disbursed,
+             EXISTS(
+               SELECT 1
+               FROM collection_cases cc
+               WHERE cc.loan_id = ?
+                 AND UPPER(COALESCE(cc.status, '')) IN ('DISBURSED', 'OPEN', 'ACTIVE', 'RESOLVED', 'CLOSED')
+             ) AS has_collection_case,
+             EXISTS(
+               SELECT 1
+               FROM loan_ledger_entries lle
+               WHERE lle.loan_id = ?
+                 AND UPPER(COALESCE(lle.entry_type, '')) = 'DISBURSAL'
+                 AND UPPER(COALESCE(lle.status, '')) = 'SUCCESS'
+             ) AS has_ledger_disbursal`,
+          [loanId, loanId, loanId, loanId]
+        )
+        const disbursedEvidence = disbursedEvidenceRows[0] || {}
+        const hasDisbursalEvidence = [
+          Number(disbursedEvidence.has_journey_disbursed || 0) > 0,
+          Number(disbursedEvidence.has_application_disbursed || 0) > 0,
+          Number(disbursedEvidence.has_collection_case || 0) > 0,
+          Number(disbursedEvidence.has_ledger_disbursal || 0) > 0
+        ].some(Boolean)
 
-        if (loanRow && loanStage && loanStage !== 'DISBURSED') {
+        if (hasDisbursalEvidence) {
+          incompleteLoanCleanup = {
+            loanId,
+            stage: loanStage || null,
+            cleared: false,
+            blocked: true,
+            reason: 'disbursed_evidence_found'
+          }
+        } else if (loanRow && loanStage && loanStage !== 'DISBURSED') {
           await db.execute(`DELETE FROM sanction_letter_documents WHERE loan_id = ?`, [loanId])
           await db.execute(`DELETE FROM sanction_letter_links WHERE loan_id = ?`, [loanId])
           await db.execute(`DELETE FROM collection_cases WHERE loan_id = ?`, [loanId])

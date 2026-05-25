@@ -225,6 +225,20 @@ function buildSanctionLetterDocHtml({
     footerBannerSrc = SANCTION_LETTER_FOOTER_BANNER_DATA_URI,
     signatorySignatureSrc = SANCTION_LETTER_SIGNATURE_DATA_URI
 }) {
+    const parseAmountLike = (value) => {
+        const normalized = String(value == null ? '' : value).replace(/[^0-9.]/g, '');
+        const parsed = Number(normalized);
+        return Number.isFinite(parsed) ? parsed : 0;
+    };
+    const principalAmountNumeric = parseAmountLike(principalAmountText);
+    const processingFeeNumeric = parseAmountLike(processingFeeAmountText);
+    const fallbackProcessingFeeNumeric = principalAmountNumeric > 0 ? Math.round(principalAmountNumeric * PROCESSING_FEE_RATE) : 0;
+    const effectiveProcessingFeeNumeric = processingFeeNumeric > 0 ? processingFeeNumeric : fallbackProcessingFeeNumeric;
+    const effectiveProcessingFeeAmountText = Number(effectiveProcessingFeeNumeric || 0).toLocaleString('en-IN', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+    });
+
     const resolvedHeaderLogoSrc = String(headerLogoSrc || '').trim();
     const resolvedFooterBannerSrc = String(footerBannerSrc || '').trim();
     const resolvedSignatorySignatureSrc = String(signatorySignatureSrc || '').trim();
@@ -298,7 +312,7 @@ function buildSanctionLetterDocHtml({
                 </tr>
                 <tr>
                     <td style="padding:7px 8px;border:1px solid #808080;">Processing Fee</td>
-                    <td style="padding:7px 8px;border:1px solid #808080;">The lender will charge a processing fee of INR ${processingFeeAmountText} ( 10 % exclusive of GST ).</td>
+                    <td style="padding:7px 8px;border:1px solid #808080;">The lender will charge a processing fee of INR ${effectiveProcessingFeeAmountText} ( 10 % exclusive of GST ).</td>
                 </tr>
                 <tr>
                     <td style="padding:7px 8px;border:1px solid #808080;">Late Fee</td>

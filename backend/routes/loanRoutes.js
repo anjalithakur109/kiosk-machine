@@ -403,8 +403,8 @@ function registerLoanRoutes(app, deps) {
     if (!disbursedDate || !dueDate) return null
     const disbursedDay = new Date(disbursedDate.getFullYear(), disbursedDate.getMonth(), disbursedDate.getDate())
     const dueDay = new Date(dueDate.getFullYear(), dueDate.getMonth(), dueDate.getDate())
-    // Business rule: exclude disbursal day, include due/payment day.
-    const inferred = Math.floor((dueDay.getTime() - disbursedDay.getTime()) / (24 * 60 * 60 * 1000))
+    // Inclusive tenure: count disbursal day and due/payment day.
+    const inferred = Math.floor((dueDay.getTime() - disbursedDay.getTime()) / (24 * 60 * 60 * 1000)) + 1
     return Number.isFinite(inferred) && inferred > 0 ? inferred : null
   }
 
@@ -924,6 +924,9 @@ function registerLoanRoutes(app, deps) {
   const shouldRegenerateSanctionLetterHtml = ({ html, renderRow } = {}) => {
     if (!hasMeaningfulSanctionLetterHtml(html)) return true
     const htmlText = String(html || '')
+    const normalizedMobile = String(renderRow?.mobile_number || '').replace(/\D/g, '')
+    const normalizedPan = String(renderRow?.pan_number || '').trim().toUpperCase()
+    const normalizedAddress = String(renderRow?.customer_address || '').trim()
     const normalizeAmountText = (value) => {
       const amount = Number(value || 0)
       if (!Number.isFinite(amount) || amount <= 0) return []
@@ -959,24 +962,33 @@ function registerLoanRoutes(app, deps) {
     if (gstAmount > 0 && !hasLabeledAmountText(/\bgst\b/i, gstAmount)) return true
     if (finalDisbursement > 0 && !hasAnyAmountText(finalDisbursement)) return true
     if (totalRepaymentAmount > 0 && !hasAnyAmountText(totalRepaymentAmount)) return true
+    if (normalizedMobile && /mobile\s*:\s*--/i.test(htmlText)) return true
+    if (normalizedPan && /pan\s*(no\.?|number)?\s*:\s*--/i.test(htmlText)) return true
+    if (normalizedAddress && /address\s*:\s*--/i.test(htmlText)) return true
+    if (normalizedAddress && !new RegExp(normalizedAddress.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i').test(htmlText)) return true
 
     const hasBorrowerAcceptedSignature = Boolean(
       String(renderRow?.borrower_signature_data || '').trim()
       && renderRow?.borrower_signature_signed_at
     )
 
-    // Once borrower has signed and HTML is stored, preserve that exact accepted preview
-    // across view/download flows instead of rebuilding a different variant.
-    if (hasBorrowerAcceptedSignature) return false
-
     if (Number.isFinite(processingFee) && processingFee > 0) {
       const hasZeroProcessingFeeText = /processing\s+fee\s+of\s+inr\s*0(?:\.0+)?/i.test(htmlText)
         || /processing\s*fee[\s\S]{0,120}rs\.\s*0(?:\.0+)?/i.test(htmlText)
       if (hasZeroProcessingFeeText) return true
     }
+    // Guard against stale hardcoded clause still seen in legacy generated HTML.
+    if (/processing\s+fee\s+of\s+inr\s*0\.00\s*\(\s*10\s*%\s*exclusive\s+of\s+gst\s*\)/i.test(htmlText)) {
+      return true
+    }
     if (Number.isFinite(gstAmount) && gstAmount > 0) {
       const hasZeroGstText = /gst[\s\S]{0,120}rs\.\s*0(?:\.0+)?/i.test(htmlText)
       if (hasZeroGstText) return true
+    }
+    const expectedTotalFees = Math.max(0, Math.round(processingFee + gstAmount))
+    if (expectedTotalFees > 0) {
+      const hasZeroRepaymentScheduleFees = /fees\s*\(inr\)[\s\S]{0,260}?rs\.\s*0(?:\.0+)?/i.test(htmlText)
+      if (hasZeroRepaymentScheduleFees) return true
     }
     const hasSignatoryImage = /<img\b[^>]*alt=(["'])Signatory signature\1[^>]*>/i.test(htmlText)
     if (!hasSignatoryImage) return true
@@ -984,7 +996,13 @@ function registerLoanRoutes(app, deps) {
     const borrowerSignatureDataUri = String(renderRow?.borrower_signature_data || '').trim()
     if (!borrowerSignatureDataUri) return false
 
-    return !hasBorrowerSignatureEmbeddedInSanctionHtml(html, borrowerSignatureDataUri)
+    const hasBorrowerSignature = hasBorrowerSignatureEmbeddedInSanctionHtml(html, borrowerSignatureDataUri)
+    if (!hasBorrowerSignature) return true
+
+    // Once signed HTML has both signatures and key borrower fields, preserve accepted preview.
+    if (hasBorrowerAcceptedSignature) return false
+
+    return false
   }
 
   const loadSanctionLetterSource = async (loanId) => {
@@ -1227,6 +1245,36 @@ function registerLoanRoutes(app, deps) {
       || collectionCaseRow?.disbursed_at
       || null
 
+    let resolvedCustomerAddress = String(row.customer_address || '').trim()
+    if (!resolvedCustomerAddress) {
+      const aadhaarRequestId = String(row.aadhaar_request_id || '').trim()
+      let addressRows = []
+      if (aadhaarRequestId) {
+        addressRows = await db.query(
+          `SELECT address
+           FROM e_aadhaar_verifications
+           WHERE request_id = ?
+             AND address IS NOT NULL
+             AND TRIM(address) <> ''
+           ORDER BY updated_at DESC, id DESC
+           LIMIT 1`,
+          [aadhaarRequestId]
+        )
+      } else if (fallbackMobileLast10) {
+        addressRows = await db.query(
+          `SELECT address
+           FROM e_aadhaar_verifications
+           WHERE RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(TRIM(mobile_number), '+', ''), '-', ''), ' ', ''), '(', ''), 10) = ?
+             AND address IS NOT NULL
+             AND TRIM(address) <> ''
+           ORDER BY updated_at DESC, id DESC
+           LIMIT 1`,
+          [fallbackMobileLast10]
+        )
+      }
+      resolvedCustomerAddress = String(addressRows[0]?.address || '').trim()
+    }
+
     const resolvedCustomerName = String(
       row.customer_name
       || collectionCaseRow?.customer_name
@@ -1240,6 +1288,7 @@ function registerLoanRoutes(app, deps) {
       user_id: normalizedUserId || normalizeUserIdForForeignKey(fallbackUserByMobile?.id),
       mobile_number: fallbackMobile,
       customer_name: resolvedCustomerName,
+      customer_address: resolvedCustomerAddress || null,
       sanctioned_amount: fallbackSanctionedAmount,
       processing_fee: fallbackProcessingFee,
       gst_amount: fallbackGstAmount,
@@ -1888,6 +1937,51 @@ function registerLoanRoutes(app, deps) {
     }
   }
 
+  const hasDisbursalEvidenceForLoan = async (loanId) => {
+    const normalizedLoanId = String(loanId || '').trim()
+    if (!normalizedLoanId) return false
+
+    const rows = await db.query(
+      `SELECT
+         EXISTS(
+           SELECT 1
+           FROM loan_journeys lj
+           WHERE lj.loan_id = ?
+             AND (
+               UPPER(COALESCE(lj.stage, '')) = 'DISBURSED'
+               OR lj.disbursed_at IS NOT NULL
+             )
+         ) AS has_journey_disbursed,
+         EXISTS(
+           SELECT 1
+           FROM loan_applications la
+           WHERE la.loan_id = ?
+             AND UPPER(COALESCE(la.application_status, '')) = 'DISBURSED'
+         ) AS has_application_disbursed,
+         EXISTS(
+           SELECT 1
+           FROM collection_cases cc
+           WHERE cc.loan_id = ?
+             AND UPPER(COALESCE(cc.status, '')) IN ('DISBURSED', 'OPEN', 'ACTIVE', 'RESOLVED', 'CLOSED')
+         ) AS has_collection_case,
+         EXISTS(
+           SELECT 1
+           FROM loan_ledger_entries lle
+           WHERE lle.loan_id = ?
+             AND UPPER(COALESCE(lle.entry_type, '')) = 'DISBURSAL'
+             AND UPPER(COALESCE(lle.status, '')) = 'SUCCESS'
+         ) AS has_ledger_disbursal`,
+      [normalizedLoanId, normalizedLoanId, normalizedLoanId, normalizedLoanId]
+    )
+    const evidence = rows[0] || {}
+    return [
+      Number(evidence.has_journey_disbursed || 0) > 0,
+      Number(evidence.has_application_disbursed || 0) > 0,
+      Number(evidence.has_collection_case || 0) > 0,
+      Number(evidence.has_ledger_disbursal || 0) > 0
+    ].some(Boolean)
+  }
+
   const findReusableLeadJourney = async ({ userId = null, mobile = '', panNumber = '' } = {}) => {
     const conditions = []
     const params = []
@@ -1919,6 +2013,19 @@ function registerLoanRoutes(app, deps) {
          AND lj.stage IN ('EMAIL_AADHAAR_VERIFIED', 'SUMMARY_CONFIRMED', 'DISBURSEMENT_READY')
          AND lj.closed_at IS NULL
          AND UPPER(COALESCE(lj.payment_status, '')) NOT IN ('PAID', 'OVERPAID', 'CLOSED')
+         AND NOT EXISTS (
+           SELECT 1
+           FROM loan_ledger_entries lle
+           WHERE lle.loan_id = lj.loan_id
+             AND UPPER(COALESCE(lle.entry_type, '')) = 'DISBURSAL'
+             AND UPPER(COALESCE(lle.status, '')) = 'SUCCESS'
+         )
+         AND NOT EXISTS (
+           SELECT 1
+           FROM collection_cases cc
+           WHERE cc.loan_id = lj.loan_id
+             AND UPPER(COALESCE(cc.status, '')) IN ('DISBURSED', 'OPEN', 'ACTIVE', 'RESOLVED', 'CLOSED')
+         )
        ORDER BY lj.created_at DESC, lj.id DESC
        LIMIT 1`,
       params
@@ -2407,7 +2514,7 @@ function registerLoanRoutes(app, deps) {
 
       const resolvedKioskId = await resolveKioskId(kioskId)
       const existingApplicationRows = await db.query(
-        `SELECT id
+        `SELECT id, loan_id
          FROM loan_applications
          WHERE user_id = ? AND COALESCE(application_status, 'PENDING') <> 'DISBURSED'
          ORDER BY applied_at DESC, id DESC
@@ -2416,6 +2523,14 @@ function registerLoanRoutes(app, deps) {
       )
       const existingApplication = existingApplicationRows[0] || null
       if (existingApplication?.id) {
+        const existingLoanId = String(existingApplication.loan_id || '').trim()
+        if (existingLoanId && await hasDisbursalEvidenceForLoan(existingLoanId)) {
+          return res.status(409).json({
+            success: false,
+            message: 'Disbursed loan cannot be re-initiated from apply-loan. Please start a fresh loan only after closure.',
+            loanId: existingLoanId
+          })
+        }
         await db.execute(
           `UPDATE loan_applications
            SET initiated_at_kiosk_id = ?,
@@ -2709,7 +2824,7 @@ function registerLoanRoutes(app, deps) {
       if (reusableJourney?.loan_id) {
         await db.execute(
          `UPDATE loan_journeys
-          SET user_id = ?,
+         SET user_id = ?,
                mobile_number = COALESCE(?, mobile_number),
                email = COALESCE(?, email),
                customer_name = COALESCE(?, customer_name),
@@ -2718,15 +2833,15 @@ function registerLoanRoutes(app, deps) {
                pan_number = COALESCE(?, pan_number),
                aadhaar_request_id = COALESCE(?, aadhaar_request_id),
                aadhaar_last4 = COALESCE(?, aadhaar_last4),
-               sanctioned_amount = COALESCE(?, sanctioned_amount),
-               processing_fee = COALESCE(?, processing_fee),
-               gst_amount = COALESCE(?, gst_amount),
-               final_disbursement = COALESCE(?, final_disbursement),
-               tenure_days = COALESCE(?, tenure_days),
-               selected_tenure_days = COALESCE(?, selected_tenure_days),
-               total_interest_charge = COALESCE(?, total_interest_charge),
-               total_repayment_amount = COALESCE(?, total_repayment_amount),
-               repayment_date = COALESCE(?, repayment_date),
+               sanctioned_amount = CASE WHEN UPPER(COALESCE(stage, '')) = 'DISBURSED' THEN sanctioned_amount ELSE COALESCE(?, sanctioned_amount) END,
+               processing_fee = CASE WHEN UPPER(COALESCE(stage, '')) = 'DISBURSED' THEN processing_fee ELSE COALESCE(?, processing_fee) END,
+               gst_amount = CASE WHEN UPPER(COALESCE(stage, '')) = 'DISBURSED' THEN gst_amount ELSE COALESCE(?, gst_amount) END,
+               final_disbursement = CASE WHEN UPPER(COALESCE(stage, '')) = 'DISBURSED' THEN final_disbursement ELSE COALESCE(?, final_disbursement) END,
+               tenure_days = CASE WHEN UPPER(COALESCE(stage, '')) = 'DISBURSED' THEN tenure_days ELSE COALESCE(?, tenure_days) END,
+               selected_tenure_days = CASE WHEN UPPER(COALESCE(stage, '')) = 'DISBURSED' THEN selected_tenure_days ELSE COALESCE(?, selected_tenure_days) END,
+               total_interest_charge = CASE WHEN UPPER(COALESCE(stage, '')) = 'DISBURSED' THEN total_interest_charge ELSE COALESCE(?, total_interest_charge) END,
+               total_repayment_amount = CASE WHEN UPPER(COALESCE(stage, '')) = 'DISBURSED' THEN total_repayment_amount ELSE COALESCE(?, total_repayment_amount) END,
+               repayment_date = CASE WHEN UPPER(COALESCE(stage, '')) = 'DISBURSED' THEN repayment_date ELSE COALESCE(?, repayment_date) END,
                bank_name = COALESCE(?, bank_name),
                account_last4 = COALESCE(?, account_last4),
                ifsc_code = COALESCE(?, ifsc_code),
@@ -3427,42 +3542,39 @@ function registerLoanRoutes(app, deps) {
         borrower_signature_signed_at: row.borrower_signature_signed_at || null
       })
 
-      let html = row.sanction_letter_html
+      // Keep final download in lockstep with the borrower-signature preview renderer.
+      const sanctionLetterContent = buildSanctionLetterContent({
+        loanId: renderRow.loan_id,
+        customerName: renderRow.customer_name,
+        customerAddress: renderRow.customer_address,
+        dateOfBirth: renderRow.date_of_birth,
+        disbursedAt: renderRow.disbursed_at,
+        borrowerSignatureDataUri: renderRow.borrower_signature_data || null,
+        borrowerSignatureSignedAt: renderRow.borrower_signature_signed_at || null,
+        email: renderRow.email,
+        mobile: renderRow.mobile_number,
+        panNumber: renderRow.pan_number,
+        aadhaarLast4: renderRow.aadhaar_last4,
+        sanctionedAmount: renderRow.sanctioned_amount,
+        processingFee: renderRow.processing_fee,
+        gstAmount: renderRow.gst_amount,
+        finalDisbursement: renderRow.final_disbursement,
+        tenureDays: renderRow.tenure_days,
+        totalInterestCharge: renderRow.total_interest_charge,
+        totalRepaymentAmount: renderRow.total_repayment_amount,
+        repaymentDate: renderRow.repayment_date,
+        bankName: renderRow.bank_name,
+        accountLast4: renderRow.account_last4,
+        ifscCode: renderRow.ifsc_code
+      })
+      const html = sanctionLetterContent.html
 
-      if (shouldRegenerateSanctionLetterHtml({ html, renderRow })) {
-        const sanctionLetterContent = buildSanctionLetterContent({
-          loanId: renderRow.loan_id,
-          customerName: renderRow.customer_name,
-          customerAddress: renderRow.customer_address,
-          dateOfBirth: renderRow.date_of_birth,
-          disbursedAt: renderRow.disbursed_at,
-          borrowerSignatureDataUri: renderRow.borrower_signature_data || null,
-          borrowerSignatureSignedAt: renderRow.borrower_signature_signed_at || null,
-          email: renderRow.email,
-          mobile: renderRow.mobile_number,
-          panNumber: renderRow.pan_number,
-          aadhaarLast4: renderRow.aadhaar_last4,
-          sanctionedAmount: renderRow.sanctioned_amount,
-          processingFee: renderRow.processing_fee,
-          gstAmount: renderRow.gst_amount,
-          finalDisbursement: renderRow.final_disbursement,
-          tenureDays: renderRow.tenure_days,
-          totalInterestCharge: renderRow.total_interest_charge,
-          totalRepaymentAmount: renderRow.total_repayment_amount,
-          repaymentDate: renderRow.repayment_date,
-          bankName: renderRow.bank_name,
-          accountLast4: renderRow.account_last4,
-          ifscCode: renderRow.ifsc_code
+      if (hasMeaningfulSanctionLetterHtml(html)) {
+        await persistRenderedSanctionLetterHtml({
+          row: renderRow,
+          html,
+          generatedSource: 'VIEW_REFRESH'
         })
-        html = sanctionLetterContent.html
-
-        if (hasMeaningfulSanctionLetterHtml(html)) {
-          await persistRenderedSanctionLetterHtml({
-            row: renderRow,
-            html,
-            generatedSource: 'VIEW_REFRESH'
-          })
-        }
       }
 
       const sanctionLetterHtml = buildSanctionLetterHtmlDocument(
@@ -3545,41 +3657,38 @@ function registerLoanRoutes(app, deps) {
         borrower_signature_signed_at: row.borrower_signature_signed_at || null
       })
 
-      let html = row.sanction_letter_html
+      // Keep final view in lockstep with the borrower-signature preview renderer.
+      const html = buildSanctionLetterContent({
+        loanId: renderRow.loan_id,
+        customerName: renderRow.customer_name,
+        customerAddress: renderRow.customer_address,
+        dateOfBirth: renderRow.date_of_birth,
+        disbursedAt: renderRow.disbursed_at,
+        borrowerSignatureDataUri: renderRow.borrower_signature_data || null,
+        borrowerSignatureSignedAt: renderRow.borrower_signature_signed_at || null,
+        email: renderRow.email,
+        mobile: renderRow.mobile_number,
+        panNumber: renderRow.pan_number,
+        aadhaarLast4: renderRow.aadhaar_last4,
+        sanctionedAmount: renderRow.sanctioned_amount,
+        processingFee: renderRow.processing_fee,
+        gstAmount: renderRow.gst_amount,
+        finalDisbursement: renderRow.final_disbursement,
+        tenureDays: renderRow.tenure_days,
+        totalInterestCharge: renderRow.total_interest_charge,
+        totalRepaymentAmount: renderRow.total_repayment_amount,
+        repaymentDate: renderRow.repayment_date,
+        bankName: renderRow.bank_name,
+        accountLast4: renderRow.account_last4,
+        ifscCode: renderRow.ifsc_code
+      }).html
 
-      if (shouldRegenerateSanctionLetterHtml({ html, renderRow })) {
-        html = buildSanctionLetterContent({
-          loanId: renderRow.loan_id,
-          customerName: renderRow.customer_name,
-          customerAddress: renderRow.customer_address,
-          dateOfBirth: renderRow.date_of_birth,
-          disbursedAt: renderRow.disbursed_at,
-          borrowerSignatureDataUri: renderRow.borrower_signature_data || null,
-          borrowerSignatureSignedAt: renderRow.borrower_signature_signed_at || null,
-          email: renderRow.email,
-          mobile: renderRow.mobile_number,
-          panNumber: renderRow.pan_number,
-          aadhaarLast4: renderRow.aadhaar_last4,
-          sanctionedAmount: renderRow.sanctioned_amount,
-          processingFee: renderRow.processing_fee,
-          gstAmount: renderRow.gst_amount,
-          finalDisbursement: renderRow.final_disbursement,
-          tenureDays: renderRow.tenure_days,
-          totalInterestCharge: renderRow.total_interest_charge,
-          totalRepaymentAmount: renderRow.total_repayment_amount,
-          repaymentDate: renderRow.repayment_date,
-          bankName: renderRow.bank_name,
-          accountLast4: renderRow.account_last4,
-          ifscCode: renderRow.ifsc_code
-        }).html
-
-        if (hasMeaningfulSanctionLetterHtml(html)) {
-          await persistRenderedSanctionLetterHtml({
-            row: renderRow,
-            html,
-            generatedSource: 'VIEW_REFRESH'
-          })
-        }
+      if (hasMeaningfulSanctionLetterHtml(html)) {
+        await persistRenderedSanctionLetterHtml({
+          row: renderRow,
+          html,
+          generatedSource: 'VIEW_REFRESH'
+        })
       }
 
       return res.type('html').send(html)

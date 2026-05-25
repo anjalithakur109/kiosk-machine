@@ -411,6 +411,8 @@ function registerLoanRoutes(app, deps) {
   const resolveRepaymentAmountBreakdown = (loan = {}, ledgerSnapshot = null, { asOf = new Date() } = {}) => {
     const sanctionedAmount = Math.max(0, Number(loan.sanctioned_amount || loan.sanctionedAmount || 0))
     const storedTotalRepayment = Math.max(0, Number(loan.total_repayment_amount || loan.totalRepaymentAmount || 0))
+    const rawStoredInterest = Number(loan.total_interest_charge || loan.totalInterestCharge || 0)
+    const hasLockedRepaymentTerms = sanctionedAmount > 0 && storedTotalRepayment > 0
     const explicitTenureDays = Number(loan.selected_tenure_days || loan.selectedTenureDays || loan.tenure_days || loan.tenureDays || 0)
     const inferredTenureDays = inferTenureDaysFromDates(
       loan.disbursed_at
@@ -439,11 +441,7 @@ function registerLoanRoutes(app, deps) {
     }
     const explicitStoredInterestAmount = hasTenureMismatch
       ? 0
-      : Math.max(
-        0,
-        Number(loan.total_interest_charge || loan.totalInterestCharge || 0),
-        storedTotalRepayment > sanctionedAmount ? storedTotalRepayment - sanctionedAmount : 0
-      )
+      : Math.max(0, rawStoredInterest, storedTotalRepayment > sanctionedAmount ? storedTotalRepayment - sanctionedAmount : 0)
     const storedInterestAmount = explicitStoredInterestAmount > 0
       ? explicitStoredInterestAmount
       : Math.round(sanctionedAmount * DEFAULT_DAILY_INTEREST_RATE * tenureDays)
@@ -454,8 +452,13 @@ function registerLoanRoutes(app, deps) {
     const billableInterestDays = dailyInterestAmount > 0
       ? Math.min(regularInterestCapDays, Math.max(MIN_EARLY_REPAYMENT_INTEREST_DAYS, elapsedDays ?? tenureDays))
       : 0
-    const interestAmount = Math.round(dailyInterestAmount * billableInterestDays)
-    const totalRepaymentAmount = Math.round(sanctionedAmount + interestAmount)
+    const computedInterestAmount = Math.round(dailyInterestAmount * billableInterestDays)
+    const interestAmount = hasLockedRepaymentTerms
+      ? Math.max(0, rawStoredInterest > 0 ? rawStoredInterest : (storedTotalRepayment - sanctionedAmount))
+      : computedInterestAmount
+    const totalRepaymentAmount = hasLockedRepaymentTerms
+      ? Math.round(storedTotalRepayment)
+      : Math.round(sanctionedAmount + interestAmount)
     const totalPaid = ledgerSnapshot ? Math.max(0, Number(ledgerSnapshot.totalPaid || 0)) : 0
     const baseRepaymentDue = Math.max(0, totalRepaymentAmount - totalPaid)
     const collectionOutstanding = resolveRepaymentCollectionOutstanding(loan, ledgerSnapshot) || null
@@ -521,6 +524,15 @@ function registerLoanRoutes(app, deps) {
   }
 
   const PAN_BLACKLIST_REJECTION_MESSAGE = 'Thank you. We are unable to continue with this application at the moment.'
+  const normalizeUserIdForForeignKey = (value) => {
+    const parsed = Number(value)
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : null
+  }
+  const normalizeMobileDigits = (value) => String(value || '').replace(/\D/g, '')
+  const normalizeMobileLast10 = (value) => {
+    const digits = normalizeMobileDigits(value)
+    return digits.length >= 10 ? digits.slice(-10) : ''
+  }
 
   const persistSanctionLetterLinks = async ({ loanId, userId = null, generatedSource = 'JOURNEY_HTML' }) => {
     if (typeof upsertSanctionLetterLinks !== 'function') return null
@@ -916,11 +928,25 @@ function registerLoanRoutes(app, deps) {
       const amount = Number(value || 0)
       if (!Number.isFinite(amount) || amount <= 0) return []
       const rounded = Math.round(amount)
+      const fixed2 = amount.toFixed(2)
       return Array.from(new Set([
         String(rounded),
         rounded.toLocaleString('en-IN'),
-        rounded.toLocaleString('en-US')
+        rounded.toLocaleString('en-US'),
+        fixed2,
+        Number(fixed2).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+        Number(fixed2).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
       ])).filter(Boolean)
+    }
+    const escapeRegex = (value) => String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const hasLabeledAmountText = (labelRegex, amount) => {
+      const variants = normalizeAmountText(amount)
+      if (!variants.length) return false
+      return variants.some((variant) => {
+        const amountPattern = escapeRegex(variant)
+        const regex = new RegExp(`${labelRegex.source}[\\s\\S]{0,220}?(?:INR|Rs\\.?|₹)?\\s*${amountPattern}(?![\\d,])`, 'i')
+        return regex.test(htmlText)
+      })
     }
     const hasAnyAmountText = (amount) => normalizeAmountText(amount).some((variant) => htmlText.includes(variant))
     const processingFee = Number(renderRow?.processing_fee || 0)
@@ -929,8 +955,8 @@ function registerLoanRoutes(app, deps) {
     const totalRepaymentAmount = Number(renderRow?.total_repayment_amount || 0)
 
     // Keep HTML in sync with edited journey financials, even after signature acceptance.
-    if (processingFee > 0 && !hasAnyAmountText(processingFee)) return true
-    if (gstAmount > 0 && !hasAnyAmountText(gstAmount)) return true
+    if (processingFee > 0 && !hasLabeledAmountText(/processing\s*fee/i, processingFee)) return true
+    if (gstAmount > 0 && !hasLabeledAmountText(/\bgst\b/i, gstAmount)) return true
     if (finalDisbursement > 0 && !hasAnyAmountText(finalDisbursement)) return true
     if (totalRepaymentAmount > 0 && !hasAnyAmountText(totalRepaymentAmount)) return true
 
@@ -1067,6 +1093,35 @@ function registerLoanRoutes(app, deps) {
     )
     const collectionCaseRow = collectionCaseRows[0] || null
     const collectionCaseMeta = {}
+    const normalizedUserId = normalizeUserIdForForeignKey(row.user_id)
+    const fallbackMobile = String(row.mobile_number || collectionCaseRow?.mobile_number || '').trim() || null
+    const fallbackMobileLast10 = normalizeMobileLast10(fallbackMobile)
+    let fallbackUserByMobile = null
+    let fallbackPanByMobile = null
+
+    if (!normalizedUserId && fallbackMobileLast10) {
+      const userRowsByMobile = await db.query(
+        `SELECT id, full_name
+         FROM users
+         WHERE RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(TRIM(mobile_number), '+', ''), '-', ''), ' ', ''), '(', ''), 10) = ?
+         ORDER BY id DESC
+         LIMIT 1`,
+        [fallbackMobileLast10]
+      )
+      fallbackUserByMobile = userRowsByMobile[0] || null
+    }
+
+    if (fallbackMobileLast10) {
+      const panRowsByMobile = await db.query(
+        `SELECT fullname
+         FROM pan_details
+         WHERE RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(TRIM(mobile_number), '+', ''), '-', ''), ' ', ''), '(', ''), 10) = ?
+         ORDER BY verified_at DESC, id DESC
+         LIMIT 1`,
+        [fallbackMobileLast10]
+      )
+      fallbackPanByMobile = panRowsByMobile[0] || null
+    }
     const explicitTenureDays = Number.isFinite(Number(row.selected_tenure_days)) && Number(row.selected_tenure_days) > 0
       ? Number(row.selected_tenure_days)
       : (Number.isFinite(Number(row.tenure_days)) && Number(row.tenure_days) > 0
@@ -1172,8 +1227,19 @@ function registerLoanRoutes(app, deps) {
       || collectionCaseRow?.disbursed_at
       || null
 
+    const resolvedCustomerName = String(
+      row.customer_name
+      || collectionCaseRow?.customer_name
+      || fallbackUserByMobile?.full_name
+      || fallbackPanByMobile?.fullname
+      || ''
+    ).trim() || null
+
     return {
       ...row,
+      user_id: normalizedUserId || normalizeUserIdForForeignKey(fallbackUserByMobile?.id),
+      mobile_number: fallbackMobile,
+      customer_name: resolvedCustomerName,
       sanctioned_amount: fallbackSanctionedAmount,
       processing_fee: fallbackProcessingFee,
       gst_amount: fallbackGstAmount,
@@ -1305,12 +1371,12 @@ function registerLoanRoutes(app, deps) {
                generated_source = VALUES(generated_source),
                generated_at = NOW(),
                updated_at = NOW()`,
-            [loanId, row.user_id ?? null, html]
+            [loanId, normalizeUserIdForForeignKey(renderRow.user_id), html]
           )
 
           await persistSanctionLetterLinks({
             loanId,
-            userId: row.user_id ?? null,
+            userId: normalizeUserIdForForeignKey(renderRow.user_id),
             generatedSource: 'BORROWER_SIGNATURE'
           })
         }
@@ -1375,7 +1441,7 @@ function registerLoanRoutes(app, deps) {
     const sanitizedHtml = String(html || '').trim()
     if (!loanId || !sanitizedHtml) return null
 
-    const normalizedUserId = Number.isFinite(Number(row?.user_id)) ? Number(row.user_id) : null
+    const normalizedUserId = normalizeUserIdForForeignKey(row?.user_id)
 
     await db.execute(
       `UPDATE loan_journeys
@@ -1985,13 +2051,13 @@ function registerLoanRoutes(app, deps) {
         return {
           loanId: loan.loan_id,
           userId: loan.user_id,
-          mobile: collectionMobile || loan.mobile_number,
+          mobile: loan.mobile_number || collectionMobile,
           email: loan.email,
-          customerName: collectionCustomerName || loan.customer_name,
-          panNumber: loan.collection_pan_number || loan.pan_number || null,
-          aadhaarLast4: loan.collection_aadhaar_last4 || loan.aadhaar_last4 || null,
-          sanctionedAmount: Number(loan.collection_sanctioned_amount || loan.sanctioned_amount || 0),
-          disbursedAmount: Number(loan.collection_disbursed_amount || loan.final_disbursement || loan.sanctioned_amount || 0),
+          customerName: loan.customer_name || collectionCustomerName,
+          panNumber: loan.pan_number || loan.collection_pan_number || null,
+          aadhaarLast4: loan.aadhaar_last4 || loan.collection_aadhaar_last4 || null,
+          sanctionedAmount: Number(loan.sanctioned_amount || loan.collection_sanctioned_amount || 0),
+          disbursedAmount: Number(loan.final_disbursement || loan.collection_disbursed_amount || loan.sanctioned_amount || 0),
           totalRepaymentAmount: repaymentBreakdown.totalRepaymentAmount,
           baseRepaymentDue: repaymentBreakdown.baseRepaymentDue,
           collectionDueAmount: repaymentBreakdown.collectionDueAmount,
@@ -2000,9 +2066,9 @@ function registerLoanRoutes(app, deps) {
           lastPaymentAmount: ledgerSnapshot ? Math.max(0, Number(ledgerSnapshot.lastPaymentAmount || 0)) : 0,
           dueAmount: repaymentBreakdown.dueAmount,
           overpaidAmount: repaymentBreakdown.overpaidAmount,
-          disbursedAt: toNullableText(loan.collection_case_disbursed_at) || toNullableText(loan.collection_disbursed_at) || toNullableText(loan.disbursed_at) || repaymentBreakdown.disbursedAt || null,
-          repaymentDate: loan.collection_case_due_date || loan.collection_due_date || loan.repayment_date || null,
-          dueDate: loan.collection_case_due_date || loan.collection_due_date || loan.repayment_date || null,
+          disbursedAt: toNullableText(loan.disbursed_at) || toNullableText(loan.collection_case_disbursed_at) || toNullableText(loan.collection_disbursed_at) || repaymentBreakdown.disbursedAt || null,
+          repaymentDate: loan.repayment_date || loan.collection_case_due_date || loan.collection_due_date || null,
+          dueDate: loan.repayment_date || loan.collection_case_due_date || loan.collection_due_date || null,
           stage: loan.stage || null,
           collectionStatus: loan.collection_status || null,
           collectionCaseId: loan.collection_case_id || null,

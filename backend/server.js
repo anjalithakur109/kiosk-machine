@@ -569,7 +569,7 @@ async function upsertSanctionLetterLinks({
     generatedSource = 'JOURNEY_HTML'
 } = {}) {
     const normalizedLoanId = String(loanId || '').trim();
-    const normalizedUserId = Number.isFinite(Number(userId)) ? Number(userId) : null;
+    const normalizedUserId = normalizeUserIdForForeignKey(userId);
     if (!normalizedLoanId) return null;
 
     const viewUrl = buildSanctionLetterViewUrl(normalizedLoanId);
@@ -1463,6 +1463,14 @@ const parseInteger = (value, fallback) => {
     return Number.isFinite(parsed) ? parsed : fallback;
 };
 
+const normalizeUserIdForForeignKey = (value) => {
+    const parsed = Number(value);
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+        return null;
+    }
+    return parsed;
+};
+
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const isProduction = process.env.NODE_ENV === 'production';
 const ALLOW_MOCK_OTP = String(process.env.ALLOW_MOCK_OTP || '').toLowerCase() === 'true' && !isProduction;
@@ -1486,12 +1494,31 @@ async function attemptSanctionEmailForLoan(
     { recipientEmailOverride = null, preserveStage = false } = {}
 ) {
     const rows = await db.query(
-        `SELECT loan_id, user_id, email, mobile_number, customer_name, customer_address, date_of_birth, pan_number, aadhaar_last4,
-                sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days, selected_tenure_days,
-                total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4,
-                ifsc_code, sanction_letter_html, borrower_signature_data, borrower_signature_signed_at
-         FROM loan_journeys
-         WHERE loan_id = ?
+        `SELECT lj.loan_id, lj.user_id, lj.email, lj.mobile_number,
+                COALESCE(
+                    NULLIF(TRIM(lj.customer_name), ''),
+                    NULLIF(TRIM(uid.full_name), ''),
+                    NULLIF(TRIM(um.full_name), ''),
+                    NULLIF(TRIM(pm.fullname), '')
+                ) AS customer_name,
+                lj.customer_address, lj.date_of_birth, lj.pan_number, lj.aadhaar_last4,
+                lj.sanctioned_amount, lj.processing_fee, lj.gst_amount, lj.final_disbursement, lj.tenure_days, lj.selected_tenure_days,
+                lj.total_interest_charge, lj.total_repayment_amount, lj.repayment_date, lj.bank_name, lj.account_last4,
+                lj.ifsc_code, lj.sanction_letter_html, lj.borrower_signature_data, lj.borrower_signature_signed_at,
+                COALESCE(uid.id, um.id) AS resolved_user_id
+         FROM loan_journeys lj
+         LEFT JOIN users uid ON uid.id = lj.user_id
+         LEFT JOIN users um ON uid.id IS NULL
+            AND lj.mobile_number IS NOT NULL
+            AND TRIM(lj.mobile_number) <> ''
+            AND RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(TRIM(um.mobile_number), '+', ''), '-', ''), ' ', ''), '(', ''), 10) =
+                RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(TRIM(lj.mobile_number), '+', ''), '-', ''), ' ', ''), '(', ''), 10)
+         LEFT JOIN pan_details pm
+            ON lj.mobile_number IS NOT NULL
+           AND TRIM(lj.mobile_number) <> ''
+           AND RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(TRIM(pm.mobile_number), '+', ''), '-', ''), ' ', ''), '(', ''), 10) =
+               RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(TRIM(lj.mobile_number), '+', ''), '-', ''), ' ', ''), '(', ''), 10)
+         WHERE lj.loan_id = ?
          LIMIT 1`,
         [loanId]
     );
@@ -1605,7 +1632,7 @@ async function attemptSanctionEmailForLoan(
                generated_source = VALUES(generated_source),
                generated_at = NOW(),
                updated_at = NOW()`,
-            [loanId, Number.isFinite(Number(row.user_id)) ? Number(row.user_id) : null, renderedSanctionHtml]
+            [loanId, normalizeUserIdForForeignKey(row.resolved_user_id), renderedSanctionHtml]
         );
     }
 
@@ -5423,7 +5450,7 @@ async function persistSanctionLetterDocumentRecord({
             generated_source = VALUES(generated_source),
             generated_at = NOW(),
             updated_at = NOW()`,
-        [normalizedLoanId, userId ?? null, sanitizedHtml, relativePath, pdfSha256, pdfSizeBytes, normalizedSource]
+        [normalizedLoanId, normalizeUserIdForForeignKey(userId), sanitizedHtml, relativePath, pdfSha256, pdfSizeBytes, normalizedSource]
     );
 
     return {
@@ -5777,18 +5804,24 @@ async function ensureSanctionLetterLinksTable() {
 async function backfillSanctionLetterLinksTable() {
     try {
         const rows = await db.query(
-            `SELECT loan_id, user_id
-             FROM loan_journeys
-             WHERE sanction_letter_html IS NOT NULL
-               AND TRIM(sanction_letter_html) <> ''
-             ORDER BY created_at ASC, id ASC`
+            `SELECT lj.loan_id, COALESCE(uid.id, um.id) AS resolved_user_id
+             FROM loan_journeys lj
+             LEFT JOIN users uid ON uid.id = lj.user_id
+             LEFT JOIN users um ON uid.id IS NULL
+                AND lj.mobile_number IS NOT NULL
+                AND TRIM(lj.mobile_number) <> ''
+                AND RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(TRIM(um.mobile_number), '+', ''), '-', ''), ' ', ''), '(', ''), 10) =
+                    RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(TRIM(lj.mobile_number), '+', ''), '-', ''), ' ', ''), '(', ''), 10)
+             WHERE lj.sanction_letter_html IS NOT NULL
+               AND TRIM(lj.sanction_letter_html) <> ''
+             ORDER BY lj.created_at ASC, lj.id ASC`
         );
 
         let backfilledCount = 0;
         for (const row of rows) {
             const result = await upsertSanctionLetterLinks({
                 loanId: row.loan_id,
-                userId: Number.isFinite(Number(row.user_id)) ? Number(row.user_id) : null,
+                userId: row.resolved_user_id,
                 generatedSource: 'BACKFILL'
             });
             if (result) {
@@ -5807,13 +5840,32 @@ async function backfillSanctionLetterLinksTable() {
 async function backfillSanctionLetterHtmlTable() {
     try {
         const rows = await db.query(
-            `SELECT loan_id, user_id, customer_name, customer_address, date_of_birth, email, mobile_number,
-                    pan_number, aadhaar_last4, sanctioned_amount, processing_fee, gst_amount, final_disbursement,
-                    tenure_days, selected_tenure_days, total_interest_charge, total_repayment_amount, repayment_date, bank_name,
-                    account_last4, ifsc_code, borrower_signature_data, borrower_signature_signed_at
-             FROM loan_journeys
-             WHERE loan_id IS NOT NULL
-             ORDER BY created_at ASC, id ASC`
+            `SELECT lj.loan_id, lj.user_id,
+                    COALESCE(
+                        NULLIF(TRIM(lj.customer_name), ''),
+                        NULLIF(TRIM(uid.full_name), ''),
+                        NULLIF(TRIM(um.full_name), ''),
+                        NULLIF(TRIM(pm.fullname), '')
+                    ) AS customer_name,
+                    lj.customer_address, lj.date_of_birth, lj.email, lj.mobile_number,
+                    lj.pan_number, lj.aadhaar_last4, lj.sanctioned_amount, lj.processing_fee, lj.gst_amount, lj.final_disbursement,
+                    lj.tenure_days, lj.selected_tenure_days, lj.total_interest_charge, lj.total_repayment_amount, lj.repayment_date, lj.bank_name,
+                    lj.account_last4, lj.ifsc_code, lj.borrower_signature_data, lj.borrower_signature_signed_at,
+                    COALESCE(uid.id, um.id) AS resolved_user_id
+             FROM loan_journeys lj
+             LEFT JOIN users uid ON uid.id = lj.user_id
+             LEFT JOIN users um ON uid.id IS NULL
+                AND lj.mobile_number IS NOT NULL
+                AND TRIM(lj.mobile_number) <> ''
+                AND RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(TRIM(um.mobile_number), '+', ''), '-', ''), ' ', ''), '(', ''), 10) =
+                    RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(TRIM(lj.mobile_number), '+', ''), '-', ''), ' ', ''), '(', ''), 10)
+             LEFT JOIN pan_details pm
+                ON lj.mobile_number IS NOT NULL
+               AND TRIM(lj.mobile_number) <> ''
+               AND RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(TRIM(pm.mobile_number), '+', ''), '-', ''), ' ', ''), '(', ''), 10) =
+                   RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(TRIM(lj.mobile_number), '+', ''), '-', ''), ' ', ''), '(', ''), 10)
+             WHERE lj.loan_id IS NOT NULL
+             ORDER BY lj.created_at ASC, lj.id ASC`
         );
 
         let refreshedCount = 0;
@@ -5909,7 +5961,7 @@ async function backfillSanctionLetterHtmlTable() {
                    updated_at = NOW()`,
                 [
                     row.loan_id,
-                    Number.isFinite(Number(row.user_id)) ? Number(row.user_id) : null,
+                    normalizeUserIdForForeignKey(row.resolved_user_id),
                     sanctionLetterHtml
                 ]
             );

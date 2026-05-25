@@ -1274,21 +1274,26 @@ const resolveLoanJourneyBankDetails = (loanJourney, fetchedData, manualBankDetai
 
     const suggestedBankName = String(
         savedBankSuggestion?.bankName
+        || savedBankSuggestion?.bank_name
         || camsProfile?.bankName
         || ''
     ).trim();
     const suggestedIfsc = String(
         savedBankSuggestion?.ifscCode
+        || savedBankSuggestion?.ifsc_code
+        || savedBankSuggestion?.ifsc
         || camsProfile?.ifscCode
         || ''
     ).trim().toUpperCase();
     const suggestedAccountNumber = String(
         savedBankSuggestion?.accountNumber
+        || savedBankSuggestion?.account_number
         || camsProfile?.accountNumber
         || ''
     ).replace(/\D/g, '').trim();
     const suggestedAccountLast4 = String(
         savedBankSuggestion?.accountLast4
+        || savedBankSuggestion?.account_last4
         || camsProfile?.accountLast4
         || ''
     ).replace(/\D/g, '').slice(-4);
@@ -1883,7 +1888,7 @@ function LoanApplication() {
                             || ''
                         ).trim().toUpperCase()
                     });
-                setSavedBankSuggestion(savedState.savedBankSuggestion || null);
+    setSavedBankSuggestion(savedState.savedBankSuggestion || savedState.saved_bank_suggestion || null);
                 const hydratedMoneyOneState = {
                     ...DEFAULT_MONEYONE_STATE,
                     ...(savedState.moneyOneState || {}),

@@ -1586,9 +1586,8 @@ async function attemptSanctionEmailForLoan(
         totalInterestCharge: resolvedTotalInterestCharge,
         totalRepaymentAmount: resolvedTotalRepaymentAmount
     });
-    const storedSanctionHtml = String(row.sanction_letter_html || '').trim();
-    const renderedSanctionHtml = storedSanctionHtml || String(letterContent?.html || '').trim();
-    if (renderedSanctionHtml && !storedSanctionHtml) {
+    const renderedSanctionHtml = String(letterContent?.html || '').trim();
+    if (renderedSanctionHtml) {
         await db.execute(
             `UPDATE loan_journeys
              SET sanction_letter_html = ?, updated_at = NOW()
@@ -1608,9 +1607,6 @@ async function attemptSanctionEmailForLoan(
                updated_at = NOW()`,
             [loanId, Number.isFinite(Number(row.user_id)) ? Number(row.user_id) : null, renderedSanctionHtml]
         );
-    }
-    if (renderedSanctionHtml) {
-        letterContent.html = renderedSanctionHtml;
     }
 
     let emailDeliveryStatus = 'SKIPPED';

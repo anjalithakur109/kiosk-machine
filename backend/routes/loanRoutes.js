@@ -868,6 +868,28 @@ function registerLoanRoutes(app, deps) {
   const shouldRegenerateSanctionLetterHtml = ({ html, renderRow } = {}) => {
     if (!hasMeaningfulSanctionLetterHtml(html)) return true
     const htmlText = String(html || '')
+    const normalizeAmountText = (value) => {
+      const amount = Number(value || 0)
+      if (!Number.isFinite(amount) || amount <= 0) return []
+      const rounded = Math.round(amount)
+      return Array.from(new Set([
+        String(rounded),
+        rounded.toLocaleString('en-IN'),
+        rounded.toLocaleString('en-US')
+      ])).filter(Boolean)
+    }
+    const hasAnyAmountText = (amount) => normalizeAmountText(amount).some((variant) => htmlText.includes(variant))
+    const processingFee = Number(renderRow?.processing_fee || 0)
+    const gstAmount = Number(renderRow?.gst_amount || 0)
+    const finalDisbursement = Number(renderRow?.final_disbursement || 0)
+    const totalRepaymentAmount = Number(renderRow?.total_repayment_amount || 0)
+
+    // Keep HTML in sync with edited journey financials, even after signature acceptance.
+    if (processingFee > 0 && !hasAnyAmountText(processingFee)) return true
+    if (gstAmount > 0 && !hasAnyAmountText(gstAmount)) return true
+    if (finalDisbursement > 0 && !hasAnyAmountText(finalDisbursement)) return true
+    if (totalRepaymentAmount > 0 && !hasAnyAmountText(totalRepaymentAmount)) return true
+
     const hasBorrowerAcceptedSignature = Boolean(
       String(renderRow?.borrower_signature_data || '').trim()
       && renderRow?.borrower_signature_signed_at
@@ -877,13 +899,11 @@ function registerLoanRoutes(app, deps) {
     // across view/download flows instead of rebuilding a different variant.
     if (hasBorrowerAcceptedSignature) return false
 
-    const processingFee = Number(renderRow?.processing_fee || 0)
     if (Number.isFinite(processingFee) && processingFee > 0) {
       const hasZeroProcessingFeeText = /processing\s+fee\s+of\s+inr\s*0(?:\.0+)?/i.test(htmlText)
         || /processing\s*fee[\s\S]{0,120}rs\.\s*0(?:\.0+)?/i.test(htmlText)
       if (hasZeroProcessingFeeText) return true
     }
-    const gstAmount = Number(renderRow?.gst_amount || 0)
     if (Number.isFinite(gstAmount) && gstAmount > 0) {
       const hasZeroGstText = /gst[\s\S]{0,120}rs\.\s*0(?:\.0+)?/i.test(htmlText)
       if (hasZeroGstText) return true

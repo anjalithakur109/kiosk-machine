@@ -831,13 +831,12 @@ function registerSupportRoutes(app, deps) {
 
   const buildRenderedSanctionLetterHtml = (row) => {
     if (!row || typeof buildSanctionLetterContent !== 'function') return null
-    if (!String(row.customer_name || '').trim()) return null
 
     try {
       const resolvedSanctionedAmount = resolveLoanJourneyPrincipalAmount(row)
       const rendered = buildSanctionLetterContent({
         loanId: row.loan_id,
-        customerName: row.customer_name,
+        customerName: String(row.customer_name || 'Customer').trim(),
         customerAddress: row.customer_address,
         dateOfBirth: row.date_of_birth,
         email: row.email,

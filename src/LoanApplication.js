@@ -649,6 +649,22 @@ const getJourneyCompletionStorageKey = (mobile) => {
     const normalizedMobile = String(mobile || '').replace(/\D/g, '').trim();
     return normalizedMobile ? `${JOURNEY_COMPLETION_STORAGE_PREFIX}${normalizedMobile}` : '';
 };
+const LOAN_JOURNEY_FORCE_FRESH_START_KEY = 'loan_journey_force_fresh_start';
+const markLoanJourneyForceFreshStart = () => {
+    try {
+        localStorage.setItem(LOAN_JOURNEY_FORCE_FRESH_START_KEY, '1');
+    } catch (_error) {
+    }
+};
+const consumeLoanJourneyForceFreshStart = () => {
+    try {
+        const value = localStorage.getItem(LOAN_JOURNEY_FORCE_FRESH_START_KEY);
+        localStorage.removeItem(LOAN_JOURNEY_FORCE_FRESH_START_KEY);
+        return value === '1';
+    } catch (_error) {
+        return false;
+    }
+};
 
 const normalizeMoneyoneAccounts = (payload) => {
     const items = Array.isArray(payload?.data)
@@ -1479,6 +1495,7 @@ function LoanApplication() {
     const [moneyOneConfig] = useState(DEFAULT_MONEYONE_CONFIG);
     const [moneyOneState, setMoneyOneState] = useState(DEFAULT_MONEYONE_STATE);
     const [isProgressHydrated, setIsProgressHydrated] = useState(false);
+    const forceFreshStartRef = useRef(consumeLoanJourneyForceFreshStart());
     const autoSaveTimeoutRef = useRef(null);
     const lastAutoSavedSnapshotRef = useRef('');
     const currentOfferAmountSource = fetchedData?.currentOffer?.offeredAmount ?? fetchedData?.currentOffer?.amount ?? 0;
@@ -2065,6 +2082,7 @@ function LoanApplication() {
             }
             clearPersistedLoanApplicationState();
             lastAutoSavedSnapshotRef.current = '';
+            markLoanJourneyForceFreshStart();
             if (storedUser.mobile_number) {
                 clearLoanApplicationProgress({
                     mobile: storedUser.mobile_number,
@@ -3125,7 +3143,11 @@ function LoanApplication() {
                     lastAutoSavedSnapshotRef.current = '';
                     return;
                 }
-                if (hasPendingLoanJourney && (!resumeLoanJourneyId || latestLoanJourneyId === resumeLoanJourneyId)) {
+                const shouldForceFreshStart = forceFreshStartRef.current;
+                if (hasPendingLoanJourney && shouldForceFreshStart) {
+                    forceFreshStartRef.current = false;
+                    setStep(1);
+                } else if (hasPendingLoanJourney && (!resumeLoanJourneyId || latestLoanJourneyId === resumeLoanJourneyId)) {
                     const resolvedJourneyTenureDays = resolveLoanJourneyTenureDays(latestLoanJourney, nextFetchedData, selectedTenure)
                         || clampLoanTenureDays(selectedTenure || MIN_LOAN_TENURE_DAYS);
                     const hydratedCurrentOfferAmount = Number(

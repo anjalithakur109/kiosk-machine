@@ -1486,7 +1486,7 @@ async function attemptSanctionEmailForLoan(
     { recipientEmailOverride = null, preserveStage = false } = {}
 ) {
     const rows = await db.query(
-        `SELECT loan_id, email, mobile_number, customer_name, customer_address, date_of_birth, pan_number, aadhaar_last4,
+        `SELECT loan_id, user_id, email, mobile_number, customer_name, customer_address, date_of_birth, pan_number, aadhaar_last4,
                 sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days, selected_tenure_days,
                 total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4,
                 ifsc_code, sanction_letter_html, borrower_signature_data, borrower_signature_signed_at
@@ -1586,6 +1586,28 @@ async function attemptSanctionEmailForLoan(
         totalInterestCharge: resolvedTotalInterestCharge,
         totalRepaymentAmount: resolvedTotalRepaymentAmount
     });
+    const renderedSanctionHtml = String(letterContent?.html || '').trim();
+    if (renderedSanctionHtml) {
+        await db.execute(
+            `UPDATE loan_journeys
+             SET sanction_letter_html = ?, updated_at = NOW()
+             WHERE loan_id = ?`,
+            [renderedSanctionHtml, loanId]
+        );
+        await db.execute(
+            `INSERT INTO sanction_letter_documents
+             (loan_id, user_id, document_status, sanction_letter_html, generated_source, generated_at, updated_at)
+             VALUES (?, ?, 'AVAILABLE', ?, 'EMAIL_SEND_REFRESH', NOW(), NOW())
+             ON DUPLICATE KEY UPDATE
+               user_id = VALUES(user_id),
+               document_status = 'AVAILABLE',
+               sanction_letter_html = VALUES(sanction_letter_html),
+               generated_source = VALUES(generated_source),
+               generated_at = NOW(),
+               updated_at = NOW()`,
+            [loanId, Number.isFinite(Number(row.user_id)) ? Number(row.user_id) : null, renderedSanctionHtml]
+        );
+    }
 
     let emailDeliveryStatus = 'SKIPPED';
     let emailDeliveryError = null;

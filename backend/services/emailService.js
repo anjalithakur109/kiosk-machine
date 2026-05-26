@@ -15,6 +15,8 @@ function createEmailService({
   env = process.env,
   nodemailer,
   path,
+  fs,
+  crypto,
   sendHttpRequest,
   getConfiguredRateLimitNumber,
   maskEmail,
@@ -24,7 +26,9 @@ function createEmailService({
   signSanctionLetterPdfViaSignzy,
   cleanupTemporaryFiles,
   escapeHtml,
-  toCurrency
+  toCurrency,
+  uploadDir,
+  getConfiguredPublicBaseUrl
 } = {}) {
   function convertDataUriImagesToCid(html) {
     const rawHtml = String(html || '')
@@ -39,7 +43,7 @@ function createEmailService({
       if (entries.has(full)) continue
       const ext = String(mimeType.split('/')[1] || 'png').replace(/[^a-zA-Z0-9]/g, '') || 'png'
       entries.set(full, {
-        cid: `sanction-inline-${index}@finncube`,
+        cid: `sanction-inline-${index}`,
         mimeType,
         base64Data,
         filename: `sanction-inline-${index}.${ext}`
@@ -64,6 +68,44 @@ function createEmailService({
     }
 
     return { html: processedHtml, attachments }
+  }
+
+  async function convertDataUriImagesToPublicUrls(html, { loanId = '' } = {}) {
+    const rawHtml = String(html || '')
+    if (!rawHtml) return rawHtml
+    if (!fs || !uploadDir || typeof getConfiguredPublicBaseUrl !== 'function') return rawHtml
+
+    const baseUrl = String(getConfiguredPublicBaseUrl() || '').trim().replace(/\/+$/, '')
+    if (!baseUrl) return rawHtml
+
+    const dataUriRegex = /data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=]+)/g
+    const entries = new Map()
+    let match
+    let index = 0
+    while ((match = dataUriRegex.exec(rawHtml)) !== null) {
+      const [full, mimeType, base64Data] = match
+      if (entries.has(full)) continue
+      const ext = String(mimeType.split('/')[1] || 'png').replace(/[^a-zA-Z0-9]/g, '') || 'png'
+      const hash = crypto?.createHash
+        ? crypto.createHash('sha1').update(base64Data).digest('hex').slice(0, 16)
+        : `${Date.now()}${index}`
+      const safeLoan = String(loanId || 'loan').replace(/[^a-zA-Z0-9_-]/g, '_')
+      const relativePath = ['email-inline', safeLoan, `${hash}-${index}.${ext}`].join('/')
+      entries.set(full, { base64Data, relativePath })
+      index += 1
+    }
+    if (!entries.size) return rawHtml
+
+    let processedHtml = rawHtml
+    for (const [full, info] of entries.entries()) {
+      const absolutePath = path.join(uploadDir, ...info.relativePath.split('/'))
+      await fs.promises.mkdir(path.dirname(absolutePath), { recursive: true })
+      await fs.promises.writeFile(absolutePath, Buffer.from(String(info.base64Data || ''), 'base64'))
+      const publicUrl = `${baseUrl}/uploads/${info.relativePath}`
+      processedHtml = processedHtml.split(full).join(publicUrl)
+    }
+
+    return processedHtml
   }
 
   async function sendEmailOtp(email, otp) {
@@ -226,15 +268,30 @@ function createEmailService({
       ? `${text}\n\nSigned sanction letter: ${signedPdfUrl}`
       : text
 
+    const buildSendCleanSafeHtml = (rawHtml) => {
+      const source = String(rawHtml || '').trim()
+      if (!source) return source
+
+      let safe = source
+
+      if (signedPdfUrl) {
+        safe += `<p style="margin-top:12px;font-size:13px;color:#334155;">If signatures are not visible in email, please open the signed PDF link above.</p>`
+      }
+      return safe
+    }
+
     const sendViaSendClean = async () => {
       if (!apiUrl || !ownerId || !token || !smtpUserName || !fromEmail) {
         throw new Error('Email delivery is configured as SMTP preferred, SendClean API fallback. SendClean fallback credentials are not configured.')
       }
 
+      const htmlWithPublicImageUrls = await convertDataUriImagesToPublicUrls(htmlWithSignedLink, { loanId })
+      const sendcleanHtml = buildSendCleanSafeHtml(htmlWithPublicImageUrls)
+      const sendcleanReady = convertDataUriImagesToCid(sendcleanHtml)
       const payload = {
         message: {
           to: [{ email: normalizedEmail, name: localName, type: 'to' }],
-          html: htmlWithSignedLink,
+          html: sendcleanReady.html,
           text: textWithSignedLink,
           subject: `Loan Sanction Letter - ${loanId}`,
           from_email: fromEmail,
@@ -246,6 +303,14 @@ function createEmailService({
         owner_id: ownerId,
         token,
         smtp_user_name: smtpUserName
+      }
+
+      if (sendcleanReady.attachments.length > 0) {
+        payload.message.images = sendcleanReady.attachments.map((item) => ({
+          type: item.contentType,
+          name: item.cid,
+          content: item.content,
+        }))
       }
 
       const serializedPayload = JSON.stringify(payload)
@@ -268,11 +333,17 @@ function createEmailService({
       if (response.statusCode < 200 || response.statusCode >= 300 || !['queued', 'success'].includes(statusText)) {
         throw new Error(parsed.message || `SendClean API failed (HTTP ${response.statusCode})`)
       }
+      console.log('[SANCTION_EMAIL] Sent via SendClean with inline images', {
+        loanId,
+        email: normalizedEmail,
+        inlineImages: sendcleanReady.attachments.length
+      })
     }
 
     try {
       if (smtpHost && smtpPort && smtpUserName && smtpPass && fromEmail) {
         try {
+          const htmlWithPublicImageUrls = await convertDataUriImagesToPublicUrls(htmlWithSignedLink, { loanId })
           const transport = nodemailer.createTransport({
             host: smtpHost,
             port: smtpPort,
@@ -282,7 +353,7 @@ function createEmailService({
               pass: smtpPass
             }
           })
-          const smtpReady = convertDataUriImagesToCid(htmlWithSignedLink)
+          const smtpReady = convertDataUriImagesToCid(htmlWithPublicImageUrls)
 
           await transport.sendMail({
             from: `"${fromName}" <${fromEmail}>`,

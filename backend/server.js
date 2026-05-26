@@ -11075,6 +11075,8 @@ const emailService = createEmailService({
     env: process.env,
     nodemailer,
     path,
+    fs,
+    crypto,
     sendHttpRequest,
     getConfiguredRateLimitNumber,
     maskEmail,
@@ -11084,7 +11086,9 @@ const emailService = createEmailService({
     signSanctionLetterPdfViaSignzy,
     cleanupTemporaryFiles,
     escapeHtml,
-    toCurrency
+    toCurrency,
+    uploadDir,
+    getConfiguredPublicBaseUrl
 });
 const {
     sendEmailOtp,

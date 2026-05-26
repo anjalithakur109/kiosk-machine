@@ -1380,10 +1380,7 @@ function Dashboard() {
         switch (activeTab) {
             case 'dashboard':
                 {
-                    const { currentJourneyStep, journeySteps, totalSteps, nextMilestone, isJourneyCompleted } = journeyProgressMeta;
-                    const completedStepCount = isJourneyCompleted
-                        ? totalSteps
-                        : Math.max(0, Math.min(totalSteps, currentJourneyStep - 1));
+                    const { isJourneyCompleted, nextMilestone } = journeyProgressMeta;
 
                     return (
                         <>
@@ -1442,30 +1439,6 @@ function Dashboard() {
                                     </div>
                                 </section>
 
-                                <aside className="journey-card">
-                                    <div className="journey-head">
-                                        <h3>Journey Progress</h3>
-                                        <span className="journey-step-count">Step {currentJourneyStep} of {totalSteps}</span>
-                                    </div>
-                                    <div className="journey-list">
-                                        {journeySteps.map((step) => {
-                                            const isCompleted = step.id <= completedStepCount;
-                                            const isCurrent = isJourneyCompleted ? false : step.id === currentJourneyStep;
-                                            return (
-                                                <div
-                                                    key={step.id}
-                                                    className={`journey-item ${isCompleted ? 'completed' : ''} ${isCurrent ? 'current' : ''}`}
-                                                >
-                                                    <div className="journey-dot">{isCompleted ? '✓' : step.id}</div>
-                                                    <div className="journey-meta">
-                                                        <h4>{step.title}</h4>
-                                                        <p>{step.subtitle}</p>
-                                                    </div>
-                                                </div>
-                                            );
-                                        })}
-                                    </div>
-                                </aside>
                             </section>
 
                             <section className="dashboard-summary-bar">

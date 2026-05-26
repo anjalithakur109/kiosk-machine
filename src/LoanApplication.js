@@ -4794,6 +4794,23 @@ function LoanApplication() {
         let resolvedAadhaarRequestId = String(
             verificationData?.aadhaarRequestId || loanJourney?.aadhaarRequestId || ''
         ).trim();
+        const enteredAccountNumber = String(bankDetails.accountNumber || '').replace(/\D/g, '').trim();
+        const enteredIfscCode = String(bankDetails.ifscCode || '').trim().toUpperCase();
+        if (!enteredAccountNumber || !enteredIfscCode) {
+            showPopup("Please verify your account number and IFSC code before continuing.", "error");
+            setStep(2);
+            return false;
+        }
+        if (enteredAccountNumber.length < 10 || enteredAccountNumber.length > 20) {
+            showPopup("Please enter a valid salaried account number before continuing.", "error");
+            setStep(2);
+            return false;
+        }
+        if (!IFSC_CODE_PATTERN.test(enteredIfscCode)) {
+            showPopup("Please enter a valid IFSC code before continuing.", "error");
+            setStep(2);
+            return false;
+        }
         // Face match is advisory only. Keep the selfie for the journey and continue.
         setVerificationData((prev) => ({
             ...prev,
@@ -4827,8 +4844,8 @@ function LoanApplication() {
                 interestPerDay: interestPerDayRate,
                 processingFeePercent: processingFeeRate * 100,
                 gstApplicable: gstApplicableOnProcessingFee,
-                accountNumber: bankDetails.accountNumber || resolvedLoanJourneyBankDetails.accountNumber || '',
-                ifscCode: bankDetails.ifscCode || resolvedLoanJourneyBankDetails.ifscCode || '',
+                accountNumber: enteredAccountNumber,
+                ifscCode: enteredIfscCode,
                 productCode: String(selectedOffer?.productCode || fetchedData?.currentOffer?.productCode || fetchedData?.currentOffer?.product || '').trim(),
                 customerName: customerNameForLoan,
                 customerAddress: fetchedData?.panAddress || '',

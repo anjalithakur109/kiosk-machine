@@ -2605,6 +2605,15 @@ function registerLoanRoutes(app, deps) {
     if (!aadhaarRequestId) {
       return res.status(400).json({ success: false, message: 'Verified Digilocker requestId is required' })
     }
+    if (!accountNumber) {
+      return res.status(400).json({ success: false, message: 'Verified bank account number is required' })
+    }
+    if (accountNumber.length < 10 || accountNumber.length > 20) {
+      return res.status(400).json({ success: false, message: 'Valid bank account number is required' })
+    }
+    if (!ifscCode || !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifscCode)) {
+      return res.status(400).json({ success: false, message: 'Valid IFSC code is required' })
+    }
     if (panNumber && await rejectIfPanBlacklisted(panNumber, res)) {
       return undefined
     }
@@ -2626,6 +2635,25 @@ function registerLoanRoutes(app, deps) {
         return res.status(404).json({
           success: false,
           message: 'User account not found'
+        })
+      }
+
+      const verificationMobile = String(userIdentity?.mobile_number || mobile || '').trim()
+      const verifiedBankRows = await db.query(
+        `SELECT id
+         FROM bank_verification_logs
+         WHERE verification_status = 'SUCCESS'
+           AND mobile_number = ?
+           AND account_last4 = ?
+           AND ifsc_code = ?
+         ORDER BY created_at DESC, id DESC
+         LIMIT 1`,
+        [verificationMobile, accountLast4, ifscCode]
+      )
+      if (!verifiedBankRows.length) {
+        return res.status(409).json({
+          success: false,
+          message: 'Bank account verification is required before continuing.'
         })
       }
 

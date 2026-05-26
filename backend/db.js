@@ -109,6 +109,17 @@ function extractDeleteTargetAndWhere(sql) {
     };
 }
 
+function extractUpdateTargetSetAndWhere(sql) {
+    const raw = String(sql || '').trim();
+    const match = raw.match(/^UPDATE\s+`?([a-zA-Z0-9_]+)`?\s+SET\s+([\s\S]+?)\s+WHERE\s+([\s\S]+)$/i);
+    if (!match) return null;
+    return {
+        table: String(match[1] || '').trim().toLowerCase(),
+        setSql: String(match[2] || '').trim(),
+        whereSql: String(match[3] || '').trim()
+    };
+}
+
 async function enforceDeleteGuards(databaseName, sql, params) {
     const parsed = extractDeleteTargetAndWhere(sql);
     if (!parsed) return;
@@ -127,6 +138,81 @@ async function enforceDeleteGuards(databaseName, sql, params) {
         const disbursedCount = Number(disbursedRows?.[0]?.c || 0);
         if (disbursedCount > 0) {
             throw new Error('Safety guard: DELETE blocked on loan_journeys for DISBURSED loan(s). Use a non-destructive flow.');
+        }
+    }
+}
+
+async function enforceUpdateGuards(databaseName, sql, params) {
+    const parsed = extractUpdateTargetSetAndWhere(sql);
+    if (!parsed) return;
+
+    const setSqlUpper = String(parsed.setSql || '').toUpperCase();
+
+    // Hard guard: never allow downgrading stage for loans with disbursal evidence.
+    if (parsed.table === 'loan_journeys') {
+        const setsSummaryConfirmed = /STAGE\s*=\s*'SUMMARY_CONFIRMED'/.test(setSqlUpper);
+        const setsDisbursementReady = /STAGE\s*=\s*'DISBURSEMENT_READY'/.test(setSqlUpper);
+        const setsEmailAadhaarVerified = /STAGE\s*=\s*'EMAIL_AADHAAR_VERIFIED'/.test(setSqlUpper);
+        const setsApplicationCleared = /STAGE\s*=\s*'APPLICATION_CLEARED'/.test(setSqlUpper);
+        if (setsSummaryConfirmed || setsDisbursementReady || setsEmailAadhaarVerified || setsApplicationCleared) {
+            const evidenceRows = await runWithConnection(
+                databaseName,
+                'query',
+                `SELECT COUNT(*) AS c
+                 FROM loan_journeys lj
+                 WHERE (${parsed.whereSql})
+                   AND (
+                     UPPER(COALESCE(lj.stage, '')) = 'DISBURSED'
+                     OR lj.disbursed_at IS NOT NULL
+                     OR EXISTS (
+                       SELECT 1
+                       FROM loan_ledger_entries lle
+                       WHERE lle.loan_id = lj.loan_id
+                         AND UPPER(COALESCE(lle.entry_type, '')) = 'DISBURSAL'
+                         AND UPPER(COALESCE(lle.status, '')) = 'SUCCESS'
+                     )
+                   )`,
+                params
+            );
+            const evidenceCount = Number(evidenceRows?.[0]?.c || 0);
+            if (evidenceCount > 0) {
+                throw new Error('Safety guard: UPDATE blocked on loan_journeys stage downgrade for disbursed loan(s).');
+            }
+        }
+    }
+
+    // Hard guard: never allow setting loan_applications back to PENDING for loans with disbursal evidence.
+    if (parsed.table === 'loan_applications' && /APPLICATION_STATUS\s*=\s*'PENDING'/.test(setSqlUpper)) {
+        const evidenceRows = await runWithConnection(
+            databaseName,
+            'query',
+            `SELECT COUNT(*) AS c
+             FROM loan_applications la
+             WHERE (${parsed.whereSql})
+               AND (
+                 UPPER(COALESCE(la.application_status, '')) = 'DISBURSED'
+                 OR EXISTS (
+                   SELECT 1
+                   FROM loan_journeys lj
+                   WHERE lj.loan_id = la.loan_id
+                     AND (
+                       UPPER(COALESCE(lj.stage, '')) = 'DISBURSED'
+                       OR lj.disbursed_at IS NOT NULL
+                     )
+                 )
+                 OR EXISTS (
+                   SELECT 1
+                   FROM loan_ledger_entries lle
+                   WHERE lle.loan_id = la.loan_id
+                     AND UPPER(COALESCE(lle.entry_type, '')) = 'DISBURSAL'
+                     AND UPPER(COALESCE(lle.status, '')) = 'SUCCESS'
+                 )
+               )`,
+            params
+        );
+        const evidenceCount = Number(evidenceRows?.[0]?.c || 0);
+        if (evidenceCount > 0) {
+            throw new Error('Safety guard: UPDATE blocked on loan_applications PENDING downgrade for disbursed loan(s).');
         }
     }
 }
@@ -192,6 +278,7 @@ module.exports = {
     execute: async (sql, params) => {
         try {
             await enforceDeleteGuards(process.env.DB_NAME, sql, params);
+            await enforceUpdateGuards(process.env.DB_NAME, sql, params);
             return await runWithConnection(process.env.DB_NAME, 'execute', sql, params);
         } catch (error) {
             logDbError('Execute', error, sql);
@@ -209,6 +296,7 @@ module.exports = {
     executeOnDatabase: async (databaseName, sql, params) => {
         try {
             await enforceDeleteGuards(databaseName, sql, params);
+            await enforceUpdateGuards(databaseName, sql, params);
             return await runWithConnection(databaseName, 'execute', sql, params);
         } catch (error) {
             logDbError(`Execute:${databaseName}`, error, sql);

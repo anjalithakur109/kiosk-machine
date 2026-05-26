@@ -3361,7 +3361,10 @@ function registerLoanRoutes(app, deps) {
         if (signedPdfUrl) {
           await db.execute(
             `UPDATE loan_journeys
-             SET stage = 'SUMMARY_CONFIRMED',
+             SET stage = CASE
+                   WHEN UPPER(COALESCE(stage, '')) = 'DISBURSED' THEN stage
+                   ELSE 'SUMMARY_CONFIRMED'
+                 END,
                  sanction_letter_sent_at = COALESCE(sanction_letter_sent_at, NOW())
              WHERE loan_id = ?`,
             [loanId]
@@ -3467,7 +3470,10 @@ function registerLoanRoutes(app, deps) {
 
         await db.execute(
           `UPDATE loan_journeys
-           SET stage = 'SUMMARY_CONFIRMED',
+           SET stage = CASE
+                 WHEN UPPER(COALESCE(stage, '')) = 'DISBURSED' THEN stage
+                 ELSE 'SUMMARY_CONFIRMED'
+               END,
                sanction_letter_sent_at = COALESCE(sanction_letter_sent_at, NOW())
            WHERE loan_id = ?`,
           [loanId]

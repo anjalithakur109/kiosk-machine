@@ -1681,7 +1681,11 @@ async function attemptSanctionEmailForLoan(
     } else {
         await db.execute(
             `UPDATE loan_journeys
-             SET stage = 'SUMMARY_CONFIRMED', sanction_letter_sent_at = NOW()
+             SET stage = CASE
+                     WHEN UPPER(COALESCE(stage, '')) = 'DISBURSED' THEN stage
+                     ELSE 'SUMMARY_CONFIRMED'
+                 END,
+                 sanction_letter_sent_at = NOW()
              WHERE loan_id = ?`,
             [loanId]
         );

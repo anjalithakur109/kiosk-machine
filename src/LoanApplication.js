@@ -1131,6 +1131,7 @@ const buildPersistedLoanApplicationState = ({
     loanJourney,
     bankDetails,
     savedBankSuggestion,
+    bankVerificationCompleted,
     moneyOneConfig,
     moneyOneState
 }) => ({
@@ -1212,6 +1213,7 @@ const buildPersistedLoanApplicationState = ({
         : null,
     bankDetails: bankDetails || null,
     savedBankSuggestion: savedBankSuggestion || null,
+    bankVerificationCompleted: Boolean(bankVerificationCompleted),
     moneyOneConfig: moneyOneConfig || null,
     moneyOneState: moneyOneState
         ? {
@@ -1492,6 +1494,7 @@ function LoanApplication() {
     const [accountNumberError, setAccountNumberError] = useState('');
     const [ifscCodeError, setIfscCodeError] = useState('');
     const [savedBankSuggestion, setSavedBankSuggestion] = useState(null);
+    const [bankVerificationCompleted, setBankVerificationCompleted] = useState(false);
     const [moneyOneConfig] = useState(DEFAULT_MONEYONE_CONFIG);
     const [moneyOneState, setMoneyOneState] = useState(DEFAULT_MONEYONE_STATE);
     const [isProgressHydrated, setIsProgressHydrated] = useState(false);
@@ -1810,10 +1813,12 @@ function LoanApplication() {
                 }
 
                 const savedStep = Number(savedState.step || 1);
+                const savedBankVerified = Boolean(savedState.bankVerificationCompleted);
                 const resumeDisbursement = savedStep >= 8;
-                const hydratedStep = isDemoAadhaarBypassEnabled
+                const restoredStep = isDemoAadhaarBypassEnabled
                     ? Math.max(5, resumeDisbursement ? 1 : (savedStep || 1))
                     : (resumeDisbursement ? 1 : savedStep || 1);
+                const hydratedStep = !savedBankVerified && restoredStep > 2 ? 2 : restoredStep;
                 setStep(hydratedStep);
                 const savedAaStatus = savedState.fetchedData?.aaStatus || null;
                 const shouldClearHydratedAaArtifacts = !hasConfirmedAaVerificationSignal(savedAaStatus)
@@ -1906,6 +1911,7 @@ function LoanApplication() {
                         ).trim().toUpperCase()
                     });
     setSavedBankSuggestion(savedState.savedBankSuggestion || savedState.saved_bank_suggestion || null);
+                setBankVerificationCompleted(savedBankVerified);
                 const hydratedMoneyOneState = {
                     ...DEFAULT_MONEYONE_STATE,
                     ...(savedState.moneyOneState || {}),
@@ -1971,6 +1977,7 @@ function LoanApplication() {
             loanJourney,
             bankDetails,
             savedBankSuggestion,
+            bankVerificationCompleted,
             moneyOneConfig,
             moneyOneState
         });
@@ -2006,7 +2013,7 @@ function LoanApplication() {
                 autoSaveTimeoutRef.current = null;
             }
         };
-    }, [loanProgressSaveEnabled, isProgressHydrated, step, fetchedData, verificationData, aadhaarFetchState, selectedOffer, selectedAmount, selectedTenure, loanJourney, bankDetails, savedBankSuggestion, moneyOneConfig, moneyOneState]);
+    }, [loanProgressSaveEnabled, isProgressHydrated, step, fetchedData, verificationData, aadhaarFetchState, selectedOffer, selectedAmount, selectedTenure, loanJourney, bankDetails, savedBankSuggestion, bankVerificationCompleted, moneyOneConfig, moneyOneState]);
     const [pennyDropStatus, setPennyDropStatus] = useState({
         started: false,
         completed: false,
@@ -4532,6 +4539,7 @@ function LoanApplication() {
                 verifiedAt: new Date().toISOString()
             });
             setSelectedAmount(demoOfferAmount);
+            setBankVerificationCompleted(true);
             showPopup("Demo bank account verified successfully.", "success");
             setStep(3);
             return;
@@ -4566,6 +4574,7 @@ function LoanApplication() {
                 beneficiaryName: fetchedData?.name || storedUser.full_name || '',
                 verifiedAt: new Date().toISOString()
             });
+            setBankVerificationCompleted(true);
 
             showPopup(AA_CRIF_LOADER_MESSAGE, "loading");
             await new Promise((resolve) => window.setTimeout(resolve, AA_CRIF_LOADER_MIN_MS));
@@ -6052,6 +6061,7 @@ function LoanApplication() {
                                         onChange={(e) => {
                                             setBankDetailsError('');
                                             setAccountNumberError('');
+                                            setBankVerificationCompleted(false);
                                             setBankDetails({ ...bankDetails, accountNumber: e.target.value.replace(/\D/g, '').slice(0, 20) });
                                         }}
                                         onFocus={() => {
@@ -6089,6 +6099,7 @@ function LoanApplication() {
                                         onChange={(e) => {
                                             setBankDetailsError('');
                                             setIfscCodeError('');
+                                            setBankVerificationCompleted(false);
                                             setBankDetails({ ...bankDetails, ifscCode: e.target.value.toUpperCase().slice(0, 11) });
                                         }}
                                         onFocus={() => {

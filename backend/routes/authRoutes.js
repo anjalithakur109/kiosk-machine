@@ -753,9 +753,9 @@ function registerAuthRoutes(app, deps) {
         parseJsonObject,
         buildCamsProcessedDataModel,
         buildCamsSalaryProfile,
-        // Keep login responsive while allowing brief AA signal wait.
-        waitForMs: 20000,
-        pollIntervalMs: 1000
+        // Do not block login for AA polling; use whatever is immediately available.
+        waitForMs: 0,
+        pollIntervalMs: 0
       })
     }
     const crifSignals = deriveCrifUnderwritingSignals(breInput)
@@ -1287,120 +1287,19 @@ function registerAuthRoutes(app, deps) {
           })
           targetUser.full_name = resolvedExistingUserName
         }
-        const brePassRow = await findActiveBrePass({
-          userId: targetUser.id || null,
-          mobileNumber: mobile,
-          panNumber,
-          sourceContext: 'auth_login_existing_user',
-          engineVersion: ACTIVE_BRE_ENGINE_VERSION
-        });
-        console.info('# [auth][offer] starting offer evaluation', {
-          mobile: normalizeMobileForComparison(mobile),
-          userId: targetUser.id || null,
-          panNumber,
-          sourceContext: 'auth_login_existing_user'
-        })
-        let {
-          breInput,
-          aaSignals,
-          underwritingSnapshot,
-          brePassFeatureOverrides,
-          activeEngineVersion,
-          offerDecision,
-          shadowDecision,
-          currentOffer
-        } = await buildLoginOfferDecision({
-          userId: targetUser.id,
-          mobile,
-          panNumber,
-          panVerification,
-          creditReport,
-          brePassRow
-        });
-        offerDecision = normalizeFinalOfferDecision(applyBrePassToDecision(offerDecision, brePassRow), {
-          underwritingSnapshot,
-          creditScore: creditReport?.creditScore ?? null,
-          salaryAmount: aaSignals?.monthlySalary ?? underwritingSnapshot?.monthlySalary ?? underwritingSnapshot?.totalSalary ?? null,
-          salarySource: aaSignals?.salarySource || underwritingSnapshot?.salarySource || null,
-          salaryDetectionMode: aaSignals?.salaryDetectionMode || underwritingSnapshot?.salaryDetectionMode || null
-        });
-        if (brePassRow) {
-          await noteBrePassUsage(brePassRow)
-        }
-        currentOffer = {
-          ...currentOffer,
-          ...offerDecision,
-          displayReason: getFriendlyDecisionReason({
-            ...offerDecision,
-            decisionStatus: offerDecision?.ruleCode === 'AGE_ABOVE_LIMIT' ? 'DECLINED' : 'APPROVED',
-            approved: Boolean(offerDecision?.approved) && offerDecision?.ruleCode !== 'AGE_ABOVE_LIMIT'
-          })
-        };
+        const currentOffer = buildAaPendingCurrentOfferDecision({ sourceContext: 'auth_login_existing_user' })
+        const shadowDecision = null
         const latestSanctionLetter = await getSafeLatestSanctionLetterSummary({
           userId: targetUser.id,
           mobile: loginMobileForDb
         })
         const hasDisbursedLoan = Boolean(latestSanctionLetter)
-        if (offerDecision.ruleCode === 'AGE_ABOVE_LIMIT') {
-          return res.status(400).json({
-            success: false,
-            message: 'Your age is above the limit',
-            offerRule: currentOffer
-          })
-        }
-        const offeredAmount = Number(offerDecision?.offeredAmount || offerDecision?.amount || 0)
-        console.info('# [auth][offer] offer decision ready', {
-          mobile: normalizeMobileForComparison(mobile),
-          userId: targetUser.id || null,
-          panNumber,
-          ruleCode: offerDecision?.ruleCode || null,
-          decisionStatus: offerDecision?.decisionStatus || null,
-          offeredAmount
-        })
         console.info('# [auth][token] issuing access token', {
           mobile: normalizeMobileForComparison(mobile),
           userId: targetUser.id || null
         })
         const accessToken = issueUserAccessToken({ mobile: loginMobileForDb })
-        await insertOfferDecisionAuditLog({
-          userId: targetUser.id || null,
-          mobileNumber: loginMobileForDb,
-          panNumber,
-          sourceContext: 'auth_login_existing_user',
-          engineVersion: offerDecision?.engineVersion || null,
-          approved: Boolean(offerDecision?.approved),
-          offeredAmount,
-          decisionStatus: offerDecision?.decisionStatus || null,
-          ruleCode: offerDecision?.ruleCode || null,
-          reason: offerDecision?.reason || null,
-          segmentCode: offerDecision?.segment || offerDecision?.segmentCode || null,
-          productCode: offerDecision?.product || offerDecision?.productCode || null,
-          creditScore: creditReport?.creditScore ?? null,
-          salaryAmount: aaSignals?.monthlySalary ?? underwritingSnapshot?.salaryAmount ?? null,
-          salarySource: aaSignals?.salarySource || underwritingSnapshot?.salarySource || null,
-          salaryDetectionMode: aaSignals?.salaryDetectionMode || null,
-          underwritingSnapshot,
-          decisionPayload: currentOffer,
-          shadowDecisionPayload: shadowDecision || null,
-          metadata: {
-            route: '/api/login',
-            userType: 'existing',
-            inquiryRefNo: breInput?.inquiryRefNo || creditReport?.inquiryRefNo || null,
-            bureauStatus: breInput?.bureauStatus || creditReport?.bureauStatus || null,
-            activeEngineVersion,
-            brePassApplied: Boolean(brePassRow),
-            brePassId: brePassRow?.id || null,
-            brePassMode: brePassRow?.pass_mode || null,
-            brePassFeatureOverridesApplied: Object.keys(brePassFeatureOverrides || {}).length > 0,
-            brePassFeatureOverrideFields: Object.keys(brePassFeatureOverrides || {})
-          }
-        })
-
-        const loginOfferAmount = Number(
-          offerDecision?.approved
-            ? (offerDecision?.offeredAmount || offerDecision?.amount || 0)
-            : 0
-        )
+        const loginOfferAmount = 0
         const updatedUser = {
           ...targetUser,
           full_name: resolvedExistingUserName || targetUser.full_name,
@@ -1422,9 +1321,7 @@ function registerAuthRoutes(app, deps) {
 
         res.json({
           success: true,
-          message: offerDecision?.approved && loginOfferAmount > 0
-            ? `Congratulations ${updatedUser.full_name}, you are eligible for up to Rs.${loginOfferAmount.toLocaleString('en-IN')} pre-approved loan`
-            : `Thanks ${updatedUser.full_name}, we are reviewing your offer eligibility right now.`,
+          message: `Welcome back ${updatedUser.full_name}.`,
           user: updatedUser,
           offeredAmount: loginOfferAmount,
           offerRule: currentOffer,
@@ -1517,120 +1414,19 @@ function registerAuthRoutes(app, deps) {
           })
         }
 
-        const brePassRow = await findActiveBrePass({
-          userId: insertResult.insertId || null,
-          mobileNumber: loginMobileForDb,
-          panNumber,
-          sourceContext: 'auth_login_new_user',
-          engineVersion: ACTIVE_BRE_ENGINE_VERSION
-        });
-        console.info('# [auth][offer] starting offer evaluation', {
-          mobile: normalizeMobileForComparison(mobile),
-          userId: insertResult.insertId || null,
-          panNumber,
-          sourceContext: 'auth_login_new_user'
-        })
-        let {
-          breInput,
-          aaSignals,
-          underwritingSnapshot,
-          brePassFeatureOverrides,
-          activeEngineVersion,
-          offerDecision,
-          shadowDecision,
-          currentOffer
-        } = await buildLoginOfferDecision({
-          userId: insertResult.insertId,
-          mobile,
-          panNumber,
-          panVerification,
-          creditReport,
-          brePassRow
-        });
-        offerDecision = normalizeFinalOfferDecision(applyBrePassToDecision(offerDecision, brePassRow), {
-          underwritingSnapshot,
-          creditScore: creditReport?.creditScore ?? null,
-          salaryAmount: aaSignals?.monthlySalary ?? underwritingSnapshot?.monthlySalary ?? underwritingSnapshot?.totalSalary ?? null,
-          salarySource: aaSignals?.salarySource || underwritingSnapshot?.salarySource || null,
-          salaryDetectionMode: aaSignals?.salaryDetectionMode || underwritingSnapshot?.salaryDetectionMode || null
-        });
-        if (brePassRow) {
-          await noteBrePassUsage(brePassRow)
-        }
-        currentOffer = {
-          ...currentOffer,
-          ...offerDecision,
-          displayReason: getFriendlyDecisionReason({
-            ...offerDecision,
-            decisionStatus: offerDecision?.ruleCode === 'AGE_ABOVE_LIMIT' ? 'DECLINED' : 'APPROVED',
-            approved: Boolean(offerDecision?.approved) && offerDecision?.ruleCode !== 'AGE_ABOVE_LIMIT'
-          })
-        };
+        const currentOffer = buildAaPendingCurrentOfferDecision({ sourceContext: 'auth_login_new_user' })
+        const shadowDecision = null
         const latestSanctionLetter = await getSafeLatestSanctionLetterSummary({
           userId: insertResult.insertId,
           mobile: loginMobileForDb
         })
         const hasDisbursedLoan = Boolean(latestSanctionLetter)
-        if (offerDecision.ruleCode === 'AGE_ABOVE_LIMIT') {
-          return res.status(400).json({
-            success: false,
-            message: 'Your age is above the limit',
-            offerRule: currentOffer
-          })
-        }
-        const offeredAmount = Number(offerDecision?.offeredAmount || offerDecision?.amount || 0)
-        console.info('# [auth][offer] offer decision ready', {
-          mobile: normalizeMobileForComparison(mobile),
-          userId: insertResult.insertId || null,
-          panNumber,
-          ruleCode: offerDecision?.ruleCode || null,
-          decisionStatus: offerDecision?.decisionStatus || null,
-          offeredAmount
-        })
         console.info('# [auth][token] issuing access token', {
           mobile: normalizeMobileForComparison(mobile),
           userId: insertResult.insertId || null
         })
         const accessToken = issueUserAccessToken({ mobile: loginMobileForDb })
-        await insertOfferDecisionAuditLog({
-          userId: insertResult.insertId || null,
-          mobileNumber: loginMobileForDb,
-          panNumber,
-          sourceContext: 'auth_login_new_user',
-          engineVersion: offerDecision?.engineVersion || null,
-          approved: Boolean(offerDecision?.approved),
-          offeredAmount,
-          decisionStatus: offerDecision?.decisionStatus || null,
-          ruleCode: offerDecision?.ruleCode || null,
-          reason: offerDecision?.reason || null,
-          segmentCode: offerDecision?.segment || offerDecision?.segmentCode || null,
-          productCode: offerDecision?.product || offerDecision?.productCode || null,
-          creditScore: creditReport?.creditScore ?? null,
-          salaryAmount: aaSignals?.monthlySalary ?? underwritingSnapshot?.salaryAmount ?? null,
-          salarySource: aaSignals?.salarySource || underwritingSnapshot?.salarySource || null,
-          salaryDetectionMode: aaSignals?.salaryDetectionMode || null,
-          underwritingSnapshot,
-          decisionPayload: currentOffer,
-          shadowDecisionPayload: shadowDecision || null,
-          metadata: {
-            route: '/api/login',
-            userType: 'new',
-            inquiryRefNo: breInput?.inquiryRefNo || creditReport?.inquiryRefNo || null,
-            bureauStatus: breInput?.bureauStatus || creditReport?.bureauStatus || null,
-            activeEngineVersion,
-            brePassApplied: Boolean(brePassRow),
-            brePassId: brePassRow?.id || null,
-            brePassMode: brePassRow?.pass_mode || null,
-            brePassFeatureOverridesApplied: Object.keys(brePassFeatureOverrides || {}).length > 0,
-            brePassFeatureOverrideFields: Object.keys(brePassFeatureOverrides || {})
-          }
-        })
-
-        const loginOfferAmount = Number(
-          offerDecision?.approved
-            ? (offerDecision?.offeredAmount || offerDecision?.amount || 0)
-            : 0
-        )
+        const loginOfferAmount = 0
         const newUser = {
           id: insertResult.insertId,
           full_name: fullName,
@@ -1653,9 +1449,7 @@ function registerAuthRoutes(app, deps) {
 
         res.json({
           success: true,
-          message: offerDecision?.approved && loginOfferAmount > 0
-            ? `Congratulations ${fullName}, you are eligible for up to Rs.${loginOfferAmount.toLocaleString('en-IN')} pre-approved loan`
-            : `Thanks ${fullName}, we are reviewing your offer eligibility right now.`,
+          message: `Welcome ${fullName}.`,
           user: newUser,
           offeredAmount: loginOfferAmount,
           offerRule: currentOffer,

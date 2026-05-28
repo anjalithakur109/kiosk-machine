@@ -35,7 +35,7 @@ const DEFAULT_LOAN_PROGRESS_SAVE_ENABLED = false;
 const LOAN_PROGRESS_STORAGE_KEY = 'loan_application_saved_state';
 const DEMO_DISBURSAL_MOBILE = '9000000001';
 const JOURNEY_COMPLETION_STORAGE_PREFIX = 'loanJourneyCompleted:';
-const AA_PENDING_WAIT_MAX_MS = 2 * 60 * 1000;
+const AA_PENDING_WAIT_MAX_MS = 60 * 1000;
 const AA_OFFER_REFRESH_TOTAL_MS = 60 * 1000;
 const AA_DATA_TIMEOUT_LOGOUT_MESSAGE = 'Thanks for choosing Finncube!. Our team will reach you soon.';
 const AA_DATA_TIMEOUT_LOGOUT_DELAY_MS = 6000;
@@ -2285,7 +2285,7 @@ function LoanApplication() {
         }, delayMs);
     };
     const logoutAfterSalaryNotFound = (message) => {
-        logoutAfterSessionEnd(message);
+        logoutAfterSessionEnd(message, AA_DATA_TIMEOUT_LOGOUT_DELAY_MS, 'info', false);
     };
     const triggerAaTimeoutLogout = useEffectEvent(() => {
         logoutAfterSessionEnd(AA_DATA_TIMEOUT_LOGOUT_MESSAGE, AA_DATA_TIMEOUT_LOGOUT_DELAY_MS);
@@ -3226,7 +3226,7 @@ function LoanApplication() {
                     setSelectedOffer(null);
                     setSelectedAmount(DEFAULT_LOAN_PRINCIPAL_AMOUNT);
                     setSelectedTenure(clampLoanTenureDays(MIN_LOAN_TENURE_DAYS));
-                    logoutAfterSessionEnd('We are unable to approve the offer right now. Our team will reach out to you soon.');
+                    logoutAfterSessionEnd('We are unable to approve the offer right now. Our team will reach out to you soon.', AA_DATA_TIMEOUT_LOGOUT_DELAY_MS, 'info', false);
                     return nextFetchedData;
                 }
                 if (isTerminalJourney) {
@@ -4782,7 +4782,10 @@ function LoanApplication() {
                     latestCurrentOffer
                 });
                 logoutAfterSessionEnd(
-                    'We are unable to approve the offer right now. Our team will reach out to you soon.'
+                    'We are unable to approve the offer right now. Our team will reach out to you soon.',
+                    AA_DATA_TIMEOUT_LOGOUT_DELAY_MS,
+                    'info',
+                    false
                 );
                 setMoneyOneState((prev) => ({
                     ...prev,

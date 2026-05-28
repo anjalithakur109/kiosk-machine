@@ -39,6 +39,7 @@ const AA_PENDING_WAIT_MAX_MS = 2 * 60 * 1000;
 const AA_OFFER_REFRESH_TOTAL_MS = 2 * 60 * 1000;
 const AA_DATA_TIMEOUT_LOGOUT_MESSAGE = 'Thanks for choosing Finncube!. Our team will reach you soon.';
 const AA_DATA_TIMEOUT_LOGOUT_DELAY_MS = 6000;
+const AA_DECISION_FETCH_LOADER_MESSAGE = 'We are fetching your data please wait for a while.';
 const JOURNEY_STAGES = [
     { id: 1, title: 'Offer Details',       icon: '📋' },
     { id: 2, title: 'Account Aggregator',  icon: '🏦' },
@@ -2166,6 +2167,8 @@ function LoanApplication() {
     const digilockerPopupCloseTimerRef = useRef(null);
     const digilockerPollingRequestRef = useRef('');
     const salaryNotFoundLogoutTimerRef = useRef(null);
+    const decisionLoaderPopupActiveRef = useRef(false);
+    const decisionRejectHandledRef = useRef(false);
     const borrowerSignatureCanvasRef = useRef(null);
     const borrowerSignatureStrokeRef = useRef({ drawing: false, lastX: 0, lastY: 0 });
     // Persists drawn strokes as a data URL so re-renders (e.g. consent checkbox toggle) don't wipe the canvas
@@ -2449,7 +2452,7 @@ function LoanApplication() {
         clearMoneyoneFetchRetry();
         moneyOneFetchRetryDeadlineRef.current = 0;
     });
-    const scheduleMoneyoneFetchRetry = useEffectEvent((retryFn, waitMessage = 'We are fetching the records please wait for a while.') => {
+    const scheduleMoneyoneFetchRetry = useEffectEvent((retryFn, waitMessage = AA_DECISION_FETCH_LOADER_MESSAGE) => {
         const now = Date.now();
         const currentDeadline = Number(moneyOneFetchRetryDeadlineRef.current || 0);
         const deadline = currentDeadline > now ? currentDeadline : (now + AA_PENDING_WAIT_MAX_MS);
@@ -2901,6 +2904,63 @@ function LoanApplication() {
         aaTrackerNow,
         triggerAaTimeoutLogout
     ]);
+    useEffect(() => {
+        const shouldShowDecisionLoader = step === 2
+            && !isAaDecisionReady
+            && (
+                Boolean(moneyOneState.consentStartedAt)
+                || isCurrentOfferPendingAa
+                || isAaBankDataPending({
+                    aaStatus: fetchedData?.aaStatus,
+                    moneyOneState,
+                    hasVerifiedAaData
+                })
+            );
+
+        if (shouldShowDecisionLoader) {
+            if (!decisionLoaderPopupActiveRef.current) {
+                showPopup(AA_DECISION_FETCH_LOADER_MESSAGE, 'loading', { dismissible: false });
+                decisionLoaderPopupActiveRef.current = true;
+            }
+            return;
+        }
+
+        if (decisionLoaderPopupActiveRef.current) {
+            closePopup(true);
+            decisionLoaderPopupActiveRef.current = false;
+        }
+    }, [
+        step,
+        isAaDecisionReady,
+        isCurrentOfferPendingAa,
+        moneyOneState.consentStartedAt,
+        moneyOneState.connecting,
+        moneyOneState.polling,
+        moneyOneState.fetchingData,
+        moneyOneState.consentId,
+        fetchedData?.aaStatus,
+        hasVerifiedAaData
+    ]);
+    useEffect(() => {
+        const shouldHandleRejectedDecision = step === 2
+            && hasStrictAaVerified
+            && !isCurrentOfferPendingAa
+            && !isCurrentOfferApproved;
+
+        if (!shouldHandleRejectedDecision) {
+            decisionRejectHandledRef.current = false;
+            return;
+        }
+
+        if (decisionRejectHandledRef.current) return;
+        decisionRejectHandledRef.current = true;
+        logoutAfterSessionEnd(
+            'We are unable to approve the offer right now. Our team will reach out to you soon.',
+            6000,
+            'info',
+            false
+        );
+    }, [step, hasStrictAaVerified, isCurrentOfferPendingAa, isCurrentOfferApproved]);
     const applyFetchedAadhaarDetails = useEffectEvent((details) => {
         if (!details) return;
         setAadhaarFetchState({
@@ -4444,7 +4504,7 @@ function LoanApplication() {
     const handleBankDetailsSubmit = async (e) => {
         e.preventDefault();
         if (!isAaDecisionReady) {
-            showPopup("We are fetching the records please wait for a while.", "loading");
+            showPopup(AA_DECISION_FETCH_LOADER_MESSAGE, "loading");
             return;
         }
         setBankDetailsError('');
@@ -4547,7 +4607,7 @@ function LoanApplication() {
                 accountFetchBlocked: false,
                 accountFetchComplete: false
             }));
-            showPopup("We are fetching the records please wait for a while.", "loading");
+            showPopup(AA_DECISION_FETCH_LOADER_MESSAGE, "loading");
             moneyOneFetchRetryRef.current = window.setTimeout(() => {
                 if (step === 2) {
                     handleMoneyoneFetchAccountsEvent();
@@ -5938,9 +5998,6 @@ function LoanApplication() {
                                         moneyOneState.polling ||
                                         moneyOneState.fetchingData
                                     );
-                                    const hasBackendPendingAaState = ['PENDING', 'CONSENT_ACTIVE', 'DATA_PENDING'].includes(
-                                        String(fetchedData?.aaStatus?.phase || '').trim().toUpperCase()
-                                    ) || String(fetchedData?.aaStatus?.status || '').trim().toUpperCase() === SIMPLE_AA_STATUS.PENDING;
                                     const isAutoTracking = !aaVerifiedToday && (
                                         !moneyOneState.accountFetchBlocked && (
                                             moneyOneState.connecting ||
@@ -5957,13 +6014,6 @@ function LoanApplication() {
                                         Boolean(moneyOneState.consentId) ||
                                         isAaDataPending
                                     );
-                                    const showDecisionAwaitLoader = !isAaDecisionReady && (
-                                        Boolean(moneyOneState.consentStartedAt)
-                                        || isAutoTracking
-                                        || hasBackendPendingAaState
-                                        || isCurrentOfferPendingAa
-                                    );
-                                    const showAaLoader = showAaWaitingLoader || showDecisionAwaitLoader;
                                     const trackerSubtext = aaVerifiedToday
                                         ? 'Bank AA verified'
                                         : moneyOneState.connecting
@@ -6031,7 +6081,7 @@ function LoanApplication() {
                                                     )}
                                                 </div>
                                             )}
-                                            {showAaLoader && (
+                                            {showAaWaitingLoader && (
                                                 <div style={{
                                                     display: 'flex',
                                                     alignItems: 'center',

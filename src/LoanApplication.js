@@ -2462,8 +2462,12 @@ function LoanApplication() {
                     const amount = Number(latestData?.currentOffer?.offeredAmount || latestData?.currentOffer?.amount || 0);
                     const approved = Boolean(latestData?.currentOffer?.isEligible || latestData?.currentOffer?.approved) && amount > 0;
                     if (approved) {
-                        closePopup(true);
-                        setStep(3);
+                        if (bankVerificationCompleted) {
+                            closePopup(true);
+                            setStep(3);
+                        } else {
+                            showPopup("AA data received. Please enter account number and IFSC to continue.", "info");
+                        }
                         return;
                     }
                     logoutAfterSessionEnd(AA_DATA_TIMEOUT_LOGOUT_MESSAGE);
@@ -2482,8 +2486,12 @@ function LoanApplication() {
                         const amount = Number(latestData?.currentOffer?.offeredAmount || latestData?.currentOffer?.amount || 0);
                         const approved = Boolean(latestData?.currentOffer?.isEligible || latestData?.currentOffer?.approved) && amount > 0;
                         if (approved) {
-                            closePopup(true);
-                            setStep(3);
+                            if (bankVerificationCompleted) {
+                                closePopup(true);
+                                setStep(3);
+                            } else {
+                                showPopup("AA data received. Please enter account number and IFSC to continue.", "info");
+                            }
                             return;
                         }
                         logoutAfterSessionEnd(AA_DATA_TIMEOUT_LOGOUT_MESSAGE);

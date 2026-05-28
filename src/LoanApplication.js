@@ -2255,8 +2255,12 @@ function LoanApplication() {
             dismissible: type === 'loading' ? false : options.dismissible !== false
         });
     };
+    const isBlockingFetchPopup = (popupState) => {
+        const currentMessage = String(popupState?.message || '').trim().toLowerCase();
+        return currentMessage.includes('we are fetching your data please wait for a while');
+    };
     const closePopup = (force = false) => setPopup((p) => (
-        force || p.dismissible
+        (force || p.dismissible) && !isBlockingFetchPopup(p)
             ? { ...p, show: false, dismissible: true }
             : p
     ));
@@ -5762,7 +5766,11 @@ function LoanApplication() {
                 )}
                 {/* Custom Popup Modal */}
                 {popup.show && (
-                    <div className="popup-overlay" style={{ zIndex: 12070, pointerEvents: 'auto' }} onClick={closePopup}>
+                    <div
+                        className="popup-overlay"
+                        style={{ zIndex: 12070, pointerEvents: 'auto' }}
+                        onClick={isBlockingFetchPopup(popup) ? undefined : closePopup}
+                    >
                         <div
                             className={`popup-box ${popup.type}`}
                             style={{ zIndex: 12071, pointerEvents: 'auto', position: 'relative' }}

@@ -2895,6 +2895,26 @@ function LoanApplication() {
         if (step !== 2) return;
         if (isAaDecisionReady) return;
 
+        const hasAaJourneyStarted = Boolean(
+            moneyOneState.consentStartedAt
+            || moneyOneState.consentId
+            || moneyOneState.consentHandle
+            || moneyOneState.connecting
+            || moneyOneState.polling
+            || moneyOneState.fetchingData
+            || moneyOneState.consentWindowOpen
+        );
+        const hasPendingDecisionState = isCurrentOfferPendingAa
+            || isAaBankDataPending({
+                aaStatus: fetchedData?.aaStatus,
+                moneyOneState,
+                hasVerifiedAaData
+            });
+        const shouldTrackTimeout = bankVerificationCompleted
+            && hasAaJourneyStarted
+            && hasPendingDecisionState;
+        if (!shouldTrackTimeout) return;
+
         const consentStartedAtMs = new Date(moneyOneState.consentStartedAt || '').getTime();
         if (!Number.isFinite(consentStartedAtMs) || consentStartedAtMs <= 0) return;
 
@@ -2905,7 +2925,17 @@ function LoanApplication() {
     }, [
         step,
         isAaDecisionReady,
+        isCurrentOfferPendingAa,
+        bankVerificationCompleted,
+        moneyOneState.consentId,
+        moneyOneState.consentHandle,
         moneyOneState.consentStartedAt,
+        moneyOneState.connecting,
+        moneyOneState.polling,
+        moneyOneState.fetchingData,
+        moneyOneState.consentWindowOpen,
+        fetchedData?.aaStatus,
+        hasVerifiedAaData,
         aaTrackerNow,
         triggerAaTimeoutLogout
     ]);

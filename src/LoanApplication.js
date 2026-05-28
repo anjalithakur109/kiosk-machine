@@ -28,7 +28,7 @@ const SIMPLE_AA_STATUS = Object.freeze({
     PENDING: 'PENDING',
     NOT_VERIFIED: 'NOT_VERIFIED'
 });
-const AA_STATUS_POLL_INTERVAL_MS = 5000;
+const AA_STATUS_POLL_INTERVAL_MS = 3000;
 const AA_STATUS_SETTLE_ATTEMPTS = 24;
 const JOURNEY_AUTOSAVE_DEBOUNCE_MS = 800;
 const DEFAULT_LOAN_PROGRESS_SAVE_ENABLED = false;
@@ -36,7 +36,7 @@ const LOAN_PROGRESS_STORAGE_KEY = 'loan_application_saved_state';
 const DEMO_DISBURSAL_MOBILE = '9000000001';
 const JOURNEY_COMPLETION_STORAGE_PREFIX = 'loanJourneyCompleted:';
 const AA_PENDING_WAIT_MAX_MS = 2 * 60 * 1000;
-const AA_OFFER_REFRESH_TOTAL_MS = 2 * 60 * 1000;
+const AA_OFFER_REFRESH_TOTAL_MS = 60 * 1000;
 const AA_DATA_TIMEOUT_LOGOUT_MESSAGE = 'Thanks for choosing Finncube!. Our team will reach you soon.';
 const AA_DATA_TIMEOUT_LOGOUT_DELAY_MS = 6000;
 const AA_DECISION_FETCH_LOADER_MESSAGE = 'We are fetching your data please wait for a while.';
@@ -722,8 +722,8 @@ const isWithinLast24Hours = (value) => {
 };
 
 const AA_CRIF_LOADER_MESSAGE = 'Processing your eligibility...';
-const AA_CRIF_LOADER_MIN_MS = 3000;
-const AA_OFFER_REFRESH_INTERVAL_MS = 5000;
+const AA_CRIF_LOADER_MIN_MS = 800;
+const AA_OFFER_REFRESH_INTERVAL_MS = 2000;
 const PLACEHOLDER_IDENTITY_VALUES = new Set(['', '--', 'user', 'customer']);
 
 const isPlaceholderIdentityValue = (value) => PLACEHOLDER_IDENTITY_VALUES.has(String(value || '').trim().toLowerCase());
@@ -4672,7 +4672,9 @@ function LoanApplication() {
             setBankVerificationCompleted(true);
 
             showPopup(AA_CRIF_LOADER_MESSAGE, "loading");
-            await new Promise((resolve) => window.setTimeout(resolve, AA_CRIF_LOADER_MIN_MS));
+            if (AA_CRIF_LOADER_MIN_MS > 0) {
+                await new Promise((resolve) => window.setTimeout(resolve, AA_CRIF_LOADER_MIN_MS));
+            }
             const refreshDeadline = Date.now() + AA_OFFER_REFRESH_TOTAL_MS;
             let latestData = null;
             let refreshedOfferAmount = 0;

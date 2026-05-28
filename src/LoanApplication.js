@@ -38,6 +38,7 @@ const JOURNEY_COMPLETION_STORAGE_PREFIX = 'loanJourneyCompleted:';
 const AA_PENDING_WAIT_MAX_MS = 2 * 60 * 1000;
 const AA_OFFER_REFRESH_TOTAL_MS = 2 * 60 * 1000;
 const AA_DATA_TIMEOUT_LOGOUT_MESSAGE = 'Thanks for choosing Finncube!. Our team will reach you soon.';
+const AA_DATA_TIMEOUT_LOGOUT_DELAY_MS = 6000;
 const JOURNEY_STAGES = [
     { id: 1, title: 'Offer Details',       icon: '📋' },
     { id: 2, title: 'Account Aggregator',  icon: '🏦' },
@@ -2284,7 +2285,7 @@ function LoanApplication() {
         logoutAfterSessionEnd(message);
     };
     const triggerAaTimeoutLogout = useEffectEvent(() => {
-        logoutAfterSessionEnd(AA_DATA_TIMEOUT_LOGOUT_MESSAGE);
+        logoutAfterSessionEnd(AA_DATA_TIMEOUT_LOGOUT_MESSAGE, AA_DATA_TIMEOUT_LOGOUT_DELAY_MS);
     });
     const closeMoneyOneModal = () => {
         setMoneyOneModal({ open: false, url: '' });
@@ -2470,9 +2471,9 @@ function LoanApplication() {
                         }
                         return;
                     }
-                    logoutAfterSessionEnd(AA_DATA_TIMEOUT_LOGOUT_MESSAGE);
+                    logoutAfterSessionEnd(AA_DATA_TIMEOUT_LOGOUT_MESSAGE, AA_DATA_TIMEOUT_LOGOUT_DELAY_MS);
                 })
-                .catch(() => logoutAfterSessionEnd(AA_DATA_TIMEOUT_LOGOUT_MESSAGE));
+                .catch(() => logoutAfterSessionEnd(AA_DATA_TIMEOUT_LOGOUT_MESSAGE, AA_DATA_TIMEOUT_LOGOUT_DELAY_MS));
             return;
         }
 
@@ -2494,9 +2495,9 @@ function LoanApplication() {
                             }
                             return;
                         }
-                        logoutAfterSessionEnd(AA_DATA_TIMEOUT_LOGOUT_MESSAGE);
+                        logoutAfterSessionEnd(AA_DATA_TIMEOUT_LOGOUT_MESSAGE, AA_DATA_TIMEOUT_LOGOUT_DELAY_MS);
                     })
-                    .catch(() => logoutAfterSessionEnd(AA_DATA_TIMEOUT_LOGOUT_MESSAGE));
+                    .catch(() => logoutAfterSessionEnd(AA_DATA_TIMEOUT_LOGOUT_MESSAGE, AA_DATA_TIMEOUT_LOGOUT_DELAY_MS));
                 return;
             }
             retryFn();
@@ -4691,7 +4692,7 @@ function LoanApplication() {
             ) || latestOfferRule === 'AA_PENDING'
                 || latestOfferStatus === 'PENDING';
             if (isAaStillPending) {
-                logoutAfterSessionEnd(AA_DATA_TIMEOUT_LOGOUT_MESSAGE);
+                logoutAfterSessionEnd(AA_DATA_TIMEOUT_LOGOUT_MESSAGE, AA_DATA_TIMEOUT_LOGOUT_DELAY_MS);
                 return;
             }
             if (!refreshedSalaryAmount) {
@@ -5937,6 +5938,9 @@ function LoanApplication() {
                                         moneyOneState.polling ||
                                         moneyOneState.fetchingData
                                     );
+                                    const hasBackendPendingAaState = ['PENDING', 'CONSENT_ACTIVE', 'DATA_PENDING'].includes(
+                                        String(fetchedData?.aaStatus?.phase || '').trim().toUpperCase()
+                                    ) || String(fetchedData?.aaStatus?.status || '').trim().toUpperCase() === SIMPLE_AA_STATUS.PENDING;
                                     const isAutoTracking = !aaVerifiedToday && (
                                         !moneyOneState.accountFetchBlocked && (
                                             moneyOneState.connecting ||
@@ -5953,6 +5957,13 @@ function LoanApplication() {
                                         Boolean(moneyOneState.consentId) ||
                                         isAaDataPending
                                     );
+                                    const showDecisionAwaitLoader = !isAaDecisionReady && (
+                                        Boolean(moneyOneState.consentStartedAt)
+                                        || isAutoTracking
+                                        || hasBackendPendingAaState
+                                        || isCurrentOfferPendingAa
+                                    );
+                                    const showAaLoader = showAaWaitingLoader || showDecisionAwaitLoader;
                                     const trackerSubtext = aaVerifiedToday
                                         ? 'Bank AA verified'
                                         : moneyOneState.connecting
@@ -6020,7 +6031,7 @@ function LoanApplication() {
                                                     )}
                                                 </div>
                                             )}
-                                            {showAaWaitingLoader && (
+                                            {showAaLoader && (
                                                 <div style={{
                                                     display: 'flex',
                                                     alignItems: 'center',

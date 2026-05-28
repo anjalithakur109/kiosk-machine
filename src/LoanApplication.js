@@ -38,7 +38,7 @@ const JOURNEY_COMPLETION_STORAGE_PREFIX = 'loanJourneyCompleted:';
 const AA_PENDING_WAIT_MAX_MS = 60 * 1000;
 const AA_OFFER_REFRESH_TOTAL_MS = 60 * 1000;
 const AA_DATA_TIMEOUT_LOGOUT_MESSAGE = 'Thanks for choosing Finncube!. Our team will reach you soon.';
-const AA_DATA_TIMEOUT_LOGOUT_DELAY_MS = 6000;
+const AA_DATA_TIMEOUT_LOGOUT_DELAY_MS = 4000;
 const AA_DECISION_FETCH_LOADER_MESSAGE = 'We are fetching your data please wait for a while.';
 const JOURNEY_STAGES = [
     { id: 1, title: 'Offer Details',       icon: '📋' },
@@ -2281,7 +2281,12 @@ function LoanApplication() {
         );
         salaryNotFoundLogoutTimerRef.current = window.setTimeout(() => {
             clearUserSession();
-            window.location.replace('/login');
+            navigate('/login', { replace: true });
+            window.setTimeout(() => {
+                if (window.location.pathname !== '/login') {
+                    window.location.replace('/login');
+                }
+            }, 250);
         }, delayMs);
     };
     const logoutAfterSalaryNotFound = (message) => {
@@ -2954,10 +2959,13 @@ function LoanApplication() {
         bankVerificationCompleted
     ]);
     useEffect(() => {
+        const terminalRejectStatuses = new Set(['DECLINED', 'REJECTED', 'FAILED', 'NOT_ELIGIBLE']);
+        const hasExplicitRejectedDecision = terminalRejectStatuses.has(currentOfferDecisionStatus);
         const shouldHandleRejectedDecision = step === 2
             && bankVerificationCompleted
             && hasStrictAaVerified
             && !isCurrentOfferPendingAa
+            && hasExplicitRejectedDecision
             && !isCurrentOfferApproved;
 
         if (!shouldHandleRejectedDecision) {
@@ -2973,7 +2981,7 @@ function LoanApplication() {
             'info',
             false
         );
-    }, [step, bankVerificationCompleted, hasStrictAaVerified, isCurrentOfferPendingAa, isCurrentOfferApproved]);
+    }, [step, bankVerificationCompleted, hasStrictAaVerified, isCurrentOfferPendingAa, isCurrentOfferApproved, currentOfferDecisionStatus]);
     const applyFetchedAadhaarDetails = useEffectEvent((details) => {
         if (!details) return;
         setAadhaarFetchState({

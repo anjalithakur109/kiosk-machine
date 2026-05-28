@@ -874,14 +874,11 @@ const getAaStatusViewModel = ({ aaStatus, hasFreshAaProfile, moneyOneState, trac
 const isAaVerified = ({ aaStatus, hasFreshAaProfile, moneyOneState }) => {
     const backendStatus = String(aaStatus?.status || '').trim().toUpperCase();
     const backendPhase = String(aaStatus?.phase || '').trim().toUpperCase();
-    const hasLinkedAccountsWithConsent = moneyOneState.accounts.length > 0
-        && Boolean(String(moneyOneState.consentId || aaStatus?.consentId || '').trim());
     return hasFreshAaProfile
         || Boolean(aaStatus?.hasFreshProfile)
         || Boolean(aaStatus?.hasPushData)
         || backendPhase === 'VERIFIED'
-        || backendStatus === SIMPLE_AA_STATUS.VERIFIED
-        || hasLinkedAccountsWithConsent;
+        || backendStatus === SIMPLE_AA_STATUS.VERIFIED;
 };
 
 const hasConfirmedAaVerificationSignal = (aaStatus = null) => {
@@ -2126,6 +2123,10 @@ function LoanApplication() {
         moneyOneState
     });
     const hasVerifiedAaData = hasStrictAaVerified || hasRecoveredSalarySignal;
+    const currentOfferDecisionStatus = String(fetchedData?.currentOffer?.decisionStatus || '').trim().toUpperCase();
+    const currentOfferRuleCode = String(fetchedData?.currentOffer?.ruleCode || '').trim().toUpperCase();
+    const isCurrentOfferPendingAa = currentOfferDecisionStatus === 'PENDING' || currentOfferRuleCode === 'AA_PENDING';
+    const isAaDecisionReady = hasStrictAaVerified && !isCurrentOfferPendingAa;
     // Step 1 is a demo/indicative screen. Keep it fixed so backend offer decisions
     // only appear after AA verification on the later step.
     const offerDetailsPreviewAmount = OFFER_DETAILS_PREVIEW_MAX_AMOUNT;
@@ -2282,6 +2283,9 @@ function LoanApplication() {
     const logoutAfterSalaryNotFound = (message) => {
         logoutAfterSessionEnd(message);
     };
+    const triggerAaTimeoutLogout = useEffectEvent(() => {
+        logoutAfterSessionEnd(AA_DATA_TIMEOUT_LOGOUT_MESSAGE);
+    });
     const closeMoneyOneModal = () => {
         setMoneyOneModal({ open: false, url: '' });
         setMoneyOneState((prev) => ({
@@ -2869,6 +2873,24 @@ function LoanApplication() {
         moneyOneState.consentId,
         fetchedData?.aaStatus?.phase,
         fetchedData?.aaStatus?.status
+    ]);
+    useEffect(() => {
+        if (step !== 2) return;
+        if (isAaDecisionReady) return;
+
+        const consentStartedAtMs = new Date(moneyOneState.consentStartedAt || '').getTime();
+        if (!Number.isFinite(consentStartedAtMs) || consentStartedAtMs <= 0) return;
+
+        const elapsedMs = aaTrackerNow - consentStartedAtMs;
+        if (elapsedMs < AA_PENDING_WAIT_MAX_MS) return;
+
+        triggerAaTimeoutLogout();
+    }, [
+        step,
+        isAaDecisionReady,
+        moneyOneState.consentStartedAt,
+        aaTrackerNow,
+        triggerAaTimeoutLogout
     ]);
     const applyFetchedAadhaarDetails = useEffectEvent((details) => {
         if (!details) return;
@@ -4412,6 +4434,10 @@ function LoanApplication() {
 
     const handleBankDetailsSubmit = async (e) => {
         e.preventDefault();
+        if (!isAaDecisionReady) {
+            showPopup("We are fetching the records please wait for a while.", "loading");
+            return;
+        }
         setBankDetailsError('');
         setAccountNumberError('');
         setIfscCodeError('');
@@ -6049,6 +6075,20 @@ function LoanApplication() {
                                     </button>
                                 </div>
                             )}
+                            {!isAaDecisionReady && (
+                                <div style={{
+                                    marginBottom: '14px',
+                                    padding: '10px 12px',
+                                    borderRadius: '10px',
+                                    border: '1px solid #bfdbfe',
+                                    background: '#eff6ff',
+                                    color: '#1d4ed8',
+                                    fontSize: '0.9rem',
+                                    fontWeight: 600
+                                }}>
+                                    We are fetching and analyzing your AA data. Account verification will unlock automatically once this step is complete.
+                                </div>
+                            )}
                             <div className="form-group" ref={accountFieldRef}>
                                 <label htmlFor="accountNumber" className="bank-field-heading">Enter Your Salaried Account Number Only</label>
                                 <div className="field-helper-text">Required for penny drop, bank verification, and disbursement. The account aggregator does not expose the full account number here.</div>
@@ -6072,12 +6112,14 @@ function LoanApplication() {
                                         inputMode="numeric"
                                         data-layout="numeric"
                                         autoComplete="off"
+                                        disabled={!isAaDecisionReady || loading}
                                     />
                                     <button
                                         type="button"
                                         className="visibility-toggle-btn"
                                         onClick={() => toggleFieldVisibility('accountNumber')}
                                         aria-label={showSensitiveFields.accountNumber ? 'Hide account number' : 'Show account number'}
+                                        disabled={!isAaDecisionReady || loading}
                                     >
                                         <VisibilityIcon visible={showSensitiveFields.accountNumber} />
                                     </button>
@@ -6110,12 +6152,14 @@ function LoanApplication() {
                                         spellCheck="false"
                                         inputMode="none"
                                         data-layout="alphanumeric"
+                                        disabled={!isAaDecisionReady || loading}
                                     />
                                     <button
                                         type="button"
                                         className="visibility-toggle-btn"
                                         onClick={() => toggleFieldVisibility('ifscCode')}
                                         aria-label={showSensitiveFields.ifscCode ? 'Hide IFSC code' : 'Show IFSC code'}
+                                        disabled={!isAaDecisionReady || loading}
                                     >
                                         <VisibilityIcon visible={showSensitiveFields.ifscCode} />
                                     </button>
@@ -6165,7 +6209,7 @@ function LoanApplication() {
                             </div>
                             <div className="details-action-row">
                                 <button type="button" className="secondary-btn" onClick={() => setStep(1)} style={{ flex: 0.35 }}>Back</button>
-                                <button type="submit" className="action-btn" style={{ flex: 1, marginTop: 0 }}>Verify Account & Continue →</button>
+                                <button type="submit" className="action-btn" style={{ flex: 1, marginTop: 0 }} disabled={!isAaDecisionReady || loading}>Verify Account & Continue →</button>
                             </div>
                             <div style={{ marginTop: '12px', display: 'flex', justifyContent: 'flex-start' }}>
                                 <button type="button" className="secondary-btn dashboard-save-btn" onClick={handleBackToDashboard} style={{ color: '#000' }} disabled={isSavingProgress}>

@@ -2905,11 +2905,20 @@ function LoanApplication() {
         triggerAaTimeoutLogout
     ]);
     useEffect(() => {
+        const hasAaJourneyStarted = Boolean(
+            moneyOneState.consentStartedAt
+            || moneyOneState.consentId
+            || moneyOneState.consentHandle
+            || moneyOneState.connecting
+            || moneyOneState.polling
+            || moneyOneState.fetchingData
+            || moneyOneState.consentWindowOpen
+        );
         const shouldShowDecisionLoader = step === 2
             && !isAaDecisionReady
+            && (hasAaJourneyStarted || bankVerificationCompleted)
             && (
-                Boolean(moneyOneState.consentStartedAt)
-                || isCurrentOfferPendingAa
+                isCurrentOfferPendingAa
                 || isAaBankDataPending({
                     aaStatus: fetchedData?.aaStatus,
                     moneyOneState,
@@ -2933,16 +2942,20 @@ function LoanApplication() {
         step,
         isAaDecisionReady,
         isCurrentOfferPendingAa,
+        moneyOneState.consentHandle,
         moneyOneState.consentStartedAt,
         moneyOneState.connecting,
         moneyOneState.polling,
         moneyOneState.fetchingData,
+        moneyOneState.consentWindowOpen,
         moneyOneState.consentId,
         fetchedData?.aaStatus,
-        hasVerifiedAaData
+        hasVerifiedAaData,
+        bankVerificationCompleted
     ]);
     useEffect(() => {
         const shouldHandleRejectedDecision = step === 2
+            && bankVerificationCompleted
             && hasStrictAaVerified
             && !isCurrentOfferPendingAa
             && !isCurrentOfferApproved;
@@ -2960,7 +2973,7 @@ function LoanApplication() {
             'info',
             false
         );
-    }, [step, hasStrictAaVerified, isCurrentOfferPendingAa, isCurrentOfferApproved]);
+    }, [step, bankVerificationCompleted, hasStrictAaVerified, isCurrentOfferPendingAa, isCurrentOfferApproved]);
     const applyFetchedAadhaarDetails = useEffectEvent((details) => {
         if (!details) return;
         setAadhaarFetchState({

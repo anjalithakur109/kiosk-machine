@@ -1581,7 +1581,6 @@ function Dashboard() {
                             </section>
                         </>
                     );
-                }
             case 'loans':
                 if (!hasDisbursedLoan) {
                     return (

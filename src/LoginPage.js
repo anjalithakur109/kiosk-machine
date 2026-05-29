@@ -465,15 +465,6 @@ const LoginPage = () => {
                     // showPopup(congratsMsg, "success");
                     keepSubmitting = true;
                     setIsSubmitting(false);
-                    if (data.demoDisbursalReady) {
-                        navigate('/dashboard', {
-                            state: withRouteLoaderState({
-                                requestedAmount: offeredAmount,
-                                demoDisbursal: true
-                            }, 'Opening your dashboard...')
-                        });
-                        return;
-                    }
                     navigate('/dashboard', {
                         state: withRouteLoaderState({}, 'Opening your dashboard...')
                     });

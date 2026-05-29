@@ -1379,8 +1379,7 @@ function Dashboard() {
     const renderContent = () => {
         switch (activeTab) {
             case 'dashboard':
-                {
-                    const { isJourneyCompleted, nextMilestone } = journeyProgressMeta;
+                    const { nextMilestone } = journeyProgressMeta;
 
                     return (
                         <>

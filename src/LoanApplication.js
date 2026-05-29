@@ -33,13 +33,14 @@ const AA_STATUS_SETTLE_ATTEMPTS = 24;
 const JOURNEY_AUTOSAVE_DEBOUNCE_MS = 800;
 const DEFAULT_LOAN_PROGRESS_SAVE_ENABLED = false;
 const LOAN_PROGRESS_STORAGE_KEY = 'loan_application_saved_state';
-const DEMO_DISBURSAL_MOBILE = '9000000001';
+const DEMO_DISBURSAL_MOBILE = String(process.env.REACT_APP_DEMO_DISBURSAL_MOBILE || '').trim();
 const JOURNEY_COMPLETION_STORAGE_PREFIX = 'loanJourneyCompleted:';
 const AA_PENDING_WAIT_MAX_MS = 60 * 1000;
 const AA_OFFER_REFRESH_TOTAL_MS = 60 * 1000;
 const AA_DATA_TIMEOUT_LOGOUT_MESSAGE = 'Thanks for choosing Finncube!. Our team will reach you soon.';
 const AA_DATA_TIMEOUT_LOGOUT_DELAY_MS = 4000;
 const AA_DECISION_FETCH_LOADER_MESSAGE = 'We are fetching your data please wait for a while.';
+const AA_DECISION_FETCH_COUNTDOWN_SECONDS = Math.max(1, Math.floor(AA_OFFER_REFRESH_TOTAL_MS / 1000));
 const JOURNEY_STAGES = [
     { id: 1, title: 'Offer Details',       icon: '📋' },
     { id: 2, title: 'Account Aggregator',  icon: '🏦' },
@@ -124,8 +125,8 @@ const MAX_LOAN_TENURE_DAYS = 45;
 const DEMO_AADHAAR_VERIFICATION_ID = 'DEMO-AADHAAR-VERIFIED';
 
 const clampLoanTenureDays = (value) => {
-    const numeric = Number(value || 0);
-    if (!Number.isFinite(numeric)) return 30;
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric) || numeric <= 0) return MAX_LOAN_TENURE_DAYS;
     return Math.min(MAX_LOAN_TENURE_DAYS, Math.max(MIN_LOAN_TENURE_DAYS, Math.round(numeric)));
 };
 
@@ -955,7 +956,7 @@ const buildDemoLoanJourney = ({ fetchedData, storedUser, principal, tenureDays }
     const dateOfBirth = fetchedData?.dob || '1995-01-15';
     const email = storedUser.email || 'demo.disbursal@finncube.test';
     const mobile = storedUser.mobile_number || DEMO_DISBURSAL_MOBILE;
-    const panNumber = storedUser.pan_number || fetchedData?.pan || 'ABCDE1234F';
+    const panNumber = storedUser.pan_number || fetchedData?.pan || '';
     const aadhaarLast4 = fetchedData?.aadhaarLast4 || '1234';
     const bankName = fetchedData?.camsProfile?.bankName || 'HDFC Bank';
     const ifscCode = fetchedData?.camsProfile?.ifscCode || 'HDFC0001234';
@@ -1486,7 +1487,7 @@ function LoanApplication() {
     });
     const [selectedOffer, setSelectedOffer] = useState(null);
     const [selectedAmount, setSelectedAmount] = useState(requestedAmountFromState > 0 ? requestedAmountFromState : 0);
-    const [selectedTenure, setSelectedTenure] = useState(clampLoanTenureDays(MIN_LOAN_TENURE_DAYS));
+    const [selectedTenure, setSelectedTenure] = useState(clampLoanTenureDays(MAX_LOAN_TENURE_DAYS));
     const [loanJourney, setLoanJourney] = useState(null);
     const [bankDetails, setBankDetails] = useState(DEFAULT_BANK_DETAILS);
     const [bankDetailsError, setBankDetailsError] = useState('');
@@ -1664,7 +1665,7 @@ function LoanApplication() {
             || fetchedData?.latestLoanJourney?.tenureDays
             || fetchedData?.latestLoanJourney?.tenure_days
             || selectedTenure
-            || MIN_LOAN_TENURE_DAYS
+            || MAX_LOAN_TENURE_DAYS
         );
 
         setSelectedAmount(principal);
@@ -2156,6 +2157,7 @@ function LoanApplication() {
     };
     const [confetti, setConfetti] = useState([]);
     const [popup, setPopup] = useState({ show: false, message: '', type: 'info', dismissible: true });
+    const [fetchDetailsCountdown, setFetchDetailsCountdown] = useState(AA_DECISION_FETCH_COUNTDOWN_SECONDS);
     const [moneyOneModal, setMoneyOneModal] = useState({ open: false, url: '' });
     const [digilockerModal, setDigilockerModal] = useState({ open: false, url: '' });
     const [cameraReady, setCameraReady] = useState(false);
@@ -2255,27 +2257,40 @@ function LoanApplication() {
             dismissible: type === 'loading' ? false : options.dismissible !== false
         });
     };
-    const isBlockingFetchPopup = (popupState) => {
+    const isBlockingFetchPopup = useCallback((popupState) => {
         const currentMessage = String(popupState?.message || '').trim().toLowerCase();
         return currentMessage.includes('we are fetching your data please wait for a while');
-    };
-    const closePopup = (force = false) => setPopup((p) => (
+    }, []);
+    const closePopup = useCallback((force = false) => setPopup((p) => (
         (force || p.dismissible) && !isBlockingFetchPopup(p)
             ? { ...p, show: false, dismissible: true }
             : p
-    ));
+    )), [isBlockingFetchPopup]);
     useEffect(() => {
         if (step !== 2 && popup.show && popup.type === 'loading') {
             closePopup(true);
         }
-    }, [step, popup.show, popup.type]);
-    const clearSalaryNotFoundLogoutTimer = () => {
+    }, [step, popup.show, popup.type, closePopup]);
+    useEffect(() => {
+        if (!(popup.show && isBlockingFetchPopup(popup))) {
+            setFetchDetailsCountdown(AA_DECISION_FETCH_COUNTDOWN_SECONDS);
+            return undefined;
+        }
+
+        setFetchDetailsCountdown(AA_DECISION_FETCH_COUNTDOWN_SECONDS);
+        const timerId = window.setInterval(() => {
+            setFetchDetailsCountdown((prev) => (prev > 0 ? prev - 1 : 0));
+        }, 1000);
+
+        return () => window.clearInterval(timerId);
+    }, [popup.show, popup.message, isBlockingFetchPopup]);
+    const clearSalaryNotFoundLogoutTimer = useCallback(() => {
         if (salaryNotFoundLogoutTimerRef.current) {
             window.clearTimeout(salaryNotFoundLogoutTimerRef.current);
             salaryNotFoundLogoutTimerRef.current = null;
         }
-    };
-    const logoutAfterSessionEnd = (message, delayMs = 4000, type = 'error', dismissible = true) => {
+    }, []);
+    const logoutAfterSessionEnd = useCallback((message, delayMs = 4000, type = 'error', dismissible = true) => {
         clearSalaryNotFoundLogoutTimer();
         setLoading(false);
         showPopup(
@@ -2292,7 +2307,7 @@ function LoanApplication() {
                 }
             }, 250);
         }, delayMs);
-    };
+    }, [clearSalaryNotFoundLogoutTimer, navigate]);
     const logoutAfterSalaryNotFound = (message) => {
         logoutAfterSessionEnd(message, AA_DATA_TIMEOUT_LOGOUT_DELAY_MS, 'info', false);
     };
@@ -2931,6 +2946,7 @@ function LoanApplication() {
         isAaDecisionReady,
         isCurrentOfferPendingAa,
         bankVerificationCompleted,
+        moneyOneState,
         moneyOneState.consentId,
         moneyOneState.consentHandle,
         moneyOneState.consentStartedAt,
@@ -2981,6 +2997,7 @@ function LoanApplication() {
         step,
         isAaDecisionReady,
         isCurrentOfferPendingAa,
+        moneyOneState,
         moneyOneState.consentHandle,
         moneyOneState.consentStartedAt,
         moneyOneState.connecting,
@@ -2990,7 +3007,8 @@ function LoanApplication() {
         moneyOneState.consentId,
         fetchedData?.aaStatus,
         hasVerifiedAaData,
-        bankVerificationCompleted
+        bankVerificationCompleted,
+        closePopup
     ]);
     useEffect(() => {
         const terminalRejectStatuses = new Set(['DECLINED', 'REJECTED', 'FAILED', 'NOT_ELIGIBLE']);
@@ -3015,7 +3033,7 @@ function LoanApplication() {
             'info',
             false
         );
-    }, [step, bankVerificationCompleted, hasStrictAaVerified, isCurrentOfferPendingAa, isCurrentOfferApproved, currentOfferDecisionStatus]);
+    }, [step, bankVerificationCompleted, hasStrictAaVerified, isCurrentOfferPendingAa, isCurrentOfferApproved, currentOfferDecisionStatus, logoutAfterSessionEnd]);
     const applyFetchedAadhaarDetails = useEffectEvent((details) => {
         if (!details) return;
         setAadhaarFetchState({
@@ -3267,7 +3285,7 @@ function LoanApplication() {
                     setLoanJourney(null);
                     setSelectedOffer(null);
                     setSelectedAmount(DEFAULT_LOAN_PRINCIPAL_AMOUNT);
-                    setSelectedTenure(clampLoanTenureDays(MIN_LOAN_TENURE_DAYS));
+                    setSelectedTenure(clampLoanTenureDays(MAX_LOAN_TENURE_DAYS));
                     logoutAfterSessionEnd('We are unable to approve the offer right now. Our team will reach out to you soon.', AA_DATA_TIMEOUT_LOGOUT_DELAY_MS, 'info', false);
                     return nextFetchedData;
                 }
@@ -3291,7 +3309,7 @@ function LoanApplication() {
                     setLoanJourney(null);
                     setSelectedOffer(null);
                     setSelectedAmount(requestedAmount || DEFAULT_LOAN_PRINCIPAL_AMOUNT);
-                    setSelectedTenure(clampLoanTenureDays(MIN_LOAN_TENURE_DAYS));
+                    setSelectedTenure(clampLoanTenureDays(MAX_LOAN_TENURE_DAYS));
                     setStep(1);
                     lastAutoSavedSnapshotRef.current = '';
                     return;
@@ -3302,7 +3320,7 @@ function LoanApplication() {
                     setStep(1);
                 } else if (hasPendingLoanJourney && (!resumeLoanJourneyId || latestLoanJourneyId === resumeLoanJourneyId)) {
                     const resolvedJourneyTenureDays = resolveLoanJourneyTenureDays(latestLoanJourney, nextFetchedData, selectedTenure)
-                        || clampLoanTenureDays(selectedTenure || MIN_LOAN_TENURE_DAYS);
+                        || clampLoanTenureDays(selectedTenure || MAX_LOAN_TENURE_DAYS);
                     const hydratedCurrentOfferAmount = Number(
                         nextCurrentOffer?.offeredAmount
                         || nextCurrentOffer?.amount
@@ -4487,7 +4505,7 @@ function LoanApplication() {
         return () => {
             window.cancelAnimationFrame(startTimer);
         };
-    }, [step, pennyDropStatus.started, pennyDropStatus.completed, bankDetails.accountNumber, bankDetails.ifscCode, fetchedData, aadhaarFetchState.details, expectedAccountLast4, validateEnteredAccountAgainstCamsEvent, isDemoDisbursalUser, loanJourney, savedBankSuggestion]);
+    }, [step, pennyDropStatus.started, pennyDropStatus.completed, bankDetails, bankDetails.accountNumber, bankDetails.ifscCode, fetchedData, aadhaarFetchState.details, expectedAccountLast4, validateEnteredAccountAgainstCamsEvent, isDemoDisbursalUser, loanJourney, savedBankSuggestion]);
 
     // Celebration effect for final step
     useEffect(() => {
@@ -4547,12 +4565,12 @@ function LoanApplication() {
         });
         if (approvedLimitAmount <= 0) {
             setSelectedAmount(0);
-            setSelectedTenure(clampLoanTenureDays(MIN_LOAN_TENURE_DAYS));
+            setSelectedTenure(clampLoanTenureDays(MAX_LOAN_TENURE_DAYS));
             setStep(2);
             return;
         }
         setSelectedAmount(requestedAmount > 0 ? requestedAmount : approvedOfferAmount);
-        setSelectedTenure(clampLoanTenureDays(MIN_LOAN_TENURE_DAYS));
+        setSelectedTenure(clampLoanTenureDays(MAX_LOAN_TENURE_DAYS));
         setStep(2);
     };
 
@@ -5786,6 +5804,11 @@ function LoanApplication() {
                                 </div>
                             )}
                             <p>{popup.message}</p>
+                            {popup.type === 'loading' && isBlockingFetchPopup(popup) ? (
+                                <p style={{ marginTop: '6px', fontSize: '0.88rem', opacity: 0.85 }}>
+                                    {`Retrying in ${fetchDetailsCountdown}s`}
+                                </p>
+                            ) : null}
                             {popup.dismissible ? <button type="button" onClick={closePopup}>OK</button> : null}
                         </div>
                     </div>

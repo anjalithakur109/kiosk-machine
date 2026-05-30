@@ -572,8 +572,8 @@ function buildCrifClientResult(summary, extra = {}, parseNumberLike) {
     goodRepaymentHistoryRecently: typeof summary?.goodRepaymentHistoryRecently === 'boolean' ? summary.goodRepaymentHistoryRecently : null,
     bureauMobiles: Array.isArray(summary?.bureauMobiles) ? summary.bureauMobiles : [],
     requestErrors: Array.isArray(summary?.requestErrors) ? summary.requestErrors : [],
-    reportHtml: summary?.reportHtml || null,
     decodedReportType: summary?.decodedReportType || null,
+    hasHtmlReport: Boolean(summary?.reportHtml),
     decodedReportAvailable: Boolean(summary?.decodedReportType)
   }
 }

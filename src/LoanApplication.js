@@ -3,7 +3,7 @@ import './LoanApplication.css';
 import './LoginPage.css';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
-import { clearUserSession, fetchUserDataWithAuth } from './authSession';
+import { buildAuthHeaders, clearUserSession, fetchUserDataWithAuth } from './authSession';
 import { useLanguage } from './languageContext';
 import { getLocalizedName } from './nameLocalization';
 import { isKioskBridgeAvailable, launchExternalJourneyInKioskWrapper } from './kioskBridge';
@@ -1243,7 +1243,7 @@ const buildPersistedLoanApplicationState = ({
 const persistLoanApplicationState = (state) => {
     return fetch(`${getApiBaseUrl()}/api/loan-progress/save`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
             mobile: state?.userMobile || '',
             panNumber: state?.fetchedData?.pan || state?.loanJourney?.panNumber || '',
@@ -1262,7 +1262,9 @@ const persistLoanApplicationState = (state) => {
 const fetchPersistedLoanApplicationState = async (mobile) => {
     if (!mobile) return null;
 
-    const response = await fetch(`${getApiBaseUrl()}/api/loan-progress?mobile=${encodeURIComponent(mobile)}`);
+    const response = await fetch(`${getApiBaseUrl()}/api/loan-progress?mobile=${encodeURIComponent(mobile)}`, {
+        headers: buildAuthHeaders()
+    });
     const data = await response.json().catch(() => ({}));
     if (!response.ok || !data.success) {
         throw new Error(data.message || data.error || 'Unable to load journey progress.')
@@ -1384,7 +1386,7 @@ const clearLoanApplicationProgress = async (identity) => {
 
     const response = await fetch(`${getApiBaseUrl()}/api/loan-progress/clear`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(payload)
     });
     const data = await response.json().catch(() => ({}));
@@ -3528,10 +3530,10 @@ function LoanApplication() {
         try {
             const response = await fetch(`${getApiBaseUrl()}/api/repayments?${query.toString()}`, {
                 cache: 'no-store',
-                headers: {
+                headers: buildAuthHeaders({
                     'Cache-Control': 'no-cache',
                     Pragma: 'no-cache'
-                }
+                })
             });
             const data = await response.json().catch(() => ({}));
             if (!response.ok || !data.success) return null;
@@ -3563,9 +3565,9 @@ function LoanApplication() {
             const response = await fetch(`${baseUrl}/api/aa-status?mobile=${encodeURIComponent(mobile)}`, {
                 method: 'GET',
                 cache: 'no-store',
-                headers: {
+                headers: buildAuthHeaders({
                     'Cache-Control': 'no-cache'
-                }
+                })
             });
             const data = await response.json();
             if (!response.ok || !data.success) {
@@ -3889,7 +3891,7 @@ function LoanApplication() {
             const baseUrl = getApiBaseUrl();
             const response = await fetch(`${baseUrl}/api/digilocker/status`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
                 body: JSON.stringify({
                     requestId,
                     userId: storedUser.id || null,
@@ -4012,9 +4014,9 @@ function LoanApplication() {
                 {
                     method: 'GET',
                     cache: 'no-store',
-                    headers: {
+                    headers: buildAuthHeaders({
                         'Cache-Control': 'no-cache'
-                    }
+                    })
                 }
             );
             const data = await response.json();
@@ -4127,7 +4129,7 @@ function LoanApplication() {
             let timeoutId = null;
             const fetchPromise = fetch(`${baseUrl}/api/moneyone/consent`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
                 signal: controller?.signal,
                 body: requestBody
             });
@@ -4250,7 +4252,7 @@ function LoanApplication() {
             const baseUrl = getApiBaseUrl();
             const response = await fetch(`${baseUrl}/api/moneyone/fi-data`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
                 body: JSON.stringify({
                     userId: storedUser.id || null,
                     mobile: storedUser.mobile_number || fetchedData?.mobile || '',
@@ -4470,7 +4472,7 @@ function LoanApplication() {
                 const baseUrl = getApiBaseUrl();
                 const response = await fetch(`${baseUrl}/api/penny-drop`, {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
                     body: JSON.stringify({
                         beneficiaryAccount,
                         beneficiaryIFSC,
@@ -4719,7 +4721,7 @@ function LoanApplication() {
             const baseUrl = getApiBaseUrl();
             const response = await fetch(`${baseUrl}/api/verify-bank-account`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
                 body: JSON.stringify({
                     beneficiaryAccount: accountNumber,
                     beneficiaryIFSC: ifscCode,
@@ -5012,7 +5014,7 @@ function LoanApplication() {
         ).trim();
         const journeyResponse = await fetch(`${baseUrl}/api/loan-journey/initiate`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify({
                 userId: storedUser.id || null,
                 mobile: storedUser.mobile_number || fetchedData?.mobile || '',
@@ -5147,7 +5149,7 @@ function LoanApplication() {
             const baseUrl = getApiBaseUrl();
             const response = await fetch(`${baseUrl}/api/digilocker/create-url`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
                 body: JSON.stringify({
                     userId: storedUser.id || null,
                     mobile: storedUser.mobile_number || fetchedData?.mobile || '',
@@ -5299,7 +5301,7 @@ function LoanApplication() {
             const baseUrl = getApiBaseUrl();
             const response = await fetch(`${baseUrl}/api/loan-journey/send-voucher`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
                 body: JSON.stringify({
                     loanId,
                     productId: disbursalProductCode,
@@ -5326,7 +5328,7 @@ function LoanApplication() {
 
             const markResponse = await fetch(`${baseUrl}/api/loan-journey/mark-disbursed`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
                 body: JSON.stringify({
                     loanId,
                     productId: disbursalProductCode,
@@ -5489,7 +5491,7 @@ function LoanApplication() {
             const baseUrl = getApiBaseUrl();
             const response = await fetch(`${baseUrl}/api/loan-journey/borrower-signature`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
                 body: JSON.stringify({
                     loanId: loanJourney.loanId,
                     signatureDataUrl

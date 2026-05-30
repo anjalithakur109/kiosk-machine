@@ -10878,6 +10878,71 @@ app.use((req, res, next) => {
     return next();
 });
 
+const USER_AUTH_PROTECTED_API_PATHS = new Set([
+    '/api/loan-progress',
+    '/api/loan-progress/save',
+    '/api/loan-progress/clear',
+    '/api/aa-status',
+    '/api/repayments',
+    '/api/create-payment',
+    '/api/verify-bank-account',
+    '/api/penny-drop',
+    '/api/digilocker/eaadhaar',
+    '/api/digilocker/status',
+    '/api/digilocker/create-url',
+    '/api/moneyone/check-profile',
+    '/api/moneyone/consent',
+    '/api/moneyone/fi-request',
+    '/api/moneyone/fi-request-status',
+    '/api/moneyone/fi-data',
+    '/api/moneyone/session-status',
+    '/api/loan-journey/initiate',
+    '/api/loan-journey/send-sanction-email',
+    '/api/loan-journey/send-voucher',
+    '/api/loan-journey/mark-disbursed',
+    '/api/loan-journey/borrower-signature'
+]);
+
+const resolveRequestMobileCandidate = (req) => String(
+    req.body?.mobile
+    || req.body?.mobileNumber
+    || req.query?.mobile
+    || req.query?.mobileNumber
+    || ''
+).trim();
+
+app.use((req, res, next) => {
+    if (!req.path.startsWith('/api/')) return next();
+    if (!USER_AUTH_PROTECTED_API_PATHS.has(req.path)) return next();
+
+    const accessToken = userAccessTokenService.extractBearerToken(req.headers.authorization);
+    if (!accessToken) {
+        return res.status(401).json({ success: false, message: 'Missing bearer token' });
+    }
+
+    const verification = userAccessTokenService.verifyToken(accessToken);
+    if (!verification.valid) {
+        return res.status(401).json({
+            success: false,
+            message: verification.message || 'Invalid bearer token',
+            code: verification.code || 'TOKEN_INVALID'
+        });
+    }
+
+    const tokenMobile = String(verification?.payload?.mobile || '').trim();
+    const requestMobile = resolveRequestMobileCandidate(req);
+    if (requestMobile && tokenMobile && requestMobile !== tokenMobile) {
+        return res.status(403).json({
+            success: false,
+            message: 'Access token mobile does not match request mobile',
+            code: 'TOKEN_MOBILE_MISMATCH'
+        });
+    }
+
+    req.userAccessToken = verification.payload;
+    return next();
+});
+
 // Kiosk setup remains disabled in this client app build.
 app.use('/api/kiosk/setup', (_req, res) => {
     res.status(410).json({ success: false, message: 'Kiosk setup API is disabled in this client app' });
@@ -11273,7 +11338,9 @@ registerDigilockerRoutes(app, {
     buildSmsProviderConfig,
     dispatchSms,
     isSmsSuccess,
-    buildDigilockerSmsMessage
+    buildDigilockerSmsMessage,
+    verifyUserAccessToken: userAccessTokenService.verifyToken,
+    extractBearerToken: userAccessTokenService.extractBearerToken
 });
 
 registerMoneyoneRoutes(app, {

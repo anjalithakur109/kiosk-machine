@@ -2,7 +2,7 @@ import React, { useCallback, useState, useEffect, useRef } from 'react';
 import './Dashboard.css';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
-import { clearUserSession, compactUserForStorage, fetchUserDataWithAuth } from './authSession';
+import { buildAuthHeaders, clearUserSession, compactUserForStorage, fetchUserDataWithAuth } from './authSession';
 import {
     isKioskBridgeAvailable,
     getKioskRuntimeConfig,
@@ -149,7 +149,7 @@ const clearLoanProgressRecord = async ({ mobile, userId, panNumber, loanId }) =>
 
     const response = await fetch(`${getApiBaseUrl()}/api/loan-progress/clear`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(payload)
     });
     const data = await response.json().catch(() => ({}));
@@ -958,7 +958,7 @@ function Dashboard() {
             const baseUrl = getApiBaseUrl();
             const response = await fetch(`${baseUrl}/api/loan-journey/send-sanction-email`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
                 body: JSON.stringify({
                     loanId,
                     mobileNumber: user.mobile || undefined,
@@ -1030,10 +1030,10 @@ function Dashboard() {
                 query.set('_ts', String(Date.now()));
                 const response = await fetch(`${baseUrl}/api/repayments?${query.toString()}`, {
                     cache: 'no-store',
-                    headers: {
+                    headers: buildAuthHeaders({
                         'Cache-Control': 'no-cache',
                         Pragma: 'no-cache'
-                    }
+                    })
                 });
                 const data = await response.json();
                 if (!response.ok || !data.success) {
@@ -1316,7 +1316,7 @@ function Dashboard() {
             const baseUrl = getApiBaseUrl();
             const response = await fetch(`${baseUrl}/api/create-payment`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
                 body: JSON.stringify({
                     loanId: loan.loanId,
                     userId: user.id || null,

@@ -1426,6 +1426,18 @@ function registerSupportRoutes(app, deps) {
         const resolvedAadhaarLast4 = aadhaarLast4 || latestCamsProfile?.aadhaarLast4 || null
         const latestCreditReport = creditBureauRows[0] || null
         const parsedCreditSummary = parseJsonObjectSafely(latestCreditReport?.parsed_summary) || {}
+        const clientCreditReport = latestCreditReport
+          ? {
+              providerName: latestCreditReport.provider_name || null,
+              inquiryRefNo: latestCreditReport.inquiry_ref_no || null,
+              bureauStatus: latestCreditReport.bureau_status || null,
+              creditScore: Number.isFinite(Number(latestCreditReport.credit_score)) ? Number(latestCreditReport.credit_score) : null,
+              applicantName: latestCreditReport.applicant_name || null,
+              reportGeneratedAt: latestCreditReport.report_generated_at || null,
+              decodedReportType: parsedCreditSummary?.decodedReportType || null,
+              hasHtmlReport: Boolean(parsedCreditSummary?.hasReportHtml)
+            }
+          : null
         const disbursedLoanRows = await db.query(
           `SELECT 1 AS has_disbursed_loan
            FROM loan_journeys
@@ -1752,7 +1764,7 @@ function registerSupportRoutes(app, deps) {
             marketing_limit: currentOfferDecision?.approved
               ? currentOfferedAmount
               : 0,
-            credit_report: latestCreditReport,
+            credit_report: clientCreditReport,
             aadhaar_verification: aadhaarVerificationRows[0] ? mapEAadhaarRowToResponse(aadhaarVerificationRows[0]) : null,
             saved_bank_suggestion: savedBankSuggestion,
             latest_loan_journey: latestLoanJourneyRow ? (() => {

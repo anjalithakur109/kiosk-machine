@@ -22,8 +22,43 @@ function registerDigilockerRoutes(app, deps) {
     buildSmsProviderConfig,
     dispatchSms,
     isSmsSuccess,
-    buildDigilockerSmsMessage
+    buildDigilockerSmsMessage,
+    verifyUserAccessToken,
+    extractBearerToken
   } = deps
+
+  const authenticateDigilockerRequest = (req, res) => {
+    const accessToken = extractBearerToken?.(req.headers.authorization)
+    if (!accessToken) {
+      res.status(401).json({ success: false, message: 'Missing bearer token' })
+      return null
+    }
+
+    const tokenVerification = verifyUserAccessToken?.(accessToken)
+    if (!tokenVerification?.valid) {
+      res.status(401).json({
+        success: false,
+        message: tokenVerification?.message || 'Invalid bearer token',
+        code: tokenVerification?.code || 'TOKEN_INVALID'
+      })
+      return null
+    }
+
+    const tokenMobile = String(tokenVerification?.payload?.mobile || '').trim()
+    const requestedMobile = String(req.body?.mobile || req.body?.mobileNumber || '').trim()
+    if (requestedMobile && tokenMobile && requestedMobile !== tokenMobile) {
+      res.status(403).json({
+        success: false,
+        message: 'Access token mobile does not match request mobile',
+        code: 'TOKEN_MOBILE_MISMATCH'
+      })
+      return null
+    }
+
+    return {
+      tokenMobile
+    }
+  }
 
   const buildCloseOnlyHtml = () => `<!doctype html>
 <html lang="en">
@@ -82,6 +117,9 @@ function registerDigilockerRoutes(app, deps) {
   })
 
   app.all('/api/digilocker/eaadhaar', async (req, res) => {
+    const auth = authenticateDigilockerRequest(req, res)
+    if (!auth) return
+
     const requestId = String(
       req.body?.requestId ||
       req.body?.requestID ||
@@ -92,7 +130,7 @@ function registerDigilockerRoutes(app, deps) {
       ''
     ).trim()
     const userId = req.body?.userId ? Number(req.body.userId) : (req.query?.userId ? Number(req.query.userId) : null)
-    const mobile = String(req.body?.mobile || req.body?.mobileNumber || req.query?.mobile || req.query?.mobileNumber || '').trim()
+    const mobile = String(req.body?.mobile || req.body?.mobileNumber || req.query?.mobile || req.query?.mobileNumber || '').trim() || auth.tokenMobile
     const email = String(req.body?.email || req.query?.email || '').trim().toLowerCase()
 
     try {
@@ -161,9 +199,12 @@ function registerDigilockerRoutes(app, deps) {
   })
 
   app.post('/api/digilocker/status', async (req, res) => {
+    const auth = authenticateDigilockerRequest(req, res)
+    if (!auth) return
+
     const requestId = String(req.body?.requestId || '').trim()
     const userId = req.body?.userId ? Number(req.body.userId) : null
-    const mobile = String(req.body?.mobile || '').trim()
+    const mobile = String(req.body?.mobile || '').trim() || auth.tokenMobile
     const email = String(req.body?.email || '').trim().toLowerCase()
 
     try {
@@ -255,8 +296,11 @@ function registerDigilockerRoutes(app, deps) {
   })
 
   app.post('/api/digilocker/create-url', async (req, res) => {
+    const auth = authenticateDigilockerRequest(req, res)
+    if (!auth) return
+
     const userId = req.body?.userId ? Number(req.body.userId) : null
-    const mobile = String(req.body?.mobile || '').trim()
+    const mobile = String(req.body?.mobile || '').trim() || auth.tokenMobile
     const email = String(req.body?.email || '').trim().toLowerCase()
     const sendSms = String(req.body?.sendSms || 'false').trim().toLowerCase() === 'true'
     const internalId = String(

@@ -790,6 +790,12 @@
     color: #1d4ed8;
 }
 
+.repayment-status-pill.locked {
+    border-color: #cbd5e1;
+    background: #f1f5f9;
+    color: #334155;
+}
+
 .repayment-due-strip {
     display: grid;
     grid-template-columns: minmax(180px, 1fr) minmax(220px, 360px);
@@ -887,6 +893,18 @@
 
 .repayment-pay-btn-full {
     justify-content: center;
+}
+
+.repayment-pay-btn-locked,
+.repayment-pay-btn-locked:hover,
+.repayment-pay-btn-locked:disabled,
+.repayment-pay-btn-locked:disabled:hover {
+    background: #cbd5e1;
+    color: #334155;
+    border: 1px solid #94a3b8;
+    cursor: not-allowed;
+    box-shadow: none;
+    transform: none;
 }
 
 .journey-item.current {
@@ -1763,6 +1781,15 @@
 .primary-btn:hover {
     transform: translateY(-2px);
     box-shadow: 0 4px 12px rgba(234, 88, 12, 0.3);
+}
+
+.primary-btn:disabled,
+.primary-btn:disabled:hover {
+    background: #cbd5e1;
+    color: #475569;
+    cursor: not-allowed;
+    transform: none;
+    box-shadow: none;
 }
 
 /* Mobile/Kiosk Responsiveness */

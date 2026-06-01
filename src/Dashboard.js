@@ -233,6 +233,17 @@ const formatDisplayDate = (value) => {
     return raw;
 };
 
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const MIN_REPAYMENT_TENURE_DAYS = 7;
+
+const parseValidDate = (value) => {
+    if (!value) return null;
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+};
+
+const startOfDay = (date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
+
 const normalizeRepaymentLoan = (loan = {}) => {
     const totalPaid = Math.max(0, Number(loan.totalPaid ?? loan.total_paid ?? 0));
     const sanctionedAmount = Math.max(0, Number(loan.sanctionedAmount ?? loan.sanctioned_amount ?? 0));
@@ -245,12 +256,32 @@ const normalizeRepaymentLoan = (loan = {}) => {
     const baseRepaymentDue = Math.max(0, Number(loan.baseRepaymentDue ?? loan.base_repayment_due ?? (totalRepaymentAmount - totalPaid)));
     const collectionDueAmount = Math.max(0, Number(loan.collectionDueAmount ?? loan.collection_due_amount ?? loan.collection_total_outstanding ?? 0));
     const rawDueAmount = loan.dueAmount ?? loan.due_amount ?? (collectionDueAmount || baseRepaymentDue);
-    const dueAmount = Math.max(0, Number(rawDueAmount || 0));
     const overpaidAmount = Math.max(0, Number(loan.overpaidAmount ?? loan.overpaid_amount ?? 0));
     const lastPaymentAmount = Math.max(0, Number(loan.lastPaymentAmount ?? loan.last_payment_amount ?? 0));
     const earlyRepaymentInterestDays = Math.max(0, Number(loan.earlyRepaymentInterestDays ?? loan.early_repayment_interest_days ?? 0));
     const minimumInterestDays = Math.max(0, Number(loan.minimumInterestDays ?? loan.minimum_interest_days ?? 0));
     const paymentStatus = String(loan.paymentStatus ?? loan.payment_status ?? '').trim().toUpperCase();
+    const disbursedAt = loan.disbursedAt ?? loan.disbursed_at ?? null;
+    const repaymentDate = loan.repaymentDate ?? loan.repayment_date ?? loan.dueDate ?? loan.due_date ?? null;
+    const dueDate = loan.dueDate ?? loan.due_date ?? loan.repaymentDate ?? loan.repayment_date ?? null;
+    const disbursedDateObj = parseValidDate(disbursedAt);
+    const dueDateObj = parseValidDate(dueDate || repaymentDate);
+    const explicitTenureDays = Math.max(0, Number(loan.tenureDays ?? loan.tenure_days ?? loan.collectionTenureDays ?? loan.collection_tenure_days ?? 0));
+    const derivedTenureDays = (disbursedDateObj && dueDateObj)
+        ? Math.max(1, Math.ceil((startOfDay(dueDateObj) - startOfDay(disbursedDateObj)) / MS_PER_DAY))
+        : 0;
+    const totalTenureDays = explicitTenureDays || derivedTenureDays || Math.max(earlyRepaymentInterestDays, minimumInterestDays, MIN_REPAYMENT_TENURE_DAYS);
+    const elapsedTenureDays = disbursedDateObj
+        ? Math.max(0, Math.floor((startOfDay(new Date()) - startOfDay(disbursedDateObj)) / MS_PER_DAY))
+        : 0;
+    const minimumRepaymentDays = Math.max(MIN_REPAYMENT_TENURE_DAYS, minimumInterestDays || 0);
+    const repaymentLocked = elapsedTenureDays < minimumRepaymentDays;
+    const remainingLockDays = repaymentLocked ? (minimumRepaymentDays - elapsedTenureDays) : 0;
+    const elapsedRatio = totalTenureDays > 0 ? Math.min(1, elapsedTenureDays / totalTenureDays) : 1;
+    const accruedRepaymentCap = Math.max(0, Math.round(totalRepaymentAmount * elapsedRatio) - totalPaid);
+    const dueAmount = repaymentLocked
+        ? 0
+        : (elapsedRatio < 1 ? Math.min(Math.max(0, Number(rawDueAmount || 0)), accruedRepaymentCap) : Math.max(0, Number(rawDueAmount || 0)));
 
     return {
         ...loan,
@@ -272,9 +303,9 @@ const normalizeRepaymentLoan = (loan = {}) => {
         lastPaymentAmount,
         dueAmount,
         overpaidAmount,
-        disbursedAt: loan.disbursedAt ?? loan.disbursed_at ?? null,
-        repaymentDate: loan.repaymentDate ?? loan.repayment_date ?? loan.dueDate ?? loan.due_date ?? null,
-        dueDate: loan.dueDate ?? loan.due_date ?? loan.repaymentDate ?? loan.repayment_date ?? null,
+        disbursedAt,
+        repaymentDate,
+        dueDate,
         collectionStatus: loan.collectionStatus ?? loan.collection_status ?? null,
         collectionCaseId: loan.collectionCaseId ?? loan.collection_case_id ?? null,
         bucketCode: loan.bucketCode ?? loan.bucket_code ?? null,
@@ -285,7 +316,12 @@ const normalizeRepaymentLoan = (loan = {}) => {
         interestAmount,
         penaltyAmount: Math.max(0, Number(loan.penaltyAmount ?? loan.penalty_amount ?? 0)),
         latestPaymentAt: loan.latestPaymentAt ?? loan.lastPaymentAt ?? loan.latest_payment_at ?? loan.last_payment_at ?? null,
-        paymentStatus: paymentStatus || (overpaidAmount > 0 ? 'OVERPAID' : dueAmount > 0 ? 'PENDING' : 'PAID')
+        paymentStatus: paymentStatus || (overpaidAmount > 0 ? 'OVERPAID' : dueAmount > 0 ? 'PENDING' : 'PAID'),
+        totalTenureDays,
+        elapsedTenureDays,
+        minimumRepaymentDays,
+        repaymentLocked,
+        remainingLockDays
     };
 };
 
@@ -658,13 +694,14 @@ function Dashboard() {
     });
     const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
     const [showSupportModal, setShowSupportModal] = useState(false);
+    const [repaymentLockModal, setRepaymentLockModal] = useState({ show: false, message: '' });
     const [showSalaryHintModal, setShowSalaryHintModal] = useState(false);
     const [showLowSalaryIneligibleModal, setShowLowSalaryIneligibleModal] = useState(false);
     const [selectedCompanyName, setSelectedCompanyName] = useState('');
     const [companySearchQuery, setCompanySearchQuery] = useState('');
     const [showCompanySuggestions, setShowCompanySuggestions] = useState(false);
     const [selectedSalaryBracket, setSelectedSalaryBracket] = useState('');
-    const [showCreditScore, setShowCreditScore] = useState(false);
+    const [showCreditScore, setShowCreditScore] = useState(true);
     const [supportToast, setSupportToast] = useState({ show: false, message: '' });
     const [kioskRuntime, setKioskRuntime] = useState({
         isElectron: false,
@@ -1281,6 +1318,15 @@ function Dashboard() {
 
     const handleInitiatePayment = async (loan) => {
         if (!loan?.loanId) return;
+        if (loan.repaymentLocked) {
+            setRepaymentLockModal({
+                show: true,
+                message: isHindi
+                    ? `शुरुआत के ${loan.minimumRepaymentDays} दिन तक भुगतान संभव नहीं है। कृपया ${loan.remainingLockDays} दिन बाद फिर प्रयास करें।`
+                    : `Payment is not allowed during the first ${loan.minimumRepaymentDays} days. Please try again after ${loan.remainingLockDays} day${loan.remainingLockDays > 1 ? 's' : ''}.`
+            });
+            return;
+        }
         const popupWidth = 520;
         const popupHeight = 760;
         const left = Math.max(0, Math.round((window.screen.width - popupWidth) / 2));
@@ -1784,8 +1830,10 @@ function Dashboard() {
                                                 <h3>{loan.loanId}</h3>
                                                 <p>{getLocalizedName(loan.customerName || user.name, language) || (loan.customerName || user.name)}</p>
                                             </div>
-                                            <span className={`repayment-status-pill ${getRepaymentDisplayState(loan) === 'PENDING' ? 'pending' : getRepaymentDisplayState(loan) === 'OVERPAID' ? 'overpaid' : 'paid'}`}>
-                                                {getRepaymentDisplayState(loan) === 'PENDING'
+                                            <span className={`repayment-status-pill ${loan.repaymentLocked ? 'locked' : (getRepaymentDisplayState(loan) === 'PENDING' ? 'pending' : getRepaymentDisplayState(loan) === 'OVERPAID' ? 'overpaid' : 'paid')}`}>
+                                                {loan.repaymentLocked
+                                                    ? (isHindi ? 'लॉक्ड' : 'Locked')
+                                                    : getRepaymentDisplayState(loan) === 'PENDING'
                                                     ? (isHindi ? 'अभी देय' : 'Due now')
                                                     : getRepaymentDisplayState(loan) === 'OVERPAID'
                                                         ? (isHindi ? 'अधिक भुगतान' : 'Overpaid')
@@ -1798,17 +1846,28 @@ function Dashboard() {
                                                 <strong>{formatCurrencyAmount(loan.dueAmount)}</strong>
                                             </div>
                                             <button
-                                                className="primary-btn repayment-pay-btn"
-                                                disabled={Number(loan.dueAmount || 0) <= 0 || repaymentState.initiating === loan.loanId}
+                                                className={`primary-btn repayment-pay-btn ${loan.repaymentLocked ? 'repayment-pay-btn-locked' : ''}`}
+                                                disabled={(!loan.repaymentLocked && Number(loan.dueAmount || 0) <= 0) || repaymentState.initiating === loan.loanId}
                                                 onClick={() => handleInitiatePayment(loan)}
                                             >
                                                 {repaymentState.initiating === loan.loanId
                                                     ? (isHindi ? 'रीडायरेक्ट हो रहा है...' : 'Redirecting...')
-                                                    : (isHindi
+                                                    : loan.repaymentLocked
+                                                        ? (isHindi
+                                                            ? `भुगतान ${loan.remainingLockDays} दिन बाद`
+                                                            : `Pay in ${loan.remainingLockDays} day${loan.remainingLockDays > 1 ? 's' : ''}`)
+                                                        : (isHindi
                                                         ? `अभी भुगतान करें ${formatCurrencyAmount(loan.dueAmount)}`
                                                         : `Pay Now ${formatCurrencyAmount(loan.dueAmount)}`)}
                                             </button>
                                         </div>
+                                        {loan.repaymentLocked && (
+                                            <p className="repayment-payment-hint" style={{ marginTop: '8px' }}>
+                                                {isHindi
+                                                    ? `भुगतान डिस्बर्सल के ${loan.minimumRepaymentDays} दिन बाद ही संभव है।`
+                                                    : `Payment is enabled only after ${loan.minimumRepaymentDays} days from disbursal.`}
+                                            </p>
+                                        )}
                                         <div className="repayment-loan-metrics">
                                             <div className="repayment-metric-card primary">
                                                 <span>{isHindi ? 'स्वीकृत राशि' : 'Sanctioned Amount'}</span>
@@ -2346,6 +2405,21 @@ function Dashboard() {
                             onCancel={() => setShowSupportModal(false)}
                             onSuccess={handleSupportSuccess}
                         />
+                    </div>
+                </div>
+            )}
+            {repaymentLockModal.show && (
+                <div className="popup-overlay" onClick={() => setRepaymentLockModal({ show: false, message: '' })}>
+                    <div className="popup-box" style={{ maxWidth: '520px' }} onClick={(e) => e.stopPropagation()}>
+                        <div className="popup-icon">i</div>
+                        <h3>{isHindi ? 'भुगतान अभी उपलब्ध नहीं' : 'Payment Not Available Yet'}</h3>
+                        <p>{repaymentLockModal.message}</p>
+                        <button
+                            type="button"
+                            onClick={() => setRepaymentLockModal({ show: false, message: '' })}
+                        >
+                            {isHindi ? 'ठीक है' : 'Okay'}
+                        </button>
                     </div>
                 </div>
             )}

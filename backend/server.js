@@ -917,6 +917,7 @@ const BACKEND_CONSOLE_LOG_DB_COOLDOWN_MS = Number.parseInt(process.env.BACKEND_C
 const FILE_LOGGING_ENABLED = String(process.env.FILE_LOGGING_ENABLED || 'false').trim().toLowerCase() === 'true';
 const LOG_SUPPRESSION_WINDOW_MS = Math.max(1000, Number.parseInt(process.env.LOG_SUPPRESSION_WINDOW_MS || '30000', 10) || 30000);
 const NOISY_LOG_SIGNATURE_TTL_MS = Math.max(1000, Number.parseInt(process.env.NOISY_LOG_SIGNATURE_TTL_MS || '120000', 10) || 120000);
+const MAX_LOG_MESSAGE_CHARS = Math.max(512, Number.parseInt(process.env.MAX_LOG_MESSAGE_CHARS || '4000', 10) || 4000);
 const noisyLogSignatures = new Map();
 
 function isWriteEpipeValue(value) {
@@ -924,19 +925,62 @@ function isWriteEpipeValue(value) {
     if (value instanceof Error) {
         const message = String(value.message || '');
         const stack = String(value.stack || '');
-        return /write\s+epipe/i.test(message) || /write\s+epipe/i.test(stack) || value.code === 'EPIPE';
+        return (
+            /write\s+epipe/i.test(message) ||
+            /write\s+epipe/i.test(stack) ||
+            /stream_base_commons/i.test(stack) ||
+            /socket\._writegeneric/i.test(stack) ||
+            /err_stream_destroyed/i.test(message) ||
+            /write\s+after\s+end/i.test(message) ||
+            value.code === 'EPIPE' ||
+            value.code === 'ERR_STREAM_DESTROYED'
+        );
     }
     const text = typeof value === 'string' ? value : JSON.stringify(serializeForFileLog(value));
-    return /write\s+epipe/i.test(String(text || ''));
+    return (
+        /write\s+epipe/i.test(String(text || '')) ||
+        /stream_base_commons/i.test(String(text || '')) ||
+        /socket\._writegeneric/i.test(String(text || '')) ||
+        /err_stream_destroyed/i.test(String(text || '')) ||
+        /write\s+after\s+end/i.test(String(text || ''))
+    );
 }
 
-function isWriteEpipeArgs(args = []) {
-    return Array.isArray(args) && args.some((item) => isWriteEpipeValue(item));
+function toLogText(value) {
+    if (value == null) return '';
+    if (typeof value === 'string') return value;
+    try {
+        return JSON.stringify(serializeForFileLog(value));
+    } catch (_error) {
+        return String(value || '');
+    }
+}
+
+function buildLogSignature(level, args = []) {
+    const joined = String(args.map((item) => toLogText(item)).join(' ') || '');
+    if (!joined) return null;
+
+    if (
+        /write\s+epipe/i.test(joined) ||
+        /stream_base_commons/i.test(joined) ||
+        /socket\._writegeneric/i.test(joined) ||
+        /err_stream_destroyed/i.test(joined) ||
+        /write\s+after\s+end/i.test(joined)
+    ) {
+        return `${level}:stream-write-noise`;
+    }
+    return null;
+}
+
+function truncateLogMessage(message) {
+    if (!message || message.length <= MAX_LOG_MESSAGE_CHARS) return message;
+    return `${message.slice(0, MAX_LOG_MESSAGE_CHARS)} ...[truncated ${message.length - MAX_LOG_MESSAGE_CHARS} chars]`;
 }
 
 function shouldSuppressNoisyLog(level, args = []) {
-    if (!isWriteEpipeArgs(args)) return false;
-    const signature = `${level}:write-epipe`;
+    const signature = buildLogSignature(level, args);
+    if (!signature) return false;
+    if (signature === `${level}:stream-write-noise`) return true;
     const now = Date.now();
     const lastSeenAt = noisyLogSignatures.get(signature) || 0;
     noisyLogSignatures.set(signature, now);
@@ -1099,7 +1143,8 @@ const appendLineToDailyLog = (level, args) => {
                 return typeof serialized === 'string' ? serialized : JSON.stringify(serialized);
             })
             .join(' ');
-        fs.appendFileSync(getLogFilePathForToday(), `${timestamp} [${level}] ${message}\n`, 'utf8');
+        const boundedMessage = truncateLogMessage(message);
+        fs.appendFileSync(getLogFilePathForToday(), `${timestamp} [${level}] ${boundedMessage}\n`, 'utf8');
     } catch (_error) {
         // Avoid recursive logging failures.
     }
@@ -1116,6 +1161,7 @@ const persistBackendConsoleLog = (level, args) => {
     const message = serializedArgs
         .map((entry) => (typeof entry === 'string' ? entry : JSON.stringify(entry)))
         .join(' ');
+    const boundedMessage = truncateLogMessage(message);
 
     const argsJson = serializedArgs.length ? serializedArgs : null;
 
@@ -1128,7 +1174,7 @@ const persistBackendConsoleLog = (level, args) => {
                 [
                     context.requestId || null,
                     level,
-                    message || null,
+                    boundedMessage || null,
                     argsJson ? JSON.stringify(argsJson) : null,
                     context.method || null,
                     context.path || null,

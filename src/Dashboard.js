@@ -277,11 +277,18 @@ const normalizeRepaymentLoan = (loan = {}) => {
     const minimumRepaymentDays = Math.max(MIN_REPAYMENT_TENURE_DAYS, minimumInterestDays || 0);
     const repaymentLocked = elapsedTenureDays < minimumRepaymentDays;
     const remainingLockDays = repaymentLocked ? (minimumRepaymentDays - elapsedTenureDays) : 0;
-    const elapsedRatio = totalTenureDays > 0 ? Math.min(1, elapsedTenureDays / totalTenureDays) : 1;
-    const accruedRepaymentCap = Math.max(0, Math.round(totalRepaymentAmount * elapsedRatio) - totalPaid);
-    const dueAmount = repaymentLocked
-        ? 0
-        : (elapsedRatio < 1 ? Math.min(Math.max(0, Number(rawDueAmount || 0)), accruedRepaymentCap) : Math.max(0, Number(rawDueAmount || 0)));
+    const elapsedInterestDays = Math.max(0, Math.min(elapsedTenureDays, totalTenureDays || elapsedTenureDays));
+    const perDayInterest = totalTenureDays > 0 ? (interestAmount / totalTenureDays) : 0;
+    const accruedInterest = Math.max(0, Math.min(interestAmount, Math.round(perDayInterest * elapsedInterestDays)));
+    const penaltyTotal = Math.max(
+        0,
+        Math.max(
+            Number(loan.penaltyLateInterest ?? loan.penalty_late_interest ?? 0),
+            Number(loan.penaltyAmount ?? loan.penalty_amount ?? 0)
+        )
+    );
+    const computedDueFromElapsed = Math.max(0, sanctionedAmount + accruedInterest + penaltyTotal - totalPaid);
+    const dueAmount = Math.max(0, Math.max(Number(rawDueAmount || 0), computedDueFromElapsed));
 
     return {
         ...loan,
@@ -314,6 +321,7 @@ const normalizeRepaymentLoan = (loan = {}) => {
         interestOutstanding: Math.max(0, Number(loan.interestOutstanding ?? loan.interest_outstanding ?? 0)),
         chargesOutstanding: Math.max(0, Number(loan.chargesOutstanding ?? loan.charges_outstanding ?? 0)),
         interestAmount,
+        accruedInterest,
         penaltyAmount: Math.max(0, Number(loan.penaltyAmount ?? loan.penalty_amount ?? 0)),
         latestPaymentAt: loan.latestPaymentAt ?? loan.lastPaymentAt ?? loan.latest_payment_at ?? loan.last_payment_at ?? null,
         paymentStatus: paymentStatus || (overpaidAmount > 0 ? 'OVERPAID' : dueAmount > 0 ? 'PENDING' : 'PAID'),
@@ -1883,11 +1891,11 @@ function Dashboard() {
                                             </div>
                                             <div className="repayment-metric-card">
                                                 <span>
-                                                    {loan.minimumInterestDays && loan.earlyRepaymentInterestDays
-                                                        ? (isHindi ? `ब्याज (${loan.earlyRepaymentInterestDays} दिन)` : `Interest (${loan.earlyRepaymentInterestDays} days)`)
-                                                        : (isHindi ? 'ब्याज' : 'Interest')}
+                                                    {isHindi
+                                                        ? `आज तक का ब्याज (${loan.elapsedTenureDays} दिन)`
+                                                        : `Interest till today (${loan.elapsedTenureDays} days)`}
                                                 </span>
-                                                <strong>{formatCurrencyAmount(loan.interestAmount)}</strong>
+                                                <strong>{formatCurrencyAmount(loan.accruedInterest ?? 0)}</strong>
                                             </div>
                                             <div className="repayment-metric-card">
                                                 <span>{isHindi ? 'पेनल्टी' : 'Penalty'}</span>
@@ -1918,8 +1926,8 @@ function Dashboard() {
                                             </div>
                                             <p className="repayment-payment-hint">
                                                 {isHindi
-                                                    ? 'पूरी बकाया देय राशि PayU पर भेजी जाएगी।'
-                                                    : 'The full outstanding due amount will be sent to PayU.'}
+                                                    ? 'देय राशि में आज तक का ब्याज और लागू पेनल्टी शामिल है।'
+                                                    : 'Payable amount includes interest accrued till today and applicable penalty.'}
                                             </p>
                                         </div>
                                     </div>

@@ -11,6 +11,7 @@
 
 const crypto = require('crypto')
 const { createLoanLedgerService } = require('../services/loanLedgerService')
+const { createBankTransferService } = require('../services/bankTransferService')
 
 function registerLoanRoutes(app, deps) {
   const {
@@ -66,6 +67,10 @@ function registerLoanRoutes(app, deps) {
     db,
     defaultPenalInterestRate: DEFAULT_PENAL_INTEREST_RATE,
     appendLoanLedgerEntry
+  })
+  const bankTransferService = createBankTransferService({
+    env: process.env,
+    logger: console
   })
   const hasUsefulEAadhaarData = (parsed = {}) => Boolean(
     parsed.name ||
@@ -3987,7 +3992,8 @@ function registerLoanRoutes(app, deps) {
       }
 
       const loanRows = await db.query(
-        `SELECT loan_id, user_id, mobile_number, email, stage, disbursed_at
+        `SELECT loan_id, user_id, mobile_number, email, customer_name, stage, disbursed_at,
+                sanctioned_amount, final_disbursement, account_number, ifsc_code
          FROM loan_journeys
          WHERE loan_id = ?
          LIMIT 1`,
@@ -4016,18 +4022,51 @@ function registerLoanRoutes(app, deps) {
         })
       }
 
+      const transferAmount = toPositiveNumber(
+        amount || loan.final_disbursement || loan.sanctioned_amount || 0
+      )
+      const bankTransferResult = await bankTransferService.initiateBankTransfer({
+        loanId,
+        amount: transferAmount,
+        beneficiaryAccountNumber: loan.account_number,
+        beneficiaryIFSC: loan.ifsc_code,
+        beneficiaryName: loan.customer_name,
+        mobileNumber: loan.mobile_number,
+        idempotencyRef: referenceId || voucherOrder?.reference_id || null
+      })
+
+      if (!bankTransferResult.success) {
+        return res.status(502).json({
+          success: false,
+          message: 'Bank transfer failed',
+          error: bankTransferResult.message || 'Unable to initiate bank transfer',
+          transfer: bankTransferResult
+        })
+      }
+
+      if (bankTransferResult.status === 'PROCESSING') {
+        return res.status(202).json({
+          success: true,
+          message: 'Bank transfer initiated and pending confirmation',
+          transfer: bankTransferResult
+        })
+      }
+
       await markLoanAsDisbursed({
         loan,
         loanId,
         productId,
-        amount,
-        referenceId: referenceId || voucherOrder?.reference_id || null,
-        context: 'manual'
+        amount: transferAmount,
+        referenceId: bankTransferResult.transferReference || referenceId || voucherOrder?.reference_id || null,
+        context: bankTransferResult.status === 'SKIPPED' ? 'manual' : 'bank_transfer'
       })
 
       return res.json({
         success: true,
-        message: 'Loan marked as disbursed successfully'
+        message: bankTransferResult.status === 'SKIPPED'
+          ? 'Loan marked as disbursed (bank transfer is disabled)'
+          : 'Loan marked as disbursed successfully',
+        transfer: bankTransferResult
       })
     } catch (error) {
       return res.status(500).json({

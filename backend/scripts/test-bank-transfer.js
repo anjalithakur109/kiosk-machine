@@ -4,11 +4,6 @@ const { createBankTransferService } = require('../services/bankTransferService')
 async function testBankTransfer() {
   console.log('Testing Bank Transfer with .env config...');
   
-  // Add chaining token from .env (since it is commented out in .env)
-  process.env.IDFC_CHAINING_TOKEN = '195864ce-35ca-4d2c-b24b-da2e470b0083';
-
-  delete process.env.IDFC_CLIENT_SECRET;
-
   const service = createBankTransferService({ env: process.env, logger: console });
 
   if (!service.isEnabled()) {

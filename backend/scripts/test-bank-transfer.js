@@ -4,8 +4,13 @@ const { createBankTransferService } = require('../services/bankTransferService')
 async function testBankTransfer() {
   console.log('Testing Bank Transfer with .env config...');
   
-  // Try removing client_secret since client_assertion is being sent.
-  // Sending both often causes 'request param doesn't conform to schema' on Kong gateways.
+  // IDFC's comment in .env specifically says:
+  // "Scope - https://app.my.idfcfirstbank.com/platform/oauth/oauth2/token"
+  process.env.IDFC_SCOPE = 'https://app.my.idfcfirstbank.com/platform/oauth/oauth2/token';
+  
+  // The Audience (aud) in the JWT usually needs to be the token endpoint itself
+  process.env.IDFC_AUD = 'https://ent.api.idfcfirstbank.com/api/session-management/v2/token';
+
   delete process.env.IDFC_CLIENT_SECRET;
 
   const service = createBankTransferService({ env: process.env, logger: console });

@@ -1514,9 +1514,30 @@ function isLikelyCamsWebhookPayload(payload = {}, headers = {}) {
 
 // Serve uploaded files
 app.use('/uploads', express.static(uploadDir));
-// Serve sanction-letter static assets (logo, signature, footer) at stable HTTPS URLs.
-// These are used in email HTML where data: URIs are blocked by most mail clients (Gmail, Outlook etc).
+// Serve sanction-letter static assets (logo, signature, footer) via /assets/sanction-letter/*.
+// Also expose via /api/sl-asset/:name for environments where express.static may be bypassed (e.g. Vercel routing).
 app.use('/assets/sanction-letter', express.static(path.join(__dirname, 'assets/sanction-letter')));
+const SANCTION_LETTER_ASSET_MIME = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.gif': 'image/gif',
+    '.webp': 'image/webp',
+    '.svg': 'image/svg+xml'
+};
+app.get('/api/sl-asset/:name', (req, res) => {
+    const safeName = String(req.params.name || '').replace(/[^a-zA-Z0-9._-]/g, '');
+    if (!safeName) return res.status(400).end();
+    const ext = path.extname(safeName).toLowerCase();
+    const mime = SANCTION_LETTER_ASSET_MIME[ext];
+    if (!mime) return res.status(400).end();
+    const filePath = path.join(__dirname, 'assets/sanction-letter', safeName);
+    if (!fs.existsSync(filePath)) return res.status(404).end();
+    res.set('Content-Type', mime);
+    res.set('Cache-Control', 'public, max-age=86400');
+    res.set('Access-Control-Allow-Origin', '*');
+    fs.createReadStream(filePath).pipe(res);
+});
 // 1. Root and Health Checks
 app.get('/', (req, res) => res.json({ status: 'ok', message: 'Fintech Cloud API' }));
 
@@ -4403,33 +4424,14 @@ const buildSanctionLetterTemplateHtml = ({
 
     const sendcleanLogoUrl = String(process.env.SENDCLEAN_LOGO_URL || '').trim();
     const safeEmailHeaderLogoUrl = /^https:\/\//i.test(sendcleanLogoUrl) ? sendcleanLogoUrl : '';
-    // For email delivery, always use stable HTTPS URLs — Gmail/Outlook block data: URIs.
-    // These files live in the React public/ folder and are served by Vercel frontend.
-    const frontendPublicBase = String(process.env.SENDCLEAN_LOGO_URL || '')
-        .trim()
-        .replace(/\/[^/]+$/, ''); // strip filename to get base, e.g. https://kiosk-frontend-livid.vercel.app
-    const emailPublicBase = String(
-        process.env.PUBLIC_BASE_URL
-        || process.env.APP_BASE_URL
-        || ''
-    ).trim().replace(/\/+$/, '');
-    const emailSignatureUrl = frontendPublicBase
-        ? `${frontendPublicBase}/sl-signature-mark.png`
-        : (emailPublicBase ? `${emailPublicBase}/assets/sanction-letter/signature-mark.png` : '');
-    const emailFooterUrl = frontendPublicBase
-        ? `${frontendPublicBase}/sl-footer-banner.png`
-        : (emailPublicBase ? `${emailPublicBase}/assets/sanction-letter/footer-banner.png` : '');
-    const emailLogoUrl = safeEmailHeaderLogoUrl
-        || (frontendPublicBase ? `${frontendPublicBase}/sl-header-logo.jpeg` : '')
-        || (emailPublicBase ? `${emailPublicBase}/assets/sanction-letter/header-finncube-logo.jpeg` : '');
     const emailHtml = buildSanctionLetterDocHtml({
         ...docHtmlParams,
-        // Use stable HTTPS URLs for all images in email — data: URIs are stripped by most mail clients.
-        headerLogoSrc: emailLogoUrl || docHtmlParams.headerLogoSrc,
-        signatorySignatureSrc: emailSignatureUrl || docHtmlParams.signatorySignatureSrc,
-        footerBannerSrc: emailFooterUrl || docHtmlParams.footerBannerSrc,
-        // Borrower signature is a user-drawn canvas image (data URI) — omit in email (blocked by Gmail).
-        borrowerSignatureDataUri: null
+        // We will keep the data: URIs. The email service will convert these to inline CID attachments
+        // which work reliably in Gmail/Outlook and don't rely on the server being publicly accessible.
+        headerLogoSrc: safeEmailHeaderLogoUrl || docHtmlParams.headerLogoSrc,
+        signatorySignatureSrc: docHtmlParams.signatorySignatureSrc,
+        footerBannerSrc: docHtmlParams.footerBannerSrc,
+        borrowerSignatureDataUri: docHtmlParams.borrowerSignatureDataUri
     });
 
     const text = [

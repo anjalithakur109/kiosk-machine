@@ -285,8 +285,10 @@ function createEmailService({
         throw new Error('Email delivery is configured as SMTP preferred, SendClean API fallback. SendClean fallback credentials are not configured.')
       }
 
-      const htmlWithPublicImageUrls = await convertDataUriImagesToPublicUrls(htmlWithSignedLink, { loanId })
-      const sendcleanHtml = buildSendCleanSafeHtml(htmlWithPublicImageUrls)
+      // Bypass convertDataUriImagesToPublicUrls which converts data: URIs to URLs pointing to PUBLIC_BASE_URL.
+      // This causes 404s when testing locally (PUBLIC_BASE_URL is prod but images are saved locally).
+      // Instead, we let convertDataUriImagesToCid handle them as inline attachments.
+      const sendcleanHtml = buildSendCleanSafeHtml(htmlWithSignedLink)
       const sendcleanReady = convertDataUriImagesToCid(sendcleanHtml)
       const payload = {
         message: {
@@ -339,11 +341,9 @@ function createEmailService({
         inlineImages: sendcleanReady.attachments.length
       })
     }
-
     try {
       if (smtpHost && smtpPort && smtpUserName && smtpPass && fromEmail) {
         try {
-          const htmlWithPublicImageUrls = await convertDataUriImagesToPublicUrls(htmlWithSignedLink, { loanId })
           const transport = nodemailer.createTransport({
             host: smtpHost,
             port: smtpPort,
@@ -353,7 +353,7 @@ function createEmailService({
               pass: smtpPass
             }
           })
-          const smtpReady = convertDataUriImagesToCid(htmlWithPublicImageUrls)
+          const smtpReady = convertDataUriImagesToCid(htmlWithSignedLink)
 
           await transport.sendMail({
             from: `"${fromName}" <${fromEmail}>`,

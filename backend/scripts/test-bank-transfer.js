@@ -3,6 +3,11 @@ const { createBankTransferService } = require('../services/bankTransferService')
 
 async function testBankTransfer() {
   console.log('Testing Bank Transfer with .env config...');
+  
+  // Try removing client_secret since client_assertion is being sent.
+  // Sending both often causes 'request param doesn't conform to schema' on Kong gateways.
+  delete process.env.IDFC_CLIENT_SECRET;
+
   const service = createBankTransferService({ env: process.env, logger: console });
 
   if (!service.isEnabled()) {

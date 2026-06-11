@@ -335,15 +335,36 @@ function createBankTransferService({ env = process.env, logger = console } = {})
     }
 
     const assertion = generateIdfcJwtAssertion()
-    const body = new URLSearchParams()
-    body.set('grant_type', 'client_credentials')
-    body.set('scope', idfcConfig.scope)
-    body.set('client_id', idfcConfig.clientId)
-    body.set('client_assertion_type', 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer')
-    body.set('client_assertion', assertion)
+    const isV2 = tokenUrl.includes('session-management')
+    let body
+    let contentType
 
-    if (idfcConfig.clientSecret) {
-      body.set('client_secret', idfcConfig.clientSecret)
+    if (isV2) {
+      const jsonBody = {
+        grant_type: 'client_credentials',
+        scope: idfcConfig.scope,
+        client_id: idfcConfig.clientId,
+        client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
+        client_assertion: assertion
+      }
+      if (idfcConfig.clientSecret) {
+        jsonBody.client_secret = idfcConfig.clientSecret
+      }
+      body = JSON.stringify(jsonBody)
+      contentType = 'application/json'
+    } else {
+      const params = new URLSearchParams()
+      params.set('grant_type', 'client_credentials')
+      params.set('scope', idfcConfig.scope)
+      params.set('client_id', idfcConfig.clientId)
+      params.set('client_assertion_type', 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer')
+      params.set('client_assertion', assertion)
+
+      if (idfcConfig.clientSecret) {
+        params.set('client_secret', idfcConfig.clientSecret)
+      }
+      body = params
+      contentType = 'application/x-www-form-urlencoded'
     }
 
     const { response, payload } = await requestJson(
@@ -352,7 +373,7 @@ function createBankTransferService({ env = process.env, logger = console } = {})
         method: 'POST',
         headers: {
           Accept: 'application/json',
-          'Content-Type': 'application/x-www-form-urlencoded'
+          'Content-Type': contentType
         },
         agent: buildRequestAgent(tokenUrl),
         body

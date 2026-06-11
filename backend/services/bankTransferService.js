@@ -205,6 +205,7 @@ function createBankTransferService({ env = process.env, logger = console } = {})
     statusPath: toCleanText(env.IDFC_STATUS_PATH),
     clientId: toCleanText(env.IDFC_CLIENT_ID),
     clientSecret: toCleanText(env.IDFC_CLIENT_SECRET),
+    chainingToken: toCleanText(env.IDFC_CHAINING_TOKEN || env.chaining_token),
     kid: toCleanText(env.IDFC_KID),
     aud: toCleanText(env.IDFC_AUD),
     scope: toCleanText(env.IDFC_SCOPE),
@@ -346,14 +347,20 @@ function createBankTransferService({ env = process.env, logger = console } = {})
       body.set('client_secret', idfcConfig.clientSecret)
     }
 
+    const headers = {
+      Accept: 'application/json',
+      'Content-Type': 'application/x-www-form-urlencoded'
+    }
+
+    if (idfcConfig.chainingToken) {
+      headers['X-TOKEN-CHAIN-KEY'] = idfcConfig.chainingToken
+    }
+
     const { response, payload } = await requestJson(
       tokenUrl,
       {
         method: 'POST',
-        headers: {
-          Accept: 'application/json',
-          'Content-Type': 'application/x-www-form-urlencoded'
-        },
+        headers,
         agent: buildRequestAgent(tokenUrl),
         body
       },

@@ -1514,6 +1514,9 @@ function isLikelyCamsWebhookPayload(payload = {}, headers = {}) {
 
 // Serve uploaded files
 app.use('/uploads', express.static(uploadDir));
+// Serve sanction-letter static assets (logo, signature, footer) at stable HTTPS URLs.
+// These are used in email HTML where data: URIs are blocked by most mail clients (Gmail, Outlook etc).
+app.use('/assets/sanction-letter', express.static(path.join(__dirname, 'assets/sanction-letter')));
 // 1. Root and Health Checks
 app.get('/', (req, res) => res.json({ status: 'ok', message: 'Fintech Cloud API' }));
 
@@ -4400,13 +4403,33 @@ const buildSanctionLetterTemplateHtml = ({
 
     const sendcleanLogoUrl = String(process.env.SENDCLEAN_LOGO_URL || '').trim();
     const safeEmailHeaderLogoUrl = /^https:\/\//i.test(sendcleanLogoUrl) ? sendcleanLogoUrl : '';
+    // For email delivery, always use stable HTTPS URLs — Gmail/Outlook block data: URIs.
+    // These files live in the React public/ folder and are served by Vercel frontend.
+    const frontendPublicBase = String(process.env.SENDCLEAN_LOGO_URL || '')
+        .trim()
+        .replace(/\/[^/]+$/, ''); // strip filename to get base, e.g. https://kiosk-frontend-livid.vercel.app
+    const emailPublicBase = String(
+        process.env.PUBLIC_BASE_URL
+        || process.env.APP_BASE_URL
+        || ''
+    ).trim().replace(/\/+$/, '');
+    const emailSignatureUrl = frontendPublicBase
+        ? `${frontendPublicBase}/sl-signature-mark.png`
+        : (emailPublicBase ? `${emailPublicBase}/assets/sanction-letter/signature-mark.png` : '');
+    const emailFooterUrl = frontendPublicBase
+        ? `${frontendPublicBase}/sl-footer-banner.png`
+        : (emailPublicBase ? `${emailPublicBase}/assets/sanction-letter/footer-banner.png` : '');
+    const emailLogoUrl = safeEmailHeaderLogoUrl
+        || (frontendPublicBase ? `${frontendPublicBase}/sl-header-logo.jpeg` : '')
+        || (emailPublicBase ? `${emailPublicBase}/assets/sanction-letter/header-finncube-logo.jpeg` : '');
     const emailHtml = buildSanctionLetterDocHtml({
         ...docHtmlParams,
-        // Keep email-client-friendly version without embedded inline images.
-        borrowerSignatureDataUri: null,
-        headerLogoSrc: safeEmailHeaderLogoUrl || null,
-        footerBannerSrc: null,
-        signatorySignatureSrc: null
+        // Use stable HTTPS URLs for all images in email — data: URIs are stripped by most mail clients.
+        headerLogoSrc: emailLogoUrl || docHtmlParams.headerLogoSrc,
+        signatorySignatureSrc: emailSignatureUrl || docHtmlParams.signatorySignatureSrc,
+        footerBannerSrc: emailFooterUrl || docHtmlParams.footerBannerSrc,
+        // Borrower signature is a user-drawn canvas image (data URI) — omit in email (blocked by Gmail).
+        borrowerSignatureDataUri: null
     });
 
     const text = [

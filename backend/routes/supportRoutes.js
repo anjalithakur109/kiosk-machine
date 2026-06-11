@@ -1184,65 +1184,107 @@ function registerSupportRoutes(app, deps) {
             console.error('User salary hint upsert error:', error.message)
           }
         }
-        const panRows = await db.query(
-          `SELECT aadhaar_number, address_json, pan, fullname, dob
-           FROM pan_details 
-           WHERE user_id = ? OR mobile_number = ? 
-           ORDER BY verified_at DESC, id DESC 
-           LIMIT 1`,
-          [user.id, mobile]
-        )
-        const eligibilityRows = await db.query(
-          `SELECT cibil_score
-           FROM eligibility_checks
-           WHERE user_id = ?
-           ORDER BY checked_at DESC, id DESC
-           LIMIT 1`,
-          [user.id]
-        )
-        const creditBureauRows = await db.query(
-          `SELECT provider_name, inquiry_ref_no, bureau_status, credit_score, applicant_name, report_generated_at, parsed_summary
-           FROM credit_bureau_checks
-           WHERE (user_id = ? OR pan_number = ?)
-             AND (
-                 credit_score IS NOT NULL
-                 OR bureau_status = 'SUCCESS'
-                 OR report_html IS NOT NULL
-                 OR decoded_report_type IS NOT NULL
-             )
-           ORDER BY created_at DESC, id DESC
-           LIMIT 1`,
-          [user.id, user.pan_number || '']
-        )
-        const bankVerificationRows = await db.query(
-          `SELECT beneficiary_name, ifsc_code, account_last4, request_payload, created_at
-           FROM bank_verification_logs
-           WHERE mobile_number = ? AND verification_status = 'SUCCESS'
-           ORDER BY created_at DESC, id DESC
-           LIMIT 1`,
-          [mobile]
-        )
-        const aadhaarVerificationRows = await db.query(
-          `SELECT request_id, name, masked_uid, aadhaar_last4, dob, gender, address, district, city, state, pincode, country,
-                  photo_url, aadhaar_pdf_url, aadhaar_jpeg_url, x509_subject_name, valid_aadhaar_dsc, updated_at
-           FROM e_aadhaar_verifications
-           WHERE (user_id = ? OR mobile_number = ? OR email = ?)
-             AND aadhaar_last4 IS NOT NULL
-           ORDER BY updated_at DESC, id DESC
-           LIMIT 1`,
-          [user.id, mobile, user.email || '']
-        )
-        const latestLoanJourneyRows = await db.query(
-          `SELECT loan_id, stage, payment_status, disbursed_at, closed_at, sanctioned_amount, processing_fee, gst_amount,
-                  final_disbursement, total_interest_charge, total_repayment_amount, repayment_date,
-                  bank_name, account_last4, ifsc_code, product_code,
-                  selected_tenure_days, tenure_days, sanction_letter_sent_at, created_at, updated_at
-           FROM loan_journeys
-           WHERE (user_id = ? OR mobile_number = ?)
-           ORDER BY created_at DESC, id DESC
-           LIMIT 1`,
-          [user.id, mobile]
-        )
+        const [
+          panRows,
+          eligibilityRows,
+          creditBureauRows,
+          bankVerificationRows,
+          aadhaarVerificationRows,
+          latestLoanJourneyRows,
+          sanctionLetterRowsInit,
+          disbursedLoanRows,
+          latestOfferSalaryRows
+        ] = await Promise.all([
+          db.query(
+            `SELECT aadhaar_number, address_json, pan, fullname, dob
+             FROM pan_details 
+             WHERE user_id = ? OR mobile_number = ? 
+             ORDER BY verified_at DESC, id DESC 
+             LIMIT 1`,
+            [user.id, mobile]
+          ),
+          db.query(
+            `SELECT cibil_score
+             FROM eligibility_checks
+             WHERE user_id = ?
+             ORDER BY checked_at DESC, id DESC
+             LIMIT 1`,
+            [user.id]
+          ),
+          db.query(
+            `SELECT provider_name, inquiry_ref_no, bureau_status, credit_score, applicant_name, report_generated_at, parsed_summary
+             FROM credit_bureau_checks
+             WHERE (user_id = ? OR pan_number = ?)
+               AND (
+                   credit_score IS NOT NULL
+                   OR bureau_status = 'SUCCESS'
+                   OR report_html IS NOT NULL
+                   OR decoded_report_type IS NOT NULL
+               )
+             ORDER BY created_at DESC, id DESC
+             LIMIT 1`,
+            [user.id, user.pan_number || '']
+          ),
+          db.query(
+            `SELECT beneficiary_name, ifsc_code, account_last4, request_payload, created_at
+             FROM bank_verification_logs
+             WHERE mobile_number = ? AND verification_status = 'SUCCESS'
+             ORDER BY created_at DESC, id DESC
+             LIMIT 1`,
+            [mobile]
+          ),
+          db.query(
+            `SELECT request_id, name, masked_uid, aadhaar_last4, dob, gender, address, district, city, state, pincode, country,
+                    photo_url, aadhaar_pdf_url, aadhaar_jpeg_url, x509_subject_name, valid_aadhaar_dsc, updated_at
+             FROM e_aadhaar_verifications
+             WHERE (user_id = ? OR mobile_number = ? OR email = ?)
+               AND aadhaar_last4 IS NOT NULL
+             ORDER BY updated_at DESC, id DESC
+             LIMIT 1`,
+            [user.id, mobile, user.email || '']
+          ),
+          db.query(
+            `SELECT loan_id, stage, payment_status, disbursed_at, closed_at, sanctioned_amount, processing_fee, gst_amount,
+                    final_disbursement, total_interest_charge, total_repayment_amount, repayment_date,
+                    bank_name, account_last4, ifsc_code, product_code,
+                    selected_tenure_days, tenure_days, sanction_letter_sent_at, created_at, updated_at
+             FROM loan_journeys
+             WHERE (user_id = ? OR mobile_number = ?)
+             ORDER BY created_at DESC, id DESC
+             LIMIT 1`,
+            [user.id, mobile]
+          ),
+          db.query(
+            `SELECT loan_id, customer_name, customer_address, date_of_birth, email, mobile_number, pan_number, aadhaar_last4,
+                    sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days, selected_tenure_days, disbursed_at,
+                    total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code,
+                    sanction_letter_html, sanction_letter_sent_at, created_at
+             FROM loan_journeys
+             WHERE (user_id = ? OR mobile_number = ?)
+               AND (UPPER(COALESCE(stage, '')) = 'DISBURSED' OR (sanction_letter_html IS NOT NULL AND TRIM(sanction_letter_html) <> ''))
+             ORDER BY created_at DESC, id DESC
+             LIMIT 10`,
+            [user.id, mobile]
+          ),
+          db.query(
+            `SELECT 1 AS has_disbursed_loan
+             FROM loan_journeys
+             WHERE (user_id = ? OR mobile_number = ?)
+               AND UPPER(COALESCE(stage, '')) = 'DISBURSED'
+             LIMIT 1`,
+            [user.id, mobile]
+          ),
+          db.query(
+            `SELECT salary_amount, salary_source, salary_detection_mode, created_at
+             FROM offer_decision_audit_logs
+             WHERE (user_id = ? OR mobile_number = ?)
+               AND salary_amount IS NOT NULL
+               AND salary_amount > 0
+             ORDER BY created_at DESC, id DESC
+             LIMIT 1`,
+            [user.id || null, mobile]
+          )
+        ])
         const latestLoanJourneyRow = latestLoanJourneyRows[0] || null
         const latestLoanJourneyStage = String(latestLoanJourneyRow?.stage || '').trim().toUpperCase()
         const latestLoanJourneyPaymentStatus = String(latestLoanJourneyRow?.payment_status || '').trim().toUpperCase()
@@ -1256,18 +1298,7 @@ function registerSupportRoutes(app, deps) {
         let latestSanctionLetter = null
         let latestSanctionLetterHtml = ''
         try {
-          let sanctionLetterRows = await db.query(
-            `SELECT loan_id, customer_name, customer_address, date_of_birth, email, mobile_number, pan_number, aadhaar_last4,
-                    sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days, selected_tenure_days, disbursed_at,
-                    total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code,
-                    sanction_letter_html, sanction_letter_sent_at, created_at
-             FROM loan_journeys
-             WHERE (user_id = ? OR mobile_number = ?)
-               AND (UPPER(COALESCE(stage, '')) = 'DISBURSED' OR (sanction_letter_html IS NOT NULL AND TRIM(sanction_letter_html) <> ''))
-             ORDER BY created_at DESC, id DESC
-             LIMIT 10`,
-            [user.id, mobile]
-          )
+          let sanctionLetterRows = sanctionLetterRowsInit
           latestSanctionLetter = sanctionLetterRows.find((row) => hasMeaningfulSanctionLetterHtml(row?.sanction_letter_html)) || null
           latestSanctionLetterHtml = String(latestSanctionLetter?.sanction_letter_html || '').trim()
 
@@ -1438,14 +1469,7 @@ function registerSupportRoutes(app, deps) {
               hasHtmlReport: Boolean(parsedCreditSummary?.hasReportHtml)
             }
           : null
-        const disbursedLoanRows = await db.query(
-          `SELECT 1 AS has_disbursed_loan
-           FROM loan_journeys
-           WHERE (user_id = ? OR mobile_number = ?)
-             AND UPPER(COALESCE(stage, '')) = 'DISBURSED'
-           LIMIT 1`,
-          [user.id, mobile]
-        )
+
         const hasDisbursedLoan = Boolean(disbursedLoanRows[0])
         const latestSanctionLetterLoanId = String(latestSanctionLetter?.loan_id || '').trim()
         let resolvedSanctionLetter = latestSanctionLetter
@@ -1570,16 +1594,7 @@ function registerSupportRoutes(app, deps) {
             console.error('AA salary signal lookup error:', error.message)
           }
         }
-        const latestOfferSalaryRows = await db.query(
-          `SELECT salary_amount, salary_source, salary_detection_mode, created_at
-           FROM offer_decision_audit_logs
-           WHERE (user_id = ? OR mobile_number = ?)
-             AND salary_amount IS NOT NULL
-             AND salary_amount > 0
-           ORDER BY created_at DESC, id DESC
-           LIMIT 1`,
-          [user.id || null, mobile]
-        )
+
         const offerDecisionSalarySignal = resolveOfferDecisionSalarySignal(latestOfferSalaryRows[0] || null)
         const resolvedAaSignals = aaSignals?.monthlySalary != null || aaSignals?.totalSalary != null || Number(aaSignals?.salaryLikeCreditCount || 0) > 0
           ? aaSignals

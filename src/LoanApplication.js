@@ -3849,16 +3849,7 @@ function LoanApplication() {
         }));
     }, []);
 
-    useEffect(() => {
-        const handleDigilockerCloseMessage = (event) => {
-            if (event.origin !== window.location.origin) return;
-            if (event?.data?.type !== 'DIGILOCKER_CLOSE') return;
-            closeDigilockerPopupWindow();
-        };
 
-        window.addEventListener('message', handleDigilockerCloseMessage);
-        return () => window.removeEventListener('message', handleDigilockerCloseMessage);
-    }, []);
 
     const pollDigilockerStatus = useEffectEvent(async (requestId, { silent = false } = {}) => {
         if (!requestId) return false;
@@ -3918,17 +3909,19 @@ function LoanApplication() {
                 const isCreditsExhausted = response.status === 403 && /no remaining api credits/i.test(String(data.message || ''));
                 if (isCreditsExhausted) {
                     digilockerTerminalRequestRef.current = requestId;
+                    stopDigilockerPolling({
+                        closePopup: true,
+                        clearSession: true
+                    });
+                    if (!silent) {
+                        showPopup(data.message || "Unable to check Digilocker authorization status.", "error");
+                    }
+                    return false;
                 }
-                stopDigilockerPolling({
-                    closePopup: isCreditsExhausted,
-                    clearSession: isCreditsExhausted
-                });
-                if (!silent) {
-                    showPopup(
-                        data.message || "Unable to check Digilocker authorization status.",
-                        isCreditsExhausted ? "error" : "info"
-                    );
-                }
+                
+                // Do NOT stop polling for 5xx or temporary errors. Signzy might be processing the XML.
+                console.warn(`Temporary Digilocker error (HTTP ${response.status}):`, data.message || "Unknown error");
+                setDigilockerState((prev) => ({ ...prev, polling: true }));
                 return false;
             }
 
@@ -3953,11 +3946,9 @@ function LoanApplication() {
             setDigilockerState((prev) => ({ ...prev, polling: Boolean(data.pending), requestId }));
             return false;
         } catch (error) {
-            console.error("Digilocker status polling failed:", error);
-            stopDigilockerPolling();
-            if (!silent) {
-                showPopup("Unable to check Digilocker status right now. Please try again.", "error");
-            }
+            console.error("Digilocker status polling failed (network error):", error);
+            // Do NOT stop polling on network error, allow it to retry
+            setDigilockerState((prev) => ({ ...prev, polling: true }));
             return false;
         } finally {
             if (digilockerStatusRequestRef.current.requestId === requestId) {
@@ -3965,6 +3956,22 @@ function LoanApplication() {
             }
         }
     });
+
+    useEffect(() => {
+        const handleDigilockerCloseMessage = (event) => {
+            if (event.origin !== window.location.origin) return;
+            if (event?.data?.type !== 'DIGILOCKER_CLOSE') return;
+            closeDigilockerPopupWindow();
+            const activeRequestId = digilockerPollingRequestRef.current;
+            if (activeRequestId) {
+                // Immediately check status once when window is closed, slightly delayed to let backend settle
+                window.setTimeout(() => pollDigilockerStatus(activeRequestId, { silent: true }), 1000);
+            }
+        };
+
+        window.addEventListener('message', handleDigilockerCloseMessage);
+        return () => window.removeEventListener('message', handleDigilockerCloseMessage);
+    }, []);
 
     useEffect(() => {
         if (step !== 4 || !verificationData.aadhaarRequestId || isAadhaarVerified) return;

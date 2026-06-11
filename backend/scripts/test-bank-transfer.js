@@ -23,6 +23,11 @@ async function testBankTransfer() {
   console.log(payload);
 
   try {
+    console.log('\n[1] Exchanging Bearer Token...');
+    const token = await service.exchangeBearerToken();
+    console.log('✅ Token Exchange Successful! Token starts with:', token.substring(0, 15) + '...');
+
+    console.log('\n[2] Initiating Fund Transfer API...');
     const result = await service.initiateBankTransfer(payload);
     console.log('\n✅ Transfer Result:');
     console.log(JSON.stringify(result, null, 2));

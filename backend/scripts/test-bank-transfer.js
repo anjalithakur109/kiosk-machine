@@ -1,0 +1,38 @@
+require('dotenv').config({ path: __dirname + '/../.env' });
+const { createBankTransferService } = require('../services/bankTransferService');
+
+async function testBankTransfer() {
+  console.log('Testing Bank Transfer with .env config...');
+  const service = createBankTransferService({ env: process.env, logger: console });
+
+  if (!service.isEnabled()) {
+    console.warn('\n⚠️ Bank transfer is disabled. Please set IDFC_DISBURSEMENT_ENABLED=true or BANK_TRANSFER_ENABLED=true in .env');
+    return;
+  }
+
+  const payload = {
+    loanId: 'TEST-' + Date.now(),
+    amount: 1, // Rs 1 for testing
+    beneficiaryAccountNumber: '4458001500018048', // Replace with actual test account
+    beneficiaryIFSC: 'PUNB0445800', // Replace with actual IFSC
+    beneficiaryName: 'ravi shekhar',
+    mobileNumber: '8986566181'
+  };
+
+  console.log('\nInitiating transfer with payload:');
+  console.log(payload);
+
+  try {
+    const result = await service.initiateBankTransfer(payload);
+    console.log('\n✅ Transfer Result:');
+    console.log(JSON.stringify(result, null, 2));
+  } catch (error) {
+    console.error('\n❌ Transfer Failed:');
+    console.error(error.message);
+    if (error.payload) {
+      console.error(JSON.stringify(error.payload, null, 2));
+    }
+  }
+}
+
+testBankTransfer();

@@ -19,7 +19,7 @@ const DIGILOCKER_POLL_INTERVAL_MS = 2000;
 const DIGILOCKER_MIN_POLL_GAP_MS = 2000;
 const DIGILOCKER_MAX_POLL_DURATION_MS = 15 * 60 * 1000;
 const DIGILOCKER_POPUP_NAME = 'finncube-digilocker-verification';
-const MONEYONE_POLL_INTERVAL_MS = 5000;
+const MONEYONE_POLL_INTERVAL_MS = 1000;
 const MONEYONE_MAX_POLL_ATTEMPTS = 24;
 const MONEYONE_CONSENT_REQUEST_TIMEOUT_MS = 30000;
 const DEFAULT_MONEYONE_AA_HANDLE = 'onemoney';
@@ -2530,7 +2530,7 @@ function LoanApplication() {
                 return;
             }
             retryFn();
-        }, Math.min(5000, remainingMs));
+        }, Math.min(1000, remainingMs));
     });
     // ----- Signature: pure SVG, pointer-events implementation -----
     const drawBorrowerSignatureCanvas = useEffectEvent(() => {
@@ -4687,7 +4687,7 @@ function LoanApplication() {
                 if (step === 2) {
                     handleMoneyoneFetchAccountsEvent();
                 }
-            }, 5000);
+            }, 1000);
             return;
         }
         if (!bankConsent) {

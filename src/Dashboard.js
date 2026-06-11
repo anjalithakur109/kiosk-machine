@@ -879,10 +879,9 @@ function Dashboard() {
 
     const resolvedSanctionLetterPreviewDocument = sanctionLetterPreviewDocument || sanctionLetterPreviewHtml;
     const hasRenderableSanctionLetter = Boolean(sanctionLetterPreviewText || resolvedSanctionLetterPreviewDocument || sanctionLetterPreviewUrl);
-    const shouldShowSanctionLetterTab = loanSignalsHydrated && Boolean(
+    const shouldShowSanctionLetterTab = loanSignalsHydrated && hasDisbursedLoan && Boolean(
         latestSanctionLetter?.loanId
         || latestLoanJourney?.loanId
-        || hasDisbursedLoan
     );
     const hasCurrentOffer = Number(user.currentOfferAmount || 0) > 0 && user.currentOfferEligible;
     const currentOfferDecisionStatus = String(user.currentOfferDecisionStatus || '').trim().toUpperCase();

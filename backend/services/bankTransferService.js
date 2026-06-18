@@ -168,6 +168,8 @@ async function requestJson(requestUrl, requestOptions = {}, timeoutMs = 15000) {
             }
           }
 
+          response.ok = response.statusCode >= 200 && response.statusCode < 300
+          response.status = response.statusCode
           resolve({ response, payload })
         })
       }

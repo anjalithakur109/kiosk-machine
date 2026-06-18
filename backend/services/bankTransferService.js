@@ -386,9 +386,28 @@ function createBankTransferService({ env = process.env, logger = console } = {})
       60,
       Number(payload?.expires_in || payload?.expiresIn || payload?.expiresInSecs || 0) || 0
     )
+    const newChainingToken = payload?.client_token_chain_key
 
     if (!token) {
       throw new Error('IDFC token response did not return an access token')
+    }
+
+    if (newChainingToken && newChainingToken !== idfcConfig.chainingToken) {
+      idfcConfig.chainingToken = newChainingToken
+      try {
+        const envPath = path.resolve(process.cwd(), 'backend', '.env')
+        if (fs.existsSync(envPath)) {
+          let envContent = fs.readFileSync(envPath, 'utf8')
+          envContent = envContent.replace(
+            /IDFC_CHAINING_TOKEN=.*(\n|$)/g,
+            `IDFC_CHAINING_TOKEN=${newChainingToken}\n`
+          )
+          fs.writeFileSync(envPath, envContent)
+          logger.info && logger.info('[BANK_TRANSFER] Successfully updated IDFC_CHAINING_TOKEN in .env')
+        }
+      } catch (err) {
+        logger.error && logger.error('[BANK_TRANSFER] Failed to update IDFC_CHAINING_TOKEN in .env', err)
+      }
     }
 
     cachedBearerToken = token

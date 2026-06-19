@@ -78,13 +78,12 @@ function formatTimestamp() {
 }
 
 function generateDynamicIv() {
-  const lowAsciiLimit = 47
-  const highAsciiLimit = 126
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
   let iv = ''
 
   for (let index = 0; index < 16; index += 1) {
-    const randomCode = crypto.randomInt(lowAsciiLimit, highAsciiLimit + 1)
-    iv += String.fromCharCode(randomCode)
+    const randomCode = crypto.randomInt(0, chars.length)
+    iv += chars.charAt(randomCode)
   }
 
   return iv

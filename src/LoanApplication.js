@@ -2287,7 +2287,7 @@ function LoanApplication() {
         }, 1000);
 
         return () => window.clearInterval(timerId);
-    }, [popup.show, popup.message, isBlockingFetchPopup]);
+    }, [popup, isBlockingFetchPopup]);
     const clearSalaryNotFoundLogoutTimer = useCallback(() => {
         if (salaryNotFoundLogoutTimerRef.current) {
             window.clearTimeout(salaryNotFoundLogoutTimerRef.current);
@@ -4025,6 +4025,7 @@ function LoanApplication() {
 
         window.addEventListener('message', handleDigilockerCloseMessage);
         return () => window.removeEventListener('message', handleDigilockerCloseMessage);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     useEffect(() => {
@@ -5722,9 +5723,16 @@ function LoanApplication() {
     });
     const tenureDays = resolveLoanJourneyTenureDays(loanJourney, fetchedData, selectedTenureDays);
     const sanctionedAmount = resolvedJourneyPrincipalAmount || breakdown?.principal || loanJourney?.sanctionedAmount || requestedAmount;
-    const processingFee = breakdown?.processingFee ?? loanJourney?.processingFee ?? 0;
-    const gstAmount = breakdown?.gst ?? loanJourney?.gstAmount ?? 0;
-    const finalDisbursement = breakdown?.finalDisbursement ?? loanJourney?.finalDisbursement ?? 0;
+    // When loan is already initiated use DB fees; breakdown is only for pre-initiation preview
+    const storedProcessingFee = toPositiveNumber(loanJourney?.processingFee ?? loanJourney?.processing_fee);
+    const storedGstAmount = toPositiveNumber(loanJourney?.gstAmount ?? loanJourney?.gst_amount);
+    const storedFinalDisbursement = toPositiveNumber(loanJourney?.finalDisbursement ?? loanJourney?.final_disbursement);
+    const loanJourneyHasFees = storedProcessingFee > 0;
+    const processingFee = loanJourneyHasFees ? storedProcessingFee : (breakdown?.processingFee ?? 0);
+    const gstAmount = loanJourneyHasFees ? (storedGstAmount || 0) : (breakdown?.gst ?? 0);
+    const finalDisbursement = loanJourneyHasFees
+        ? (storedFinalDisbursement || Math.max(0, sanctionedAmount - storedProcessingFee - storedGstAmount))
+        : (breakdown?.finalDisbursement ?? 0);
     const savedSanctionLetterHtml = String(
         fetchedData?.latestSanctionLetter?.html
         || loanJourney?.sanctionLetterHtml

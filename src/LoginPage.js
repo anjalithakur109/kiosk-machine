@@ -17,14 +17,6 @@ const preserveFirstProfilePic = (nextUser) => {
     return nextUser;
 };
 
-const extractOfferAmountFromMessage = (message) => {
-    const text = String(message || '');
-    const match = text.match(/(?:Rs\.?|₹)\s*([\d,]+)/i);
-    if (!match) return 0;
-    const numeric = Number(String(match[1] || '').replace(/,/g, ''));
-    return Number.isFinite(numeric) ? numeric : 0;
-};
-
 const normalizeLoginErrorMessage = (message) => {
     const text = String(message || '').trim();
     const normalizedText = text.toLowerCase();
@@ -453,15 +445,7 @@ const LoginPage = () => {
                 setShowPanFallback(false);
                 if (data.user || data.token || data.isNewUser) {
                     clearUserSession();
-                    const mergedUser = persistLoginSession(data.user, data.token);
-                    const offeredAmount = Number(
-                        data.offeredAmount
-                        || mergedUser.current_offer?.offeredAmount
-                        || mergedUser.current_offer?.amount
-                        || mergedUser.loan_target
-                        || extractOfferAmountFromMessage(data.message)
-                        || 0
-                    );
+                    persistLoginSession(data.user, data.token);
                     // showPopup(congratsMsg, "success");
                     keepSubmitting = true;
                     setIsSubmitting(false);

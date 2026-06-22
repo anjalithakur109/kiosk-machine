@@ -25,6 +25,7 @@
     "multer": "^2.0.2",
     "multer-s3": "^3.0.1",
     "mysql2": "^3.17.1",
-    "nodemailer": "^6.10.1"
+    "nodemailer": "^6.10.1",
+    "puppeteer-core": "^25.2.0"
   }
 }

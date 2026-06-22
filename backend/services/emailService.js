@@ -34,11 +34,13 @@ function createEmailService({
     const rawHtml = String(html || '')
     if (!rawHtml) return { html: rawHtml, attachments: [] }
 
-    const dataUriRegex = /data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=]+)/g
     const entries = new Map()
     let match
     let index = 0
-    while ((match = dataUriRegex.exec(rawHtml)) !== null) {
+
+    // Handle standard base64 data URIs (PNG, JPEG, GIF, WebP, etc.)
+    const base64Regex = /data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=]+)/g
+    while ((match = base64Regex.exec(rawHtml)) !== null) {
       const [full, mimeType, base64Data] = match
       if (entries.has(full)) continue
       const ext = String(mimeType.split('/')[1] || 'png').replace(/[^a-zA-Z0-9]/g, '') || 'png'
@@ -49,6 +51,27 @@ function createEmailService({
         filename: `sanction-inline-${index}.${ext}`
       })
       index += 1
+    }
+
+    // Handle URL-encoded SVG data URIs (signature_pad outputs this format)
+    // e.g. data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns...
+    const svgUrlRegex = /data:image\/svg\+xml(?:;[^,]*),([^"'\s<>]+)/g
+    while ((match = svgUrlRegex.exec(rawHtml)) !== null) {
+      const [full, encodedContent] = match
+      if (entries.has(full)) continue
+      try {
+        const svgXml = decodeURIComponent(encodedContent)
+        const base64Data = Buffer.from(svgXml).toString('base64')
+        entries.set(full, {
+          cid: `sanction-inline-${index}`,
+          mimeType: 'image/svg+xml',
+          base64Data,
+          filename: `sanction-inline-${index}.svg`
+        })
+        index += 1
+      } catch (_e) {
+        // Skip malformed SVG URI
+      }
     }
 
     if (!entries.size) return { html: rawHtml, attachments: [] }
@@ -248,6 +271,7 @@ function createEmailService({
       console.error('PDF generation failed for sanction letter:', error.message)
     }
 
+    let pdfBuffer = null
     if (generatedPdf?.pdfPath) {
       try {
         signedPdf = await signSanctionLetterPdfViaSignzy(generatedPdf.pdfPath, {
@@ -258,12 +282,18 @@ function createEmailService({
       } catch (error) {
         console.error('[SANCTION_EMAIL] Signzy Doc Signer failed, continuing with unsigned PDF:', error.message)
       }
+      try {
+        pdfBuffer = await fs.promises.readFile(generatedPdf.pdfPath)
+      } catch (_e) {}
     }
 
     const signedPdfUrl = String(signedPdf?.signedPdfUrl || '').trim()
-    const htmlWithSignedLink = signedPdfUrl
-      ? `${html}<p style="margin-top:16px;font-size:14px;">Signed sanction letter: <a href="${signedPdfUrl}">${signedPdfUrl}</a></p>`
-      : html
+    const pdfNote = pdfBuffer
+      ? `<p style="margin-top:14px;font-size:13px;color:#334155;"><strong>Note:</strong> Your sanction letter (with borrower and signatory signatures) is attached as a PDF to this email.</p>`
+      : signedPdfUrl
+        ? `<p style="margin-top:14px;font-size:13px;color:#334155;">Signed sanction letter: <a href="${signedPdfUrl}">${signedPdfUrl}</a></p>`
+        : ''
+    const htmlWithSignedLink = `${html}${pdfNote}`
     const textWithSignedLink = signedPdfUrl
       ? `${text}\n\nSigned sanction letter: ${signedPdfUrl}`
       : text
@@ -271,13 +301,7 @@ function createEmailService({
     const buildSendCleanSafeHtml = (rawHtml) => {
       const source = String(rawHtml || '').trim()
       if (!source) return source
-
-      let safe = source
-
-      if (signedPdfUrl) {
-        safe += `<p style="margin-top:12px;font-size:13px;color:#334155;">If signatures are not visible in email, please open the signed PDF link above.</p>`
-      }
-      return safe
+      return source
     }
 
     const sendViaSendClean = async () => {
@@ -313,6 +337,13 @@ function createEmailService({
           name: item.cid,
           content: item.content,
         }))
+      }
+      if (pdfBuffer) {
+        payload.message.attachments = [{
+          type: 'application/pdf',
+          name: `Sanction-Letter-${String(loanId || 'loan').replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`,
+          content: pdfBuffer.toString('base64')
+        }]
       }
 
       const serializedPayload = JSON.stringify(payload)
@@ -354,6 +385,11 @@ function createEmailService({
             }
           })
           const smtpReady = convertDataUriImagesToCid(htmlWithSignedLink)
+          const pdfAttachment = pdfBuffer ? [{
+            filename: `Sanction-Letter-${String(loanId || 'loan').replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`,
+            content: pdfBuffer,
+            contentType: 'application/pdf'
+          }] : []
 
           await transport.sendMail({
             from: `"${fromName}" <${fromEmail}>`,
@@ -361,12 +397,13 @@ function createEmailService({
             subject: `Loan Sanction Letter - ${loanId}`,
             text: textWithSignedLink,
             html: smtpReady.html,
-            attachments: smtpReady.attachments
+            attachments: [...smtpReady.attachments, ...pdfAttachment]
           })
           console.log('[SANCTION_EMAIL] Sent via SMTP', {
             loanId,
             email: normalizedEmail,
-            inlineImages: smtpReady.attachments.length
+            inlineImages: smtpReady.attachments.length,
+            pdfAttached: Boolean(pdfBuffer)
           })
           return
         } catch (smtpError) {

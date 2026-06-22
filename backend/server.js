@@ -5449,6 +5449,37 @@ function postJsonRequest(targetUrl, payload, timeoutMs = 15000) {
     });
 }
 
+async function renderPdfBufferFromChrome(htmlDocument) {
+    const puppeteer = require('puppeteer-core');
+    const chromePaths = [
+        '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+        '/Applications/Chromium.app/Contents/MacOS/Chromium',
+        '/usr/bin/google-chrome',
+        '/usr/bin/chromium-browser',
+        '/usr/bin/chromium'
+    ];
+    let executablePath = null;
+    for (const p of chromePaths) {
+        try { await fs.promises.access(p); executablePath = p; break; } catch (_) {}
+    }
+    if (!executablePath) throw new Error('No Chrome/Chromium found for PDF rendering');
+
+    const browser = await puppeteer.launch({
+        executablePath,
+        headless: true,
+        args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-gpu']
+    });
+    try {
+        const page = await browser.newPage();
+        await page.setContent(htmlDocument, { waitUntil: 'domcontentloaded', timeout: 30000 });
+        try { await page.evaluateHandle('document.fonts.ready'); } catch (_) {}
+        await new Promise(r => setTimeout(r, 800));
+        return await page.pdf({ format: 'A4', printBackground: true, margin: { top: 0, right: 0, bottom: 0, left: 0 } });
+    } finally {
+        await browser.close();
+    }
+}
+
 async function renderPdfBufferFromElectron(htmlDocument) {
     if (!ELECTRON_PDF_RENDERER_URL) {
         throw new Error('Electron PDF renderer URL is not configured');
@@ -5565,12 +5596,20 @@ async function createSanctionLetterPdf(letterData, loanId, sanctionLetterHtml = 
         let pdfBuffer;
         try {
             pdfBuffer = await renderPdfBufferFromElectron(htmlDocument);
-        } catch (rendererError) {
-            console.warn('[SANCTION_PDF_RENDERER] Falling back to text PDF', {
+        } catch (electronError) {
+            console.warn('[SANCTION_PDF_RENDERER] Electron renderer unavailable, trying Chrome', {
                 loanId: safeLoanId,
-                error: rendererError.message
+                error: electronError.message
             });
-            pdfBuffer = buildSanctionLetterFallbackPdfBuffer(htmlDocument);
+            try {
+                pdfBuffer = await renderPdfBufferFromChrome(htmlDocument);
+            } catch (chromeError) {
+                console.warn('[SANCTION_PDF_RENDERER] Chrome renderer failed, falling back to text PDF', {
+                    loanId: safeLoanId,
+                    error: chromeError.message
+                });
+                pdfBuffer = buildSanctionLetterFallbackPdfBuffer(htmlDocument);
+            }
         }
         await fs.promises.writeFile(pdfPath, pdfBuffer);
         try {

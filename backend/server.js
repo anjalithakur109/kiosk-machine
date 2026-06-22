@@ -5805,6 +5805,9 @@ async function ensureLoanJourneysTable() {
     await ensureTableColumn('loan_journeys', 'borrower_signature_signed_at', 'DATETIME NULL');
     await ensureTableColumn('loan_journeys', 'borrower_signature_ip_address', 'VARCHAR(64) NULL');
     await ensureTableColumn('loan_journeys', 'borrower_signature_user_agent', 'VARCHAR(512) NULL');
+    await ensureTableColumn('loan_journeys', 'utr_number', 'VARCHAR(100) NULL');
+    await ensureTableColumn('loan_journeys', 'bank_transfer_status', 'VARCHAR(32) NULL');
+    await ensureTableColumn('loan_journeys', 'bank_transfer_reference', 'VARCHAR(100) NULL');
 
     await db.execute(
         `DELETE lj
@@ -6150,6 +6153,10 @@ async function ensureEAadhaarVerificationsTable() {
         )
     `;
     await db.execute(sql);
+    // x509_subject_name can contain long certificate DN strings; widen to TEXT if still VARCHAR
+    await db.execute(
+        `ALTER TABLE e_aadhaar_verifications MODIFY COLUMN x509_subject_name TEXT NULL`
+    ).catch(() => {});
 }
 
 async function ensureTableColumn(tableName, columnName, definitionSql) {

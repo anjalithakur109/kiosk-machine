@@ -610,27 +610,36 @@ function createBankTransferService({ env = process.env, logger = console } = {})
       idfcConfig.httpTimeoutMs
     )
 
-    const mappedStatus = mapBankResponseStatus(responsePayload, response.ok)
+    // If IDFC response is encrypted, decrypt and use inner payload for status mapping
+    const encryptedValue =
+      typeof responsePayload === 'string'
+        ? responsePayload
+        : responsePayload?.encryptedData ||
+          responsePayload?.data ||
+          responsePayload?.response ||
+          responsePayload?.payload ||
+          null
+
+    let decryptedResponse = null
+    let decryptedPayload = null
+    if (encryptedValue && typeof encryptedValue === 'string') {
+      try {
+        decryptedResponse = decryptRequestPayload(encryptedValue)
+        decryptedPayload = JSON.parse(decryptedResponse)
+      } catch (_error) {
+        decryptedResponse = null
+        decryptedPayload = null
+      }
+    }
+
+    // Use decrypted inner payload for status mapping if available, else outer envelope
+    const statusSourcePayload = decryptedPayload || responsePayload
+    const mappedStatus = mapBankResponseStatus(statusSourcePayload, response.ok)
 
     return {
       response,
       responsePayload,
-      decryptedResponse: (() => {
-        const encryptedValue =
-          typeof responsePayload === 'string'
-            ? responsePayload
-            : responsePayload?.encryptedData ||
-              responsePayload?.data ||
-              responsePayload?.response ||
-              responsePayload?.payload ||
-              null
-        if (!encryptedValue || typeof encryptedValue !== 'string') return null
-        try {
-          return decryptRequestPayload(encryptedValue)
-        } catch (_error) {
-          return null
-        }
-      })(),
+      decryptedResponse,
       requestBody,
       mappedStatus,
       correlationId

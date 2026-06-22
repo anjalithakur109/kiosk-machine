@@ -1788,22 +1788,28 @@ function registerLoanRoutes(app, deps) {
   const refreshLoanOperationalState = async (loanId) => loanLedgerService.syncLoanOperationalState(loanId)
   const loadLoanLedgerSnapshot = async (loanId) => loanLedgerService.loadLedgerSnapshot(loanId)
 
-  const markLoanAsDisbursed = async ({ loan, loanId, productId, amount, referenceId, context = 'manual' }) => {
+  const markLoanAsDisbursed = async ({ loan, loanId, productId, amount, referenceId, context = 'manual', utrNumber = null, bankTransferStatus = null, bankTransferReference = null }) => {
     let updateResult = await db.execute(
       `UPDATE loan_journeys
        SET stage = 'DISBURSED',
-           disbursed_at = COALESCE(disbursed_at, NOW())
+           disbursed_at = COALESCE(disbursed_at, NOW()),
+           utr_number = COALESCE(utr_number, ?),
+           bank_transfer_status = COALESCE(bank_transfer_status, ?),
+           bank_transfer_reference = COALESCE(bank_transfer_reference, ?)
        WHERE loan_id = ?`,
-      [loanId]
+      [utrNumber || null, bankTransferStatus || null, bankTransferReference || null, loanId]
     )
     if (!Number(updateResult?.affectedRows || 0)) {
       await upsertLoanJourneyFromCollectionCase(loanId)
       updateResult = await db.execute(
         `UPDATE loan_journeys
          SET stage = 'DISBURSED',
-             disbursed_at = COALESCE(disbursed_at, NOW())
+             disbursed_at = COALESCE(disbursed_at, NOW()),
+             utr_number = COALESCE(utr_number, ?),
+             bank_transfer_status = COALESCE(bank_transfer_status, ?),
+             bank_transfer_reference = COALESCE(bank_transfer_reference, ?)
          WHERE loan_id = ?`,
-        [loanId]
+        [utrNumber || null, bankTransferStatus || null, bankTransferReference || null, loanId]
       )
     }
     await refreshLoanOperationalState(loanId)
@@ -3993,7 +3999,7 @@ function registerLoanRoutes(app, deps) {
 
       const loanRows = await db.query(
         `SELECT loan_id, user_id, mobile_number, email, customer_name, stage, disbursed_at,
-                sanctioned_amount, final_disbursement, account_number, ifsc_code
+                sanctioned_amount, final_disbursement, account_last4, ifsc_code
          FROM loan_journeys
          WHERE loan_id = ?
          LIMIT 1`,
@@ -4014,6 +4020,27 @@ function registerLoanRoutes(app, deps) {
         })
       }
 
+      // Look up full account number from penny_drop_logs (loan_journeys only stores last4)
+      const pdRows = await db.query(
+        `SELECT account_number, ifsc_code
+         FROM penny_drop_logs
+         WHERE penny_drop_status = 'VALID'
+           AND (user_id = ? OR mobile_number = ?)
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        [loan.user_id || null, loan.mobile_number || null]
+      )
+      const pdRecord = pdRows[0] || null
+      const fullAccountNumber = pdRecord?.account_number || null
+      const resolvedIfsc = pdRecord?.ifsc_code || loan.ifsc_code || null
+
+      if (!fullAccountNumber) {
+        return res.status(409).json({
+          success: false,
+          message: 'No verified bank account found for this borrower. Complete bank verification first.'
+        })
+      }
+
       const voucherOrder = await getVoucherOrderByLoanId(loanId)
       if (HUBBLE_VOUCHER_ENABLED && !voucherOrder) {
         return res.status(409).json({
@@ -4028,8 +4055,8 @@ function registerLoanRoutes(app, deps) {
       const bankTransferResult = await bankTransferService.initiateBankTransfer({
         loanId,
         amount: transferAmount,
-        beneficiaryAccountNumber: loan.account_number,
-        beneficiaryIFSC: loan.ifsc_code,
+        beneficiaryAccountNumber: fullAccountNumber,
+        beneficiaryIFSC: resolvedIfsc,
         beneficiaryName: loan.customer_name,
         mobileNumber: loan.mobile_number,
         idempotencyRef: referenceId || voucherOrder?.reference_id || null
@@ -4058,7 +4085,10 @@ function registerLoanRoutes(app, deps) {
         productId,
         amount: transferAmount,
         referenceId: bankTransferResult.transferReference || referenceId || voucherOrder?.reference_id || null,
-        context: bankTransferResult.status === 'SKIPPED' ? 'manual' : 'bank_transfer'
+        context: bankTransferResult.status === 'SKIPPED' ? 'manual' : 'bank_transfer',
+        utrNumber: bankTransferResult.providerReference || null,
+        bankTransferStatus: bankTransferResult.status || null,
+        bankTransferReference: bankTransferResult.transferReference || null
       })
 
       return res.json({

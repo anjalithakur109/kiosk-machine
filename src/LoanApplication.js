@@ -2160,6 +2160,7 @@ function LoanApplication() {
     const [confetti, setConfetti] = useState([]);
     const [popup, setPopup] = useState({ show: false, message: '', type: 'info', dismissible: true });
     const [fetchDetailsCountdown, setFetchDetailsCountdown] = useState(AA_DECISION_FETCH_COUNTDOWN_SECONDS);
+    const [aaWaiting, setAaWaiting] = useState({ active: false, countdown: 60, timedOut: false });
     const [moneyOneModal, setMoneyOneModal] = useState({ open: false, url: '' });
     const [digilockerModal, setDigilockerModal] = useState({ open: false, url: '' });
     const [cameraReady, setCameraReady] = useState(false);
@@ -2191,6 +2192,7 @@ function LoanApplication() {
     const aaCompletionRefreshRef = useRef({ timerId: null, attempts: 0, key: '' });
     const aaStatusPollRef = useRef(null);
     const aaStatusRequestRef = useRef(false);
+    const moneyOneIframeRef = useRef(null);
     const aaStatusRefreshAtRef = useRef(0);
     const aaVerifiedSyncRef = useRef('');
     const userDataRefreshAtRef = useRef(0);
@@ -2264,7 +2266,7 @@ function LoanApplication() {
         return currentMessage.includes('we are fetching your data please wait for a while');
     }, []);
     const closePopup = useCallback((force = false) => setPopup((p) => (
-        (force || p.dismissible) && !isBlockingFetchPopup(p)
+        force || (p.dismissible && !isBlockingFetchPopup(p))
             ? { ...p, show: false, dismissible: true }
             : p
     )), [isBlockingFetchPopup]);
@@ -2316,7 +2318,31 @@ function LoanApplication() {
     const triggerAaTimeoutLogout = useEffectEvent(() => {
         logoutAfterSessionEnd(AA_DATA_TIMEOUT_LOGOUT_MESSAGE, AA_DATA_TIMEOUT_LOGOUT_DELAY_MS, 'info', false);
     });
+    const processMoneyOneIframeReturn = useEffectEvent(() => {
+        const iframe = moneyOneIframeRef.current;
+        if (!iframe) return false;
+        try {
+            const iframeLoc = iframe.contentWindow?.location;
+            const iframeHref = iframeLoc?.href || '';
+            // Only process when CAMS has redirected back to our own callback URL
+            const callbackBase = `${window.location.origin}/apply-loan`;
+            if (!iframeHref.startsWith(callbackBase)) return false;
+            const iframeSearch = iframeLoc?.search || '';
+            const iframeHash = iframeLoc?.hash || '';
+            const params = new URLSearchParams(iframeSearch);
+            const consentId = params.get('consentId') || params.get('consent_id') || params.get('ConsentID');
+            const status = params.get('status') || params.get('eventStatus') || params.get('consentStatus');
+            if (!consentId && !status) return false;
+            applyMoneyoneJourneyReturn({ search: iframeSearch, hash: iframeHash, currentUrl: iframeHref, replaceHistory: false });
+            return true;
+        } catch (_e) {
+            // Cross-origin iframe (CAMS page) — can't read location, which is expected
+            return false;
+        }
+    });
+
     const closeMoneyOneModal = () => {
+        processMoneyOneIframeReturn();
         setMoneyOneModal({ open: false, url: '' });
         setMoneyOneState((prev) => ({
             ...prev,
@@ -2479,6 +2505,7 @@ function LoanApplication() {
         moneyOneFetchRetryDeadlineRef.current = 0;
     });
     const scheduleMoneyoneFetchRetry = useEffectEvent((retryFn, waitMessage = AA_DECISION_FETCH_LOADER_MESSAGE) => {
+        if (aaWaiting.active || isAaDecisionReady) return;
         const now = Date.now();
         const currentDeadline = Number(moneyOneFetchRetryDeadlineRef.current || 0);
         const deadline = currentDeadline > now ? currentDeadline : (now + AA_PENDING_WAIT_MAX_MS);
@@ -2834,9 +2861,8 @@ function LoanApplication() {
                     consentStatus: consentStatus || prev?.aaStatus?.consentStatus || 'CONSENT_APPROVED'
                 }
             }));
-            if (consentId) {
-                showPopup('Consent captured successfully. We are tracking your AA status automatically now.', 'success');
-            }
+            setMoneyOneModal({ open: false, url: '' });
+            setAaWaiting({ active: true, countdown: 60, timedOut: false });
         } else {
             setMoneyOneState((prev) => ({
                 ...prev,
@@ -2973,6 +2999,8 @@ function LoanApplication() {
         );
         const shouldShowDecisionLoader = step === 2
             && !isAaDecisionReady
+            && !moneyOneState.connecting
+            && !moneyOneState.consentWindowOpen
             && (hasAaJourneyStarted || bankVerificationCompleted)
             && (
                 isCurrentOfferPendingAa
@@ -2984,7 +3012,7 @@ function LoanApplication() {
             );
 
         if (shouldShowDecisionLoader) {
-            if (!decisionLoaderPopupActiveRef.current) {
+            if (!aaWaiting.active && !decisionLoaderPopupActiveRef.current) {
                 showPopup(AA_DECISION_FETCH_LOADER_MESSAGE, 'loading', { dismissible: false });
                 decisionLoaderPopupActiveRef.current = true;
             }
@@ -3010,8 +3038,34 @@ function LoanApplication() {
         fetchedData?.aaStatus,
         hasVerifiedAaData,
         bankVerificationCompleted,
+        aaWaiting.active,
         closePopup
     ]);
+    useEffect(() => {
+        if (!aaWaiting.active || aaWaiting.timedOut) return undefined;
+        const timer = window.setInterval(() => {
+            setAaWaiting((prev) => {
+                if (!prev.active || prev.timedOut) return prev;
+                const next = prev.countdown - 1;
+                return next <= 0
+                    ? { ...prev, countdown: 0, timedOut: true }
+                    : { ...prev, countdown: next };
+            });
+        }, 1000);
+        return () => window.clearInterval(timer);
+    }, [aaWaiting.active, aaWaiting.timedOut]);
+    useEffect(() => {
+        if (!isAaDecisionReady) return;
+        if (aaWaiting.active) {
+            setAaWaiting((prev) => ({ ...prev, active: false }));
+        }
+        closePopup(true);
+        if (moneyOneFetchRetryRef.current) {
+            window.clearTimeout(moneyOneFetchRetryRef.current);
+            moneyOneFetchRetryRef.current = null;
+        }
+        moneyOneFetchRetryDeadlineRef.current = 0;
+    }, [isAaDecisionReady, aaWaiting.active, closePopup]);
     useEffect(() => {
         const terminalRejectStatuses = new Set(['DECLINED', 'REJECTED', 'FAILED', 'NOT_ELIGIBLE']);
         const hasExplicitRejectedDecision = terminalRejectStatuses.has(currentOfferDecisionStatus);
@@ -4068,6 +4122,12 @@ function LoanApplication() {
                 }
             }
 
+            if (nextConsentId && step === 2) {
+                setMoneyOneModal((prev) => prev.open ? { open: false, url: '' } : prev);
+                setMoneyOneState((prev) => prev.consentWindowOpen ? { ...prev, consentWindowOpen: false } : prev);
+                setAaWaiting((prev) => prev.active ? prev : { active: true, countdown: 60, timedOut: false });
+            }
+
             return session;
         } catch (error) {
             console.error('Consent session polling failed:', error);
@@ -4307,6 +4367,7 @@ function LoanApplication() {
             }
 
             showPopup("Linked accounts fetched successfully.", "success");
+            window.setTimeout(() => closePopup(true), 2000);
         } catch (error) {
             console.error('Account fetch failed:', error);
             scheduleAaDataRetry();
@@ -5791,6 +5852,43 @@ function LoanApplication() {
                         </div>
                     </div>
                 )}
+                {/* AA Waiting Screen */}
+                {aaWaiting.active && (
+                    <div className="aa-waiting-overlay">
+                        <div className="aa-waiting-card">
+                            {!aaWaiting.timedOut && (
+                                <div className="aa-waiting-loader" aria-hidden="true"></div>
+                            )}
+                            <h3 className="aa-waiting-card__title">
+                                {aaWaiting.timedOut ? 'Unable to Fetch Account Data' : 'Fetching Your Account Data'}
+                            </h3>
+                            <p className="aa-waiting-card__subtitle">
+                                {aaWaiting.timedOut
+                                    ? 'We are unable to fetch the Account Aggregator data for the provided mobile number. Please retry.'
+                                    : 'Please wait while we retrieve your account information from the Account Aggregator.'}
+                            </p>
+                            {!aaWaiting.timedOut ? (
+                                <div className="aa-waiting-card__countdown">
+                                    <span className="aa-waiting-card__countdown-number">{aaWaiting.countdown}</span>
+                                    <span className="aa-waiting-card__countdown-label">seconds remaining</span>
+                                </div>
+                            ) : (
+                                <div className="aa-waiting-card__timeout">
+                                    <button
+                                        type="button"
+                                        className="action-btn aa-waiting-card__retry-btn"
+                                        onClick={() => {
+                                            setAaWaiting({ active: false, countdown: 60, timedOut: false });
+                                            handleMoneyoneConsent();
+                                        }}
+                                    >
+                                        Retry
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                )}
                 {/* Custom Popup Modal */}
                 {popup.show && (
                     <div
@@ -5842,10 +5940,18 @@ function LoanApplication() {
                             <div className="moneyone-modal__body">
                                 {moneyOneModal.url ? (
                                     <iframe
+                                        ref={moneyOneIframeRef}
                                         title="Salary account validation"
                                         src={moneyOneModal.url}
                                         className="moneyone-modal__iframe"
                                         allow="camera; microphone; clipboard-read; clipboard-write"
+                                        onLoad={() => {
+                                            const handled = processMoneyOneIframeReturn();
+                                            if (handled) {
+                                                setMoneyOneModal({ open: false, url: '' });
+                                                setMoneyOneState((prev) => ({ ...prev, consentWindowOpen: false }));
+                                            }
+                                        }}
                                     />
                                 ) : (
                                     <div className="moneyone-modal__empty">Unable to open the validation journey.</div>

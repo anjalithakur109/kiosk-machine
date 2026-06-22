@@ -1828,3 +1828,115 @@
     height: 48px;
     border-top-color: #ea580c;
 }
+
+/* AA Waiting Screen */
+.aa-waiting-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.72);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    z-index: 12065;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.aa-waiting-card {
+    background: #fff;
+    border-radius: 24px;
+    padding: 44px 40px 40px;
+    max-width: 380px;
+    width: 90%;
+    text-align: center;
+    box-shadow: 0 24px 56px rgba(234, 88, 12, 0.18), 0 4px 16px rgba(0, 0, 0, 0.1);
+    border-top: 4px solid #f97316;
+}
+
+/* Dual counter-rotating ring loader */
+.aa-waiting-loader {
+    width: 64px;
+    height: 64px;
+    margin: 0 auto 32px;
+    position: relative;
+}
+
+.aa-waiting-loader::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    border: 4px solid rgba(249, 115, 22, 0.12);
+    border-top: 4px solid #f97316;
+    border-right: 4px solid #ea580c;
+    animation: aa-spin-outer 0.9s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.aa-waiting-loader::after {
+    content: '';
+    position: absolute;
+    inset: 12px;
+    border-radius: 50%;
+    border: 3px solid rgba(245, 158, 11, 0.12);
+    border-bottom: 3px solid #f59e0b;
+    border-left: 3px solid rgba(249, 115, 22, 0.5);
+    animation: aa-spin-inner 0.65s cubic-bezier(0.4, 0, 0.2, 1) infinite reverse;
+}
+
+@keyframes aa-spin-outer {
+    to { transform: rotate(360deg); }
+}
+
+@keyframes aa-spin-inner {
+    to { transform: rotate(360deg); }
+}
+
+.aa-waiting-card__title {
+    font-size: 1.18rem;
+    font-weight: 700;
+    color: #0f172a;
+    margin: 0 0 10px;
+}
+
+.aa-waiting-card__subtitle {
+    font-size: 0.88rem;
+    color: #64748b;
+    line-height: 1.5;
+    margin: 0 0 28px;
+}
+
+.aa-waiting-card__countdown {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 18px 0 4px;
+    border-top: 1px solid rgba(249, 115, 22, 0.18);
+}
+
+.aa-waiting-card__countdown-number {
+    font-size: 3rem;
+    font-weight: 800;
+    color: #ea580c;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+}
+
+.aa-waiting-card__countdown-label {
+    font-size: 0.8rem;
+    color: #94a3b8;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.aa-waiting-card__timeout {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding-top: 8px;
+}
+
+.aa-waiting-card__retry-btn {
+    min-width: 220px;
+    margin-top: 8px;
+}

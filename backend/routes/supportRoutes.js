@@ -244,6 +244,17 @@ async function buildAaSignalFromUserHint({
   if (!amounts.length) return null
 
   const avg = Number((amounts.slice(0, 3).reduce((sum, value) => sum + value, 0) / Math.min(amounts.length, 3)).toFixed(2))
+
+  const creditDays = dedupedRows.slice(0, 3)
+    .map((item) => {
+      const d = item.transaction_timestamp ? new Date(item.transaction_timestamp) : null
+      return d && !Number.isNaN(d.getTime()) ? d.getUTCDate() : null
+    })
+    .filter((d) => d != null && d >= 1 && d <= 31)
+  const meanSalaryCreditDayOfMonth = creditDays.length > 0
+    ? Math.min(27, Math.round(creditDays.reduce((a, b) => a + b, 0) / creditDays.length)) + 1
+    : null
+
   return {
     monthlySalary: avg,
     totalSalary: avg,
@@ -256,6 +267,7 @@ async function buildAaSignalFromUserHint({
     latestSalaryDate: dedupedRows[0]?.transaction_timestamp || null,
     latestSalaryNarration: dedupedRows[0]?.narration || dedupedRows[0]?.counter_party || null,
     inferredEmployerName: company,
+    meanSalaryCreditDayOfMonth,
     confidence: 'MEDIUM'
   }
 }

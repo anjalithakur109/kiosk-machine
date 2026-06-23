@@ -2880,7 +2880,7 @@ function LoanApplication() {
                 }
             }));
             setMoneyOneModal({ open: false, url: '' });
-            setAaWaiting({ active: true, countdown: 60, timedOut: false });
+            setAaWaiting((prev) => prev.active ? prev : { active: true, countdown: 60, timedOut: false });
         } else {
             setMoneyOneState((prev) => ({
                 ...prev,

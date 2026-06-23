@@ -2161,6 +2161,7 @@ function LoanApplication() {
     const [popup, setPopup] = useState({ show: false, message: '', type: 'info', dismissible: true });
     const [fetchDetailsCountdown, setFetchDetailsCountdown] = useState(AA_DECISION_FETCH_COUNTDOWN_SECONDS);
     const [aaWaiting, setAaWaiting] = useState({ active: false, countdown: 60, timedOut: false });
+    const [rejectionThankYou, setRejectionThankYou] = useState(false);
     const [moneyOneModal, setMoneyOneModal] = useState({ open: false, url: '' });
     const [digilockerModal, setDigilockerModal] = useState({ open: false, url: '' });
     const [cameraReady, setCameraReady] = useState(false);
@@ -2315,6 +2316,21 @@ function LoanApplication() {
     const logoutAfterSalaryNotFound = (message) => {
         logoutAfterSessionEnd(message, AA_DATA_TIMEOUT_LOGOUT_DELAY_MS, 'info', false);
     };
+    const showRejectionThankYouAndLogout = useCallback(() => {
+        clearSalaryNotFoundLogoutTimer();
+        setLoading(false);
+        setAaWaiting({ active: false, countdown: 60, timedOut: false });
+        setRejectionThankYou(true);
+        salaryNotFoundLogoutTimerRef.current = window.setTimeout(() => {
+            clearUserSession();
+            navigate('/login', { replace: true });
+            window.setTimeout(() => {
+                if (window.location.pathname !== '/login') {
+                    window.location.replace('/login');
+                }
+            }, 250);
+        }, 7000);
+    }, [clearSalaryNotFoundLogoutTimer, navigate]);
     const triggerAaTimeoutLogout = useEffectEvent(() => {
         logoutAfterSessionEnd(AA_DATA_TIMEOUT_LOGOUT_MESSAGE, AA_DATA_TIMEOUT_LOGOUT_DELAY_MS, 'info', false);
     });
@@ -3083,12 +3099,7 @@ function LoanApplication() {
 
         if (decisionRejectHandledRef.current) return;
         decisionRejectHandledRef.current = true;
-        logoutAfterSessionEnd(
-            'We are unable to approve the offer right now. Our team will reach out to you soon.',
-            6000,
-            'info',
-            false
-        );
+        showRejectionThankYouAndLogout();
     }, [step, bankVerificationCompleted, hasStrictAaVerified, isCurrentOfferPendingAa, isCurrentOfferApproved, currentOfferDecisionStatus, logoutAfterSessionEnd]);
     const applyFetchedAadhaarDetails = useEffectEvent((details) => {
         if (!details) return;
@@ -3342,7 +3353,7 @@ function LoanApplication() {
                     setSelectedOffer(null);
                     setSelectedAmount(DEFAULT_LOAN_PRINCIPAL_AMOUNT);
                     setSelectedTenure(clampLoanTenureDays(MAX_LOAN_TENURE_DAYS));
-                    logoutAfterSessionEnd('We are unable to approve the offer right now. Our team will reach out to you soon.', AA_DATA_TIMEOUT_LOGOUT_DELAY_MS, 'info', false);
+                    showRejectionThankYouAndLogout();
                     return nextFetchedData;
                 }
                 if (isTerminalJourney) {
@@ -5894,6 +5905,29 @@ function LoanApplication() {
                                     </button>
                                 </div>
                             )}
+                        </div>
+                    </div>
+                )}
+                {/* Rejection Thank You Screen */}
+                {rejectionThankYou && (
+                    <div className="rejection-thankyou-overlay">
+                        <div className="rejection-thankyou-card">
+                            <div className="rejection-thankyou-icon">
+                                <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                                    <circle cx="32" cy="32" r="30" stroke="#f97316" strokeWidth="3" fill="#fff7ed" />
+                                    <path d="M20 32c0-6.627 5.373-12 12-12s12 5.373 12 12" stroke="#f97316" strokeWidth="2.5" strokeLinecap="round" />
+                                    <rect x="24" y="34" width="16" height="12" rx="2" fill="#f97316" />
+                                    <path d="M24 36l8 6 8-6" stroke="#fff" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                                </svg>
+                            </div>
+                            <h3 className="rejection-thankyou-card__title">Thanks for Applying!</h3>
+                            <p className="rejection-thankyou-card__subtitle">
+                                Thanks for applying with <strong>Finncube</strong>.<br />
+                                Our team will reach out to you soon.
+                            </p>
+                            <div className="rejection-thankyou-card__dots">
+                                <span></span><span></span><span></span>
+                            </div>
                         </div>
                     </div>
                 )}

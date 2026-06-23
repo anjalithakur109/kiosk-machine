@@ -157,6 +157,10 @@ function App() {
     };
   }, []);
 
+  if (window.location.pathname === '/digilocker-close') {
+    return <DigilockerClosePage />;
+  }
+
   return (
     <ErrorBoundary>
       <LanguageProvider>

@@ -3084,7 +3084,7 @@ function LoanApplication() {
             if (!isAaDecisionReady) {
                 showRejectionThankYouAndLogout();
             }
-        }, 10000);
+        }, 3000);
         return () => {
             if (aaTimeoutGraceTimerRef.current) {
                 window.clearTimeout(aaTimeoutGraceTimerRef.current);

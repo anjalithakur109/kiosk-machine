@@ -1794,6 +1794,7 @@ function registerSupportRoutes(app, deps) {
               salaryAmount: resolvedAaSignals?.monthlySalary ?? null,
               salarySource: resolvedAaSignals?.salarySource || null,
               salaryDetectionMode: resolvedAaSignals?.salaryDetectionMode || null,
+              salaryCreditDayOfMonth: resolvedAaSignals?.meanSalaryCreditDayOfMonth || null,
               productCode: currentOfferDecision?.product || currentOfferDecision?.productCode || null,
               decisionStatus: currentOfferDecision?.decisionStatus || null,
               ruleCode: currentOfferDecision?.ruleCode || null,

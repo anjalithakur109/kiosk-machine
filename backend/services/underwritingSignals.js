@@ -316,8 +316,11 @@ function buildAaBounceSignals(transactions = []) {
   }
 }
 
-function buildAaCompositeSignal(transactions = [], fallbackProfile = null) {
-  const inferredSalary = analyzeAaSalaryTransactions(transactions)
+function buildAaCompositeSignal(transactions = [], fallbackProfile = null, hint = null) {
+  const inferredSalary = analyzeAaSalaryTransactions(transactions, {
+    hintCompanyName: hint?.companyName || null,
+    hintSalaryBracket: hint?.salaryBracket || null
+  })
   const salaryEvidence = buildSalaryEvidence(transactions)
   const supplementalSignals = buildAaSmallCreditSignals(transactions)
   const bounceSignals = buildAaBounceSignals(transactions)
@@ -413,7 +416,8 @@ async function getRawProcessedDataSalarySignal({
   mobileNumber,
   panNumber,
   queryWebhookDb,
-  parseJsonObject
+  parseJsonObject,
+  hint = null
 } = {}) {
   const normalizedMobile = String(mobileNumber || '').trim()
   const normalizedPan = String(panNumber || '').trim().toUpperCase()
@@ -472,7 +476,7 @@ async function getRawProcessedDataSalarySignal({
         if (!payload || typeof payload !== 'object') continue
 
         const transactions = normalizeCamsTransactionsFromPayload(payload)
-        const signal = buildAaCompositeSignal(transactions, null)
+        const signal = buildAaCompositeSignal(transactions, null, hint)
         if (
           signal.monthlySalary != null
           || signal.averageEligibleAaCreditsLast6Months != null
@@ -506,7 +510,8 @@ async function getRecentCamsSalarySignal({
   buildCamsProcessedDataModel,
   buildCamsSalaryProfile,
   waitForMs = 0,
-  pollIntervalMs = 1500
+  pollIntervalMs = 1500,
+  hint = null
 } = {}) {
   const startedAt = Date.now()
   const maxWaitMs = Math.max(0, Number(waitForMs) || 0)
@@ -548,7 +553,7 @@ async function getRecentCamsSalarySignal({
           narration: row.narration || null,
           purpose: row.purpose || null
         }))
-        const inferredFromBatch = buildAaCompositeSignal(transactions, null)
+        const inferredFromBatch = buildAaCompositeSignal(transactions, null, hint)
 
         if (inferredFromBatch?.monthlySalary != null || inferredFromBatch?.averageEligibleAaCreditsLast6Months != null) {
           return inferredFromBatch
@@ -562,11 +567,12 @@ async function getRecentCamsSalarySignal({
       mobileNumber,
       panNumber,
       queryWebhookDb,
-      parseJsonObject
+      parseJsonObject,
+      hint
     })
     if (rawWebhookSignal) return rawWebhookSignal
 
-    fallbackSignal = buildAaCompositeSignal([], profile)
+    fallbackSignal = buildAaCompositeSignal([], profile, hint)
     if (fallbackSignal?.monthlySalary != null || fallbackSignal?.averageEligibleAaCreditsLast6Months != null) {
       return fallbackSignal
     }
@@ -577,7 +583,7 @@ async function getRecentCamsSalarySignal({
     await sleep(Math.min(retryDelayMs, maxWaitMs - elapsedMs))
   } while (Date.now() - startedAt < maxWaitMs)
 
-  return fallbackSignal || buildAaCompositeSignal([], profile)
+  return fallbackSignal || buildAaCompositeSignal([], profile, hint)
 }
 
 function hasStatusKeyword(statusText, keywords) {

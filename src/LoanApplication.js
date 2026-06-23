@@ -1550,7 +1550,8 @@ function LoanApplication() {
     const calculationAnchorDate = new Date();
     const loanDate = new Date(calculationAnchorDate);
     loanDate.setHours(0, 0, 0, 0);
-    const maxRepaymentDate = getNextSalaryCycleDueDate(calculationAnchorDate);
+    const salaryCreditDay = Number(fetchedData?.currentOffer?.salaryCreditDayOfMonth) || SALARY_CYCLE_DUE_DAY;
+    const maxRepaymentDate = getNextSalaryCycleDueDate(calculationAnchorDate, salaryCreditDay);
     const maxRepaymentTenureDays = Math.max(MIN_LOAN_TENURE_DAYS, getDaysUntilDate(calculationAnchorDate, maxRepaymentDate));
     const selectedTenureDays = Math.max(
         MIN_LOAN_TENURE_DAYS,
@@ -2173,6 +2174,7 @@ function LoanApplication() {
     const digilockerPopupCloseTimerRef = useRef(null);
     const digilockerPollingRequestRef = useRef('');
     const salaryNotFoundLogoutTimerRef = useRef(null);
+    const aaTimeoutGraceTimerRef = useRef(null);
     const decisionLoaderPopupActiveRef = useRef(false);
     const decisionRejectHandledRef = useRef(false);
     const borrowerSignatureCanvasRef = useRef(null);
@@ -3070,6 +3072,26 @@ function LoanApplication() {
         }, 1000);
         return () => window.clearInterval(timer);
     }, [aaWaiting.active, aaWaiting.timedOut]);
+    useEffect(() => {
+        if (!aaWaiting.timedOut || isAaDecisionReady) {
+            if (aaTimeoutGraceTimerRef.current) {
+                window.clearTimeout(aaTimeoutGraceTimerRef.current);
+                aaTimeoutGraceTimerRef.current = null;
+            }
+            return;
+        }
+        aaTimeoutGraceTimerRef.current = window.setTimeout(() => {
+            if (!isAaDecisionReady) {
+                showRejectionThankYouAndLogout();
+            }
+        }, 10000);
+        return () => {
+            if (aaTimeoutGraceTimerRef.current) {
+                window.clearTimeout(aaTimeoutGraceTimerRef.current);
+                aaTimeoutGraceTimerRef.current = null;
+            }
+        };
+    }, [aaWaiting.timedOut, isAaDecisionReady, showRejectionThankYouAndLogout]);
     useEffect(() => {
         if (!isAaDecisionReady) return;
         if (aaWaiting.active) {

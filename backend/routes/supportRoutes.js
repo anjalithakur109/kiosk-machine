@@ -641,6 +641,31 @@ function buildAaPendingCurrentOfferDecision({ sourceContext = 'unknown', aaSigna
   }
 }
 
+function buildAaSalaryNotFoundDecision({ sourceContext = 'unknown' } = {}) {
+  const reason = 'Salary could not be detected in the account data shared via Account Aggregator.'
+  return {
+    approved: false,
+    isEligible: false,
+    amount: 0,
+    offeredAmount: 0,
+    decisionStatus: 'NOT_ELIGIBLE',
+    ruleCode: 'SALARY_NOT_FOUND',
+    reason,
+    displayReason: reason,
+    decisionExplanationTitle: 'Salary not found',
+    decisionExplanation: reason,
+    decisionMethod: 'AA_SALARY_NOT_FOUND',
+    decisionSignalSummary: `AA data received but no salary detected for ${sourceContext}.`,
+    segmentCode: null,
+    productCode: null,
+    pricing: null,
+    maxTenureDays: null,
+    salaryAmount: null,
+    salarySource: null,
+    salaryDetectionMode: null
+  }
+}
+
 function registerSupportRoutes(app, deps) {
   const {
     db,
@@ -1588,7 +1613,10 @@ function registerSupportRoutes(app, deps) {
               latestCamsProfile: latestCamsProfileRaw || latestCamsProfile,
               queryWebhookDb,
               getLatestCamsSalaryProfile: async () => latestCamsProfileRaw || latestCamsProfile,
-              parseJsonObject
+              parseJsonObject,
+              hint: salaryCompanyName && salaryBracket
+                ? { companyName: salaryCompanyName, salaryBracket: normalizeSalaryBracketRange(salaryBracket) }
+                : null
             })
           } catch (error) {
             console.error('AA salary signal lookup error:', error.message)
@@ -1659,10 +1687,14 @@ function registerSupportRoutes(app, deps) {
 
         const aaSalaryAmount = Number(resolvedAaSignals?.monthlySalary || resolvedAaSignals?.totalSalary || 0)
         if (aaSalaryAmount <= 0) {
-          rawCurrentOfferDecision = buildAaPendingCurrentOfferDecision({
-            sourceContext: 'user_data_current_offer',
-            aaSignals: resolvedAaSignals
-          })
+          if (aaDataArrived) {
+            rawCurrentOfferDecision = buildAaSalaryNotFoundDecision({ sourceContext: 'user_data_current_offer' })
+          } else {
+            rawCurrentOfferDecision = buildAaPendingCurrentOfferDecision({
+              sourceContext: 'user_data_current_offer',
+              aaSignals: resolvedAaSignals
+            })
+          }
           activeEngineVersion = ACTIVE_BRE_ENGINE_VERSION
         } else {
           try {

@@ -11,6 +11,14 @@ function parseFlexibleTimestamp(value) {
   const raw = String(value).trim()
   if (!raw) return null
 
+  // Space-separated "YYYY-MM-DD HH:MM:SS" has no timezone — V8 parses as local time,
+  // but getUtcMonthKey uses UTC. Force UTC so month grouping is consistent.
+  const spaceDatetimeMatch = raw.match(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})$/)
+  if (spaceDatetimeMatch) {
+    const parsed = new Date(`${spaceDatetimeMatch[1]}T${spaceDatetimeMatch[2]}Z`)
+    if (!Number.isNaN(parsed.getTime())) return parsed
+  }
+
   const direct = new Date(raw)
   if (!Number.isNaN(direct.getTime())) return direct
 
@@ -171,22 +179,20 @@ function normalizeSalarySourceText(value) {
 }
 
 // Curated from recurring labels observed in processed AA/CAMS transactions.
+// NOTE: normalizeSalarySourceText strips the word "salary", so patterns must NOT
+// include "salary" as a prefix — they are matched against the normalized text.
 const KNOWN_SALARY_EMPLOYER_PATTERNS = [
   'naman finlease',
   'naman finl',
   'brandloom consulting',
   'aint sterling software',
+  'sterling software',
   'works llp',
   'fintech cloud',
   'dreampurse technologies',
   'idfbn fintech',
   'digitos sal',
-  'salary adda',
-  'salary naman finlease',
-  'salary stering software',
-  'salary sterling software',
-  'salary pay',
-  'salary payroll'
+  'adda'
 ]
 
 function getKnownSalaryEmployerSourceKey(text = '') {
@@ -293,6 +299,16 @@ function buildExplicitSalaryFallback(transactions = []) {
   const monthlySalary = median(latestThree.map((txn) => txn.amount))
   if (monthlySalary == null) return null
 
+  const fallbackCreditDays = latestThree
+    .map((txn) => {
+      const d = parseFlexibleTimestamp(txn.transactionTimestamp)
+      return d ? d.getUTCDate() : null
+    })
+    .filter((d) => d != null && d >= 1 && d <= 31)
+  const meanSalaryCreditDayOfMonth = fallbackCreditDays.length > 0
+    ? Math.min(27, Math.round(fallbackCreditDays.reduce((a, b) => a + b, 0) / fallbackCreditDays.length)) + 1
+    : null
+
   return {
     monthlySalary,
     totalSalary: monthlySalary,
@@ -306,6 +322,7 @@ function buildExplicitSalaryFallback(transactions = []) {
     latestSalaryAmount: latest?.amount || null,
     latestSalaryDate: latest?.transactionTimestamp || null,
     latestSalaryNarration: latest?.narration || latest?.counterParty || null,
+    meanSalaryCreditDayOfMonth,
     confidence: 'LOW'
   }
 }
@@ -366,10 +383,58 @@ function buildSalaryEvidence(transactions = []) {
   }
 }
 
+const HINT_STOP_WORDS = new Set([
+  'pvt', 'ltd', 'limited', 'private', 'public', 'company', 'co', 'the', 'and',
+  'of', 'india', 'services', 'service', 'solutions', 'group', 'corp', 'inc'
+])
+
+function buildCompanyTokens(companyName = '') {
+  return String(companyName || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9 ]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(' ')
+    .filter((t) => t.length >= 3 && !HINT_STOP_WORDS.has(t))
+}
+
+function levenshtein(a, b) {
+  const m = a.length
+  const n = b.length
+  const dp = Array.from({ length: m + 1 }, (_, i) =>
+    Array.from({ length: n + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0))
+  )
+  for (let i = 1; i <= m; i += 1) {
+    for (let j = 1; j <= n; j += 1) {
+      dp[i][j] = a[i - 1] === b[j - 1]
+        ? dp[i - 1][j - 1]
+        : 1 + Math.min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1])
+    }
+  }
+  return dp[m][n]
+}
+
+// Returns true if token has a fuzzy match in text.
+// Only compares against words of similar length (±3 chars) to avoid false positives.
+// Allowed edit distance: 1 for tokens ≤6 chars, 2 for longer.
+function fuzzyTokenMatchInText(token, text) {
+  if (text.includes(token)) return true
+  if (token.length < 4) return false
+  const maxDist = token.length <= 6 ? 1 : 2
+  const words = text.split(/\s+/)
+  for (const word of words) {
+    if (Math.abs(word.length - token.length) > maxDist + 1) continue
+    if (levenshtein(token, word) <= maxDist) return true
+  }
+  return false
+}
+
 function analyzeAaSalaryTransactions(transactions = [], options = {}) {
   const {
     preferredWindowMonths = [3, 5],
-    maxVarianceRatio = 0.2
+    maxVarianceRatio = 0.2,
+    hintCompanyName = null,
+    hintSalaryBracket = null
   } = options
 
   const normalizedTransactions = transactions
@@ -398,6 +463,69 @@ function analyzeAaSalaryTransactions(transactions = [], options = {}) {
     })
     .filter((txn) => txn.txnType === 'CREDIT')
     .filter((txn) => txn.amount != null && txn.amount > 0 && txn.transactionDate)
+
+  if (hintCompanyName) {
+    const tokens = buildCompanyTokens(hintCompanyName)
+    if (tokens.length > 0) {
+      const bracketMin = hintSalaryBracket?.min ? Math.floor(hintSalaryBracket.min * 0.75) : MIN_SALARY_CREDIT_AMOUNT
+      const bracketMax = hintSalaryBracket?.max ? Math.ceil(hintSalaryBracket.max * 1.35) : null
+
+      const inBracket = (txn) => {
+        if (txn.amount < bracketMin) return false
+        if (bracketMax != null && txn.amount > bracketMax) return false
+        return true
+      }
+
+      const buildHintResult = (window, mode, confidence) => {
+        const items = window.entries.map((entry) => entry.txn)
+        const latest = [...items].sort((a, b) => b.transactionDate.getTime() - a.transactionDate.getTime())[0] || null
+        const creditDays = items
+          .map((t) => t.transactionDate.getUTCDate())
+          .filter((d) => Number.isFinite(d) && d >= 1 && d <= 31)
+        const meanDay = creditDays.length > 0
+          ? Math.min(27, Math.round(creditDays.reduce((a, b) => a + b, 0) / creditDays.length)) + 1
+          : null
+        return {
+          monthlySalary: window.averageAmount,
+          totalSalary: window.averageAmount,
+          salarySource: 'ACCOUNT_AGGREGATOR',
+          salaryDetectionMode: mode,
+          salaryCreditCountLast3Months: items.length,
+          salaryCreditCountLastWindowMonths: items.length,
+          salaryWindowMonths: window.windowMonths || window.monthsCount,
+          matchedMonthCount: window.monthsCount,
+          inferredEmployerName: hintCompanyName,
+          latestSalaryAmount: latest?.amount || null,
+          latestSalaryDate: latest?.transactionTimestamp || null,
+          latestSalaryNarration: latest?.narration || latest?.counterParty || null,
+          meanSalaryCreditDayOfMonth: meanDay,
+          confidence
+        }
+      }
+
+      // Exact token match first
+      const exactMatched = normalizedTransactions.filter((txn) => {
+        if (!inBracket(txn)) return false
+        const combined = `${txn.narration} ${txn.counterParty}`.toLowerCase()
+        return tokens.some((token) => combined.includes(token))
+      })
+      const exactWindow = findBestStableMonthlyWindow(exactMatched, preferredWindowMonths, maxVarianceRatio)
+      if (exactWindow) {
+        return buildHintResult(exactWindow, `AA_HINT_MATCH_${hintSalaryBracket?.label || 'DECLARED'}`, 'HIGH')
+      }
+
+      // Fuzzy match fallback — handles typos and truncated narrations
+      const fuzzyMatched = normalizedTransactions.filter((txn) => {
+        if (!inBracket(txn)) return false
+        const combined = `${txn.narration} ${txn.counterParty}`.toLowerCase()
+        return tokens.some((token) => fuzzyTokenMatchInText(token, combined))
+      })
+      const fuzzyWindow = findBestStableMonthlyWindow(fuzzyMatched, preferredWindowMonths, maxVarianceRatio)
+      if (fuzzyWindow) {
+        return buildHintResult(fuzzyWindow, `AA_HINT_FUZZY_${hintSalaryBracket?.label || 'DECLARED'}`, 'MEDIUM')
+      }
+    }
+  }
 
   const candidateTransactions = normalizedTransactions.filter((txn) => {
     if (txn.amount < MIN_SALARY_CREDIT_AMOUNT) return false
@@ -485,6 +613,13 @@ function analyzeAaSalaryTransactions(transactions = [], options = {}) {
       ? 'MEDIUM'
       : 'LOW'
 
+  const creditDays = bestGroup.items
+    .map((t) => t.transactionDate.getUTCDate())
+    .filter((d) => Number.isFinite(d) && d >= 1 && d <= 31)
+  const meanSalaryCreditDayOfMonth = creditDays.length > 0
+    ? Math.min(27, Math.round(creditDays.reduce((a, b) => a + b, 0) / creditDays.length)) + 1
+    : null
+
   return {
     monthlySalary: bestGroup.averageAmount,
     totalSalary: bestGroup.averageAmount,
@@ -498,6 +633,7 @@ function analyzeAaSalaryTransactions(transactions = [], options = {}) {
     latestSalaryAmount: latest?.amount || null,
     latestSalaryDate: latest?.transactionTimestamp || null,
     latestSalaryNarration: latest?.narration || latest?.counterParty || null,
+    meanSalaryCreditDayOfMonth,
     confidence
   }
 }

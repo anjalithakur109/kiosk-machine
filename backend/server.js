@@ -3194,6 +3194,7 @@ function extractSalaryFromTransactions(accounts = []) {
         latestSalaryNarration: bestCandidate.inferredSalary.latestSalaryNarration,
         salaryWindowMonths: bestCandidate.inferredSalary.salaryWindowMonths || bestCandidate.inferredSalary.matchedMonthCount || 0,
         salaryCreditCount: bestCandidate.inferredSalary.salaryCreditCountLastWindowMonths || bestCandidate.inferredSalary.salaryCreditCountLast3Months || 0,
+        salaryCreditDayOfMonth: bestCandidate.inferredSalary.meanSalaryCreditDayOfMonth || null,
         salaryAccount: bestCandidate.account || null
     };
 }
@@ -3232,7 +3233,8 @@ function buildCamsSalaryProfile(payload = {}, normalized = {}, model = null) {
         latestSalaryDate: txnSalary.latestSalaryDate,
         latestSalaryNarration: txnSalary.latestSalaryNarration,
         salaryWindowMonths: txnSalary.salaryWindowMonths || 0,
-        salaryCreditCount: txnSalary.salaryCreditCount
+        salaryCreditCount: txnSalary.salaryCreditCount,
+        salaryCreditDayOfMonth: txnSalary.salaryCreditDayOfMonth || null
     };
 }
 

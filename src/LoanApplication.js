@@ -2278,8 +2278,9 @@ function LoanApplication() {
             closePopup(true);
         }
     }, [step, popup.show, popup.type, closePopup]);
+    const isBlockingFetchVisible = popup.show && isBlockingFetchPopup(popup);
     useEffect(() => {
-        if (!(popup.show && isBlockingFetchPopup(popup))) {
+        if (!isBlockingFetchVisible) {
             setFetchDetailsCountdown(AA_DECISION_FETCH_COUNTDOWN_SECONDS);
             return undefined;
         }
@@ -2290,7 +2291,7 @@ function LoanApplication() {
         }, 1000);
 
         return () => window.clearInterval(timerId);
-    }, [popup, isBlockingFetchPopup]);
+    }, [isBlockingFetchVisible]);
     const clearSalaryNotFoundLogoutTimer = useCallback(() => {
         if (salaryNotFoundLogoutTimerRef.current) {
             window.clearTimeout(salaryNotFoundLogoutTimerRef.current);

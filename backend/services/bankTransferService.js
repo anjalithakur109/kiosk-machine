@@ -422,6 +422,7 @@ function createBankTransferService({ env = process.env, logger = console } = {})
     return {
       localTxnDtTime: timestamp,
       beneAccNo: payload.beneficiaryAccountNumber,
+      beneName: payload.beneficiaryName,
       beneIFSC: payload.beneficiaryIFSC,
       amount: formattedAmount,
       tranRefNo: transferReference,

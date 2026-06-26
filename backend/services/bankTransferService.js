@@ -417,7 +417,7 @@ function createBankTransferService({ env = process.env, logger = console } = {})
         amount: formattedAmount,
         currency: 'INR',
         transactionType: idfcConfig.transferMode,
-        paymentDescription: payload.loanId,
+        paymentDescription: `LN${payload.loanId}`.slice(0, 7),
         beneficiaryIFSC: payload.beneficiaryIFSC,
         beneficiaryName: payload.beneficiaryName,
         beneficiaryAddress: '',

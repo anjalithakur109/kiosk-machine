@@ -403,7 +403,7 @@ function createBankTransferService({ env = process.env, logger = console } = {})
   }
 
   function buildTransferRequestPayload(payload) {
-    const formattedAmount = String(Number(payload.amount).toFixed(2))
+    const formattedAmount = String(Number(payload.amount))
     const transferReference = payload.idempotencyRef
 
     return {

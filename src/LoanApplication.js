@@ -2332,8 +2332,12 @@ function LoanApplication() {
                     window.location.replace('/login');
                 }
             }, 250);
-        }, 7000);
+        }, 4000);
     }, [clearSalaryNotFoundLogoutTimer, navigate]);
+    useEffect(() => {
+        if (fetchDetailsCountdown > 0 || !isBlockingFetchVisible) return;
+        showRejectionThankYouAndLogout();
+    }, [fetchDetailsCountdown, isBlockingFetchVisible, showRejectionThankYouAndLogout]);
     const triggerAaTimeoutLogout = useEffectEvent(() => {
         logoutAfterSessionEnd(AA_DATA_TIMEOUT_LOGOUT_MESSAGE, AA_DATA_TIMEOUT_LOGOUT_DELAY_MS, 'info', false);
     });
@@ -3020,6 +3024,7 @@ function LoanApplication() {
             && !isAaDecisionReady
             && !moneyOneState.connecting
             && !moneyOneState.consentWindowOpen
+            && fetchedData !== null
             && (hasAaJourneyStarted || bankVerificationCompleted)
             && (
                 isCurrentOfferPendingAa
@@ -3054,6 +3059,7 @@ function LoanApplication() {
         moneyOneState.fetchingData,
         moneyOneState.consentWindowOpen,
         moneyOneState.consentId,
+        fetchedData,
         fetchedData?.aaStatus,
         hasVerifiedAaData,
         bankVerificationCompleted,

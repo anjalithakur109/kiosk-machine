@@ -96,23 +96,24 @@ async function debugTransfer() {
 
   // Step 2: Show decrypted payload that will be sent
   console.log('\n[PLAINTEXT PAYLOAD TO ENCRYPT]');
-  const timestamp = new Date().toISOString().replace(/[-T:.Z]/g, '').slice(0, 14);
   const samplePayload = {
-    localTxnDtTime: timestamp,
-    beneAccNo: '4458001500018048',
-    beneName: 'ravi shekhar',
-    beneIFSC: 'PUNB0445800',
-    amount: '1.00',
-    tranRefNo: 'IDFC-TEST-DEBUG-XXXX',
-    paymentRef: process.env.IDFC_PAYMENT_REF || 'IMPSTransferP2A',
-    senderName: process.env.IDFC_SENDER_NAME || 'Kiosk Disbursal',
-    mobile: '8986566181',
-    retailerCode: process.env.IDFC_RETAILER_CODE || '',
-    passCode: process.env.IDFC_PASS_CODE || '',
-    bcID: process.env.IDFC_BC_ID || '',
-    debitAccountNo: process.env.IDFC_DEBIT_ACCOUNT_NO || '',
-    transferMode: process.env.IDFC_DEFAULT_TRANSFER_MODE || 'IMPS',
-    narration: 'Loan disbursal TEST-DEBUG'
+    initiateAuthGenericFundTransferAPIReq: {
+      tellerBranch: '',
+      tellerID: '',
+      transactionID: 'IDFC-TEST-DEBUG-XXXX',
+      debitAccountNumber: process.env.IDFC_DEBIT_ACCOUNT_NO || '',
+      creditAccountNumber: '4458001500018048',
+      remitterName: process.env.IDFC_SENDER_NAME || 'Kiosk Disbursal',
+      amount: '1.00',
+      currency: 'INR',
+      transactionType: process.env.IDFC_DEFAULT_TRANSFER_MODE || 'IMPS',
+      paymentDescription: 'TEST-DEBUG',
+      beneficiaryIFSC: 'PUNB0445800',
+      beneficiaryName: 'ravi shekhar',
+      beneficiaryAddress: '',
+      emailID: process.env.IDFC_EMAIL_ID || '',
+      mobileNo: '8986566181'
+    }
   };
   console.log(JSON.stringify(samplePayload, null, 2));
 
@@ -156,16 +157,12 @@ async function debugTransfer() {
   }
 
   const correlationId = crypto.randomUUID();
-  const requestBody = {
-    requestId: `req_${Date.now()}_${correlationId.slice(0, 8)}`,
-    encryptedData: service.encryptRequestPayload(samplePayload)
-  };
+  const encryptedBody = service.encryptRequestPayload(samplePayload);
 
   const headers = {
-    Accept: 'application/json',
-    'Content-Type': 'application/json',
+    'Content-Type': 'application/octet-stream',
     Authorization: `Bearer ${token}`,
-    correlationId
+    correlationID: correlationId
   };
   if (process.env.IDFC_SOURCE) headers.source = process.env.IDFC_SOURCE;
 
@@ -173,7 +170,7 @@ async function debugTransfer() {
     await rawRequest(transferUrl, {
       method: 'POST',
       headers,
-      body: JSON.stringify(requestBody)
+      body: encryptedBody
     });
   } catch (err) {
     console.error('HTTP call failed:', err.message);

@@ -127,19 +127,26 @@ async function requestJson(requestUrl, requestOptions = {}, timeoutMs = 15000) {
   return new Promise((resolve, reject) => {
     const headers = { ...(requestOptions.headers || {}) }
     const body = requestOptions.body
-    const bodyString =
-      body == null
-        ? ''
-        : Buffer.isBuffer(body)
-          ? body.toString('utf8')
-          : typeof body === 'string'
-            ? body
-            : body instanceof URLSearchParams
-              ? body.toString()
-              : JSON.stringify(body)
+    let bodyData = null
+    let bodyByteLength = 0
+    if (body != null) {
+      if (Buffer.isBuffer(body)) {
+        bodyData = body
+        bodyByteLength = body.length
+      } else if (typeof body === 'string') {
+        bodyData = body
+        bodyByteLength = Buffer.byteLength(body)
+      } else if (body instanceof URLSearchParams) {
+        bodyData = body.toString()
+        bodyByteLength = Buffer.byteLength(bodyData)
+      } else {
+        bodyData = JSON.stringify(body)
+        bodyByteLength = Buffer.byteLength(bodyData)
+      }
+    }
 
-    if (bodyString && !headers['Content-Length'] && !headers['content-length']) {
-      headers['Content-Length'] = Buffer.byteLength(bodyString)
+    if (bodyData && !headers['Content-Length'] && !headers['content-length']) {
+      headers['Content-Length'] = bodyByteLength
     }
 
     const request = transport.request(
@@ -177,8 +184,8 @@ async function requestJson(requestUrl, requestOptions = {}, timeoutMs = 15000) {
     request.on('error', reject)
     request.on('timeout', () => request.destroy(new Error(`Request timed out after ${timeoutMs}ms`)))
 
-    if (bodyString) {
-      request.write(bodyString)
+    if (bodyData) {
+      request.write(bodyData)
     }
 
     request.end()
@@ -217,6 +224,7 @@ function createBankTransferService({ env = process.env, logger = console } = {})
     passCode: toCleanText(env.IDFC_PASS_CODE),
     bcId: toCleanText(env.IDFC_BC_ID),
     mobileNumber: toCleanText(env.IDFC_MOBILE),
+    emailId: toCleanText(env.IDFC_EMAIL_ID),
     paymentRef: toCleanText(env.IDFC_PAYMENT_REF) || 'IMPSTransferP2A',
     transferMode: toCleanText(env.IDFC_DEFAULT_TRANSFER_MODE) || 'IMPS',
     jwtPrivateKeyPem: readMaybePem({
@@ -415,26 +423,27 @@ function createBankTransferService({ env = process.env, logger = console } = {})
   }
 
   function buildTransferRequestPayload(payload) {
-    const timestamp = formatTimestamp()
-    const formattedAmount = Number(payload.amount).toFixed(2)
+    const formattedAmount = String(Number(payload.amount).toFixed(2))
     const transferReference = payload.idempotencyRef
 
     return {
-      localTxnDtTime: timestamp,
-      beneAccNo: payload.beneficiaryAccountNumber,
-      beneName: payload.beneficiaryName,
-      beneIFSC: payload.beneficiaryIFSC,
-      amount: formattedAmount,
-      tranRefNo: transferReference,
-      paymentRef: idfcConfig.paymentRef,
-      senderName: idfcConfig.senderName,
-      mobile: payload.mobileNumber || idfcConfig.mobileNumber || '',
-      retailerCode: idfcConfig.retailerCode || '',
-      passCode: idfcConfig.passCode || '',
-      bcID: idfcConfig.bcId || '',
-      debitAccountNo: idfcConfig.debtorAccountNo,
-      transferMode: idfcConfig.transferMode,
-      narration: `Loan disbursal ${payload.loanId}`
+      initiateAuthGenericFundTransferAPIReq: {
+        tellerBranch: '',
+        tellerID: '',
+        transactionID: transferReference,
+        debitAccountNumber: idfcConfig.debtorAccountNo,
+        creditAccountNumber: payload.beneficiaryAccountNumber,
+        remitterName: idfcConfig.senderName,
+        amount: formattedAmount,
+        currency: 'INR',
+        transactionType: idfcConfig.transferMode,
+        paymentDescription: payload.loanId,
+        beneficiaryIFSC: payload.beneficiaryIFSC,
+        beneficiaryName: payload.beneficiaryName,
+        beneficiaryAddress: '',
+        emailID: idfcConfig.emailId || '',
+        mobileNo: payload.mobileNumber || idfcConfig.mobileNumber || ''
+      }
     }
   }
 
@@ -576,10 +585,9 @@ function createBankTransferService({ env = process.env, logger = console } = {})
     const requestPayload = buildTransferRequestPayload(payload)
     const encryptedRequest = encryptRequestPayload(requestPayload)
     const headers = {
-      Accept: 'application/json',
-      'Content-Type': 'application/json',
+      'Content-Type': 'application/octet-stream',
       Authorization: `Bearer ${token}`,
-      correlationId
+      correlationID: correlationId
     }
 
     if (idfcConfig.source) {
@@ -595,18 +603,13 @@ function createBankTransferService({ env = process.env, logger = console } = {})
       correlationId
     })
 
-    const requestBody = {
-      requestId: `req_${Date.now()}_${correlationId.slice(0, 8)}`,
-      encryptedData: encryptedRequest
-    }
-
     const { response, payload: responsePayload } = await requestJson(
       transferUrl,
       {
         method: 'POST',
         headers,
         agent: buildRequestAgent(transferUrl),
-        body: JSON.stringify(requestBody)
+        body: encryptedRequest
       },
       idfcConfig.httpTimeoutMs
     )
@@ -641,7 +644,6 @@ function createBankTransferService({ env = process.env, logger = console } = {})
       response,
       responsePayload,
       decryptedResponse,
-      requestBody,
       mappedStatus,
       correlationId
     }
@@ -765,7 +767,6 @@ function createBankTransferService({ env = process.env, logger = console } = {})
         beneficiaryIFSC: payload.beneficiaryIFSC,
         beneficiaryName: payload.beneficiaryName
       },
-      requestPayload: transferResult.requestBody,
       responsePayload: transferResult.responsePayload
     }
   }

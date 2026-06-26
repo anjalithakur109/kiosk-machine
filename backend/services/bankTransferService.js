@@ -63,19 +63,6 @@ function readMaybeTextFile({ pathValue }) {
   return fs.readFileSync(absolutePath, 'utf8')
 }
 
-function formatTimestamp() {
-  const now = new Date()
-  const [yyyy, mm, dd, hh, min, ss] = [
-    now.getFullYear(),
-    now.getMonth() + 1,
-    now.getDate(),
-    now.getHours(),
-    now.getMinutes(),
-    now.getSeconds()
-  ].map((value) => String(value).padStart(2, '0'))
-
-  return `${yyyy}${mm}${dd}${hh}${min}${ss}`
-}
 
 function generateDynamicIv() {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
@@ -112,13 +99,6 @@ function buildDeterministicReference({ loanId, amount, accountNumber, ifscCode }
   return `IDFC-${loanId}-${hash}`.slice(0, 64)
 }
 
-function createTimeoutTimer(timeoutMs, onTimeout) {
-  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return null
-
-  const timer = setTimeout(onTimeout, timeoutMs)
-  if (typeof timer.unref === 'function') timer.unref()
-  return timer
-}
 
 async function requestJson(requestUrl, requestOptions = {}, timeoutMs = 15000) {
   const url = new URL(requestUrl)
@@ -430,7 +410,7 @@ function createBankTransferService({ env = process.env, logger = console } = {})
       initiateAuthGenericFundTransferAPIReq: {
         tellerBranch: '',
         tellerID: '',
-        transactionID: transferReference,
+        transactionID: transferReference.slice(0, 35),
         debitAccountNumber: idfcConfig.debtorAccountNo,
         creditAccountNumber: payload.beneficiaryAccountNumber,
         remitterName: idfcConfig.senderName,

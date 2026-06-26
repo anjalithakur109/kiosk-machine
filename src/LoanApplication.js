@@ -3022,6 +3022,7 @@ function LoanApplication() {
         );
         const shouldShowDecisionLoader = step === 2
             && !isAaDecisionReady
+            && !rejectionThankYou
             && !moneyOneState.connecting
             && !moneyOneState.consentWindowOpen
             && fetchedData !== null
@@ -3050,6 +3051,7 @@ function LoanApplication() {
     }, [
         step,
         isAaDecisionReady,
+        rejectionThankYou,
         isCurrentOfferPendingAa,
         moneyOneState,
         moneyOneState.consentHandle,

@@ -2192,6 +2192,7 @@ function LoanApplication() {
     const moneyOneAutoFetchRef = useRef('');
     const moneyOneFetchRetryRef = useRef(null);
     const moneyOneFetchRetryDeadlineRef = useRef(0);
+    const aaFetchRetryCountRef = useRef(0);
     const aaCompletionRefreshRef = useRef({ timerId: null, attempts: 0, key: '' });
     const aaStatusPollRef = useRef(null);
     const aaStatusRequestRef = useRef(false);
@@ -2336,8 +2337,15 @@ function LoanApplication() {
     }, [clearSalaryNotFoundLogoutTimer, navigate]);
     useEffect(() => {
         if (fetchDetailsCountdown > 0 || !isBlockingFetchVisible) return;
-        showRejectionThankYouAndLogout();
-    }, [fetchDetailsCountdown, isBlockingFetchVisible, showRejectionThankYouAndLogout]);
+        if (aaFetchRetryCountRef.current < 1) {
+            aaFetchRetryCountRef.current += 1;
+            closePopup(true);
+            decisionLoaderPopupActiveRef.current = false;
+            setAaWaiting({ active: true, countdown: 60, timedOut: true });
+        } else {
+            showRejectionThankYouAndLogout();
+        }
+    }, [fetchDetailsCountdown, isBlockingFetchVisible, closePopup, showRejectionThankYouAndLogout]);
     const triggerAaTimeoutLogout = useEffectEvent(() => {
         logoutAfterSessionEnd(AA_DATA_TIMEOUT_LOGOUT_MESSAGE, AA_DATA_TIMEOUT_LOGOUT_DELAY_MS, 'info', false);
     });

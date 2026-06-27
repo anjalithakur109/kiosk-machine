@@ -623,7 +623,7 @@ function createBankTransferService({ env = process.env, logger = console } = {})
       ? {
           status: idfcInner.metaData?.status,
           message: idfcInner.metaData?.message,
-          providerReference: idfcInner.resourceData?.rrn || idfcInner.resourceData?.utr || idfcInner.resourceData?.tranRefNo || null
+          providerReference: idfcInner.resourceData?.transactionReferenceNo || idfcInner.resourceData?.rrn || idfcInner.resourceData?.utr || idfcInner.resourceData?.tranRefNo || null
         }
       : decryptedPayload || responsePayload
     const mappedStatus = mapBankResponseStatus(statusSourcePayload, response.ok)

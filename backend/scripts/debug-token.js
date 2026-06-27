@@ -44,27 +44,48 @@ const assertion = `${signingInput}.${base64UrlEncode(signature)}`;
 console.log('\n=== JWT CLAIMS ===');
 console.log(JSON.stringify(jwtPayload, null, 2));
 
-const body = new URLSearchParams();
-body.set('grant_type', 'client_credentials');
-body.set('scope', scope);
-body.set('client_id', clientId);
-body.set('client_assertion_type', 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer');
-body.set('client_assertion', assertion);
+const isV2 = tokenUrl.includes('session-management');
+let bodyStr, contentType;
 
-const bodyStr = body.toString();
+if (isV2) {
+  const jsonBody = {
+    grant_type: 'client_credentials',
+    scope,
+    client_id: clientId,
+    client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
+    client_assertion: assertion
+  };
+  bodyStr = JSON.stringify(jsonBody);
+  contentType = 'application/json';
+} else {
+  const params = new URLSearchParams();
+  params.set('grant_type', 'client_credentials');
+  params.set('scope', scope);
+  params.set('client_id', clientId);
+  params.set('client_assertion_type', 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer');
+  params.set('client_assertion', assertion);
+  bodyStr = params.toString();
+  contentType = 'application/x-www-form-urlencoded';
+}
+
 const headers = {
   'Accept': 'application/json',
-  'Content-Type': 'application/x-www-form-urlencoded',
+  'Content-Type': contentType,
   'Content-Length': Buffer.byteLength(bodyStr)
 };
 if (chaining) headers['X-TOKEN-CHAIN-KEY'] = chaining;
 
 console.log('\n=== REQUEST ===');
 console.log('POST', tokenUrl);
+console.log('Content-Type:', contentType);
 console.log('Headers:', JSON.stringify(headers, null, 2));
-console.log('Body params:');
-for (const [k, v] of body.entries()) {
-  console.log(`  ${k} = ${k === 'client_assertion' ? v.substring(0, 40) + '...' : v}`);
+console.log('Body (truncated client_assertion):');
+try {
+  const parsed = JSON.parse(bodyStr);
+  parsed.client_assertion = parsed.client_assertion.substring(0, 40) + '...';
+  console.log(JSON.stringify(parsed, null, 2));
+} catch {
+  console.log(bodyStr.substring(0, 300));
 }
 
 const url = new URL(tokenUrl);

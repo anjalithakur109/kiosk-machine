@@ -4071,14 +4071,6 @@ function registerLoanRoutes(app, deps) {
         })
       }
 
-      if (bankTransferResult.status === 'PROCESSING') {
-        return res.status(202).json({
-          success: true,
-          message: 'Bank transfer initiated and pending confirmation',
-          transfer: bankTransferResult
-        })
-      }
-
       await markLoanAsDisbursed({
         loan,
         loanId,
@@ -4090,6 +4082,14 @@ function registerLoanRoutes(app, deps) {
         bankTransferStatus: bankTransferResult.status || null,
         bankTransferReference: bankTransferResult.transferReference || null
       })
+
+      if (bankTransferResult.status === 'PROCESSING') {
+        return res.status(202).json({
+          success: true,
+          message: 'Bank transfer initiated and pending confirmation',
+          transfer: bankTransferResult
+        })
+      }
 
       return res.json({
         success: true,

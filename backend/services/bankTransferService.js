@@ -410,7 +410,7 @@ function createBankTransferService({ env = process.env, logger = console } = {})
       initiateAuthGenericFundTransferAPIReq: {
         tellerBranch: '',
         tellerID: '',
-        transactionID: transferReference.slice(0, 20),
+        transactionID: transferReference.replace(/[^A-Za-z0-9]/g, '').slice(0, 20),
         debitAccountNumber: idfcConfig.debtorAccountNo,
         creditAccountNumber: payload.beneficiaryAccountNumber,
         remitterName: idfcConfig.senderName,
@@ -617,8 +617,15 @@ function createBankTransferService({ env = process.env, logger = console } = {})
       }
     }
 
-    // Use decrypted inner payload for status mapping if available, else outer envelope
-    const statusSourcePayload = decryptedPayload || responsePayload
+    // Unwrap IDFC nested response structure if present
+    const idfcInner = decryptedPayload?.initiateAuthGenericFundTransferAPIResp
+    const statusSourcePayload = idfcInner
+      ? {
+          status: idfcInner.metaData?.status,
+          message: idfcInner.metaData?.message,
+          providerReference: idfcInner.resourceData?.rrn || idfcInner.resourceData?.utr || idfcInner.resourceData?.tranRefNo || null
+        }
+      : decryptedPayload || responsePayload
     const mappedStatus = mapBankResponseStatus(statusSourcePayload, response.ok)
 
     return {

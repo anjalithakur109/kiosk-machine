@@ -44,29 +44,14 @@ const assertion = `${signingInput}.${base64UrlEncode(signature)}`;
 console.log('\n=== JWT CLAIMS ===');
 console.log(JSON.stringify(jwtPayload, null, 2));
 
-const isV2 = tokenUrl.includes('session-management');
-let bodyStr, contentType;
-
-if (isV2) {
-  const jsonBody = {
-    grant_type: 'client_credentials',
-    scope,
-    client_id: clientId,
-    client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
-    client_assertion: assertion
-  };
-  bodyStr = JSON.stringify(jsonBody);
-  contentType = 'application/json';
-} else {
-  const params = new URLSearchParams();
-  params.set('grant_type', 'client_credentials');
-  params.set('scope', scope);
-  params.set('client_id', clientId);
-  params.set('client_assertion_type', 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer');
-  params.set('client_assertion', assertion);
-  bodyStr = params.toString();
-  contentType = 'application/x-www-form-urlencoded';
-}
+const params = new URLSearchParams();
+params.set('grant_type', 'client_credentials');
+params.set('scope', scope);
+params.set('client_id', clientId);
+params.set('client_assertion_type', 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer');
+params.set('client_assertion', assertion);
+const bodyStr = params.toString();
+const contentType = 'application/x-www-form-urlencoded';
 
 const headers = {
   'Accept': 'application/json',

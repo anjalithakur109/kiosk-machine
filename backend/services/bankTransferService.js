@@ -602,6 +602,7 @@ function createBankTransferService({ env = process.env, logger = console } = {})
           responsePayload?.data ||
           responsePayload?.response ||
           responsePayload?.payload ||
+          responsePayload?.raw ||
           null
 
     let decryptedResponse = null

@@ -410,7 +410,7 @@ function createBankTransferService({ env = process.env, logger = console } = {})
       initiateAuthGenericFundTransferAPIReq: {
         tellerBranch: '',
         tellerID: '',
-        transactionID: transferReference.slice(0, 35),
+        transactionID: transferReference.slice(0, 20),
         debitAccountNumber: idfcConfig.debtorAccountNo,
         creditAccountNumber: payload.beneficiaryAccountNumber,
         remitterName: idfcConfig.senderName,

@@ -179,7 +179,7 @@ const escapeSanctionHtml = (value) => String(value || '')
     .replace(/'/g, '&#39;');
 
 const formatSanctionAmount = (amount) => `₹${Math.round(Number(amount || 0)).toLocaleString('en-IN')}`;
-const DEFAULT_LOAN_PRINCIPAL_AMOUNT = 5000;
+const DEFAULT_LOAN_PRINCIPAL_AMOUNT = Number(process.env.REACT_APP_MIN_LOAN_AMOUNT || 10);
 const OFFER_DETAILS_PREVIEW_MAX_AMOUNT = 100000;
 
 const shouldSuppressAaPopupMessage = (message) => {

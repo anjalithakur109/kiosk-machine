@@ -3139,6 +3139,7 @@ function LoanApplication() {
         if (decisionRejectHandledRef.current) return;
         decisionRejectHandledRef.current = true;
         showRejectionThankYouAndLogout();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [step, bankVerificationCompleted, hasStrictAaVerified, isCurrentOfferPendingAa, isCurrentOfferApproved, currentOfferDecisionStatus, logoutAfterSessionEnd]);
     const applyFetchedAadhaarDetails = useEffectEvent((details) => {
         if (!details) return;

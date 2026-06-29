@@ -1064,6 +1064,15 @@ function registerAuthRoutes(app, deps) {
       try {
         const panLookup = await verifyPanWithDigitap(providedPanNumber, mobile)
         const panLookupResult = panLookup?.responseJson?.result || {}
+        
+        if (panLookup?.responseJson && Number(panLookup.responseJson.result_code) === 103) {
+          return res.status(400).json({
+            success: false,
+            message: 'Invalid PAN number',
+            error: 'INVALID_PAN_NUMBER'
+          })
+        }
+
         const resolvedPanNumber = normalizePan(panLookupResult.pan || providedPanNumber)
         const resolvedName = buildVerifiedFullName(panLookupResult)
           || mobileUser?.full_name

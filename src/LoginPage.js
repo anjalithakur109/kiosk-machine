@@ -454,6 +454,8 @@ const LoginPage = () => {
                     });
                     return;
                 }
+            } else if (data?.error === 'INVALID_PAN_NUMBER') {
+                showPopup("Invalid PAN number", "error", { autoCloseMs: 2000 });
             } else if (data?.error === 'PAN_LOOKUP_UNAVAILABLE' || response.status === 503) {
                 setShowPanFallback(true);
                 showPopup(normalizeLoginErrorMessage(data.message), "error", { autoCloseMs: 3000 });

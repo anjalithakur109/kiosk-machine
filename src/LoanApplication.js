@@ -3101,7 +3101,7 @@ function LoanApplication() {
             if (!isAaDecisionReady) {
                 showRejectionThankYouAndLogout();
             }
-        }, 3000);
+        }, 10000);
         return () => {
             if (aaTimeoutGraceTimerRef.current) {
                 window.clearTimeout(aaTimeoutGraceTimerRef.current);
@@ -5153,7 +5153,8 @@ function LoanApplication() {
                 productCode: String(selectedOffer?.productCode || fetchedData?.currentOffer?.productCode || fetchedData?.currentOffer?.product || '').trim(),
                 customerName: customerNameForLoan,
                 customerAddress: fetchedData?.panAddress || '',
-                dateOfBirth: fetchedData?.dob || ''
+                dateOfBirth: fetchedData?.dob || '',
+                kioskId: localStorage.getItem('kiosk_id') || null
             })
         });
         const journeyData = await journeyResponse.json();

@@ -849,6 +849,55 @@ function registerAdminRoutes(app, deps) {
     }
   })
 
+  app.post('/api/kiosk/ping', async (req, res) => {
+    const kioskUuid = String(req.body?.kioskUuid || '').trim()
+    const coordinates = String(req.body?.coordinates || '').trim()
+    const city = String(req.body?.city || '').trim().slice(0, 100) || null
+    const area = String(req.body?.area || '').trim().slice(0, 100) || null
+    const lastClientMobile = String(req.body?.lastClientMobile || '').trim().slice(0, 20) || null
+    const lastClientName = String(req.body?.lastClientName || '').trim().slice(0, 200) || null
+    const event = String(req.body?.event || 'app_open').trim()
+
+    if (!coordinates && !kioskUuid) {
+      return res.status(400).json({ success: false, message: 'coordinates or kioskUuid required' })
+    }
+
+    try {
+      const resolvedUuid = kioskUuid || `ksk-auto-${Date.now()}`
+      const locName = [area, city].filter(Boolean).join(', ') || resolvedUuid
+
+      await db.execute(
+        `INSERT INTO kiosks (kiosk_uuid, location_name, city, landmark, coordinates, last_seen_at)
+         VALUES (?, ?, ?, ?, ?, NOW())
+         ON DUPLICATE KEY UPDATE
+           last_seen_at = NOW(),
+           coordinates = COALESCE(?, coordinates),
+           city = COALESCE(?, city),
+           landmark = COALESCE(?, landmark),
+           location_name = COALESCE(?, location_name)`,
+        [resolvedUuid, locName, city, area, coordinates, coordinates, city, area, locName]
+      )
+
+      const kioskRows = await db.query(
+        `SELECT id FROM kiosks WHERE kiosk_uuid = ? LIMIT 1`,
+        [resolvedUuid]
+      )
+      const kioskDbId = kioskRows[0]?.id || null
+
+      if (event === 'client_login' && lastClientMobile && kioskDbId) {
+        await db.execute(
+          `UPDATE kiosks SET last_client_mobile = ?, last_client_name = ?, last_client_login_at = NOW() WHERE id = ?`,
+          [lastClientMobile, lastClientName, kioskDbId]
+        ).catch(() => {})
+      }
+
+      res.json({ success: true, kioskUuid: resolvedUuid, receivedAt: new Date().toISOString() })
+    } catch (err) {
+      console.error('Kiosk Ping Error:', err.message)
+      res.status(500).json({ success: false, error: err.message })
+    }
+  })
+
   app.post('/api/kiosk/heartbeat', async (req, res) => {
     const kioskIdRaw = normalizeKioskIdInput(req.body?.kioskId)
     const reason = String(req.body?.reason || 'heartbeat').trim().slice(0, 32)

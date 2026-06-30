@@ -17,6 +17,7 @@ import SessionManager from './SessionManager';
 import ErrorBoundary from './ErrorBoundary';
 import ProtectedRoute from './ProtectedRoute';
 import KioskHeartbeat from './KioskHeartbeat';
+import { initKiosk } from './kioskPing';
 import VirtualKeyboard from './VirtualKeyboard';
 import { LanguageProvider } from './languageContext';
 import './App.css';
@@ -36,6 +37,10 @@ const hasActiveUserSession = () => {
 const isProtectedPath = (pathName) => PROTECTED_PATHS.has(String(pathName || '').trim());
 
 function App() {
+  useEffect(() => {
+    initKiosk();
+  }, []);
+
   useEffect(() => {
     document.documentElement.classList.add('secure-kiosk-mode');
 

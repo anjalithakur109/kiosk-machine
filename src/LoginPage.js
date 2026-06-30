@@ -3,6 +3,7 @@ import './LoginPage.css';
 import { Link, useNavigate } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
 import { clearUserSession, compactUserForStorage } from './authSession';
+import { pingKioskLogin } from './kioskPing';
 import { FullPageLoader, useRouteEntryLoader, withRouteLoaderState } from './navigationLoader';
 
 const preserveFirstProfilePic = (nextUser) => {
@@ -174,7 +175,7 @@ const LoginPage = () => {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     mobile,
-                    kioskId: process.env.REACT_APP_KIOSK_ID
+                    kioskId: localStorage.getItem('kiosk_id') || process.env.REACT_APP_KIOSK_ID || null
                 })
             });
         } catch (err) {
@@ -427,7 +428,8 @@ const LoginPage = () => {
                     mobile: formData.mobile,
                     otp: formData.mobileOtp,
                     location: location,
-                    panNumber: formData.panNumber
+                    panNumber: formData.panNumber,
+                    kioskId: localStorage.getItem('kiosk_id') || null
                 })
             });
 
@@ -446,6 +448,10 @@ const LoginPage = () => {
                 if (data.user || data.token || data.isNewUser) {
                     clearUserSession();
                     persistLoginSession(data.user, data.token);
+                    pingKioskLogin(
+                        formData.mobile,
+                        String(data.user?.full_name || data.user?.name || '').trim()
+                    );
                     // showPopup(congratsMsg, "success");
                     keepSubmitting = true;
                     setIsSubmitting(false);

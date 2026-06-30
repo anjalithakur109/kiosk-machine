@@ -9487,6 +9487,10 @@ async function ensureKioskHeartbeatColumns() {
     await ensureTableColumn('kiosks', 'last_seen_at', 'DATETIME NULL');
     await ensureTableColumn('kiosks', 'last_heartbeat_at', 'DATETIME NULL');
     await ensureTableColumn('kiosks', 'last_heartbeat_ip', 'VARCHAR(64) NULL');
+    await ensureTableColumn('kiosks', 'last_client_mobile', 'VARCHAR(20) NULL');
+    await ensureTableColumn('kiosks', 'last_client_name', 'VARCHAR(200) NULL');
+    await ensureTableColumn('kiosks', 'last_client_login_at', 'DATETIME NULL');
+    await ensureTableColumn('loan_journeys', 'initiated_at_kiosk_id', 'INT NULL');
     await ensureTableColumn('kiosks', 'device_version', 'VARCHAR(50) NULL');
 }
 

@@ -2578,6 +2578,7 @@ function registerLoanRoutes(app, deps) {
     const mobile = String(req.body?.mobile || '').trim()
     const requestEmail = String(req.body?.email || '').trim().toLowerCase()
     const panNumber = normalizePan(req.body?.panNumber || '')
+    const initiatedAtKioskId = await resolveKioskId(req.body?.kioskId || null).catch(() => null)
     const aadhaarRequestId = String(req.body?.aadhaarRequestId || '').trim()
     const requestedAmount = Number(req.body?.requestedAmount || 0)
     const tenureInput = req.body?.selectedTenureDays ?? req.body?.tenureDays
@@ -2921,9 +2922,9 @@ function registerLoanRoutes(app, deps) {
       } else {
         await db.execute(
           `INSERT INTO loan_journeys
-           (loan_id, user_id, mobile_number, email, customer_name, customer_address, date_of_birth, pan_number, aadhaar_request_id, aadhaar_last4, stage, sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days, selected_tenure_days, total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code, product_code, sanction_letter_html)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'EMAIL_AADHAAR_VERIFIED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          loanJourneyValues
+           (loan_id, user_id, mobile_number, email, customer_name, customer_address, date_of_birth, pan_number, aadhaar_request_id, aadhaar_last4, stage, sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days, selected_tenure_days, total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code, product_code, sanction_letter_html, initiated_at_kiosk_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'EMAIL_AADHAAR_VERIFIED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [...loanJourneyValues, initiatedAtKioskId]
         )
       }
       await refreshLoanOperationalState(loanId)

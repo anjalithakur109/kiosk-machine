@@ -78,9 +78,11 @@ const requestContextStorage = new AsyncLocalStorage();
 const logPersistenceStorage = new AsyncLocalStorage();
 const USER_ACCESS_TOKEN_SECRET = String(process.env.USER_ACCESS_TOKEN_SECRET || process.env.JWT_SECRET || '').trim();
 const USER_ACCESS_TOKEN_TTL_SECONDS = Math.max(60, Number(process.env.USER_ACCESS_TOKEN_TTL_SECONDS || 12 * 60 * 60));
+const USER_SESSION_INACTIVITY_MS = Math.max(60 * 1000, Number(process.env.USER_SESSION_INACTIVITY_MINUTES || 10) * 60 * 1000);
 const userAccessTokenService = createUserAccessTokenService({
     secret: USER_ACCESS_TOKEN_SECRET,
-    expiresInSeconds: USER_ACCESS_TOKEN_TTL_SECONDS
+    expiresInSeconds: USER_ACCESS_TOKEN_TTL_SECONDS,
+    inactivityLimitMs: USER_SESSION_INACTIVITY_MS
 });
 const ADMIN_ACCESS_TOKEN_SECRET = String(process.env.ADMIN_ACCESS_TOKEN_SECRET || process.env.USER_ACCESS_TOKEN_SECRET || process.env.JWT_SECRET || '').trim();
 const ADMIN_ACCESS_TOKEN_TTL_SECONDS = Math.max(60, Number(process.env.ADMIN_ACCESS_TOKEN_TTL_SECONDS || 8 * 60 * 60));

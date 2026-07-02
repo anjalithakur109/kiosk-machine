@@ -893,6 +893,7 @@ function registerAdminRoutes(app, deps) {
 
       res.json({ success: true, kioskUuid: resolvedUuid, receivedAt: new Date().toISOString() })
     } catch (err) {
+
       console.error('Kiosk Ping Error:', err.message)
       res.status(500).json({ success: false, error: err.message })
     }

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 
-const INACTIVITY_LIMIT = 7 * 60 * 1000; // 7 minutes in milliseconds
+const INACTIVITY_LIMIT = 10 * 60 * 1000; // 10 minutes in milliseconds, matches backend USER_SESSION_INACTIVITY_MINUTES
 const LAST_ACTIVITY_KEY = 'kiosk_last_activity_at';
 const EXPIRY_CHECK_INTERVAL_MS = 30 * 1000;
 const PUBLIC_PATHS = new Set(['/', '/login', '/check-eligibility', '/payment-success', '/payment-failure']);

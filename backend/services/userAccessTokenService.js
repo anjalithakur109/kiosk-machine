@@ -37,9 +37,15 @@ function extractBearerToken(headerValue) {
 
 function createUserAccessTokenService({
   secret,
-  expiresInSeconds = 12 * 60 * 60
+  expiresInSeconds = 12 * 60 * 60,
+  inactivityLimitMs = 10 * 60 * 1000
 } = {}) {
   const normalizedSecret = String(secret || '').trim()
+  // Tokens are stateless (HMAC-signed, absolute `exp`), so a sliding
+  // inactivity window can't live in the payload. Track last-seen-at
+  // per token signature in memory instead, mirroring the pattern used
+  // by rateLimitService's in-memory counters.
+  const lastActivityAtBySignature = new Map()
 
   function issueToken({ mobile }) {
     if (!normalizedSecret) {
@@ -61,6 +67,7 @@ function createUserAccessTokenService({
     const encodedPayload = base64UrlEncode(JSON.stringify(payload))
     const signingInput = `${encodedHeader}.${encodedPayload}`
     const signature = signToken(normalizedSecret, signingInput)
+    lastActivityAtBySignature.set(signature, Date.now())
     return {
       token: `${signingInput}.${signature}`,
       expiresAt: new Date(payload.exp * 1000).toISOString(),
@@ -110,6 +117,16 @@ function createUserAccessTokenService({
     if (!String(payload.mobile || '').trim()) {
       return { valid: false, code: 'TOKEN_MOBILE_MISSING', message: 'Access token mobile is missing' }
     }
+
+    const nowMs = Date.now()
+    const lastActivityAt = lastActivityAtBySignature.get(providedSignature)
+    if (lastActivityAt && (nowMs - lastActivityAt) > inactivityLimitMs) {
+      lastActivityAtBySignature.delete(providedSignature)
+      return { valid: false, code: 'SESSION_EXPIRED', message: 'Session expired due to inactivity' }
+    }
+    // No record (e.g. process restart) is treated as first use rather than
+    // rejected, so a still-fresh token isn't punished for a server bounce.
+    lastActivityAtBySignature.set(providedSignature, nowMs)
 
     return {
       valid: true,

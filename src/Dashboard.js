@@ -884,12 +884,6 @@ function Dashboard() {
         || latestLoanJourney?.loanId
     );
     const hasCurrentOffer = Number(user.currentOfferAmount || 0) > 0 && user.currentOfferEligible;
-    const currentOfferDecisionStatus = String(user.currentOfferDecisionStatus || '').trim().toUpperCase();
-    const currentOfferRuleCode = String(user.currentOfferRuleCode || '').trim().toUpperCase();
-    const aaStatusStatus = String(user.aaStatusStatus || '').trim().toUpperCase();
-    const aaStatusPhase = String(user.aaStatusPhase || '').trim().toUpperCase();
-    const hasStartedAaFlow = aaStatusStatus === 'PENDING' || ['PENDING', 'CONSENT_ACTIVE', 'DATA_PENDING'].includes(aaStatusPhase);
-    const isWaitingForAaOffer = hasStartedAaFlow && !hasCurrentOffer && (currentOfferDecisionStatus === 'PENDING' || currentOfferRuleCode === 'AA_PENDING');
     const displayedJourneyEntryAmount = DASHBOARD_PREVIEW_OFFER_AMOUNT;
     const displayedCongratsAmount = DASHBOARD_PREVIEW_OFFER_AMOUNT;
     const journeyCompletionStorageKey = getJourneyCompletionStorageKey(user.mobile);
@@ -1196,15 +1190,6 @@ function Dashboard() {
             });
             return;
         }
-        if (isWaitingForAaOffer) {
-            setSupportToast({
-                show: true,
-                message: isHindi
-                    ? 'AA डेटा आ रहा है। ऑफर तैयार होते ही यह स्क्रीन अपने आप अपडेट होगी।'
-                    : 'AA data is still being fetched. This screen will update automatically once the offer is ready.'
-            });
-            return;
-        }
         if (dashboardCongratsDismissedKey) {
             sessionStorage.setItem(dashboardCongratsDismissedKey, '1');
         }
@@ -1439,55 +1424,24 @@ function Dashboard() {
                             <section className="dashboard-overview-grid">
                                 <section className="dashboard-hero dashboard-hero-refined">
                                     <div className="hero-content">
-                                        <p className="hero-kicker">{isWaitingForAaOffer ? 'Account Aggregator' : 'Offer Preview'}</p>
-                                        <h1>
-                                            {isWaitingForAaOffer
-                                                ? (isHindi ? 'AA डेटा प्राप्त हो रहा है' : 'Fetching AA data')
-                                                : `Up to ₹${displayedCongratsAmount.toLocaleString('en-IN')}`}
-                                        </h1>
-                                        <p>
-                                            {isWaitingForAaOffer
-                                                ? (isHindi
-                                                    ? 'हम आपका बैंक डेटा और वेतन संकेत प्राप्त कर रहे हैं। Processed_Data मिलते ही पात्रता अपने आप अपडेट होगी।'
-                                                    : 'We are receiving your bank data and salary signal. Eligibility will update automatically as soon as Processed_Data arrives.')
-                                                : LATEST_ELIGIBILITY_SUBTITLE}
-                                        </p>
-                                        {isWaitingForAaOffer && (
-                                            <div className="aa-fetch-status" role="status" aria-live="polite">
-                                                <span className="aa-fetch-spinner" aria-hidden="true" />
-                                                <div>
-                                                    <strong>{isHindi ? 'कृपया प्रतीक्षा करें' : 'Please wait'}</strong>
-                                                    <small>
-                                                        {isHindi
-                                                            ? 'यह स्क्रीन बैकग्राउंड में हर कुछ सेकंड में ऑफर रीफ्रेश कर रही है।'
-                                                            : 'This screen is refreshing the offer in the background.'}
-                                                    </small>
-                                                </div>
-                                            </div>
-                                        )}
+                                        <p className="hero-kicker">Offer Preview</p>
+                                        <h1>Up to ₹{displayedCongratsAmount.toLocaleString('en-IN')}</h1>
+                                        <p>{LATEST_ELIGIBILITY_SUBTITLE}</p>
                                         <div className="hero-cta-row">
-                                            <button className="apply-btn" onClick={handleApplyLoan} disabled={isWaitingForAaOffer}>
-                                                {isWaitingForAaOffer
-                                                    ? (isHindi ? 'ऑफर तैयार हो रहा है' : 'Offer is getting ready')
-                                                    : 'Continue Journey'}
+                                            <button className="apply-btn" onClick={handleApplyLoan}>
+                                                Continue Journey
                                             </button>
                                             <button className="hero-ghost-btn" onClick={() => setActiveTab('profile')}>
                                                 <span>View Profile</span>
                                             </button>
                                         </div>
-                                        {!isWaitingForAaOffer && (
-                                            <p style={{ marginTop: '12px', color: '#94a3b8', fontSize: '0.88rem' }}>
-                                                Final slider amount will be updated after AA verification and BRE evaluation.
-                                            </p>
-                                        )}
+                                        <p style={{ marginTop: '12px', color: '#94a3b8', fontSize: '0.88rem' }}>
+                                            Final slider amount will be updated after AA verification and BRE evaluation.
+                                        </p>
                                     </div>
                                     <div className="hero-visual-wrap">
-                                        <div className={`hero-visual ${isWaitingForAaOffer ? 'hero-visual-waiting' : ''}`}>
-                                            {isWaitingForAaOffer ? 'AA' : '₹'}
-                                        </div>
-                                        <div className="hero-pill">
-                                            {isWaitingForAaOffer ? 'AA Status: Fetching' : 'KYC Status: Verified'}
-                                        </div>
+                                        <div className="hero-visual">₹</div>
+                                        <div className="hero-pill">KYC Status: Verified</div>
                                     </div>
                                 </section>
 
@@ -1594,16 +1548,10 @@ function Dashboard() {
                                             </div>
                                         </div>
                                         <div className="insight-item">
-                                            <span className={`insight-icon ${isWaitingForAaOffer ? 'insight-icon-waiting' : ''}`}>
-                                                {isWaitingForAaOffer ? 'AA' : '₹'}
-                                            </span>
+                                            <span className="insight-icon">₹</span>
                                             <div>
-                                                <h4>{isWaitingForAaOffer ? 'AA data' : 'Current offer'}</h4>
-                                                <p>
-                                                    {isWaitingForAaOffer
-                                                        ? 'Waiting for Processed_Data. The offer will refresh automatically.'
-                                                        : LATEST_ELIGIBILITY_OFFER_COPY(displayedCongratsAmount)}
-                                                </p>
+                                                <h4>Current offer</h4>
+                                                <p>{LATEST_ELIGIBILITY_OFFER_COPY(displayedCongratsAmount)}</p>
                                             </div>
                                         </div>
                                         <div className="insight-item">

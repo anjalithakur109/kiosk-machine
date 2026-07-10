@@ -2383,6 +2383,16 @@ function LoanApplication() {
             showPopup('You have closed the Account Aggregator window. Tap "Reopen AA Window" to complete verification.', 'warning');
         }
     };
+
+    const handleMoneyOneModalDone = () => {
+        processMoneyOneIframeReturn();
+        setMoneyOneModal({ open: false, url: '' });
+        setMoneyOneState((prev) => ({
+            ...prev,
+            consentWindowOpen: false
+        }));
+        setAaWaiting((prev) => prev.active ? prev : { active: true, countdown: 60, timedOut: false });
+    };
     const closeDigilockerModal = () => setDigilockerModal({ open: false, url: '' });
     const closeDigilockerPopupWindow = () => {
         if (digilockerPopupCloseTimerRef.current) {
@@ -2987,6 +2997,7 @@ function LoanApplication() {
             && !rejectionThankYou
             && !moneyOneState.connecting
             && !moneyOneState.consentWindowOpen
+            && moneyOneState.status !== 'WAITING_FOR_CONSENT'
             && fetchedData !== null
             && (hasAaJourneyStarted || bankVerificationCompleted)
             && (
@@ -3023,6 +3034,7 @@ function LoanApplication() {
         moneyOneState.fetchingData,
         moneyOneState.consentWindowOpen,
         moneyOneState.consentId,
+        moneyOneState.status,
         fetchedData,
         fetchedData?.aaStatus,
         hasVerifiedAaData,
@@ -4128,8 +4140,7 @@ function LoanApplication() {
                 }
             }
 
-            if (nextConsentId && step === 2) {
-                setMoneyOneModal((prev) => prev.open ? { open: false, url: '' } : prev);
+            if (nextConsentId && step === 2 && !moneyOneModal.open) {
                 setMoneyOneState((prev) => prev.consentWindowOpen ? { ...prev, consentWindowOpen: false } : prev);
                 setAaWaiting((prev) => prev.active ? prev : { active: true, countdown: 60, timedOut: false });
             }
@@ -5998,7 +6009,7 @@ function LoanApplication() {
                                 <button
                                     type="button"
                                     className="secondary-btn"
-                                    onClick={closeMoneyOneModal}
+                                    onClick={handleMoneyOneModalDone}
                                 >
                                     Done
                                 </button>

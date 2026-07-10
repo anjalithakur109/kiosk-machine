@@ -2601,12 +2601,19 @@ const hasStoredConsentHandleMatch = (session, value) => {
         .includes(needle);
 };
 
+const FINDUIT_SESSION_REUSE_MAX_AGE_MS = Math.max(60 * 1000, Number(process.env.FINDUIT_SESSION_REUSE_MAX_AGE_MS || 15 * 60 * 1000));
+
 const shouldReuseFinduitSession = (session) => {
     if (!session?.id) return false;
     if (!isReusableFinduitConsentStatus(session.last_event_status || session.status)) return false;
 
     const redirectUrl = String(session.redirect_url || '').trim();
     if (!redirectUrl) return false;
+
+    const sessionUpdatedAtMs = new Date(session.updated_at || session.created_at || 0).getTime();
+    if (!Number.isFinite(sessionUpdatedAtMs) || (Date.now() - sessionUpdatedAtMs) > FINDUIT_SESSION_REUSE_MAX_AGE_MS) {
+        return false;
+    }
 
     const status = String(session.last_event_status || session.status || '').trim().toUpperCase();
     const hasConsentId = Boolean(String(session.consent_id || '').trim());

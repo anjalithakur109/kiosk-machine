@@ -2346,9 +2346,6 @@ function LoanApplication() {
             showRejectionThankYouAndLogout();
         }
     }, [fetchDetailsCountdown, isBlockingFetchVisible, closePopup, showRejectionThankYouAndLogout]);
-    const triggerAaTimeoutLogout = useEffectEvent(() => {
-        logoutAfterSessionEnd(AA_DATA_TIMEOUT_LOGOUT_MESSAGE, AA_DATA_TIMEOUT_LOGOUT_DELAY_MS, 'info', false);
-    });
     const processMoneyOneIframeReturn = useEffectEvent(() => {
         const iframe = moneyOneIframeRef.current;
         if (!iframe) return false;
@@ -2373,12 +2370,18 @@ function LoanApplication() {
     });
 
     const closeMoneyOneModal = () => {
-        processMoneyOneIframeReturn();
+        const handledReturn = processMoneyOneIframeReturn();
+        const wasAbandoned = !handledReturn && !moneyOneState.consentId && moneyOneState.consentWindowOpen;
         setMoneyOneModal({ open: false, url: '' });
         setMoneyOneState((prev) => ({
             ...prev,
-            consentWindowOpen: false
+            consentWindowOpen: false,
+            status: wasAbandoned ? 'WAITING_FOR_CONSENT' : prev.status
         }));
+        if (wasAbandoned) {
+            stopMoneyonePolling();
+            showPopup('You have closed the Account Aggregator window. Tap "Reopen AA Window" to complete verification.', 'warning');
+        }
     };
     const closeDigilockerModal = () => setDigilockerModal({ open: false, url: '' });
     const closeDigilockerPopupWindow = () => {
@@ -2970,55 +2973,6 @@ function LoanApplication() {
         fetchedData?.aaStatus?.status
     ]);
     useEffect(() => {
-        if (step !== 2) return;
-        if (isAaDecisionReady) return;
-
-        const hasAaJourneyStarted = Boolean(
-            moneyOneState.consentStartedAt
-            || moneyOneState.consentId
-            || moneyOneState.consentHandle
-            || moneyOneState.connecting
-            || moneyOneState.polling
-            || moneyOneState.fetchingData
-            || moneyOneState.consentWindowOpen
-        );
-        const hasPendingDecisionState = isCurrentOfferPendingAa
-            || isAaBankDataPending({
-                aaStatus: fetchedData?.aaStatus,
-                moneyOneState,
-                hasVerifiedAaData
-            });
-        const shouldTrackTimeout = bankVerificationCompleted
-            && hasAaJourneyStarted
-            && hasPendingDecisionState;
-        if (!shouldTrackTimeout) return;
-
-        const consentStartedAtMs = new Date(moneyOneState.consentStartedAt || '').getTime();
-        if (!Number.isFinite(consentStartedAtMs) || consentStartedAtMs <= 0) return;
-
-        const elapsedMs = aaTrackerNow - consentStartedAtMs;
-        if (elapsedMs < AA_PENDING_WAIT_MAX_MS) return;
-
-        triggerAaTimeoutLogout();
-    }, [
-        step,
-        isAaDecisionReady,
-        isCurrentOfferPendingAa,
-        bankVerificationCompleted,
-        moneyOneState,
-        moneyOneState.consentId,
-        moneyOneState.consentHandle,
-        moneyOneState.consentStartedAt,
-        moneyOneState.connecting,
-        moneyOneState.polling,
-        moneyOneState.fetchingData,
-        moneyOneState.consentWindowOpen,
-        fetchedData?.aaStatus,
-        hasVerifiedAaData,
-        aaTrackerNow,
-        triggerAaTimeoutLogout
-    ]);
-    useEffect(() => {
         const hasAaJourneyStarted = Boolean(
             moneyOneState.consentStartedAt
             || moneyOneState.consentId
@@ -3101,7 +3055,7 @@ function LoanApplication() {
             if (!isAaDecisionReady) {
                 showRejectionThankYouAndLogout();
             }
-        }, 10000);
+        }, 15000);
         return () => {
             if (aaTimeoutGraceTimerRef.current) {
                 window.clearTimeout(aaTimeoutGraceTimerRef.current);

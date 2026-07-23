@@ -261,6 +261,14 @@ const normalizeRepaymentLoan = (loan = {}) => {
     const earlyRepaymentInterestDays = Math.max(0, Number(loan.earlyRepaymentInterestDays ?? loan.early_repayment_interest_days ?? 0));
     const minimumInterestDays = Math.max(0, Number(loan.minimumInterestDays ?? loan.minimum_interest_days ?? 0));
     const paymentStatus = String(loan.paymentStatus ?? loan.payment_status ?? '').trim().toUpperCase();
+    // A closed/paid loan owes nothing. This path (repayments feed) otherwise
+    // re-derives interest-till-today + penalty client-side and would resurface a
+    // phantom "Payable Now" (with a Pay button) on a loan already fully paid — even
+    // when the backend correctly returned dueAmount 0.
+    const loanStage = String(loan.stage ?? loan.loanStage ?? '').trim().toUpperCase();
+    const isClosedLoan = loanStage === 'CLOSED'
+        || ['PAID', 'OVERPAID', 'CLOSED'].includes(paymentStatus)
+        || Boolean(loan.closedAt ?? loan.closed_at);
     const disbursedAt = loan.disbursedAt ?? loan.disbursed_at ?? null;
     const repaymentDate = loan.repaymentDate ?? loan.repayment_date ?? loan.dueDate ?? loan.due_date ?? null;
     const dueDate = loan.dueDate ?? loan.due_date ?? loan.repaymentDate ?? loan.repayment_date ?? null;
@@ -279,16 +287,20 @@ const normalizeRepaymentLoan = (loan = {}) => {
     const remainingLockDays = repaymentLocked ? (minimumRepaymentDays - elapsedTenureDays) : 0;
     const elapsedInterestDays = Math.max(0, Math.min(elapsedTenureDays, totalTenureDays || elapsedTenureDays));
     const perDayInterest = totalTenureDays > 0 ? (interestAmount / totalTenureDays) : 0;
-    const accruedInterest = Math.max(0, Math.min(interestAmount, Math.round(perDayInterest * elapsedInterestDays)));
-    const penaltyTotal = Math.max(
-        0,
-        Math.max(
-            Number(loan.penaltyLateInterest ?? loan.penalty_late_interest ?? 0),
-            Number(loan.penaltyAmount ?? loan.penalty_amount ?? 0)
-        )
-    );
-    const computedDueFromElapsed = Math.max(0, sanctionedAmount + accruedInterest + penaltyTotal - totalPaid);
-    const dueAmount = Math.max(0, Math.max(Number(rawDueAmount || 0), computedDueFromElapsed));
+    const accruedInterest = isClosedLoan
+        ? 0
+        : Math.max(0, Math.min(interestAmount, Math.round(perDayInterest * elapsedInterestDays)));
+    const penaltyTotal = isClosedLoan
+        ? 0
+        : Math.max(
+            0,
+            Math.max(
+                Number(loan.penaltyLateInterest ?? loan.penalty_late_interest ?? 0),
+                Number(loan.penaltyAmount ?? loan.penalty_amount ?? 0)
+            )
+        );
+    const computedDueFromElapsed = isClosedLoan ? 0 : Math.max(0, sanctionedAmount + accruedInterest + penaltyTotal - totalPaid);
+    const dueAmount = isClosedLoan ? 0 : Math.max(0, Math.max(Number(rawDueAmount || 0), computedDueFromElapsed));
 
     return {
         ...loan,
@@ -301,9 +313,9 @@ const normalizeRepaymentLoan = (loan = {}) => {
         sanctionedAmount,
         disbursedAmount: Math.max(0, Number(loan.disbursedAmount ?? loan.finalDisbursement ?? loan.final_disbursement ?? sanctionedAmount)),
         totalRepaymentAmount,
-        baseRepaymentDue,
-        collectionDueAmount,
-        penaltyLateInterest: Math.max(0, Number(loan.penaltyLateInterest ?? loan.penalty_late_interest ?? 0)),
+        baseRepaymentDue: isClosedLoan ? 0 : baseRepaymentDue,
+        collectionDueAmount: isClosedLoan ? 0 : collectionDueAmount,
+        penaltyLateInterest: isClosedLoan ? 0 : Math.max(0, Number(loan.penaltyLateInterest ?? loan.penalty_late_interest ?? 0)),
         earlyRepaymentInterestDays,
         minimumInterestDays,
         totalPaid,
@@ -322,7 +334,7 @@ const normalizeRepaymentLoan = (loan = {}) => {
         chargesOutstanding: Math.max(0, Number(loan.chargesOutstanding ?? loan.charges_outstanding ?? 0)),
         interestAmount,
         accruedInterest,
-        penaltyAmount: Math.max(0, Number(loan.penaltyAmount ?? loan.penalty_amount ?? 0)),
+        penaltyAmount: isClosedLoan ? 0 : Math.max(0, Number(loan.penaltyAmount ?? loan.penalty_amount ?? 0)),
         latestPaymentAt: loan.latestPaymentAt ?? loan.lastPaymentAt ?? loan.latest_payment_at ?? loan.last_payment_at ?? null,
         paymentStatus: paymentStatus || (overpaidAmount > 0 ? 'OVERPAID' : dueAmount > 0 ? 'PENDING' : 'PAID'),
         totalTenureDays,

@@ -630,18 +630,24 @@ function analyzeAaSalaryTransactions(transactions = [], options = {}) {
     }
   }
 
-  // Phase 3 — recurring-credit fallback. When neither the declared-employer hint
-  // nor the keyword/company detection found a salary, a stable recurring monthly
-  // credit is still salary. This catches pay routed through a payroll/EOR
-  // intermediary whose payer name differs from the employer the applicant declared
-  // (e.g. declared "fusepay", paid by "REMOTETE RATNAKAR" over IMPS). Conservative:
-  // groups by source, needs a stable amount across >= MIN_RECURRING_SALARY_MONTHS
-  // months (findBestStableMonthlyWindow enforces the amount stability + cadence),
-  // and still excludes genuine non-salary credits — just not on the payment rail.
-  if (!bestGroup) {
+  // Phase 3 — declared-income corroboration fallback. When neither the employer-name
+  // hint nor keyword/company detection matched, a stable recurring monthly credit is
+  // treated as salary ONLY when it corroborates the income level the applicant
+  // themselves declared (hintSalaryBracket). This recovers salary routed through a
+  // payroll/EOR whose payer name differs from the declared employer (e.g. declared
+  // "fusepay", paid by "REMOTETE RATNAKAR" over IMPS) WITHOUT auto-verifying unrelated
+  // recurring credits: rent, family support and freelance retainers fall outside the
+  // declared salary bracket and are ignored. With no declared bracket nothing is
+  // inferred here — a false negative is safe, a false positive is not.
+  if (!bestGroup && hintSalaryBracket && hintSalaryBracket.min) {
+    const bracketMin = Math.floor(hintSalaryBracket.min * 0.75)
+    const bracketMax = hintSalaryBracket.max ? Math.ceil(hintSalaryBracket.max * 1.35) : null
+    const inDeclaredBracket = (txn) =>
+      txn.amount >= bracketMin && (bracketMax == null || txn.amount <= bracketMax)
+
     const recurringGroups = new Map()
     for (const txn of normalizedTransactions) {
-      if (txn.amount < MIN_SALARY_CREDIT_AMOUNT) continue
+      if (!inDeclaredBracket(txn)) continue
       if (isDefinitelyNonSalaryCredit(`${txn.counterParty} ${txn.narration} ${txn.classification}`)) continue
       const sourceKey = normalizeSalarySourceText(txn.sourceLabel)
         || normalizeSalarySourceText(txn.counterParty)

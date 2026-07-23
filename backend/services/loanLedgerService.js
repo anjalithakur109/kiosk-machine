@@ -19,7 +19,8 @@ function computeReducingBalanceOutstanding({
   ratePercent,
   tenureDays,
   disbursedAt,
-  penaltyPayable = 0,
+  dueAt = null,
+  penaltyRatePerDay = 0,
   paymentEvents = [],
   asOfAt = new Date()
 }) {
@@ -30,10 +31,10 @@ function computeReducingBalanceOutstanding({
   const principalAmt = toNum(principal)
   const dailyRatePercent = toNum(ratePercent) / 100
   const tenureDaysNum = toNum(tenureDays)
+  const penaltyRate = Math.max(0, toNum(penaltyRatePerDay))
   const totalInterest = (principalAmt > 0 && dailyRatePercent > 0 && tenureDaysNum > 0)
     ? Number((principalAmt * dailyRatePercent * tenureDaysNum).toFixed(2))
     : 0
-  const penaltyPayableAmt = Math.max(0, toNum(penaltyPayable))
   const toDate = (value) => {
     if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value
     const parsed = new Date(value)
@@ -41,6 +42,7 @@ function computeReducingBalanceOutstanding({
   }
   const disbursalDate = toDate(disbursedAt)
   const asOfDate = toDate(asOfAt) || new Date()
+  const dueDate = toDate(dueAt)
   const toIstDayStartMs = (date) => {
     const ist = new Date(date.getTime() + (330 * 60000))
     return Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate())
@@ -53,45 +55,63 @@ function computeReducingBalanceOutstanding({
   const totalEventAmount = events.reduce((sum, event) => sum + event.amount, 0)
 
   if (!disbursalDate || dailyRatePercent <= 0 || principalAmt <= 0) {
-    const penaltyReceived = Math.min(penaltyPayableAmt, totalEventAmount)
-    const remainder = Math.max(0, totalEventAmount - penaltyReceived)
-    const interestReceived = Math.min(totalInterest, remainder)
-    const principalReceived = Math.max(0, remainder - interestReceived)
-    return { totalInterest, principal: principalAmt, interestReceived, principalReceived, penaltyReceived, interestAccrued: interestReceived }
+    const interestReceived = Math.min(totalInterest, totalEventAmount)
+    const principalReceived = Math.max(0, totalEventAmount - interestReceived)
+    return { totalInterest, principal: principalAmt, interestReceived, principalReceived, penaltyReceived: 0, interestAccrued: interestReceived, penaltyAccrued: 0 }
   }
 
+  // Penalty for being past due accrues INSIDE the day-by-day walk on the principal
+  // still actually outstanding at that point (runningPrincipal) — not as a flat
+  // sanctionedAmount * rate * daysPastDue liability computed purely from calendar
+  // dates. A loan settled on/before its due date has runningPrincipal 0 by the
+  // time the due date arrives, so it never accrues penalty no matter how many
+  // calendar days have since passed. Mirrors computeReducingBalanceLedger (used
+  // for the customer-facing repayment breakdown) so both agree.
+  const dueMs = dueDate ? toIstDayStartMs(dueDate) : null
+
   let runningPrincipal = principalAmt
-  let penaltyRemaining = penaltyPayableAmt
   let cursorMs = toIstDayStartMs(disbursalDate)
   let accruedInterest = 0
+  let accruedPenalty = 0
   let interestReceived = 0
   let principalReceived = 0
   let penaltyReceived = 0
   const asOfMs = toIstDayStartMs(asOfDate)
 
+  const daysBetween = (fromMs, toMs) => Math.max(0, Math.floor((toMs - fromMs) / 86400000))
+  const accrueBetween = (fromMs, toMs) => {
+    if (toMs <= fromMs || runningPrincipal <= 0) return
+    const interestUntilMs = dueMs != null ? Math.min(toMs, dueMs) : toMs
+    const interestDays = daysBetween(fromMs, interestUntilMs)
+    if (interestDays > 0) accruedInterest += runningPrincipal * dailyRatePercent * interestDays
+    if (dueMs != null && penaltyRate > 0) {
+      const penaltyDays = daysBetween(Math.max(fromMs, dueMs), toMs)
+      if (penaltyDays > 0) accruedPenalty += runningPrincipal * penaltyRate * penaltyDays
+    }
+  }
+
   for (const event of events) {
     const eventMs = toIstDayStartMs(event.at)
     if (eventMs > asOfMs) break
-    const days = Math.max(0, Math.floor((eventMs - cursorMs) / 86400000))
-    accruedInterest += runningPrincipal * dailyRatePercent * days
+    accrueBetween(cursorMs, eventMs)
 
+    // Oldest charge first: penalty, then interest, and whatever is left reduces principal.
     let usableAmount = event.amount
-    if (penaltyRemaining > 0) {
-      const penaltyPortion = Math.min(penaltyRemaining, usableAmount)
-      penaltyReceived += penaltyPortion
-      penaltyRemaining -= penaltyPortion
-      usableAmount -= penaltyPortion
-    }
+    const penaltyOwed = Math.max(0, accruedPenalty - penaltyReceived)
+    const penaltyPortion = Math.min(penaltyOwed, usableAmount)
+    penaltyReceived += penaltyPortion
+    usableAmount -= penaltyPortion
+
     const interestOwed = Math.max(0, accruedInterest - interestReceived)
     const interestPortion = Math.min(interestOwed, usableAmount)
-    const principalPortion = Math.max(0, usableAmount - interestPortion)
     interestReceived += interestPortion
-    principalReceived += principalPortion
-    runningPrincipal = Math.max(0, runningPrincipal - principalPortion)
+    usableAmount -= interestPortion
+
+    principalReceived += usableAmount
+    runningPrincipal = Math.max(0, runningPrincipal - usableAmount)
     cursorMs = eventMs
   }
-  const finalDays = Math.max(0, Math.floor((asOfMs - cursorMs) / 86400000))
-  accruedInterest += runningPrincipal * dailyRatePercent * finalDays
+  accrueBetween(cursorMs, asOfMs)
   accruedInterest = Math.min(totalInterest, accruedInterest)
 
   return {
@@ -100,7 +120,8 @@ function computeReducingBalanceOutstanding({
     interestReceived: Number(interestReceived.toFixed(2)),
     principalReceived: Number(principalReceived.toFixed(2)),
     penaltyReceived: Number(penaltyReceived.toFixed(2)),
-    interestAccrued: Number(accruedInterest.toFixed(2))
+    interestAccrued: Number(accruedInterest.toFixed(2)),
+    penaltyAccrued: Number(accruedPenalty.toFixed(2))
   }
 }
 
@@ -670,15 +691,25 @@ function createLoanLedgerService({
     const sanctionedAmount = safeNumber(loan.sanctioned_amount)
     const totalPaid = ledgerSnapshot ? safeNumber(ledgerSnapshot.totalPaid) : 0
     const repaymentDate = loan.repayment_date || null
+    // Calendar days-past-due, kept for display/bucket-code purposes only. The amount
+    // actually owed no longer derives from this directly (see below).
     const daysPastDue = calculateDaysPastDue(repaymentDate)
-    const lateInterestAccrued = daysPastDue > 0
-      ? Math.round(sanctionedAmount * safeNumber(defaultPenalInterestRate) * daysPastDue)
-      : 0
 
-    // Reducing-balance, payment-date-aware interest accrual (see computeReducingBalanceOutstanding
-    // above) — replaces the old flat "sanctioned_amount + total_interest_charge is always fully
-    // due" assumption, which left a small "due" balance forever on any early/same-day repayment
-    // (interest for days that hadn't happened yet was still being counted as owed).
+    // Reducing-balance, payment-date-aware interest AND penalty accrual (see
+    // computeReducingBalanceOutstanding above) — replaces the old flat "sanctioned_amount
+    // + total_interest_charge is always fully due" assumption, which left a small "due"
+    // balance forever on any early/same-day repayment (interest for days that hadn't
+    // happened yet was still being counted as owed).
+    //
+    // Penalty in particular used to be a flat sanctionedAmount * rate * daysPastDue
+    // liability computed purely from calendar dates, blind to whether the loan was
+    // still actually outstanding — so a loan paid off same-day, well before its due
+    // date, still accrued "10 days past due" penalty from today's date and got
+    // collected against that same-day payment, permanently leaving a phantom few
+    // rupees "due" and payment_status stuck at PARTIAL. Penalty is now accrued inside
+    // the day-by-day walk on the principal actually still outstanding, so it is zero
+    // for any loan settled on or before its due date, however many calendar days have
+    // since passed.
     const paymentEventRows = await db.query(
       `SELECT amount, created_at
        FROM loan_ledger_entries
@@ -693,10 +724,12 @@ function createLoanLedgerService({
       ratePercent: loan.interest_rate,
       tenureDays: loan.tenure_days,
       disbursedAt: loan.disbursed_at,
-      penaltyPayable: lateInterestAccrued,
+      dueAt: safeDateFromRepaymentDate(repaymentDate),
+      penaltyRatePerDay: safeNumber(defaultPenalInterestRate),
       paymentEvents: paymentEventRows.map((row) => ({ at: row.created_at, amount: row.amount })),
       asOfAt: new Date()
     })
+    const lateInterestAccrued = reducingBalance.penaltyAccrued
     // Fall back to the DB's stored total_interest_charge when the loan has no rate on file
     // (e.g. legacy records), rather than silently treating interest as zero.
     const totalInterestCharge = reducingBalance.totalInterest > 0

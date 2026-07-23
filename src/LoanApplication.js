@@ -178,7 +178,7 @@ const escapeSanctionHtml = (value) => String(value || '')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
-const formatSanctionAmount = (amount) => `₹${Math.round(Number(amount || 0)).toLocaleString('en-IN')}`;
+const formatSanctionAmount = (amount) => `₹${Number(amount || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 const DEFAULT_LOAN_PRINCIPAL_AMOUNT = Number(process.env.REACT_APP_MIN_LOAN_AMOUNT || 10);
 const OFFER_DETAILS_PREVIEW_MAX_AMOUNT = 100000;
 
@@ -246,7 +246,7 @@ const patchSanctionLetterHtmlAmounts = (html, {
     const sourceHtml = String(html || '').trim();
     if (!sourceHtml) return '';
 
-    const formatPlainAmount = (amount) => Math.round(Number(amount || 0)).toLocaleString('en-IN');
+    const formatPlainAmount = (amount) => Number(amount || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
     const totalFeesAmount = Number(processingFee || 0) + Number(gstAmount || 0);
     const isBrowserDomAvailable = typeof document !== 'undefined' && typeof document.createElement === 'function';
 
@@ -5119,7 +5119,8 @@ function LoanApplication() {
                 customerName: customerNameForLoan,
                 customerAddress: fetchedData?.panAddress || '',
                 dateOfBirth: fetchedData?.dob || '',
-                kioskId: localStorage.getItem('kiosk_id') || null
+                kioskId: localStorage.getItem('kiosk_id') || null,
+                selfieUrl: selfieUrl
             })
         });
         const journeyData = await journeyResponse.json();

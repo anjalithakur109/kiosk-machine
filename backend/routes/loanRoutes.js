@@ -16,6 +16,7 @@ const { createBankTransferService } = require('../services/bankTransferService')
 function registerLoanRoutes(app, deps) {
   const {
     db,
+    promoteSelfieToPermanentStorage,
     formatPayuAmount,
     buildPayuHash,
     verifyPayuResponseHash,
@@ -481,11 +482,23 @@ function registerLoanRoutes(app, deps) {
       : (allowCollectionPenalty
         ? Math.max(baseRepaymentDue, collectionOutstanding)
         : baseRepaymentDue)
-    const penaltyLateInterest = Math.max(0, calculatedDueAmount - baseRepaymentDue)
-    const overpaidAmount = Math.max(0, totalPaid - calculatedDueAmount)
-    const dueAmount = overpaidAmount > 0
+    // A loan the backend has already closed owes nothing. Early payoff settles under
+    // reducing-balance interest, but totalRepaymentAmount here is the nominal full-tenure
+    // figure — without this guard a same-day/early payoff resurfaces a phantom residual
+    // (e.g. 11.20 nominal − 10.00 paid = 1.20 "due") on an account that is actually paid.
+    // Closure (payment_status, closed_at, or stage) is authoritative: due = 0.
+    const isLoanClosed =
+      ['PAID', 'OVERPAID', 'CLOSED'].includes(
+        String(loan.payment_status || loan.paymentStatus || '').trim().toUpperCase()
+      )
+      || Boolean(toNullableText(loan.closed_at) || toNullableText(loan.closedAt))
+      || String(loan.stage || '').trim().toUpperCase() === 'CLOSED'
+
+    const penaltyLateInterest = isLoanClosed ? 0 : Math.max(0, calculatedDueAmount - baseRepaymentDue)
+    const overpaidAmount = isLoanClosed ? 0 : Math.max(0, totalPaid - calculatedDueAmount)
+    const dueAmount = isLoanClosed
       ? 0
-      : calculatedDueAmount
+      : (overpaidAmount > 0 ? 0 : calculatedDueAmount)
 
     return {
       sanctionedAmount,
@@ -1788,16 +1801,17 @@ function registerLoanRoutes(app, deps) {
   const refreshLoanOperationalState = async (loanId) => loanLedgerService.syncLoanOperationalState(loanId)
   const loadLoanLedgerSnapshot = async (loanId) => loanLedgerService.loadLedgerSnapshot(loanId)
 
-  const markLoanAsDisbursed = async ({ loan, loanId, productId, amount, referenceId, context = 'manual', utrNumber = null, bankTransferStatus = null, bankTransferReference = null }) => {
+  const markLoanAsDisbursed = async ({ loan, loanId, productId, amount, referenceId, context = 'manual', utrNumber = null, bankTransferStatus = null, bankTransferReference = null, bankTransferProvider = null }) => {
     let updateResult = await db.execute(
       `UPDATE loan_journeys
        SET stage = 'DISBURSED',
            disbursed_at = COALESCE(disbursed_at, NOW()),
            utr_number = COALESCE(utr_number, ?),
            bank_transfer_status = COALESCE(bank_transfer_status, ?),
-           bank_transfer_reference = COALESCE(bank_transfer_reference, ?)
+           bank_transfer_reference = COALESCE(bank_transfer_reference, ?),
+           bank_transfer_provider = COALESCE(bank_transfer_provider, ?)
        WHERE loan_id = ?`,
-      [utrNumber || null, bankTransferStatus || null, bankTransferReference || null, loanId]
+      [utrNumber || null, bankTransferStatus || null, bankTransferReference || null, bankTransferProvider || null, loanId]
     )
     if (!Number(updateResult?.affectedRows || 0)) {
       await upsertLoanJourneyFromCollectionCase(loanId)
@@ -1807,9 +1821,10 @@ function registerLoanRoutes(app, deps) {
              disbursed_at = COALESCE(disbursed_at, NOW()),
              utr_number = COALESCE(utr_number, ?),
              bank_transfer_status = COALESCE(bank_transfer_status, ?),
-             bank_transfer_reference = COALESCE(bank_transfer_reference, ?)
+             bank_transfer_reference = COALESCE(bank_transfer_reference, ?),
+             bank_transfer_provider = COALESCE(bank_transfer_provider, ?)
          WHERE loan_id = ?`,
-        [utrNumber || null, bankTransferStatus || null, bankTransferReference || null, loanId]
+        [utrNumber || null, bankTransferStatus || null, bankTransferReference || null, bankTransferProvider || null, loanId]
       )
     }
     await refreshLoanOperationalState(loanId)
@@ -2577,6 +2592,7 @@ function registerLoanRoutes(app, deps) {
     const userId = req.body?.userId ? Number(req.body.userId) : null
     const mobile = String(req.body?.mobile || '').trim()
     const requestEmail = String(req.body?.email || '').trim().toLowerCase()
+    const selfieUrl = String(req.body?.selfieUrl || '').trim()
     const panNumber = normalizePan(req.body?.panNumber || '')
     const initiatedAtKioskId = await resolveKioskId(req.body?.kioskId || null).catch(() => null)
     const aadhaarRequestId = String(req.body?.aadhaarRequestId || '').trim()
@@ -2950,6 +2966,14 @@ function registerLoanRoutes(app, deps) {
         userId: Number.isFinite(userId) ? userId : null,
         generatedSource: 'JOURNEY_HTML'
       })
+
+      if (selfieUrl && promoteSelfieToPermanentStorage) {
+        await promoteSelfieToPermanentStorage({
+          selfieUrl,
+          mobile,
+          userId: Number.isFinite(userId) ? userId : null
+        })
+      }
 
       await logJourneyStepEvent({
         userId,
@@ -4081,7 +4105,8 @@ function registerLoanRoutes(app, deps) {
         context: bankTransferResult.status === 'SKIPPED' ? 'manual' : 'bank_transfer',
         utrNumber: bankTransferResult.providerReference || null,
         bankTransferStatus: bankTransferResult.status || null,
-        bankTransferReference: bankTransferResult.transferReference || null
+        bankTransferReference: bankTransferResult.transferReference || null,
+        bankTransferProvider: bankTransferResult.provider || null
       })
 
       if (bankTransferResult.status === 'PROCESSING') {

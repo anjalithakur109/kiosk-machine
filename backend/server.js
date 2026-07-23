@@ -5858,6 +5858,7 @@ async function ensureLoanJourneysTable() {
     await ensureTableColumn('loan_journeys', 'utr_number', 'VARCHAR(100) NULL');
     await ensureTableColumn('loan_journeys', 'bank_transfer_status', 'VARCHAR(32) NULL');
     await ensureTableColumn('loan_journeys', 'bank_transfer_reference', 'VARCHAR(100) NULL');
+    await ensureTableColumn('loan_journeys', 'bank_transfer_provider', 'VARCHAR(16) NULL');
 
     await db.execute(
         `DELETE lj
@@ -8252,7 +8253,7 @@ function inferContentTypeFromUrl(fileUrl = '', fallback = 'image/png') {
     return fallback;
 }
 
-async function promoteSelfieToPermanentStorage({ selfieUrl = '', mobile = '', userId = null } = {}) {
+async function promoteSelfieToPermanentStorage({ selfieUrl = '', mobile = '', userId = null, applicationId = null } = {}) {
     const normalizedSelfieUrl = String(selfieUrl || '').trim();
     if (!normalizedSelfieUrl) {
         return { finalUrl: '', promoted: false };
@@ -8290,6 +8291,13 @@ async function promoteSelfieToPermanentStorage({ selfieUrl = '', mobile = '', us
         if (!hasProfilePic) {
             await db.execute('UPDATE users SET profile_pic_url = ? WHERE id = ?', [promotedUrl, userId]);
         }
+    }
+    
+    if (applicationId) {
+        await db.execute(
+            'INSERT INTO documents (application_id, document_type, file_path) VALUES (?, ?, ?)',
+            [applicationId, 'LIVE_PHOTO', promotedUrl]
+        );
     }
 
     return { finalUrl: promotedUrl, promoted: true };
@@ -11340,6 +11348,7 @@ registerEligibilityRoutes(app, {
 
 registerLoanRoutes(app, {
     db,
+    promoteSelfieToPermanentStorage,
     formatPayuAmount,
     buildPayuHash,
     verifyPayuResponseHash,

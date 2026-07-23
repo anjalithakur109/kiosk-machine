@@ -495,7 +495,14 @@ function registerLoanRoutes(app, deps) {
       || String(loan.stage || '').trim().toUpperCase() === 'CLOSED'
 
     const penaltyLateInterest = isLoanClosed ? 0 : Math.max(0, calculatedDueAmount - baseRepaymentDue)
-    const overpaidAmount = isLoanClosed ? 0 : Math.max(0, totalPaid - calculatedDueAmount)
+    // Overpaid must compare totalPaid against the GROSS amount owed (totalRepaymentAmount),
+    // not against calculatedDueAmount -- calculatedDueAmount is already net of totalPaid
+    // (baseRepaymentDue = totalRepaymentAmount - totalPaid), so subtracting totalPaid from
+    // it a second time computed totalPaid - (totalRepaymentAmount - totalPaid), i.e.
+    // 2*totalPaid - totalRepaymentAmount. That falsely flagged "overpaid" (and zeroed
+    // dueAmount) for ANY loan more than half paid off -- e.g. paid 8 of 11 registered as
+    // "overpaid by 5" instead of the ~3 genuinely still due.
+    const overpaidAmount = isLoanClosed ? 0 : Math.max(0, totalPaid - totalRepaymentAmount)
     const dueAmount = isLoanClosed
       ? 0
       : (overpaidAmount > 0 ? 0 : calculatedDueAmount)

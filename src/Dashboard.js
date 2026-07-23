@@ -1192,7 +1192,10 @@ function Dashboard() {
     };
 
     const handleApplyLoan = () => {
-        if (hasDisbursedLoan || activeLoanCount > 0) {
+        // Gate on an OUTSTANDING (unpaid) loan, not just any loan in the repayment
+        // feed — a fully paid/closed loan still appears here (with dueAmount 0) so
+        // the borrower can see its history, and must not block a new application.
+        if (outstandingLoanCount > 0) {
             setActiveTab('repayment');
             setSupportToast({
                 show: true,

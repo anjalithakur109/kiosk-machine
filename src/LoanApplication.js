@@ -2211,6 +2211,11 @@ function LoanApplication() {
     const borrowerSignatureStepRef = useRef(step);
     const profileStepFetchRef = useRef(false);
     const bankStepSyncRef = useRef(false);
+    // Tracks the terminal (closed/paid) prior loan id we've already reset-to-step-1
+    // for, so that reset only fires once per stale reference instead of on every
+    // background refreshUserData call (step change, window focus) while the user
+    // is progressing through a brand-new application — see isTerminalJourney below.
+    const terminalJourneyResetHandledIdRef = useRef('');
     const accountFieldRef = useRef(null);
     const ifscFieldRef = useRef(null);
     const expectedAccountLast4Candidates = getExpectedAccountLast4Candidates({
@@ -3362,7 +3367,16 @@ function LoanApplication() {
                     showRejectionThankYouAndLogout();
                     return nextFetchedData;
                 }
-                if (isTerminalJourney) {
+                // Only reset once per distinct terminal (closed/paid) loan id. Without this
+                // guard, every background refreshUserData call (step change, window focus —
+                // e.g. right after landing on the Account Aggregator step) re-fetches the SAME
+                // stale terminal loan reference from the backend (a fresh loan_journey row for
+                // the NEW application isn't created until later steps), re-derives
+                // isTerminalJourney === true, and bounces the user back to step 1 every time —
+                // discarding an in-progress new application (e.g. right as the AA iframe was
+                // about to launch).
+                if (isTerminalJourney && terminalJourneyResetHandledIdRef.current !== latestLoanJourneyId) {
+                    terminalJourneyResetHandledIdRef.current = latestLoanJourneyId;
                     const completionKey = getJourneyCompletionStorageKey(mobile);
                     if (completionKey) {
                         try {

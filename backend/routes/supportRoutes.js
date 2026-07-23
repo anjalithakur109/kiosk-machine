@@ -403,6 +403,10 @@ function getDateValueMs(value) {
   return Number.isFinite(epoch) ? epoch : 0
 }
 
+// A session/consent that ended in one of these states is done — unsuccessfully —
+// not "still pending." Shared by buildAaStatusPayload's phase classification.
+const AA_TERMINAL_FAILURE_STATUSES = new Set(['FAILED', 'REJECTED', 'EXPIRED', 'DENIED', 'REVOKED', 'CANCELLED'])
+
 function isStaleAaPreConsentSession(session) {
   if (!session || typeof session !== 'object') return false
 
@@ -535,6 +539,16 @@ async function buildAaStatusPayload({
     helperMessage = fiAttempted
       ? 'Consent is active. Waiting for usable CAMS financial data to arrive.'
       : 'Consent is active. CAMS financial data should appear shortly.'
+  } else if (AA_TERMINAL_FAILURE_STATUSES.has(sessionStatus)) {
+    // A session that reached a terminal failure must NOT fall into the generic
+    // "pending" branch below just because it still carries a consent_id/handle —
+    // that consent_id belongs to a dead attempt. Reporting PENDING here trapped
+    // the frontend polling loop forever (it looked like verification was still in
+    // progress) and blocked a fresh consent/iframe from ever being started.
+    phase = 'FAILED'
+    label = 'Failed'
+    tone = 'error'
+    helperMessage = 'The previous CAMS verification attempt did not complete. Please try again.'
   } else if (simpleStatus === SIMPLE_AA_STATUS.PENDING || effectiveMoneyoneSession?.consent_id || effectiveMoneyoneSession?.consent_handle || effectiveMoneyoneSession?.session_id) {
     phase = 'PENDING'
     label = 'Pending'

@@ -899,6 +899,11 @@ const hasConfirmedAaConsentSignal = (aaStatus = null) => {
     return Boolean(String(aaStatus?.consentId || '').trim());
 };
 
+// A session/consent that ended in one of these states is done - unsuccessfully -
+// not "still pending." Mirrors backend/routes/supportRoutes.js's
+// AA_TERMINAL_FAILURE_STATUSES so both sides agree on what "stale" means.
+const AA_TERMINAL_FAILURE_STATUSES = ['FAILED', 'REJECTED', 'EXPIRED', 'DENIED', 'REVOKED', 'CANCELLED'];
+
 const shouldResetStaleAaSession = ({ aaStatus = null, camsProfile = null, moneyOneState = null }) => {
     const consentStatus = String(
         moneyOneState?.status ||
@@ -910,10 +915,15 @@ const shouldResetStaleAaSession = ({ aaStatus = null, camsProfile = null, moneyO
     const hasAccounts = Array.isArray(moneyOneState?.accounts) && moneyOneState.accounts.length > 0;
     const hasFreshProfile = isWithinLast24Hours(camsProfile?.createdAt);
 
-    return !hasFreshProfile
-        && !hasAccounts
-        && !consentId
-        && consentStatus === 'PENDING';
+    if (hasFreshProfile || hasAccounts) return false;
+
+    // A terminally-failed session is stale regardless of whether a consentId is
+    // still attached to it - that consentId belongs to a dead attempt and must not
+    // keep blocking a fresh one from starting (it otherwise looks, forever, like
+    // verification is still "in progress").
+    if (AA_TERMINAL_FAILURE_STATUSES.includes(consentStatus)) return true;
+
+    return !consentId && consentStatus === 'PENDING';
 };
 
 const isAaBankDataPending = ({ aaStatus = null, moneyOneState = null, hasVerifiedAaData = false } = {}) => {
@@ -926,6 +936,15 @@ const isAaBankDataPending = ({ aaStatus = null, moneyOneState = null, hasVerifie
         ''
     ).trim().toUpperCase();
     const backendPhase = String(aaStatus?.phase || '').trim().toUpperCase();
+    // Defense in depth alongside shouldResetStaleAaSession: if we already know the
+    // backend's consent/session outcome was a terminal failure, a merely-present
+    // moneyOneState.consentId (e.g. hydrated before the reset ran) must not, on its
+    // own, count as "still pending" - that would trap the UI in an endless wait
+    // loader for a consent that's already dead. Live in-flight flags (connecting /
+    // polling / fetchingData) are NOT gated by this - those reflect an operation
+    // happening right now in this session, regardless of any stale backend snapshot.
+    const isKnownTerminalFailure = AA_TERMINAL_FAILURE_STATUSES.includes(backendStatus)
+        || AA_TERMINAL_FAILURE_STATUSES.includes(backendPhase);
 
     return [
         'PENDING',
@@ -941,7 +960,7 @@ const isAaBankDataPending = ({ aaStatus = null, moneyOneState = null, hasVerifie
         || Boolean(moneyOneState?.connecting)
         || Boolean(moneyOneState?.polling)
         || Boolean(moneyOneState?.fetchingData)
-        || Boolean(moneyOneState?.consentId);
+        || (Boolean(moneyOneState?.consentId) && !isKnownTerminalFailure);
 };
 
 const buildDemoLoanJourney = ({ fetchedData, storedUser, principal, tenureDays }) => {

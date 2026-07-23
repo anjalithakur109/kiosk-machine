@@ -245,6 +245,39 @@ function isLikelyNonSalaryCredit(text = '') {
   return nonSalaryPatterns.some((pattern) => pattern.test(normalized))
 }
 
+// A stable recurring monthly credit is treated as salary even when its source name
+// matches neither the declared employer nor a company suffix (see the recurring
+// fallback in analyzeAaSalaryTransactions). At least this many stable monthly
+// credits from the same source are required, to keep the fallback conservative.
+const MIN_RECURRING_SALARY_MONTHS = 3
+
+// Rail-agnostic non-salary filter used ONLY by the recurring fallback. Salary is
+// routinely paid over IMPS/UPI/NEFT and the AA narration almost always embeds the
+// rail (e.g. "IMPS/P2A/.../EMPLOYER/..."), so the rail alone is NOT evidence of
+// non-salary — isLikelyNonSalaryCredit wrongly rejects those. Everything else it
+// rejects (refund, reversal, interest, rent, self-transfer, ATM, sweep, FD…) still
+// applies here. The existing isLikelyNonSalaryCredit is left untouched so the
+// keyword/company detection paths behave exactly as before.
+function isDefinitelyNonSalaryCredit(text = '') {
+  const normalized = String(text || '').toLowerCase()
+  const nonSalaryPatterns = [
+    /\bcash\b/,
+    /\batm\b/,
+    /\binterest\b/,
+    /\brefund\b/,
+    /\breversal\b/,
+    /\bchargeback\b/,
+    /\bwallet\b/,
+    /\bself\b/,
+    /\bown account\b/,
+    /\bsweep\b/,
+    /\bfd\b/,
+    /\bmaturity\b/,
+    /\brent\b/
+  ]
+  return nonSalaryPatterns.some((pattern) => pattern.test(normalized))
+}
+
 function amountVarianceRatio(values = []) {
   if (!Array.isArray(values) || !values.length) return Number.POSITIVE_INFINITY
   const min = Math.min(...values)
@@ -594,6 +627,54 @@ function analyzeAaSalaryTransactions(transactions = [], options = {}) {
       )
     ) {
       bestGroup = candidate
+    }
+  }
+
+  // Phase 3 — recurring-credit fallback. When neither the declared-employer hint
+  // nor the keyword/company detection found a salary, a stable recurring monthly
+  // credit is still salary. This catches pay routed through a payroll/EOR
+  // intermediary whose payer name differs from the employer the applicant declared
+  // (e.g. declared "fusepay", paid by "REMOTETE RATNAKAR" over IMPS). Conservative:
+  // groups by source, needs a stable amount across >= MIN_RECURRING_SALARY_MONTHS
+  // months (findBestStableMonthlyWindow enforces the amount stability + cadence),
+  // and still excludes genuine non-salary credits — just not on the payment rail.
+  if (!bestGroup) {
+    const recurringGroups = new Map()
+    for (const txn of normalizedTransactions) {
+      if (txn.amount < MIN_SALARY_CREDIT_AMOUNT) continue
+      if (isDefinitelyNonSalaryCredit(`${txn.counterParty} ${txn.narration} ${txn.classification}`)) continue
+      const sourceKey = normalizeSalarySourceText(txn.sourceLabel)
+        || normalizeSalarySourceText(txn.counterParty)
+        || normalizeSalarySourceText(txn.narration)
+      if (!sourceKey) continue
+      const current = recurringGroups.get(sourceKey) || []
+      current.push(txn)
+      recurringGroups.set(sourceKey, current)
+    }
+
+    for (const [sourceKey, items] of recurringGroups.entries()) {
+      const stableWindow = findBestStableMonthlyWindow(items, preferredWindowMonths, maxVarianceRatio)
+      if (!stableWindow || stableWindow.monthsCount < MIN_RECURRING_SALARY_MONTHS) continue
+
+      const candidate = {
+        sourceKey,
+        items: stableWindow.entries.map((entry) => entry.txn),
+        monthsCount: stableWindow.monthsCount,
+        windowMonths: stableWindow.windowMonths || stableWindow.monthsCount,
+        averageAmount: stableWindow.averageAmount,
+        hasSalaryKeyword: false,
+        hasCompanyLikeSource: false,
+        hasStableMonthlyCredits: true,
+        latestMonthIndex: stableWindow.latestMonthIndex
+      }
+
+      if (
+        !bestGroup
+        || candidate.windowMonths > bestGroup.windowMonths
+        || (candidate.windowMonths === bestGroup.windowMonths && candidate.averageAmount > bestGroup.averageAmount)
+      ) {
+        bestGroup = candidate
+      }
     }
   }
 

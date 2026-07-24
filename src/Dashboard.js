@@ -1883,8 +1883,8 @@ function Dashboard() {
                                             <div className="repayment-metric-card">
                                                 <span>
                                                     {isHindi
-                                                        ? `आज तक का ब्याज (${loan.elapsedTenureDays} दिन)`
-                                                        : `Interest till today (${loan.elapsedTenureDays} days)`}
+                                                        ? `आज तक का ब्याज`
+                                                        : `Interest till today`}
                                                 </span>
                                                 <strong>{formatCurrencyAmount(loan.accruedInterest ?? 0)}</strong>
                                             </div>

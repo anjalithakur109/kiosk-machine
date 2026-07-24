@@ -275,21 +275,34 @@ const normalizeRepaymentLoan = (loan = {}) => {
     const disbursedDateObj = parseValidDate(disbursedAt);
     const dueDateObj = parseValidDate(dueDate || repaymentDate);
     const explicitTenureDays = Math.max(0, Number(loan.tenureDays ?? loan.tenure_days ?? loan.collectionTenureDays ?? loan.collection_tenure_days ?? 0));
+    // +1 for inclusive counting (both disbursal and due date) — aligned with backend
     const derivedTenureDays = (disbursedDateObj && dueDateObj)
-        ? Math.max(1, Math.ceil((startOfDay(dueDateObj) - startOfDay(disbursedDateObj)) / MS_PER_DAY))
+        ? Math.max(1, Math.ceil((startOfDay(dueDateObj) - startOfDay(disbursedDateObj)) / MS_PER_DAY) + 1)
         : 0;
     const totalTenureDays = explicitTenureDays || derivedTenureDays || Math.max(earlyRepaymentInterestDays, minimumInterestDays, MIN_REPAYMENT_TENURE_DAYS);
     const elapsedTenureDays = disbursedDateObj
         ? Math.max(0, Math.floor((startOfDay(new Date()) - startOfDay(disbursedDateObj)) / MS_PER_DAY))
-        : 0;
+        : (Number(loan.elapsedDays ?? 0) || 0);
     const minimumRepaymentDays = Math.max(MIN_REPAYMENT_TENURE_DAYS, minimumInterestDays || 0);
     const repaymentLocked = elapsedTenureDays < minimumRepaymentDays;
     const remainingLockDays = repaymentLocked ? (minimumRepaymentDays - elapsedTenureDays) : 0;
-    const elapsedInterestDays = Math.max(0, Math.min(elapsedTenureDays, totalTenureDays || elapsedTenureDays));
-    const perDayInterest = totalTenureDays > 0 ? (interestAmount / totalTenureDays) : 0;
-    const accruedInterest = isClosedLoan
-        ? 0
-        : Math.max(0, Math.min(interestAmount, Math.round(perDayInterest * elapsedInterestDays)));
+
+    // Use backend-provided accruedInterest when available (from /api/repayments).
+    // Only fall back to client-side derivation for fallback loans built from
+    // journey data that don't come from the API.
+    const backendAccruedInterest = loan.accruedInterest ?? null;
+    let accruedInterest;
+    if (isClosedLoan) {
+        accruedInterest = 0;
+    } else if (backendAccruedInterest != null) {
+        accruedInterest = Math.max(0, Number(backendAccruedInterest));
+    } else {
+        // Client-side fallback for journey-based loans without backend data
+        const elapsedInterestDays = Math.max(0, Math.min(elapsedTenureDays, totalTenureDays || elapsedTenureDays));
+        const perDayInterest = totalTenureDays > 0 ? (interestAmount / totalTenureDays) : 0;
+        accruedInterest = Math.max(0, Math.min(interestAmount, Math.round(perDayInterest * elapsedInterestDays)));
+    }
+
     const penaltyTotal = isClosedLoan
         ? 0
         : Math.max(
@@ -299,8 +312,23 @@ const normalizeRepaymentLoan = (loan = {}) => {
                 Number(loan.penaltyAmount ?? loan.penalty_amount ?? 0)
             )
         );
-    const computedDueFromElapsed = isClosedLoan ? 0 : Math.max(0, sanctionedAmount + accruedInterest + penaltyTotal - totalPaid);
-    const dueAmount = isClosedLoan ? 0 : Math.max(0, Math.max(Number(rawDueAmount || 0), computedDueFromElapsed));
+
+    // Trust backend dueAmount when available. Only fall back to client-side
+    // derivation for journey-based fallback loans that don't have a backend-
+    // computed dueAmount. Previously this always took Math.max(backendDue,
+    // clientComputedDue) which could inflate the amount beyond what the backend
+    // calculated.
+    let dueAmount;
+    if (isClosedLoan) {
+        dueAmount = 0;
+    } else if (rawDueAmount != null && loan.dueAmount != null) {
+        // Backend provided an authoritative dueAmount — trust it
+        dueAmount = Math.max(0, Number(rawDueAmount));
+    } else {
+        // Fallback: derive from available data (for journey-based loans)
+        const computedDueFromElapsed = Math.max(0, sanctionedAmount + accruedInterest + penaltyTotal - totalPaid);
+        dueAmount = Math.max(0, Math.max(Number(rawDueAmount || 0), computedDueFromElapsed));
+    }
 
     return {
         ...loan,
@@ -344,6 +372,7 @@ const normalizeRepaymentLoan = (loan = {}) => {
         remainingLockDays
     };
 };
+
 
 const isTerminalLoanJourney = (journey) => {
     const stage = String(journey?.stage || journey?.loanStage || '').trim().toUpperCase();

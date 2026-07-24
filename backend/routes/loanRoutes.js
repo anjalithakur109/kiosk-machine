@@ -432,11 +432,13 @@ function registerLoanRoutes(app, deps) {
       || loan.due_date
       || null
     )
+    // Tolerate up to 2-day difference (rounding / inclusive-vs-exclusive counting)
+    const TENURE_MISMATCH_TOLERANCE_DAYS = 2
     const hasTenureMismatch = Number.isFinite(explicitTenureDays)
       && explicitTenureDays > 0
       && Number.isFinite(inferredTenureDays)
       && inferredTenureDays > 0
-      && Math.max(1, explicitTenureDays) !== Math.max(1, inferredTenureDays)
+      && Math.abs(Math.max(1, explicitTenureDays) - Math.max(1, inferredTenureDays)) > TENURE_MISMATCH_TOLERANCE_DAYS
     const tenureDays = hasTenureMismatch
       ? Math.max(1, inferredTenureDays)
       : (Number.isFinite(explicitTenureDays) && explicitTenureDays > 0
@@ -445,11 +447,13 @@ function registerLoanRoutes(app, deps) {
     if (!tenureDays) {
       throw new Error('Loan tenure is missing and cannot be inferred from dates')
     }
-    const explicitStoredInterestAmount = hasTenureMismatch
-      ? 0
-      : Math.max(0, rawStoredInterest, storedTotalRepayment > sanctionedAmount ? storedTotalRepayment - sanctionedAmount : 0)
-    const storedInterestAmount = explicitStoredInterestAmount > 0
-      ? explicitStoredInterestAmount
+    // Always prefer stored interest when available — only fall back to computed
+    // rate when no interest data exists at all. Previously a tenure mismatch of
+    // even 1 day would zero the stored interest and recalculate at 1%/day,
+    // producing catastrophically wrong amounts for real loans.
+    const resolvedStoredInterest = Math.max(0, rawStoredInterest, storedTotalRepayment > sanctionedAmount ? storedTotalRepayment - sanctionedAmount : 0)
+    const storedInterestAmount = resolvedStoredInterest > 0
+      ? resolvedStoredInterest
       : Math.round(sanctionedAmount * DEFAULT_DAILY_INTEREST_RATE * tenureDays)
     const dailyInterestAmount = tenureDays > 0 ? storedInterestAmount / tenureDays : 0
     const disbursedAt = toNullableText(loan.disbursed_at) || toNullableText(loan.disbursedAt) || ledgerSnapshot?.latestDisbursal?.createdAt || null
@@ -507,6 +511,15 @@ function registerLoanRoutes(app, deps) {
       ? 0
       : (overpaidAmount > 0 ? 0 : calculatedDueAmount)
 
+    // Compute prorated interest accrued till today so the frontend can display
+    // it directly without re-deriving (which previously caused mismatches).
+    const accruedInterestDays = isLoanClosed
+      ? 0
+      : Math.max(0, Math.min(elapsedDays ?? tenureDays, tenureDays))
+    const accruedInterest = isLoanClosed
+      ? 0
+      : Math.max(0, Math.min(interestAmount, Math.round(dailyInterestAmount * accruedInterestDays)))
+
     return {
       sanctionedAmount,
       tenureDays,
@@ -516,6 +529,7 @@ function registerLoanRoutes(app, deps) {
       billableInterestDays,
       dailyInterestAmount,
       interestAmount,
+      accruedInterest,
       totalRepaymentAmount,
       totalPaid,
       baseRepaymentDue,
@@ -2223,6 +2237,9 @@ function registerLoanRoutes(app, deps) {
           interestRateValue: loan.interest_rate_value != null ? Number(loan.interest_rate_value) : null,
           interestRateUnit: loan.interest_rate_unit || null,
           interestAmount: repaymentBreakdown.interestAmount,
+          accruedInterest: repaymentBreakdown.accruedInterest,
+          elapsedDays: repaymentBreakdown.elapsedDays,
+          tenureDays: repaymentBreakdown.tenureDays,
           earlyRepaymentInterestDays: repaymentBreakdown.billableInterestDays,
           minimumInterestDays: repaymentBreakdown.minimumInterestDays,
           penaltyRateValue: loan.penalty_rate_value != null ? Number(loan.penalty_rate_value) : null,

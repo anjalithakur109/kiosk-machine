@@ -449,6 +449,16 @@ function createLoanLedgerService({
       [normalizedLoanId]
     )
 
+    const paymentEventRows = await db.query(
+      `SELECT amount, created_at
+       FROM loan_ledger_entries
+       WHERE loan_id = ?
+         AND entry_type = 'PAYMENT_EVENT'
+         AND status = 'SUCCESS'
+       ORDER BY created_at ASC`,
+      [normalizedLoanId]
+    )
+
     const paymentRow = rows[0] || {}
     const collectionRow = latestCollectionRows[0] || null
     const latestPaymentRow = latestPaymentRows[0] || null
@@ -458,6 +468,7 @@ function createLoanLedgerService({
       totalPaid: safeNumber(paymentRow.total_paid),
       lastPaymentAt: paymentRow.last_payment_at || null,
       lastPaymentAmount: safeNumber(latestPaymentRow?.amount),
+      paymentEvents: paymentEventRows.map((row) => ({ at: row.created_at, amount: safeNumber(row.amount) })),
       latestCollection: collectionRow
         ? {
             id: collectionRow.id,
@@ -1066,5 +1077,6 @@ function createLoanLedgerService({
 }
 
 module.exports = {
-  createLoanLedgerService
+  createLoanLedgerService,
+  computeReducingBalanceOutstanding
 }

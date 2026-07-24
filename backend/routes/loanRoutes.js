@@ -10,7 +10,7 @@
  */
 
 const crypto = require('crypto')
-const { createLoanLedgerService } = require('../services/loanLedgerService')
+const { createLoanLedgerService, computeReducingBalanceOutstanding } = require('../services/loanLedgerService')
 const { createBankTransferService } = require('../services/bankTransferService')
 
 function registerLoanRoutes(app, deps) {
@@ -491,6 +491,56 @@ function registerLoanRoutes(app, deps) {
     // figure — without this guard a same-day/early payoff resurfaces a phantom residual
     // (e.g. 11.20 nominal − 10.00 paid = 1.20 "due") on an account that is actually paid.
     // Closure (payment_status, closed_at, or stage) is authoritative: due = 0.
+    if (ledgerSnapshot?.paymentEvents) {
+      const reducingBalance = computeReducingBalanceOutstanding({
+        principal: sanctionedAmount,
+        ratePercent: Number(loan.interest_rate || 0) || ((interestAmount > 0 && sanctionedAmount > 0 && tenureDays > 0) ? ((interestAmount / (sanctionedAmount * tenureDays)) * 100) : 0),
+        tenureDays,
+        disbursedAt,
+        dueAt: repaymentDay,
+        penaltyRatePerDay: DEFAULT_PENAL_INTEREST_RATE,
+        paymentEvents: ledgerSnapshot.paymentEvents,
+        asOfAt: asOfDay
+      })
+
+      const totalInterestCharge = reducingBalance.totalInterest > 0
+        ? reducingBalance.totalInterest
+        : Math.max(0, Number(loan.total_interest_charge || 0))
+      
+      const principalDue = Math.max(0, sanctionedAmount - reducingBalance.principalReceived)
+      const interestDue = Math.max(0, reducingBalance.interestAccrued - reducingBalance.interestReceived)
+      const penaltyDue = Math.max(0, reducingBalance.penaltyAccrued - reducingBalance.penaltyReceived)
+      const expectedRepaymentAmount = sanctionedAmount + totalInterestCharge
+      
+      const newDueAmount = Number((principalDue + interestDue + penaltyDue).toFixed(2))
+      const newOverpaidAmount = Math.max(0, totalPaid - (expectedRepaymentAmount + reducingBalance.penaltyAccrued))
+      
+      const isLoanClosedNow = ['PAID', 'OVERPAID', 'CLOSED'].includes(
+        String(loan.payment_status || loan.paymentStatus || '').trim().toUpperCase()
+      ) || Boolean(toNullableText(loan.closed_at) || toNullableText(loan.closedAt)) || String(loan.stage || '').trim().toUpperCase() === 'CLOSED'
+
+      return {
+        sanctionedAmount,
+        tenureDays,
+        disbursedAt,
+        elapsedDays: elapsedDays ?? null,
+        minimumInterestDays: MIN_EARLY_REPAYMENT_INTEREST_DAYS,
+        billableInterestDays,
+        dailyInterestAmount,
+        interestAmount: totalInterestCharge,
+        accruedInterest: isLoanClosedNow ? 0 : reducingBalance.interestAccrued,
+        totalRepaymentAmount: expectedRepaymentAmount,
+        totalPaid: reducingBalance.interestReceived + reducingBalance.principalReceived + reducingBalance.penaltyReceived,
+        baseRepaymentDue: Math.max(0, expectedRepaymentAmount - totalPaid),
+        collectionOutstanding,
+        collectionDueAmount: collectionOutstanding == null ? 0 : collectionOutstanding,
+        penaltyLateInterest: isLoanClosedNow ? 0 : reducingBalance.penaltyAccrued,
+        dueAmount: isLoanClosedNow ? 0 : (newOverpaidAmount > 0 ? 0 : newDueAmount),
+        overpaidAmount: isLoanClosedNow ? 0 : newOverpaidAmount,
+        paymentState: newOverpaidAmount > 0 ? 'OVERPAID' : newDueAmount > 0 ? 'PENDING' : 'PAID'
+      }
+    }
+
     const isLoanClosed =
       ['PAID', 'OVERPAID', 'CLOSED'].includes(
         String(loan.payment_status || loan.paymentStatus || '').trim().toUpperCase()
@@ -499,20 +549,11 @@ function registerLoanRoutes(app, deps) {
       || String(loan.stage || '').trim().toUpperCase() === 'CLOSED'
 
     const penaltyLateInterest = isLoanClosed ? 0 : Math.max(0, calculatedDueAmount - baseRepaymentDue)
-    // Overpaid must compare totalPaid against the GROSS amount owed (totalRepaymentAmount),
-    // not against calculatedDueAmount -- calculatedDueAmount is already net of totalPaid
-    // (baseRepaymentDue = totalRepaymentAmount - totalPaid), so subtracting totalPaid from
-    // it a second time computed totalPaid - (totalRepaymentAmount - totalPaid), i.e.
-    // 2*totalPaid - totalRepaymentAmount. That falsely flagged "overpaid" (and zeroed
-    // dueAmount) for ANY loan more than half paid off -- e.g. paid 8 of 11 registered as
-    // "overpaid by 5" instead of the ~3 genuinely still due.
     const overpaidAmount = isLoanClosed ? 0 : Math.max(0, totalPaid - totalRepaymentAmount)
     const dueAmount = isLoanClosed
       ? 0
       : (overpaidAmount > 0 ? 0 : calculatedDueAmount)
 
-    // Compute prorated interest accrued till today so the frontend can display
-    // it directly without re-deriving (which previously caused mismatches).
     const accruedInterestDays = isLoanClosed
       ? 0
       : Math.max(0, Math.min(elapsedDays ?? tenureDays, tenureDays))
@@ -2157,8 +2198,10 @@ function registerLoanRoutes(app, deps) {
           JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.sanctionedAmount')) AS collection_sanctioned_amount,
           JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.disbursedAmount')) AS collection_disbursed_amount,
           JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.interestAmount')) AS collection_interest_amount,
-          JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.penaltyAmount')) AS collection_penalty_amount
+          JSON_UNQUOTE(JSON_EXTRACT(cc.metadata_json, '$.penaltyAmount')) AS collection_penalty_amount,
+          la.interest_rate
        FROM loan_journeys lj
+         LEFT JOIN loan_applications la ON la.loan_id = lj.loan_id
          LEFT JOIN (
            SELECT l1.loan_id, l1.id, l1.status, l1.amount, l1.metadata_json, l1.created_at, l1.updated_at
            FROM loan_ledger_entries l1

@@ -1,0 +1,822 @@
+{
+  "modules": [
+    {
+      "isSubscribed": false,
+      "name": "corporate",
+      "description": "CIB Product API Configuration",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-SDK-Originated": "true",
+        "X-SDK-VERSION": "1.1.0"
+      },
+      "apis": [
+        {
+          "apiId": "1001",
+          "apiName": "Mobile Fetch",
+          "endpoint": "/MobileFetch",
+          "basePath": "/Corporate/CIB/v1",
+          "method": "POST",
+          "requestDtoType": "MobileFetchDTO",
+          "responseDtoType": "CIBMobileFetchResponseDTO",
+          "svPath": "/Corporate/CIB_SV/v1/MobileFetch"
+        },
+        {
+          "apiId": "1002",
+          "apiName": "Create OTP",
+          "endpoint": "/Create",
+          "method": "POST",
+          "basePath": "/Corporate/CIB/v1",
+          "requestDtoType": "OtpCreateDTO",
+          "responseDtoType": "CIBCreateResponseDTO",
+          "svPath": "/Corporate/CIB_SV/v1/Create"
+        },
+        {
+          "apiId": "1003",
+          "apiName": "Merchant Registration",
+          "endpoint": "/Registration",
+          "basePath": "/Corporate/CIB/v1",
+          "method": "POST",
+          "requestDtoType": "UserRegistrationDTO",
+          "responseDtoType": "CIBRegistrationResponseDTO",
+          "svPath": "/Corporate/CIB_SV/v1/Registration"
+        },
+        {
+          "apiId": "1004",
+          "apiName": "RegistrationStatus",
+          "basePath": "/Corporate/CIB/v1",
+          "endpoint": "/RegistrationStatus",
+          "method": "POST",
+          "requestDtoType": "RegistrationStatusDTO",
+          "responseDtoType": "CIBRegistrationStatusResponseDTO",
+          "svPath": "/Corporate/CIB_SV/v1/RegistrationStatus"
+        },
+        {
+          "apiId": "1005",
+          "apiName": "BeneAddition",
+          "basePath": "/Corporate/CIB/v1",
+          "endpoint": "/BeneAddition",
+          "method": "POST",
+          "requestDtoType": "BeneficiaryAdditionDTO",
+          "responseDtoType": "CIBBeneAdditionResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "1006",
+          "apiName": "BeneValidation",
+          "basePath": "/Corporate/CIB/v1",
+          "endpoint": "/BeneValidation",
+          "method": "POST",
+          "requestDtoType": "BeneficiaryValidationDTO",
+          "responseDtoType": "CIBBeneValidationResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "1007",
+          "apiName": "VPA BeneAddition",
+          "basePath": "/Corporate/CIB/VPA/v1/",
+          "endpoint": "/BeneAddition",
+          "method": "POST",
+          "requestDtoType": "BeneficiaryAdditionVPADTO",
+          "responseDtoType": "CIBBeneAdditionResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "1008",
+          "apiName": "beneRegistration",
+          "basePath": "/v1/CIB",
+          "endpoint": "/beneRegistration",
+          "method": "POST",
+          "requestDtoType": "BeneRegistrationDTO",
+          "responseDtoType": "CIBBeneficiaryRegistrationResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "1009",
+          "apiName": "BalanceInquiry",
+          "basePath": "/Corporate/CIB/v1",
+          "endpoint": "/BalanceInquiry",
+          "method": "POST",
+          "requestDtoType": "BalanceInquiryDTO",
+          "responseDtoType": "CIBBalanceInquiryResponseDTO",
+          "svPath": "/Corporate/CIB_SV/v1/BalanceInquiry"
+        },
+        {
+          "apiId": "1010",
+          "apiName": "ValidateLinkedAccount",
+          "basePath": "/Corporate/CIB/v1",
+          "endpoint": "/ValidateLinkedAccount",
+          "method": "POST",
+          "requestDtoType": "ValidateLinkedAccountDTO",
+          "responseDtoType": "CIBValidateLinkedAccountResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "1011",
+          "apiName": "TransactionInquiry",
+          "basePath": "/Corporate/CIB/v1",
+          "endpoint": "/TransactionInquiry",
+          "method": "POST",
+          "requestDtoType": "TransactionInquiryDTO",
+          "responseDtoType": "CIBTransactionInquiryResponseDTO",
+          "svPath": "/Corporate/CIB_SV/v1/TransactionInquiry"
+        },
+        {
+          "apiId": "1012",
+          "apiName": "Deregistration",
+          "basePath": "/Corporate/CIB/v1",
+          "endpoint": "/Deregistration",
+          "method": "POST",
+          "requestDtoType": "DeregistrationDTO",
+          "responseDtoType": "CIBDeRegistrationResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "1013",
+          "apiName": "GenerateOTP",
+          "basePath": "/v1/CIB",
+          "endpoint": "/GenerateOTP",
+          "method": "POST",
+          "requestDtoType": "GenerateOtpDTO",
+          "responseDtoType": "CIBGenerateOTPResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "1014",
+          "apiName": "TransactionOTP",
+          "basePath": "/Corporate/CIB/v1",
+          "endpoint": "/TransactionOTP",
+          "method": "POST",
+          "requestDtoType": "TransactionOtpDTO",
+          "responseDtoType": "CIBTransactionOTPResponseDTO",
+          "svPath": "/Corporate/CIB_SV/v1/TransactionOTP"
+        },
+        {
+          "apiId": "1015",
+          "apiName": "Transaction",
+          "basePath": "/Corporate/CIB/v1",
+          "endpoint": "/Transaction",
+          "method": "POST",
+          "requestDtoType": "TransactionDTO",
+          "responseDtoType": "CIBTransactionResponseDTO",
+          "svPath": "/Corporate/CIB_SV/v1/Transaction"
+        },
+        {
+          "apiId": "1016",
+          "apiName": "CIBNEFTStatus",
+          "basePath": "/v1",
+          "endpoint": "/CIBNEFTStatus",
+          "method": "POST",
+          "requestDtoType": "CorporateNEFTStatusDTO",
+          "responseDtoType": "CIBNEFTStatusResponseDTO",
+          "svPath": "/Corporate/CIB_SV/VPA/v1/CIBNEFTStatus"
+        },
+        {
+          "apiId": "1017",
+          "apiName": "AccountStatement",
+          "basePath": "/Corporate/CIB/v1",
+          "endpoint": "/AccountStatement",
+          "method": "POST",
+          "requestDtoType": "AccountStatementDTO",
+          "responseDtoType": "CIBAccountStatementResponseDTO",
+          "svPath": "/Corporate/CIB_SV/v1/AccountStatement"
+        },
+        {
+          "apiId": "1018",
+          "apiName": "AccountStatements",
+          "basePath": "/Corporate/CIB/v1",
+          "endpoint": "/AccountStatements",
+          "method": "POST",
+          "requestDtoType": "AccountStatementsDTO",
+          "responseDtoType": "CIBAccountStatementResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "1019",
+          "apiName": "VirtualUserCreation",
+          "basePath": "/Corporate/CIB/v1",
+          "endpoint": "/VirtualUserCreation",
+          "method": "POST",
+          "requestDtoType": "VirtualUserCreationDTO",
+          "responseDtoType": "CIBVirtualUserCreationResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "1020",
+          "apiName": "beneTransaction",
+          "basePath": "/v1/CIB",
+          "endpoint": "/beneTransaction",
+          "method": "POST",
+          "requestDtoType": "BeneTransactionRequestDTO",
+          "responseDtoType": "CIBBeneTransactionResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "1021",
+          "apiName": "ScheduleApiPayment",
+          "basePath": "/v1",
+          "endpoint": "/cib-schedule-payment",
+          "method": "POST",
+          "requestDtoType": "ScheduleApiPaymentDTO",
+          "responseDtoType": "ScheduleApiPaymentResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "1022",
+          "apiName": "FetchBeneList",
+          "basePath": "/v1",
+          "endpoint": "/cib-fetchBeneList",
+          "method": "POST",
+          "requestDtoType": "FetchBeneListDTO",
+          "responseDtoType": "FetchBeneListResponseDTO",
+          "svPath": ""
+        }
+      ]
+    },
+    {
+      "isSubscribed": false,
+      "name": "eazypay",
+      "description": "Eazypay Product API Configuration",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-SDK-Originated": "true",
+        "X-SDK-VERSION": "1.1.0"
+      },
+      "apis": [
+        {
+          "apiId": "3001",
+          "apiName": "TransactionStatus",
+          "basePath": "/MerchantAPI/UPI2/v1",
+          "endpoint": "/TransactionStatus",
+          "method": "POST",
+          "requestDtoType": "TransactionStatusRequestDTO",
+          "responseDtoType": "TransactionStatusResponseDTO",
+          "svPath": "/MerchantAPI/UPI2_sv/v1/TransactionStatus"
+        },
+        {
+          "apiId": "3002",
+          "apiName": "CreateMandate",
+          "basePath": "/MerchantAPI/UPI2/v1",
+          "endpoint": "/CreateMandate",
+          "method": "POST",
+          "requestDtoType": "CreateMandateRequestDTO",
+          "responseDtoType": "CreateMandateResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "3003",
+          "apiName": "MandateNotification",
+          "basePath": "/MerchantAPI/UPI2/v1",
+          "endpoint": "/MandateNotification",
+          "method": "POST",
+          "requestDtoType": "MandateNotificationRequestDTO",
+          "responseDtoType": "MandateNotificationResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "3004",
+          "apiName": "Transaction Status By criteria",
+          "basePath": "/MerchantAPI/UPI2/v1",
+          "endpoint": "/TransactionStatusByCriteria",
+          "method": "POST",
+          "requestDtoType": "TransactionstatusbycriteriaRequestDTO",
+          "responseDtoType": "TransactionStatusbyCriteriaResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "3005",
+          "apiName": "Refund",
+          "basePath": "/MerchantAPI/UPI2/v1",
+          "endpoint": "/Refund",
+          "method": "POST",
+          "requestDtoType": "RefundRequestDTO",
+          "responseDtoType": "RefundStatusResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "3006",
+          "apiName": "QR",
+          "basePath": "/MerchantAPI/UPI2/v1",
+          "endpoint": "/QR",
+          "method": "POST",
+          "requestDtoType": "QRRequestDTO",
+          "responseDtoType": "QRResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "3007",
+          "apiName": "Collect Pay",
+          "basePath": "/MerchantAPI/UPI2/v1",
+          "endpoint": "/CollectPay",
+          "method": "POST",
+          "requestDtoType": "CollectPayRequestDTO",
+          "responseDtoType": "CollectPayResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "3008",
+          "apiName": "ValidateVoucher",
+          "basePath": "/MerchantAPI/UPI2/v1",
+          "endpoint": "/ValidateVoucher",
+          "method": "POST",
+          "requestDtoType": "ValidateVoucherRequestDTO",
+          "responseDtoType": "ValidateVoucherResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "3009",
+          "apiName": "RedeemVoucher",
+          "basePath": "/MerchantAPI/UPI2/v1",
+          "endpoint": "/RedeemVoucher",
+          "method": "POST",
+          "requestDtoType": "RedeemVoucherRequestDTO",
+          "responseDtoType": "RedeemVoucherResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "3010",
+          "apiName": "ExecuteMandate",
+          "basePath": "/MerchantAPI/UPI2/v1",
+          "endpoint": "/ExecuteMandate",
+          "method": "POST",
+          "requestDtoType": "ExecuteMandateRequestDTO",
+          "responseDtoType": "ExecuteMandateResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "3011",
+          "apiName": "CreateVouchers",
+          "basePath": "/MerchantAPI/UPI2/v1",
+          "endpoint": "/CreateVouchers",
+          "method": "POST",
+          "requestDtoType": "CreateVouchersRequestDTO",
+          "responseDtoType": "CreateVoucherResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "3012",
+          "apiName": "DelayedSettlements",
+          "basePath": "/MerchantAPI/UPI2/v1",
+          "endpoint": "/DelayedSettlements",
+          "method": "POST",
+          "requestDtoType": "DelayedSettlementsRequestDTO",
+          "responseDtoType": "DelayedSettlementResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "3013",
+          "apiName": "QR1",
+          "basePath": "/MerchantAPI/UPI/v0",
+          "endpoint": "/QR/",
+          "method": "POST",
+          "requestDtoType": "QR1RequestDTO",
+          "responseDtoType": "QR123ResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "3014",
+          "apiName": "QR2",
+          "basePath": "/MerchantAPI/UPI/v0",
+          "endpoint": "/QR2/",
+          "method": "POST",
+          "requestDtoType": "QR2RequestDTO",
+          "responseDtoType": "QR123ResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "3015",
+          "apiName": "QR3",
+          "basePath": "/MerchantAPI/UPI/v0",
+          "endpoint": "/QR3",
+          "method": "POST",
+          "requestDtoType": "QR3RequestDTO",
+          "responseDtoType": "QR123ResponseDTO",
+          "svPath": "/EAZYPAY-SV/QR3"
+        },
+        {
+          "apiId": "3016",
+          "apiName": "CollectPay1",
+          "basePath": "/MerchantAPI/UPI/v0",
+          "endpoint": "/CollectPay1",
+          "method": "POST",
+          "requestDtoType": "CollectPay1RequestDTO",
+          "responseDtoType": "CollectPay123ResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "3017",
+          "apiName": "CollectPay2",
+          "basePath": "/MerchantAPI/UPI/v0",
+          "endpoint": "/CollectPay2/",
+          "method": "POST",
+          "requestDtoType": "CollectPay2RequestDTO",
+          "responseDtoType": "CollectPay123ResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "3018",
+          "apiName": "CollectPay3",
+          "basePath": "/MerchantAPI/UPI/v0",
+          "endpoint": "/CollectPay3",
+          "method": "POST",
+          "requestDtoType": "CollectPay3RequestDTO",
+          "responseDtoType": "CollectPay123ResponseDTO",
+          "svPath": "/EAZYPAY-SV/CollectPay3"
+        },
+        {
+          "apiId": "3019",
+          "apiName": "TransactionStatus1",
+          "basePath": "/MerchantAPI/UPI/v0",
+          "endpoint": "/TransactionStatus1",
+          "method": "POST",
+          "requestDtoType": "TransactionStatus1RequestDTO",
+          "responseDtoType": "TransactionStatus12ResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "3020",
+          "apiName": "TransactionStatus2",
+          "basePath": "/MerchantAPI/UPI/v0",
+          "endpoint": "/TransactionStatus2",
+          "method": "POST",
+          "requestDtoType": "TransactionStatus2RequestDTO",
+          "responseDtoType": "TransactionStatus12ResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "3021",
+          "apiName": "TransactionStatus3",
+          "basePath": "/MerchantAPI/UPI/v0",
+          "endpoint": "/TransactionStatus3",
+          "method": "POST",
+          "requestDtoType": "TransactionStatus3RequestDTO",
+          "responseDtoType": "TransactionStatus3ResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "3022",
+          "apiName": "Refund1",
+          "basePath": "/MerchantAPI/UPI/v0",
+          "endpoint": "/Refund",
+          "method": "POST",
+          "requestDtoType": "Refund1RequestDTO",
+          "responseDtoType": "RefundAPI12ResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "3023",
+          "apiName": "Refund2",
+          "basePath": "/MerchantAPI/UPI/v0",
+          "endpoint": "/Refund2",
+          "method": "POST",
+          "requestDtoType": "Refund2RequestDTO",
+          "responseDtoType": "RefundAPI12ResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "3024",
+          "apiName": "CallbackStatus1",
+          "basePath": "/MerchantAPI/UPI/v0",
+          "endpoint": "/CallbackStatus",
+          "method": "POST",
+          "requestDtoType": "CallbackStatus1RequestDTO",
+          "responseDtoType": "CallbackStatus1ResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "3025",
+          "apiName": "CallbackStatus2",
+          "basePath": "/MerchantAPI/UPI/v0",
+          "endpoint": "/CallbackStatus2",
+          "method": "POST",
+          "requestDtoType": "CallbackStatus2RequestDTO",
+          "responseDtoType": "CallbackStatus2ResponseDTO",
+          "svPath": ""
+        }
+      ]
+    },
+    {
+      "isSubscribed": true,
+      "name": "composite",
+      "description": "Composite Payments Product API Configuration",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-SDK-Originated": "true",
+        "X-SDK-VERSION": "1.1.0"
+      },
+      "paymentTypes": [
+        {
+          "name": "cib",
+          "isSubscribed": true,
+          "priority": "1000"
+        },
+        {
+          "name": "upi",
+          "isSubscribed": true,
+          "priority": "1000"
+        },
+        {
+          "name": "imps",
+          "isSubscribed": true,
+          "priority": "0100"
+        },
+        {
+          "name": "neft",
+          "isSubscribed": true,
+          "priority": "0010"
+        },
+        {
+          "name": "rtgs",
+          "isSubscribed": true,
+          "priority": "0001"
+        }
+      ],
+      "apis": [
+        {
+          "apiId": "2001",
+          "apiName": "UPI Payment",
+          "basePath": "/v1",
+          "endpoint": "/composite-payment",
+          "method": "POST",
+          "category": "upi",
+          "requestDtoType": "UPIPaymentRequestDto",
+          "responseDtoType": "UPIPaymentResponseDto",
+          "svPath": "/v1/composite-payment_sv"
+        },
+        {
+          "apiId": "2002",
+          "apiName": "UPI Payment With Beneficiary Id",
+          "basePath": "/v1",
+          "endpoint": "/composite-payment",
+          "method": "POST",
+          "category": "upi",
+          "requestDtoType": "UpiPaymentWithBeneIdRequestDto",
+          "responseDtoType": "UPIPaymentBnfIdResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "2003",
+          "apiName": "UPI Payment Status Check",
+          "basePath": "/v1",
+          "endpoint": "/composite-status",
+          "method": "POST",
+          "category": "upi",
+          "requestDtoType": "UPIPayStatusCheckRequestDto",
+          "responseDtoType": "UpiStatusResponseDto",
+          "svPath": "/v1/composite-status-sv"
+        },
+        {
+          "apiId": "2004",
+          "apiName": "UPI Payment Validation",
+          "basePath": "/v1",
+          "endpoint": "/composite-validation",
+          "method": "POST",
+          "category": "upi",
+          "requestDtoType": "UPIValidationRequestDto",
+          "responseDtoType": "UPIValidationResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "2005",
+          "apiName": "UPI Recon360 Payment status",
+          "basePath": "/v1",
+          "endpoint": "/composite-status",
+          "method": "POST",
+          "category": "upi",
+          "requestDtoType": "UPIReconRequestDTO",
+          "responseDtoType": "UPIReconResponseDto",
+          "svPath": ""
+        },
+        {
+          "apiId": "2006",
+          "apiName": "IMPS Payment",
+          "basePath": "/v1",
+          "endpoint": "/composite-payment",
+          "method": "POST",
+          "category": "imps",
+          "requestDtoType": "IMPSPaymentRequestDto",
+          "responseDtoType": "IMPSPaymentResponseDto",
+          "svPath": "/v1/composite-payment_sv"
+        },
+        {
+          "apiId": "2007",
+          "apiName": "IMPS Payment With beneficiary ID",
+          "basePath": "/v1",
+          "endpoint": "/composite-payment",
+          "method": "POST",
+          "category": "imps",
+          "requestDtoType": "IMPSPaymentBeneIdRequestDto",
+          "responseDtoType": "IMPSBnfIdResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "2008",
+          "apiName": "IMPS Status Check",
+          "basePath": "/v1",
+          "endpoint": "/composite-status",
+          "method": "POST",
+          "category": "imps",
+          "requestDtoType": "ImpsStatusCheckRequestDto",
+          "responseDtoType": "ImpsResponseDTO",
+          "svPath": "/v1/composite-status-sv"
+        },
+        {
+          "apiId": "2009",
+          "apiName": "IMPS Name Match",
+          "basePath": "/v1",
+          "endpoint": "/composite-validation",
+          "method": "POST",
+          "category": "imps",
+          "requestDtoType": "IMPSNameMatchRequestDto",
+          "responseDtoType": "IMPSNameMatchResponseDto",
+          "svPath": ""
+        },
+        {
+          "isSubscribed": false,
+          "apiId": "2010",
+          "apiName": "IMPS Name Inquiry",
+          "basePath": "/v1",
+          "endpoint": "/composite-validation",
+          "method": "POST",
+          "category": "imps",
+          "requestDtoType": "IMPSNameInquiryRequestDto",
+          "responseDtoType": "IMPSNameInquiryResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "2011",
+          "apiName": "NEFTPayment",
+          "basePath": "/v1",
+          "endpoint": "/composite-payment",
+          "method": "POST",
+          "category": "neft",
+          "requestDtoType": "NEFTPaymentRequestDTO",
+          "responseDtoType": "NEFTPaymentResponseDTO",
+          "svPath": "/v1/composite-payment_sv"
+        },
+        {
+          "apiId": "2012",
+          "apiName": "NEFT Payment with Bene Id",
+          "basePath": "/v1",
+          "endpoint": "/composite-payment",
+          "method": "POST",
+          "category": "neft",
+          "requestDtoType": "NEFTTransactionBnfIDRequestDTO",
+          "responseDtoType": "NEFTTransactionBnfIDResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "2013",
+          "apiName": "NEFTDebitStatus",
+          "basePath": "/v1",
+          "endpoint": "/composite-status",
+          "method": "POST",
+          "category": "neft",
+          "requestDtoType": "NEFTDebatStatusRequestDTO",
+          "responseDtoType": "NEFTDebatStatusResponseDTO",
+          "svPath": "/v1/composite-status-sv"
+        },
+        {
+          "apiId": "2014",
+          "apiName": "FundTransfer",
+          "basePath": "/v1",
+          "endpoint": "/composite-payment",
+          "method": "POST",
+          "category": "neft",
+          "requestDtoType": "FundTransferRequestDTO",
+          "responseDtoType": "FundTransferResponseDTO",
+          "svPath": "/v1/composite-payment_sv"
+        },
+        {
+          "apiId": "2015",
+          "apiName": "RTGSTransaction",
+          "basePath": "/v1",
+          "endpoint": "/composite-payment",
+          "method": "POST",
+          "category": "rtgs",
+          "requestDtoType": "RTGSTransactionRequestDTO",
+          "responseDtoType": "RTGSTransactionResponseDTO",
+          "svPath": "/v1/composite-payment_sv"
+        },
+        {
+          "apiId": "2016",
+          "apiName": "RTGSTransaction with BnfID",
+          "basePath": "/v1",
+          "endpoint": "/composite-payment",
+          "method": "POST",
+          "category": "rtgs",
+          "requestDtoType": "RTGSTransactionBnfIDRequestDTO",
+          "responseDtoType": "RTGSTransactionBnfIDResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "2017",
+          "apiName": "RTGSDebitStatus",
+          "basePath": "/v1",
+          "endpoint": "/composite-status",
+          "method": "POST",
+          "category": "rtgs",
+          "requestDtoType": "RTGSDebitStatusRequestDTO",
+          "responseDtoType": "RTGSDebitStatusResponseDTO",
+          "svPath": "/v1/composite-status-sv"
+        },
+        {
+          "apiId": "2018",
+          "apiName": "RTGSFundTransfer",
+          "basePath": "/v1",
+          "endpoint": "/composite-payment",
+          "method": "POST",
+          "category": "rtgs",
+          "requestDtoType": "RTGSFundTransferRequestDTO",
+          "responseDtoType": "RTGSFundTransferResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "2019",
+          "apiName": "Merchant Registration - 1003",
+          "basePath": "/Corporate/CIB/v1",
+          "endpoint": "/Registration",
+          "method": "POST",
+          "category": "cib",
+          "requestDtoType": "CIBRegistrationRequestDTO",
+          "responseDtoType": "CIBRegistrationResponseDTO",
+          "svPath": "/Corporate/CIB_SV/v1/Create"
+        },
+        {
+          "apiId": "2020",
+          "apiName": "Bene Addition IFSC - 1005",
+          "basePath": "/Corporate/CIB/v1",
+          "endpoint": "/BeneAddition",
+          "method": "POST",
+          "category": "cib",
+          "requestDtoType": "BeneAdditionIFSCRequestDTO",
+          "responseDtoType": "BeneAdditionIFSCResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "2021",
+          "apiName": "BeneAdditionVPA - 1007",
+          "basePath": "/Corporate/CIB/VPA/v1",
+          "endpoint": "/BeneAddition",
+          "method": "POST",
+          "category": "cib",
+          "requestDtoType": "BeneAdditionVPARequestDTO",
+          "responseDtoType": "BeneAdditionVPAResponseDTO",
+          "svPath": ""
+        },
+        {
+          "apiId": "2022",
+          "apiName": "NEFTStatus - 1016",
+          "basePath": "/v1",
+          "endpoint": "/CIBNEFTStatus",
+          "method": "POST",
+          "category": "cib",
+          "requestDtoType": "NEFTStatusRequestDTO",
+          "responseDtoType": "NEFTStatusResponseDTO",
+          "svPath": "/v1/CIBNEFTStatus_SV"
+        }
+      ]
+    },
+    {
+      "isSubscribed": false,
+      "name": "cibbulk",
+      "description": "CIB-BULK Product API Configuration",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-SDK-Originated": "true",
+        "X-SDK-VERSION": "1.0.0"
+      },
+      "apis": [
+        {
+          "apiId": "4001",
+          "apiName": "bulkPayment",
+          "basePath": "/v1/cibbulkpayment",
+          "endpoint": "/bulkPayment",
+          "method": "POST",
+          "requestDtoType": "CibBulkPaymentRequestDTO",
+          "responseDtoType": "CibBulkPaymentResponseDTO",
+          "svPath": "/v1/cibbulkpayment_sv/bulkPayment"
+        },
+        {
+          "apiId": "4002",
+          "apiName": "Create OTP",
+          "basePath": "/Corporate/CIB/v1",
+          "endpoint": "/Create",
+          "method": "POST",
+          "requestDtoType": "OtpCreateDTO",
+          "responseDtoType": "CIBCreateResponseDTO",
+          "svPath": "/Corporate/CIB_SV/v1/Create"
+        },
+        {
+          "apiId": "4003",
+          "apiName": "ReverseMis",
+          "basePath": "/v1",
+          "endpoint": "/ReverseMis",
+          "method": "POST",
+          "requestDtoType": "ReverseMisRequestDTO",
+          "responseDtoType": "ReverseMisResponseDTO",
+          "svPath": "/v1/ReverseMis_sv"
+        }
+      ]
+    }
+  ]
+}

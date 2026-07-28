@@ -1,17 +1,20 @@
 const { createIdfcProvider } = require('./bankTransfer/idfcProvider')
 const { createIciciProvider } = require('./bankTransfer/iciciProvider')
+const { createIciciCompositeProvider } = require('./bankTransfer/iciciCompositeProvider')
 const { toCleanText, maskAccount, validateTransferPayload } = require('./bankTransfer/shared')
 
 const PROVIDER_FACTORIES = {
   IDFC: createIdfcProvider,
-  ICICI: createIciciProvider
+  ICICI: createIciciProvider,
+  ICICI_COMPOSITE: createIciciCompositeProvider
 }
 
 // Per-provider fallback mobile, read straight from env so the disabled/SKIPPED path
 // never has to construct a provider (and never warns about the other bank's config).
 const FALLBACK_MOBILE_ENV_KEY = {
   IDFC: 'IDFC_MOBILE',
-  ICICI: 'ICICI_MOBILE'
+  ICICI: 'ICICI_MOBILE',
+  ICICI_COMPOSITE: 'ICICI_COMPOSITE_SENDER_MOBILE'
 }
 
 /**

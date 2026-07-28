@@ -22,6 +22,62 @@
 
 require('dotenv').config({ path: __dirname + '/../.env' });
 const path = require('path');
+const https = require('https');
+const axios = require('axios');
+
+// --- Patch: the vendored SDK's Crypto.encrypt() hardcodes oaepHashingAlgorithm to "" ---
+// The Composite API doc says this field must be "NONE" (RSA/PKCS1, which is what the SDK
+// actually uses) or "SHA1" (OAEP) -- "" isn't a documented value. Got HTTP 400 / response
+// 8016 "Decryption failed" from ICICI with the SDK's unpatched envelope (auth passed, only
+// decryption failed), so this mismatch is a strong suspect. We can't cleanly post-process
+// the SDK's own axios instance (its encryption runs in a request interceptor we have no
+// handle on), so instead we replace the terminal adapter -- interceptors have already run
+// and config.data is the final encrypted JSON string by the time an adapter sees it -- patch
+// the one field and perform the real HTTPS call ourselves.
+axios.defaults.adapter = (config) =>
+  new Promise((resolve, reject) => {
+    let body = config.data;
+    try {
+      const parsed = JSON.parse(body);
+      if (parsed && parsed.oaepHashingAlgorithm === '') parsed.oaepHashingAlgorithm = 'NONE';
+      body = JSON.stringify(parsed);
+    } catch (_error) {
+      // not JSON (or not our envelope) -- send as-is
+    }
+
+    const url = new URL(config.baseURL ? config.baseURL + config.url : config.url);
+    const bodyBuffer = Buffer.from(body, 'utf8');
+    const headers = { ...(config.headers && config.headers.toJSON ? config.headers.toJSON() : config.headers) };
+    headers['Content-Length'] = bodyBuffer.length;
+
+    const request = https.request(
+      { method: (config.method || 'post').toUpperCase(), hostname: url.hostname, path: url.pathname + url.search, headers },
+      (response) => {
+        const chunks = [];
+        response.on('data', (chunk) => chunks.push(chunk));
+        response.on('end', () => {
+          const raw = Buffer.concat(chunks).toString('utf8');
+          let data;
+          try {
+            data = JSON.parse(raw);
+          } catch (_error) {
+            data = raw;
+          }
+          const result = { data, status: response.statusCode, statusText: response.statusMessage, headers: response.headers, config, request };
+          const isOk = config.validateStatus ? config.validateStatus(result.status) : (result.status >= 200 && result.status < 300);
+          if (isOk) {
+            resolve(result);
+          } else {
+            reject(Object.assign(new Error(`Request failed with status code ${result.status}`), { response: result, config }));
+          }
+        });
+      }
+    );
+    request.on('error', reject);
+    request.write(bodyBuffer);
+    request.end();
+  });
+
 const { SdkClient } = require(path.join(__dirname, '../vendor/icici-sdk/http-core/dist/index.cjs'));
 
 const args = Object.fromEntries(

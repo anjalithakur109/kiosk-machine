@@ -1840,7 +1840,13 @@ function LoanApplication() {
                 const restoredStep = isDemoAadhaarBypassEnabled
                     ? Math.max(5, resumeDisbursement ? 1 : (savedStep || 1))
                     : (resumeDisbursement ? 1 : savedStep || 1);
-                const hydratedStep = !savedBankVerified && restoredStep > 2 ? 2 : restoredStep;
+                const bankVerificationGatedStep = !savedBankVerified && restoredStep > 2 ? 2 : restoredStep;
+                // Borrower already chose amount/tenure (step 3) and moved on, but never finished the
+                // journey -- send them back to step 3 instead of wherever they stopped, so they can
+                // confirm or change the amount/tenure before continuing.
+                const hydratedStep = !resumeDisbursement && bankVerificationGatedStep > 3
+                    ? 3
+                    : bankVerificationGatedStep
                 setStep(hydratedStep);
                 const savedAaStatus = savedState.fetchedData?.aaStatus || null;
                 const shouldClearHydratedAaArtifacts = !hasConfirmedAaVerificationSignal(savedAaStatus)

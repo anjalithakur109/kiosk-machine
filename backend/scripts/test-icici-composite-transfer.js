@@ -121,8 +121,7 @@ async function runStatusCheck(transRefNo) {
       headers: {
         'Content-Type': 'application/json',
         Accept: '*/*',
-        apikey: process.env.ICICI_COMPOSITE_API_KEY,
-        cibApikey: process.env.ICICI_CIB_API_KEY
+        apikey: process.env.ICICI_COMPOSITE_API_KEY
       },
       agent: buildMtlsAgent(url),
       body
@@ -154,11 +153,9 @@ async function main() {
   const checks = {
     ICICI_COMPOSITE_PAYMENT_URL: process.env.ICICI_COMPOSITE_PAYMENT_URL,
     ICICI_COMPOSITE_STATUS_URL: process.env.ICICI_COMPOSITE_STATUS_URL,
-    ICICI_CIB_NEFT_STATUS_URL: process.env.ICICI_CIB_NEFT_STATUS_URL,
     ICICI_COMPOSITE_BCID: process.env.ICICI_COMPOSITE_BCID,
     ICICI_COMPOSITE_PASS_CODE: maskSecret(process.env.ICICI_COMPOSITE_PASS_CODE),
-    ICICI_COMPOSITE_API_KEY: maskSecret(process.env.ICICI_COMPOSITE_API_KEY),
-    ICICI_CIB_API_KEY: maskSecret(process.env.ICICI_CIB_API_KEY)
+    ICICI_COMPOSITE_API_KEY: maskSecret(process.env.ICICI_COMPOSITE_API_KEY)
   };
   for (const [key, value] of Object.entries(checks)) {
     console.log(`  ${value ? '✅' : '❌'} ${key} = ${value ?? 'MISSING'}`);
@@ -195,8 +192,7 @@ async function main() {
       headers: {
         'Content-Type': 'application/json',
         Accept: '*/*',
-        apikey: process.env.ICICI_COMPOSITE_API_KEY,
-        cibApikey: process.env.ICICI_CIB_API_KEY
+        apikey: process.env.ICICI_COMPOSITE_API_KEY
       },
       agent,
       body: JSON.stringify(requestBody)

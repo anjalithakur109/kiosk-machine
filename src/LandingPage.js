@@ -47,10 +47,10 @@ const TRANSLATIONS = {
       { image: process.env.PUBLIC_URL + '/Insurance_Due.png', text: 'Insurance Premium due Pareshan Kyu? \n Apply now' }
     ],
     segmentLabels: {
-      amazon: 'Amazon\n₹1000\nVoucher',
-      flipkart: 'Flipkart\n₹1500\nVoucher',
-      croma: 'Croma\n₹2000\nVoucher',
-      processingFee: '20%\nProcessing\nFee'
+      fee5: '5%\nProcessing\nFee',
+      fee10: '10%\nProcessing\nFee',
+      fee15: '15%\nProcessing\nFee',
+      fee20: '20%\nProcessing\nFee'
     }
   },
   hi: {
@@ -87,19 +87,19 @@ const TRANSLATIONS = {
       { image: process.env.PUBLIC_URL + '/Insurance_Due.png', text: 'इंश्योरेंस प्रीमियम ड्यू है? परेशान क्यों? \n अभी अप्लाई करें' }
     ],
     segmentLabels: {
-      amazon: 'अमेज़न\n₹1000\nवाउचर',
-      flipkart: 'फ्लिपकार्ट\n₹1500\nवाउचर',
-      croma: 'क्रोमा\n₹2000\nवाउचर',
-      processingFee: '20%\nप्रोसेसिंग\nफीस'
+      fee5: '5%\nप्रोसेसिंग\nफीस',
+      fee10: '10%\nप्रोसेसिंग\nफीस',
+      fee15: '15%\nप्रोसेसिंग\nफीस',
+      fee20: '20%\nप्रोसेसिंग\nफीस'
     }
   }
 };
 
 const SEGMENT_META = [
-  { key: 'amazon', color: '#ef4444', textColor: '#fff', emoji: '💸' },
-  { key: 'flipkart', color: '#3b82f6', textColor: '#fff', emoji: '💰' },
-  { key: 'croma', color: '#10b981', textColor: '#fff', emoji: '🎉' },
-  { key: 'processingFee', color: '#f59e0b', textColor: '#fff', emoji: '🎁' }
+  { key: 'fee5', percent: 5, color: '#ef4444', textColor: '#fff', emoji: '🎁' },
+  { key: 'fee10', percent: 10, color: '#3b82f6', textColor: '#fff', emoji: '🎁' },
+  { key: 'fee15', percent: 15, color: '#10b981', textColor: '#fff', emoji: '🎁' },
+  { key: 'fee20', percent: 20, color: '#f59e0b', textColor: '#fff', emoji: '🎁' }
 ];
 
 function LandingPage() {
@@ -275,11 +275,13 @@ function LandingPage() {
         const wonSegment = segments[winIdx];
         setSpinResult(wonSegment);
 
-        if (wonSegment.key === 'processingFee') {
-          localStorage.setItem('spin_reward_20_percent_fee', 'true');
+        if (wonSegment.percent) {
+          localStorage.setItem('spin_reward_fee_discount_percent', String(wonSegment.percent));
         } else {
-          localStorage.removeItem('spin_reward_20_percent_fee');
+          localStorage.removeItem('spin_reward_fee_discount_percent');
         }
+        // legacy flag from the old fixed-20%-only wheel, kept clear so it can't override the new reward
+        localStorage.removeItem('spin_reward_20_percent_fee');
 
         setShowResult(true);
       }

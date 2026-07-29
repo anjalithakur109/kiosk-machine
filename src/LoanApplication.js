@@ -179,6 +179,13 @@ const escapeSanctionHtml = (value) => String(value || '')
     .replace(/'/g, '&#39;');
 
 const formatSanctionAmount = (amount) => `₹${Number(amount || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+// Spin wheel now awards a variable processing-fee discount (5/10/15/20%) instead of a fixed 20%.
+// Falls back to the old boolean flag so a reward earned before this change still applies at 20%.
+const getSpinFeeDiscountPercent = () => {
+    const storedPercent = Number(localStorage.getItem('spin_reward_fee_discount_percent'));
+    if (Number.isFinite(storedPercent) && storedPercent > 0) return storedPercent;
+    return localStorage.getItem('spin_reward_20_percent_fee') === 'true' ? 20 : 0;
+};
 const DEFAULT_LOAN_PRINCIPAL_AMOUNT = Number(process.env.REACT_APP_MIN_LOAN_AMOUNT || 10);
 const OFFER_DETAILS_PREVIEW_MAX_AMOUNT = 100000;
 
@@ -5742,13 +5749,13 @@ function LoanApplication() {
     const minimumSelectableAmount = Math.min(DEFAULT_LOAN_PRINCIPAL_AMOUNT, approvedLimitAmount || requestedAmount);
     const computeCharges = (amount) => {
         let processingFee = amount * processingFeeRate;
-        // Apply 20% off processing fee if earned from spin wheel
-        const hasProcessorFeeDiscount = localStorage.getItem('spin_reward_20_percent_fee') === 'true';
-        if (hasProcessorFeeDiscount) {
-            processingFee = processingFee * 0.8;
+        // Apply the processing-fee discount earned from the spin wheel (5/10/15/20%)
+        const spinFeeDiscountPercent = getSpinFeeDiscountPercent();
+        if (spinFeeDiscountPercent > 0) {
+            processingFee = processingFee * (1 - spinFeeDiscountPercent / 100);
         }
         const gst = gstApplicableOnProcessingFee ? processingFee * GST_ON_FEE_RATE : 0;
-        return { processingFee, gst, hasProcessorFeeDiscount };
+        return { processingFee, gst, hasProcessorFeeDiscount: spinFeeDiscountPercent > 0, spinFeeDiscountPercent };
     };
 
 
@@ -5771,7 +5778,8 @@ function LoanApplication() {
     };
 
     const breakdown = calculateBreakdown();
-    const hasProcessorFeeDiscount = localStorage.getItem('spin_reward_20_percent_fee') === 'true';
+    const spinFeeDiscountPercent = getSpinFeeDiscountPercent();
+    const hasProcessorFeeDiscount = spinFeeDiscountPercent > 0;
     let storedUserName = '';
     try {
         const storedUserData = JSON.parse(localStorage.getItem('user') || '{}') || {};
@@ -6223,7 +6231,7 @@ function LoanApplication() {
                                                 <strong style={{ color: '#1e293b' }}>{formatINR(offerDetailsPreviewAmount)}</strong>
                                             </div>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
-                                                <span>{isHindi ? `प्रोसेसिंग शुल्क (${processingFeePercentLabel})` : `Processing Fee (${processingFeePercentLabel})`}{hasProcessorFeeDiscount && <span style={{ color: '#10b981', marginLeft: '6px', fontSize: '0.85rem' }}>{isHindi ? '🎁 20% छूट' : '🎁 20% OFF'}</span>}</span>
+                                                <span>{isHindi ? `प्रोसेसिंग शुल्क (${processingFeePercentLabel})` : `Processing Fee (${processingFeePercentLabel})`}{hasProcessorFeeDiscount && <span style={{ color: '#10b981', marginLeft: '6px', fontSize: '0.85rem' }}>{isHindi ? `🎁 ${spinFeeDiscountPercent}% छूट` : `🎁 ${spinFeeDiscountPercent}% OFF`}</span>}</span>
                                                 <strong style={{ color: '#ef4444' }}>− {fmt(processingFee)}</strong>
                                             </div>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
@@ -6664,7 +6672,7 @@ function LoanApplication() {
                                             <strong style={{ color: '#1e293b' }}>{fmt(selectedAmount)}</strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
-                                            <span>{isHindi ? `प्रोसेसिंग शुल्क (${processingFeePercentLabel})` : `Processing Fee (${processingFeePercentLabel})`}{hasProcessorFeeDiscount && <span style={{ color: '#10b981', marginLeft: '6px', fontSize: '0.85rem' }}>{isHindi ? '🎁 20% छूट' : '🎁 20% OFF'}</span>}</span>
+                                            <span>{isHindi ? `प्रोसेसिंग शुल्क (${processingFeePercentLabel})` : `Processing Fee (${processingFeePercentLabel})`}{hasProcessorFeeDiscount && <span style={{ color: '#10b981', marginLeft: '6px', fontSize: '0.85rem' }}>{isHindi ? `🎁 ${spinFeeDiscountPercent}% छूट` : `🎁 ${spinFeeDiscountPercent}% OFF`}</span>}</span>
                                             <strong style={{ color: '#ef4444' }}>− {fmt(processingFee)}</strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#475569' }}>
@@ -6949,7 +6957,7 @@ function LoanApplication() {
                                     <strong style={{ color: '#1e293b' }}>{formatINR(sanctionedAmount)}</strong>
                                 </div>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
-                                    <span>Processing Fee ({processingFeePercentLabel}) {hasProcessorFeeDiscount && <span style={{ color: '#10b981', fontSize: '1rem' }}>🎁 20% OFF</span>}</span>
+                                    <span>Processing Fee ({processingFeePercentLabel}) {hasProcessorFeeDiscount && <span style={{ color: '#10b981', fontSize: '1rem' }}>🎁 {spinFeeDiscountPercent}% OFF</span>}</span>
                                     <strong>- {formatINR(processingFee)}</strong>
                                 </div>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '20px', paddingBottom: '15px', borderBottom: '1px solid #e2e8f0' }}>

@@ -3505,8 +3505,17 @@ function LoanApplication() {
                         ...prev,
                         ifscCode: latestLoanJourney.ifscCode || latestLoanJourney.ifsc_code || prev.ifscCode || ''
                     }));
-                    if (step < 6) {
-                        setStep(6);
+                    // loan_journeys is created as soon as Aadhaar verification (step 4) completes, still
+                    // at its initial 'EMAIL_AADHAAR_VERIFIED' stage -- so hasPendingLoanJourney alone
+                    // doesn't mean the borrower ever reached the summary/signature step. Only jump to 6
+                    // once the stage has actually advanced past that initial value; otherwise this is the
+                    // same "picked amount/tenure, didn't finish" case as the step-3 resume rule above.
+                    if (latestLoanJourneyStage !== 'EMAIL_AADHAAR_VERIFIED') {
+                        if (step < 6) {
+                            setStep(6);
+                        }
+                    } else if (step !== 3) {
+                        setStep(3);
                     }
                 }
                 if (camsProfile?.accountNumberMasked) {

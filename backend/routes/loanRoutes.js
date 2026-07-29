@@ -4098,6 +4098,16 @@ function registerLoanRoutes(app, deps) {
         [loanId]
       )
       const loan = loanRows[0] || ensuredLoan
+
+      // The customer-auth middleware only checks req.body.mobile against the token, and this
+      // endpoint never sends a mobile in its body -- so without this, any authenticated
+      // customer's token could disburse ANY loanId, not just their own.
+      const tokenMobile = String(req.userAccessToken?.mobile || '').trim()
+      const loanMobile = String(loan.mobile_number || '').trim()
+      if (!tokenMobile || !loanMobile || tokenMobile !== loanMobile) {
+        return res.status(403).json({ success: false, message: 'You are not authorized to disburse this loan' })
+      }
+
       const currentStage = String(loan.stage || '').trim().toUpperCase()
       if (currentStage === 'DISBURSED') {
         return res.json({

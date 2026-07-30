@@ -3517,11 +3517,15 @@ function LoanApplication() {
                     // doesn't mean the borrower ever reached the summary/signature step. Only jump to 6
                     // once the stage has actually advanced past that initial value; otherwise this is the
                     // same "picked amount/tenure, didn't finish" case as the step-3 resume rule above.
+                    // Note: stage stays EMAIL_AADHAAR_VERIFIED even while the borrower is live on the
+                    // summary/sanction-letter screen (step 6) until they explicitly confirm -- refreshUserData
+                    // runs on every step change, so without the `step < 5` guard this would yank a borrower
+                    // who is genuinely sitting at step 5/6 in the current session back down to step 3.
                     if (latestLoanJourneyStage !== 'EMAIL_AADHAAR_VERIFIED') {
                         if (step < 6) {
                             setStep(6);
                         }
-                    } else if (step !== 3) {
+                    } else if (step < 5 && step !== 3) {
                         setStep(3);
                     }
                 }

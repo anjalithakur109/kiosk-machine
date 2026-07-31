@@ -263,7 +263,12 @@ function registerAdminRoutes(app, deps) {
     issueAdminAccessToken,
     verifyAdminAccessToken,
     extractBearerToken,
-    appendLoanLedgerEntry
+    appendLoanLedgerEntry,
+    resolveKioskLocationFromReadings,
+    reverseGeocodeKioskLocation,
+    KIOSK_COORDINATE_PRECISION,
+    KIOSK_MAX_LOCATION_ACCURACY_M,
+    KIOSK_LOCATION_ROLLING_WINDOW
   } = deps
   const loanLedgerService = createLoanLedgerService({
     db,
@@ -918,6 +923,16 @@ function registerAdminRoutes(app, deps) {
       return res.status(400).json({ success: false, message: 'kioskId is required' })
     }
 
+    // GPS fields are optional and best-effort — a client that omits them (permission denied, no
+    // GPS hardware) still gets a normal heartbeat. Malformed values are just dropped, not an
+    // error, so a bad GPS payload never fails the heartbeat the kiosk depends on to show "online".
+    const gpsLat = Number(req.body?.latitude)
+    const gpsLng = Number(req.body?.longitude)
+    const gpsAccuracyM = Number(req.body?.accuracyM)
+    const hasGpsFix = Number.isFinite(gpsLat) && gpsLat >= -90 && gpsLat <= 90
+      && Number.isFinite(gpsLng) && gpsLng >= -180 && gpsLng <= 180
+      && Number.isFinite(gpsAccuracyM) && gpsAccuracyM > 0 && gpsAccuracyM <= KIOSK_MAX_LOCATION_ACCURACY_M
+
     try {
       const kioskId = await resolveKioskId(kioskIdRaw)
       if (!kioskId) {
@@ -935,8 +950,8 @@ function registerAdminRoutes(app, deps) {
       )
       await db.execute(
         `INSERT INTO kiosk_heartbeats
-         (kiosk_id, heartbeat_at, ip_address, app_version, device_status, payload)
-         VALUES (?, NOW(), ?, ?, ?, ?)`,
+         (kiosk_id, heartbeat_at, ip_address, app_version, device_status, payload, gps_lat, gps_lng, gps_accuracy_m)
+         VALUES (?, NOW(), ?, ?, ?, ?, ?, ?, ?)`,
         [
           kioskId,
           ipAddress,
@@ -947,9 +962,55 @@ function registerAdminRoutes(app, deps) {
             route: routePath || null,
             reason: reason || null,
             ...payload
-          })
+          }),
+          hasGpsFix ? gpsLat : null, hasGpsFix ? gpsLng : null, hasGpsFix ? Math.round(gpsAccuracyM) : null
         ]
       )
+
+      // Re-resolve the kiosk's live location from its recent GPS-bearing heartbeats (accuracy-
+      // weighted, outlier-rejecting) whenever this ping contributed a usable fix. This is now the
+      // single, authoritative location path — it replaces the old one-shot /api/kiosk/ping flow,
+      // which had no outlier protection and never captured `state` at all.
+      let locationResolved = null
+      if (hasGpsFix) {
+        const recentFixes = await db.query(
+          `SELECT gps_lat AS lat, gps_lng AS lng, gps_accuracy_m AS accuracyM
+           FROM kiosk_heartbeats
+           WHERE kiosk_id = ? AND gps_lat IS NOT NULL AND gps_lng IS NOT NULL AND gps_accuracy_m IS NOT NULL
+           ORDER BY heartbeat_at DESC
+           LIMIT ${KIOSK_LOCATION_ROLLING_WINDOW}`,
+          [kioskId]
+        )
+        const resolved = resolveKioskLocationFromReadings(recentFixes)
+        if (resolved) {
+          const coordinatesText = `${resolved.latitude.toFixed(KIOSK_COORDINATE_PRECISION)},${resolved.longitude.toFixed(KIOSK_COORDINATE_PRECISION)}`
+          await db.execute(
+            `UPDATE kiosks
+             SET coordinates = ?, location_accuracy_m = ?, location_source = 'GPS', location_captured_at = NOW()
+             WHERE id = ?`,
+            [coordinatesText, resolved.accuracyM, kioskId]
+          )
+          locationResolved = { coordinates: coordinatesText, accuracyM: resolved.accuracyM, sampleCount: resolved.sampleCount }
+
+          // Reverse-geocode only when city/state is still unknown for this kiosk — Nominatim is a
+          // free, rate-limited public API, so this deliberately doesn't re-geocode on every single
+          // heartbeat once a kiosk's city/state has already been filled in.
+          const [kioskRow] = await db.query('SELECT city, state FROM kiosks WHERE id = ? LIMIT 1', [kioskId])
+          if (!kioskRow?.city || !kioskRow?.state) {
+            const geo = await reverseGeocodeKioskLocation(resolved.latitude, resolved.longitude)
+            if (geo.city || geo.state || geo.area) {
+              await db.execute(
+                `UPDATE kiosks
+                 SET city = COALESCE(NULLIF(city, ''), ?),
+                     state = COALESCE(NULLIF(state, ''), ?),
+                     landmark = COALESCE(NULLIF(landmark, ''), ?)
+                 WHERE id = ?`,
+                [geo.city || null, geo.state || null, geo.area || null, kioskId]
+              )
+            }
+          }
+        }
+      }
 
       res.json({
         success: true,
@@ -959,7 +1020,8 @@ function registerAdminRoutes(app, deps) {
         path: routePath,
         source,
         appVersion,
-        deviceStatus
+        deviceStatus,
+        locationResolved
       })
     } catch (err) {
       console.error('Kiosk Heartbeat Error:', err.message)

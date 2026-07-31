@@ -9509,6 +9509,117 @@ async function ensureKioskHeartbeatColumns() {
     await ensureTableColumn('kiosks', 'last_client_login_at', 'DATETIME NULL');
     await ensureTableColumn('loan_journeys', 'initiated_at_kiosk_id', 'INT NULL');
     await ensureTableColumn('kiosks', 'device_version', 'VARCHAR(50) NULL');
+    // Location provenance — without these a 5m GPS fix and a stale/manual entry are indistinguishable
+    // once written to `coordinates`. Same columns kiosk-backend's admin app already added to this
+    // shared table; ensured here too so this app's own migration run creates them if it starts first.
+    await ensureTableColumn('kiosks', 'location_accuracy_m', 'INT NULL');
+    await ensureTableColumn('kiosks', 'location_source', 'VARCHAR(20) NULL');
+    await ensureTableColumn('kiosks', 'location_captured_at', 'DATETIME NULL');
+    // Per-heartbeat GPS fix (optional — the client omits these if geolocation isn't available).
+    // Discrete columns rather than inside `payload` JSON so the rolling-window location query can
+    // filter/sort on them directly instead of scanning+JSON_EXTRACTing every row.
+    await ensureTableColumn('kiosk_heartbeats', 'gps_lat', 'DOUBLE NULL');
+    await ensureTableColumn('kiosk_heartbeats', 'gps_lng', 'DOUBLE NULL');
+    await ensureTableColumn('kiosk_heartbeats', 'gps_accuracy_m', 'INT NULL');
+}
+
+const KIOSK_MAX_LOCATION_ACCURACY_M = 150;
+const KIOSK_COORDINATE_PRECISION = 6;
+// How many recent GPS-bearing heartbeats feed the rolling location estimate. Bounds memory/query
+// cost and lets a genuine relocation take effect once enough fresh readings replace the old ones,
+// instead of the average being permanently anchored to wherever the kiosk used to sit.
+const KIOSK_LOCATION_ROLLING_WINDOW = 20;
+// A fix farther than this from the group median is a GPS glitch (reflection, cold-start jump),
+// not real drift — genuine movement shows up as *all* recent fixes clustering at the new spot.
+const KIOSK_LOCATION_OUTLIER_DISTANCE_M = 2000;
+
+const kioskLocationMedian = (values) => {
+    const sorted = [...values].sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 !== 0 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+};
+
+const kioskLocationHaversineMeters = (lat1, lng1, lat2, lng2) => {
+    const R = 6371000;
+    const toRad = (deg) => (deg * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLng = toRad(lng2 - lng1);
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
+};
+
+// Resolves one confident kiosk location out of several independent GPS fixes collected over recent
+// heartbeats. A naive "just use the latest ping" breaks two ways: a single bad/reflected fix can
+// jump the kiosk hundreds of km away, and a coarse (low-accuracy) fix would count just as much as a
+// tight one. This fixes both:
+//   1. Take the median lat/lng across all candidate fixes — medians resist a handful of outliers.
+//   2. Drop any fix farther than KIOSK_LOCATION_OUTLIER_DISTANCE_M from that median.
+//   3. Combine what's left with inverse-variance weighting (weight = 1 / accuracy^2) — the
+//      statistically optimal way to combine independent Gaussian-error measurements, so a 5m fix
+//      counts far more than a 100m fix instead of equally.
+function resolveKioskLocationFromReadings(readings) {
+    const valid = (readings || [])
+        .map((r) => ({
+            lat: Number(r.lat),
+            lng: Number(r.lng),
+            accuracyM: Number(r.accuracyM)
+        }))
+        .filter((r) => Number.isFinite(r.lat) && Number.isFinite(r.lng)
+            && Number.isFinite(r.accuracyM) && r.accuracyM > 0
+            && r.accuracyM <= KIOSK_MAX_LOCATION_ACCURACY_M);
+
+    if (!valid.length) return null;
+
+    const medianLat = kioskLocationMedian(valid.map((r) => r.lat));
+    const medianLng = kioskLocationMedian(valid.map((r) => r.lng));
+    const inliers = valid.filter((r) => kioskLocationHaversineMeters(r.lat, r.lng, medianLat, medianLng) <= KIOSK_LOCATION_OUTLIER_DISTANCE_M);
+    // With very few readings (e.g. exactly 2 that disagree), the median sits *between* them, so
+    // both can end up "far" from it and inliers comes back empty — falling back to the full valid
+    // set here would readmit the very outlier this filter exists to catch. Safer to report no
+    // resolvable location this round (caller keeps the kiosk's last known-good location) than to
+    // average in two contradictory fixes with no way to tell which one is right. Once a third
+    // reading agrees with either side, the median naturally shifts onto the majority cluster and
+    // this resolves normally again.
+    if (!inliers.length) return null;
+    const pool = inliers;
+
+    let sumWeight = 0;
+    let sumLat = 0;
+    let sumLng = 0;
+    for (const r of pool) {
+        const weight = 1 / (r.accuracyM * r.accuracyM);
+        sumWeight += weight;
+        sumLat += r.lat * weight;
+        sumLng += r.lng * weight;
+    }
+
+    return {
+        latitude: sumLat / sumWeight,
+        longitude: sumLng / sumWeight,
+        accuracyM: Math.max(1, Math.round(Math.sqrt(1 / sumWeight))),
+        sampleCount: pool.length
+    };
+}
+
+// Reverse-geocodes via the free OSM Nominatim API — same provider kioskPing.js already used, but
+// that helper only ever read city/area out of the response and dropped `address.state` entirely,
+// which is why every kiosk's `state` column has been NULL. Fixed here to read state too.
+async function reverseGeocodeKioskLocation(lat, lng) {
+    try {
+        const res = await fetch(
+            `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=json`,
+            { headers: { 'Accept-Language': 'en' } }
+        );
+        const geo = await res.json();
+        const addr = geo?.address || {};
+        return {
+            city: addr.city || addr.town || addr.village || addr.county || '',
+            state: addr.state || '',
+            area: addr.suburb || addr.neighbourhood || addr.road || ''
+        };
+    } catch (_error) {
+        return { city: '', state: '', area: '' };
+    }
 }
 
 async function ensureKioskHeartbeatLogsTable() {
@@ -11706,7 +11817,12 @@ registerAdminRoutes(app, {
     issueAdminAccessToken: adminAccessTokenService.issueToken,
     verifyAdminAccessToken: adminAccessTokenService.verifyToken,
     extractBearerToken: adminAccessTokenService.extractBearerToken,
-    appendLoanLedgerEntry
+    appendLoanLedgerEntry,
+    resolveKioskLocationFromReadings,
+    reverseGeocodeKioskLocation,
+    KIOSK_COORDINATE_PRECISION,
+    KIOSK_MAX_LOCATION_ACCURACY_M,
+    KIOSK_LOCATION_ROLLING_WINDOW
 });
 
 

@@ -166,9 +166,9 @@
           "code": "SB_004",
           "field": "overdueAmountLast3Months",
           "operator": "<=",
-          "value": 5000,
+          "value": 25000,
           "missingDataBehavior": "INSUFFICIENT_DATA",
-          "description": "No overdue above INR 5,000 in last 3 months."
+          "description": "No overdue above INR 25,000 in last 3 months."
         }
       ]
     },

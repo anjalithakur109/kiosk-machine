@@ -4,9 +4,16 @@ import { getApiBaseUrl } from './apiBaseUrl';
 
 const HEARTBEAT_INTERVAL_MS = 120000;
 const EVENT_DEDUP_WINDOW_MS = 5000;
+// A GPS fix older than this is treated as stale and left out of the heartbeat rather than sent as
+// if it were current — a fix from 20 minutes ago no longer reliably says "wherever the app is
+// running right now" if the device has moved since.
+const GPS_FIX_MAX_AGE_MS = 5 * 60 * 1000;
 
 let lastHeartbeatSignature = '';
 let lastHeartbeatSentAt = 0;
+// Refreshed independently of heartbeat sends (see refreshGpsFix) so a slow/denied geolocation call
+// never delays a heartbeat — especially the pagehide/beacon one, which can't wait on anything.
+let lastGpsFix = null; // { latitude, longitude, accuracyM, capturedAt }
 
 const getKioskId = () => {
     const stored = String(localStorage.getItem('kiosk_id') || '').trim();
@@ -16,11 +23,33 @@ const getKioskId = () => {
 
 const getStoredValue = (key) => String(localStorage.getItem(key) || '').trim();
 
+const refreshGpsFix = () => {
+    if (!navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(
+        (pos) => {
+            lastGpsFix = {
+                latitude: pos.coords.latitude,
+                longitude: pos.coords.longitude,
+                accuracyM: pos.coords.accuracy,
+                capturedAt: Date.now()
+            };
+        },
+        () => {
+            // Permission denied / unavailable / timed out — heartbeat still sends without
+            // location, same as a kiosk with no GPS hardware at all.
+        },
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
+    );
+};
+
 const buildHeartbeatPayload = (reason, pathname) => {
     const coordinates = getStoredValue('kiosk_coordinates');
     const city = getStoredValue('kiosk_city');
     const state = getStoredValue('kiosk_state');
     const landmark = getStoredValue('kiosk_landmark');
+    const freshGpsFix = lastGpsFix && (Date.now() - lastGpsFix.capturedAt) <= GPS_FIX_MAX_AGE_MS
+        ? lastGpsFix
+        : null;
 
     return {
         kioskId: getKioskId(),
@@ -30,6 +59,11 @@ const buildHeartbeatPayload = (reason, pathname) => {
         source: 'kiosk-main-ui',
         appVersion: process.env.REACT_APP_KIOSK_APP_VERSION || 'browser-test',
         deviceStatus: navigator.onLine ? 'RUNNING' : 'OFFLINE',
+        ...(freshGpsFix ? {
+            latitude: freshGpsFix.latitude,
+            longitude: freshGpsFix.longitude,
+            accuracyM: freshGpsFix.accuracyM
+        } : {}),
         payload: {
             source: 'kiosk-main-ui',
             route: pathname,
@@ -85,14 +119,19 @@ const KioskHeartbeat = () => {
     const location = useLocation();
 
     useEffect(() => {
+        refreshGpsFix();
         postHeartbeat('app-load', window.location.pathname, { force: true });
 
         const intervalId = window.setInterval(() => {
+            refreshGpsFix();
             postHeartbeat('interval', window.location.pathname);
         }, HEARTBEAT_INTERVAL_MS);
 
         const handleFocus = () => postHeartbeat('focus', window.location.pathname);
-        const handleOnline = () => postHeartbeat('online', window.location.pathname, { force: true });
+        const handleOnline = () => {
+            refreshGpsFix();
+            postHeartbeat('online', window.location.pathname, { force: true });
+        };
         const handleVisibilityChange = () => {
             if (!document.hidden) {
                 postHeartbeat('visibility', window.location.pathname);

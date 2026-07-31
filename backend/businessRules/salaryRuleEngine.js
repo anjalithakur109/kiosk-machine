@@ -223,41 +223,17 @@ function hasExplicitSalaryKeyword(text = '') {
   return ['salary', 'salary credit', 'payroll', 'sal credit', 'wages', 'stipend'].some((term) => normalized.includes(term))
 }
 
-function isLikelyNonSalaryCredit(text = '') {
-  const normalized = String(text || '').toLowerCase()
-  const nonSalaryPatterns = [
-    /\bcash\b/,
-    /\batm\b/,
-    /\bupi\b/,
-    /\bimps\b/,
-    /\binterest\b/,
-    /\brefund\b/,
-    /\breversal\b/,
-    /\bchargeback\b/,
-    /\bwallet\b/,
-    /\bself\b/,
-    /\bown account\b/,
-    /\bsweep\b/,
-    /\bfd\b/,
-    /\bmaturity\b/,
-    /\brent\b/
-  ]
-  return nonSalaryPatterns.some((pattern) => pattern.test(normalized))
-}
-
 // A stable recurring monthly credit is treated as salary even when its source name
 // matches neither the declared employer nor a company suffix (see the recurring
 // fallback in analyzeAaSalaryTransactions). At least this many stable monthly
 // credits from the same source are required, to keep the fallback conservative.
 const MIN_RECURRING_SALARY_MONTHS = 3
 
-// Rail-agnostic non-salary filter used ONLY by the recurring fallback. Salary is
-// routinely paid over IMPS/UPI/NEFT and the AA narration almost always embeds the
-// rail (e.g. "IMPS/P2A/.../EMPLOYER/..."), so the rail alone is NOT evidence of
-// non-salary — isLikelyNonSalaryCredit wrongly rejects those. Everything else it
-// rejects (refund, reversal, interest, rent, self-transfer, ATM, sweep, FD…) still
-// applies here. The existing isLikelyNonSalaryCredit is left untouched so the
-// keyword/company detection paths behave exactly as before.
+// Rail-agnostic non-salary filter. Salary is routinely paid over IMPS/UPI/NEFT and
+// the AA narration almost always embeds the rail (e.g. "IMPS/P2A/.../EMPLOYER/..."),
+// so the rail alone is NOT evidence of non-salary — an earlier version of this
+// filter excluded on \bupi\b/\bimps\b and wrongly rejected salary paid over those
+// rails even when the narration had an explicit "SALARY" keyword.
 function isDefinitelyNonSalaryCredit(text = '') {
   const normalized = String(text || '').toLowerCase()
   const nonSalaryPatterns = [
@@ -320,7 +296,7 @@ function buildExplicitSalaryFallback(transactions = []) {
         && amount != null
         && amount >= MIN_SALARY_CREDIT_AMOUNT
         && transactionDate
-        && !isLikelyNonSalaryCredit([counterParty, narration, classification, purpose].join(' '))
+        && !isDefinitelyNonSalaryCredit([counterParty, narration, classification, purpose].join(' '))
         && hasExplicitSalaryKeyword(combinedText)
     })
     .sort((a, b) => parseFlexibleTimestamp(b.transactionTimestamp).getTime() - parseFlexibleTimestamp(a.transactionTimestamp).getTime())
@@ -389,7 +365,7 @@ function buildSalaryEvidence(transactions = []) {
     .filter((txn) => txn.txnType === 'CREDIT')
     .filter((txn) => txn.amount != null && txn.amount > 0 && txn.transactionDate)
     .filter((txn) => txn.amount >= MIN_SALARY_CREDIT_AMOUNT)
-    .filter((txn) => !isLikelyNonSalaryCredit(`${txn.counterParty} ${txn.narration} ${txn.classification}`))
+    .filter((txn) => !isDefinitelyNonSalaryCredit(`${txn.counterParty} ${txn.narration} ${txn.classification}`))
     .filter((txn) => hasExplicitSalaryKeyword(txn.combinedText) || looksLikeCompanySource(txn.sourceLabel))
     .filter((txn) => {
       const key = [
@@ -562,7 +538,7 @@ function analyzeAaSalaryTransactions(transactions = [], options = {}) {
 
   const candidateTransactions = normalizedTransactions.filter((txn) => {
     if (txn.amount < MIN_SALARY_CREDIT_AMOUNT) return false
-    if (isLikelyNonSalaryCredit(`${txn.counterParty} ${txn.narration} ${txn.classification}`)) return false
+    if (isDefinitelyNonSalaryCredit(`${txn.counterParty} ${txn.narration} ${txn.classification}`)) return false
     return hasExplicitSalaryKeyword(txn.combinedText) || looksLikeCompanySource(txn.sourceLabel)
   })
 

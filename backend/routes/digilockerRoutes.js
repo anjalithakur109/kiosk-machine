@@ -60,6 +60,23 @@ function registerDigilockerRoutes(app, deps) {
     }
   }
 
+  // A requestId only ever exists in e_aadhaar_verifications because *we* generated it via
+  // /api/digilocker/create-url and saveDigilockerSession stored it — Signzy/DigiLocker's own
+  // callback correlates back to us with that same opaque id. That match is what distinguishes a
+  // genuine DigiLocker callback from an arbitrary POST, standing in for a bearer token which an
+  // external callback (not our own frontend) can never carry.
+  const findDigilockerSessionByRequestId = async (requestId) => {
+    if (!requestId) return null
+    const rows = await db.query(
+      `SELECT request_id, user_id, mobile_number, email
+       FROM e_aadhaar_verifications
+       WHERE request_id = ?
+       LIMIT 1`,
+      [requestId]
+    )
+    return rows[0] || null
+  }
+
   const buildCloseOnlyHtml = () => `<!doctype html>
 <html lang="en">
 <head>
@@ -117,9 +134,6 @@ function registerDigilockerRoutes(app, deps) {
   })
 
   app.all('/api/digilocker/eaadhaar', async (req, res) => {
-    const auth = authenticateDigilockerRequest(req, res)
-    if (!auth) return
-
     const requestId = String(
       req.body?.requestId ||
       req.body?.requestID ||
@@ -129,17 +143,39 @@ function registerDigilockerRoutes(app, deps) {
       req.query?.state ||
       ''
     ).trim()
-    const userId = req.body?.userId ? Number(req.body.userId) : (req.query?.userId ? Number(req.query.userId) : null)
-    const mobile = String(req.body?.mobile || req.body?.mobileNumber || req.query?.mobile || req.query?.mobileNumber || '').trim() || auth.tokenMobile
-    const email = String(req.body?.email || req.query?.email || '').trim().toLowerCase()
+
+    // Two legitimate callers hit this route: our own frontend (carries the customer's bearer
+    // token) and DigiLocker/Signzy's own callback after consent, which can never carry our
+    // session token since it isn't our frontend making the call. When there's no bearer token,
+    // a requestId that matches a session *we* created (via /create-url) stands in for it.
+    const accessToken = extractBearerToken?.(req.headers.authorization)
+    let auth = null
+    let sessionRow = null
+    if (accessToken) {
+      auth = authenticateDigilockerRequest(req, res)
+      if (!auth) return
+    } else if (requestId) {
+      sessionRow = await findDigilockerSessionByRequestId(requestId)
+      if (!sessionRow) {
+        return res.status(401).json({ success: false, message: 'Unknown or unauthorized Digilocker requestId' })
+      }
+    } else {
+      return res.status(401).json({ success: false, message: 'Missing bearer token or requestId' })
+    }
+
+    const userId = req.body?.userId ? Number(req.body.userId) : (req.query?.userId ? Number(req.query.userId) : (sessionRow?.user_id ?? null))
+    const mobile = String(req.body?.mobile || req.body?.mobileNumber || req.query?.mobile || req.query?.mobileNumber || '').trim() || auth?.tokenMobile || sessionRow?.mobile_number || ''
+    const email = String(req.body?.email || req.query?.email || '').trim().toLowerCase() || sessionRow?.email || ''
+    // Declared here (not inside the try block) so the catch block below can still reference it —
+    // it previously referenced a try-scoped `const resolvedRequestId`, which would have thrown a
+    // ReferenceError on every "authorization still pending" response instead of returning it cleanly.
+    let resolvedRequestId = requestId || null
 
     try {
-      let sessionRow = null
-      if (!requestId) {
+      if (!sessionRow && !requestId) {
         sessionRow = await findLatestDigilockerSession({ userId, mobile, email })
       }
-
-      const resolvedRequestId = requestId || sessionRow?.request_id || null
+      resolvedRequestId = resolvedRequestId || sessionRow?.request_id || null
       if (!resolvedRequestId) {
         return res.status(400).json({ success: false, message: 'Digilocker requestId is required' })
       }

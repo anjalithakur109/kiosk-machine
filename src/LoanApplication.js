@@ -2206,6 +2206,8 @@ function LoanApplication() {
     const digilockerPopupCloseTimerRef = useRef(null);
     const digilockerPollingRequestRef = useRef('');
     const salaryNotFoundLogoutTimerRef = useRef(null);
+    const salaryAaRetryCountRef = useRef(0);
+    const [salaryRetryPrompt, setSalaryRetryPrompt] = useState({ show: false, message: '' });
     const aaTimeoutGraceTimerRef = useRef(null);
     const decisionLoaderPopupActiveRef = useRef(false);
     const decisionRejectHandledRef = useRef(false);
@@ -2356,6 +2358,25 @@ function LoanApplication() {
     }, [clearSalaryNotFoundLogoutTimer, navigate]);
     const logoutAfterSalaryNotFound = (message) => {
         logoutAfterSessionEnd(message, AA_DATA_TIMEOUT_LOGOUT_DELAY_MS, 'info', false);
+    };
+    // Salary wasn't found in the linked AA account. Give the user one chance to
+    // link a different bank account before falling back to the hard decline.
+    const offerSalaryAccountRetry = (message) => {
+        if (salaryAaRetryCountRef.current < 1) {
+            setSalaryRetryPrompt({ show: true, message });
+            return;
+        }
+        logoutAfterSalaryNotFound(message);
+    };
+    const retrySalaryAaAccount = () => {
+        salaryAaRetryCountRef.current += 1;
+        setSalaryRetryPrompt({ show: false, message: '' });
+        handleMoneyoneConsent(true);
+    };
+    const declineSalaryAaRetry = () => {
+        const message = salaryRetryPrompt.message;
+        setSalaryRetryPrompt({ show: false, message: '' });
+        logoutAfterSalaryNotFound(message);
     };
     const showRejectionThankYouAndLogout = useCallback(() => {
         clearSalaryNotFoundLogoutTimer();
@@ -4215,14 +4236,14 @@ function LoanApplication() {
         }
     });
 
-    const handleMoneyoneConsent = async () => {
+    const handleMoneyoneConsent = async (force = false) => {
         const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
         const mobileNumber = String(storedUser.mobile_number || fetchedData?.mobile || '').trim();
         const panNumber = String(storedUser.pan_number || fetchedData?.pan || '').trim().toUpperCase();
         const aaHandle = String(moneyOneConfig.aaHandle || DEFAULT_MONEYONE_AA_HANDLE).trim() || DEFAULT_MONEYONE_AA_HANDLE;
         const useKioskJourneyWindow = isKioskBridgeAvailable();
 
-        if (hasFreshAaProfile) {
+        if (hasFreshAaProfile && force !== true) {
             showPopup("Today's Account Aggregator details are already available. Bank AA is verified.", "success");
             return;
         }
@@ -4816,7 +4837,7 @@ function LoanApplication() {
         });
         if (!effectiveBackendApprovedOffer && (shouldHoldForAaData || moneyOneState.accountFetchBlocked || (moneyOneState.accountFetchComplete && !moneyOneState.accounts.length))) {
             if (!pendingAaData) {
-                logoutAfterSalaryNotFound("We are unable to approve the offer right now. Our team will reach out to you soon.");
+                offerSalaryAccountRetry("We are unable to approve the offer right now. Our team will reach out to you soon.");
                 return;
             }
 
@@ -4980,7 +5001,7 @@ function LoanApplication() {
                 console.log('[LOAN_FLOW_DEBUG] Logout path: salary missing in refreshed AA data', {
                     latestCurrentOffer
                 });
-                logoutAfterSalaryNotFound("We are unable to approve the offer right now. Our team will reach out to you soon.");
+                offerSalaryAccountRetry("We are unable to approve the offer right now. Our team will reach out to you soon.");
                 return;
             }
             if (!refreshedEligible) {
@@ -6026,6 +6047,24 @@ function LoanApplication() {
                                 </p>
                             ) : null}
                             {popup.dismissible ? <button type="button" onClick={closePopup}>OK</button> : null}
+                        </div>
+                    </div>
+                )}
+                {salaryRetryPrompt.show && (
+                    <div className="popup-overlay" style={{ zIndex: 12070, pointerEvents: 'auto' }}>
+                        <div
+                            className="popup-box info"
+                            style={{ zIndex: 12071, pointerEvents: 'auto', position: 'relative' }}
+                        >
+                            <div className="popup-icon">!</div>
+                            <p>We could not find salary credits in the bank account you linked.</p>
+                            <p style={{ marginTop: '6px', fontSize: '0.88rem', opacity: 0.85 }}>
+                                If your salary comes into a different bank account, you can link that one instead.
+                            </p>
+                            <div style={{ display: 'flex', gap: '10px', marginTop: '12px', justifyContent: 'center' }}>
+                                <button type="button" onClick={retrySalaryAaAccount}>Link a different account</button>
+                                <button type="button" className="secondary-btn" onClick={declineSalaryAaRetry}>No, continue</button>
+                            </div>
                         </div>
                     </div>
                 )}

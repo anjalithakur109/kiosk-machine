@@ -2387,9 +2387,20 @@ function LoanApplication() {
             decisionLoaderPopupActiveRef.current = false;
             setAaWaiting({ active: true, countdown: 60, timedOut: true });
         } else {
-            showRejectionThankYouAndLogout();
+            // Pull the latest decision before declaring rejection -- by the time this
+            // fires, the backend may already have computed (and stored) a real reason
+            // that hasn't been polled into fetchedData yet.
+            refreshUserData({ withLoading: false })
+                .then((latestData) => {
+                    showRejectionThankYouAndLogout(
+                        latestData?.currentOffer?.displayReason
+                        || latestData?.currentOffer?.reason
+                        || ''
+                    );
+                })
+                .catch(() => showRejectionThankYouAndLogout());
         }
-    }, [fetchDetailsCountdown, isBlockingFetchVisible, closePopup, showRejectionThankYouAndLogout]);
+    }, [fetchDetailsCountdown, isBlockingFetchVisible, closePopup, showRejectionThankYouAndLogout, refreshUserData]);
     const processMoneyOneIframeReturn = useEffectEvent(() => {
         const iframe = moneyOneIframeRef.current;
         if (!iframe) return false;
@@ -3108,9 +3119,23 @@ function LoanApplication() {
             return;
         }
         aaTimeoutGraceTimerRef.current = window.setTimeout(() => {
-            if (!isAaDecisionReady) {
-                showRejectionThankYouAndLogout(fetchedData?.currentOffer?.displayReason || fetchedData?.currentOffer?.reason || '');
-            }
+            if (isAaDecisionReady) return;
+            refreshUserData({ withLoading: false })
+                .then((latestData) => {
+                    if (isAaDecisionReady) return;
+                    showRejectionThankYouAndLogout(
+                        latestData?.currentOffer?.displayReason
+                        || latestData?.currentOffer?.reason
+                        || fetchedData?.currentOffer?.displayReason
+                        || fetchedData?.currentOffer?.reason
+                        || ''
+                    );
+                })
+                .catch(() => {
+                    if (!isAaDecisionReady) {
+                        showRejectionThankYouAndLogout(fetchedData?.currentOffer?.displayReason || fetchedData?.currentOffer?.reason || '');
+                    }
+                });
         }, 15000);
         return () => {
             if (aaTimeoutGraceTimerRef.current) {
@@ -3118,7 +3143,7 @@ function LoanApplication() {
                 aaTimeoutGraceTimerRef.current = null;
             }
         };
-    }, [aaWaiting.timedOut, isAaDecisionReady, showRejectionThankYouAndLogout, fetchedData?.currentOffer?.displayReason, fetchedData?.currentOffer?.reason]);
+    }, [aaWaiting.timedOut, isAaDecisionReady, showRejectionThankYouAndLogout, refreshUserData, fetchedData?.currentOffer?.displayReason, fetchedData?.currentOffer?.reason]);
     useEffect(() => {
         if (!isAaDecisionReady) return;
         if (aaWaiting.active) {

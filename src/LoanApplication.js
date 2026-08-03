@@ -2164,7 +2164,12 @@ function LoanApplication() {
     const currentOfferDecisionStatus = String(fetchedData?.currentOffer?.decisionStatus || '').trim().toUpperCase();
     const currentOfferRuleCode = String(fetchedData?.currentOffer?.ruleCode || '').trim().toUpperCase();
     const isCurrentOfferPendingAa = currentOfferDecisionStatus === 'PENDING' || currentOfferRuleCode === 'AA_PENDING';
-    const isAaDecisionReady = hasStrictAaVerified && !isCurrentOfferPendingAa;
+    // Trust the backend's own decision status rather than requiring a separate,
+    // independently-computed aaStatus signal (hasStrictAaVerified) to also agree --
+    // that second signal can lag behind a decision the backend has already made,
+    // leaving the UI stuck showing "retry" (and no rejection reason) even though a
+    // final decision already exists.
+    const isAaDecisionReady = Boolean(currentOfferDecisionStatus) && !isCurrentOfferPendingAa;
     // Step 1 is a demo/indicative screen. Keep it fixed so backend offer decisions
     // only appear after AA verification on the later step.
     const offerDetailsPreviewAmount = OFFER_DETAILS_PREVIEW_MAX_AMOUNT;
@@ -3104,7 +3109,7 @@ function LoanApplication() {
         }
         aaTimeoutGraceTimerRef.current = window.setTimeout(() => {
             if (!isAaDecisionReady) {
-                showRejectionThankYouAndLogout();
+                showRejectionThankYouAndLogout(fetchedData?.currentOffer?.displayReason || fetchedData?.currentOffer?.reason || '');
             }
         }, 15000);
         return () => {
@@ -3113,7 +3118,7 @@ function LoanApplication() {
                 aaTimeoutGraceTimerRef.current = null;
             }
         };
-    }, [aaWaiting.timedOut, isAaDecisionReady, showRejectionThankYouAndLogout]);
+    }, [aaWaiting.timedOut, isAaDecisionReady, showRejectionThankYouAndLogout, fetchedData?.currentOffer?.displayReason, fetchedData?.currentOffer?.reason]);
     useEffect(() => {
         if (!isAaDecisionReady) return;
         if (aaWaiting.active) {
@@ -3131,7 +3136,6 @@ function LoanApplication() {
         const hasExplicitRejectedDecision = terminalRejectStatuses.has(currentOfferDecisionStatus);
         const shouldHandleRejectedDecision = step === 2
             && bankVerificationCompleted
-            && hasStrictAaVerified
             && !isCurrentOfferPendingAa
             && hasExplicitRejectedDecision
             && !isCurrentOfferApproved;
@@ -3145,7 +3149,7 @@ function LoanApplication() {
         decisionRejectHandledRef.current = true;
         showRejectionThankYouAndLogout(fetchedData?.currentOffer?.displayReason || fetchedData?.currentOffer?.reason || '');
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [step, bankVerificationCompleted, hasStrictAaVerified, isCurrentOfferPendingAa, isCurrentOfferApproved, currentOfferDecisionStatus, logoutAfterSessionEnd]);
+    }, [step, bankVerificationCompleted, isCurrentOfferPendingAa, isCurrentOfferApproved, currentOfferDecisionStatus, logoutAfterSessionEnd]);
     const applyFetchedAadhaarDetails = useEffectEvent((details) => {
         if (!details) return;
         setAadhaarFetchState({

@@ -1610,7 +1610,14 @@ function registerSupportRoutes(app, deps) {
               dateOfBirth: panRows[0]?.dob || null
             }
           : { dateOfBirth: panRows[0]?.dob || null }
-        const aaDataArrived = Boolean(aaStatusPayload?.hasFreshProfile || aaStatusPayload?.hasPushData || aaStatusPayload?.camsProfile)
+        // Push_Data webhooks never carry transaction/salary data (see
+        // camsProfileService.js's push-data mapper, which hardcodes
+        // salary_amount/salary_credit_count to null/0) -- only a Processed_Data
+        // webhook (cams_salary_profiles / hasFreshProfile) means salary has
+        // actually been analyzed. Treating hasPushData as equivalent here raced
+        // against Processed_Data arriving moments later and produced spurious
+        // SALARY_NOT_FOUND declines for users who were in fact eligible.
+        const aaDataArrived = Boolean(aaStatusPayload?.hasFreshProfile || aaStatusPayload?.camsProfile)
         let aaSignals = null
         if (aaDataArrived && salaryCompanyName && salaryBracket) {
           try {

@@ -3144,11 +3144,47 @@ function extractNameFromPayload(payload = {}) {
     return String(value || '').trim() || null;
 }
 
-function extractSalaryFromTransactions(accounts = []) {
+// Mirrors supportRoutes.js's normalizeSalaryBracketRange so the webhook-driven
+// salary computation can use the same declared-employer hint as the interactive
+// check-eligibility/user-data paths.
+function normalizeSalaryBracketRange(bracket = '') {
+    const normalized = String(bracket || '').trim().toUpperCase();
+    if (normalized === '25K_40K') return { min: 25000, max: 40000, label: '25K_40K' };
+    if (normalized === '40K_60K') return { min: 40000, max: 60000, label: '40K_60K' };
+    if (normalized === '60K_80K') return { min: 60000, max: 80000, label: '60K_80K' };
+    if (normalized === 'ABOVE_80K') return { min: 80000, max: null, label: 'ABOVE_80K' };
+    return null;
+}
+
+async function getUserSalaryHint(mobileNumber) {
+    const mobile = String(mobileNumber || '').trim();
+    if (!mobile) return { hintCompanyName: null, hintSalaryBracket: null };
+    try {
+        const rows = await db.query(
+            `SELECT company_name, salary_bracket
+             FROM user_salary_hints
+             WHERE mobile_number = ?
+             ORDER BY updated_at DESC, id DESC
+             LIMIT 1`,
+            [mobile]
+        );
+        const row = rows?.[0];
+        if (!row) return { hintCompanyName: null, hintSalaryBracket: null };
+        return {
+            hintCompanyName: String(row.company_name || '').trim() || null,
+            hintSalaryBracket: normalizeSalaryBracketRange(row.salary_bracket)
+        };
+    } catch (error) {
+        console.error('User salary hint fetch error (webhook ingest):', error.message);
+        return { hintCompanyName: null, hintSalaryBracket: null };
+    }
+}
+
+function extractSalaryFromTransactions(accounts = [], hintOptions = {}) {
     const accountCandidates = (Array.isArray(accounts) ? accounts : [])
         .map((account, accountIndex) => {
             const transactions = Array.isArray(account?.transactions) ? account.transactions : [];
-            const inferredSalary = analyzeAaSalaryTransactions(transactions);
+            const inferredSalary = analyzeAaSalaryTransactions(transactions, hintOptions);
             if (!inferredSalary) return null;
 
             const latestSalaryDateMs = inferredSalary.latestSalaryDate
@@ -3209,11 +3245,11 @@ function extractSalaryFromTransactions(accounts = []) {
 }
 
 
-function buildCamsSalaryProfile(payload = {}, normalized = {}, model = null) {
+function buildCamsSalaryProfile(payload = {}, normalized = {}, model = null, hintOptions = {}) {
     if (!model?.accounts?.length) return null;
 
     const accounts = model.accounts;
-    const txnSalary = extractSalaryFromTransactions(accounts);
+    const txnSalary = extractSalaryFromTransactions(accounts, hintOptions);
     const salaryAccount = txnSalary.salaryAccount || accounts[0] || null;
     const ifscCode = extractIfscCodeFromPayload(payload);
     const mobileNumber = normalized?.mobileNumber || null;
@@ -3661,7 +3697,8 @@ async function ingestCamsProcessedData(payload = {}, normalized = {}, refs = {})
             });
         }
 
-        const salaryProfile = buildCamsSalaryProfile(payload, normalized, model);
+        const salaryHint = await getUserSalaryHint(normalized?.mobileNumber);
+        const salaryProfile = buildCamsSalaryProfile(payload, normalized, model, salaryHint);
         if (salaryProfile) {
             await executeWebhookDb(
                 `INSERT INTO cams_salary_profiles

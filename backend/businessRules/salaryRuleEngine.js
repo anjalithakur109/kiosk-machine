@@ -50,6 +50,19 @@ function monthKeyToIndex(monthKey) {
   return (year * 12) + (month - 1)
 }
 
+// Salary must be recent to count as current income. Without this, a stable window
+// from many months ago (e.g. a job the applicant has since left) could be selected
+// over a recent gap with no salary credits at all, wrongly signalling active income.
+const MAX_SALARY_LOOKBACK_MONTHS = 5
+
+function isWithinSalaryLookbackWindow(transactionDate, referenceDate = new Date()) {
+  const txnMonthIndex = monthKeyToIndex(getUtcMonthKey(transactionDate))
+  const currentMonthIndex = monthKeyToIndex(getUtcMonthKey(referenceDate))
+  if (txnMonthIndex === null || currentMonthIndex === null) return false
+  const monthsAgo = currentMonthIndex - txnMonthIndex
+  return monthsAgo >= 0 && monthsAgo < MAX_SALARY_LOOKBACK_MONTHS
+}
+
 function sortTransactionsByDateDesc(transactions = []) {
   return [...transactions].sort((a, b) => b.transactionDate.getTime() - a.transactionDate.getTime())
 }
@@ -364,6 +377,7 @@ function buildSalaryEvidence(transactions = []) {
     })
     .filter((txn) => txn.txnType === 'CREDIT')
     .filter((txn) => txn.amount != null && txn.amount > 0 && txn.transactionDate)
+    .filter((txn) => isWithinSalaryLookbackWindow(txn.transactionDate))
     .filter((txn) => txn.amount >= MIN_SALARY_CREDIT_AMOUNT)
     .filter((txn) => !isDefinitelyNonSalaryCredit(`${txn.counterParty} ${txn.narration} ${txn.classification}`))
     .filter((txn) => hasExplicitSalaryKeyword(txn.combinedText) || looksLikeCompanySource(txn.sourceLabel))
@@ -472,6 +486,7 @@ function analyzeAaSalaryTransactions(transactions = [], options = {}) {
     })
     .filter((txn) => txn.txnType === 'CREDIT')
     .filter((txn) => txn.amount != null && txn.amount > 0 && txn.transactionDate)
+    .filter((txn) => isWithinSalaryLookbackWindow(txn.transactionDate))
 
   if (hintCompanyName) {
     const tokens = buildCompanyTokens(hintCompanyName)

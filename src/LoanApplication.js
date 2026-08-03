@@ -2195,6 +2195,7 @@ function LoanApplication() {
     const [fetchDetailsCountdown, setFetchDetailsCountdown] = useState(AA_DECISION_FETCH_COUNTDOWN_SECONDS);
     const [aaWaiting, setAaWaiting] = useState({ active: false, countdown: 60, timedOut: false });
     const [rejectionThankYou, setRejectionThankYou] = useState(false);
+    const [rejectionReason, setRejectionReason] = useState('');
     const [moneyOneModal, setMoneyOneModal] = useState({ open: false, url: '' });
     const [digilockerModal, setDigilockerModal] = useState({ open: false, url: '' });
     const [cameraReady, setCameraReady] = useState(false);
@@ -2357,10 +2358,11 @@ function LoanApplication() {
     const logoutAfterSalaryNotFound = (message) => {
         logoutAfterSessionEnd(message, AA_DATA_TIMEOUT_LOGOUT_DELAY_MS, 'info', false);
     };
-    const showRejectionThankYouAndLogout = useCallback(() => {
+    const showRejectionThankYouAndLogout = useCallback((reason = '') => {
         clearSalaryNotFoundLogoutTimer();
         setLoading(false);
         setAaWaiting({ active: false, countdown: 60, timedOut: false });
+        setRejectionReason(String(reason || '').trim());
         setRejectionThankYou(true);
         salaryNotFoundLogoutTimerRef.current = window.setTimeout(() => {
             clearUserSession();
@@ -3141,7 +3143,7 @@ function LoanApplication() {
 
         if (decisionRejectHandledRef.current) return;
         decisionRejectHandledRef.current = true;
-        showRejectionThankYouAndLogout();
+        showRejectionThankYouAndLogout(fetchedData?.currentOffer?.displayReason || fetchedData?.currentOffer?.reason || '');
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [step, bankVerificationCompleted, hasStrictAaVerified, isCurrentOfferPendingAa, isCurrentOfferApproved, currentOfferDecisionStatus, logoutAfterSessionEnd]);
     const applyFetchedAadhaarDetails = useEffectEvent((details) => {
@@ -3396,7 +3398,7 @@ function LoanApplication() {
                     setSelectedOffer(null);
                     setSelectedAmount(DEFAULT_LOAN_PRINCIPAL_AMOUNT);
                     setSelectedTenure(clampLoanTenureDays(MAX_LOAN_TENURE_DAYS));
-                    showRejectionThankYouAndLogout();
+                    showRejectionThankYouAndLogout(nextCurrentOffer?.displayReason || nextCurrentOffer?.reason || '');
                     return nextFetchedData;
                 }
                 // Only reset once per distinct terminal (closed/paid) loan id. Without this
@@ -5992,6 +5994,11 @@ function LoanApplication() {
                                 Thanks for applying with <strong>Finncube</strong>.<br />
                                 Our team will reach out to you soon.
                             </p>
+                            {rejectionReason && (
+                                <p className="rejection-thankyou-card__reason">
+                                    {rejectionReason}
+                                </p>
+                            )}
                             <div className="rejection-thankyou-card__dots">
                                 <span></span><span></span><span></span>
                             </div>

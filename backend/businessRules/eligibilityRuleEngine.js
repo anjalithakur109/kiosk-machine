@@ -20,7 +20,7 @@ function envBoolean(name, fallback) {
 const DEFAULT_ACTIVE_ENGINE_VERSION = envString('BRE_ENGINE_VERSION', ENGINE_VERSIONS.FINNCUBE_V2)
 const DEFAULT_SHADOW_ENGINE_VERSION = envString('BRE_SHADOW_ENGINE_VERSION', '')
 const DEFAULT_FALLBACK_TO_LEGACY = envBoolean('BRE_V2_FALLBACK_TO_LEGACY', true)
-const MIN_VERIFIED_SALARY = 25000
+const MIN_VERIFIED_SALARY = 20000
 
 function getFriendlyDecisionReason(decision = {}) {
   const ruleCode = String(decision?.ruleCode || '').trim().toUpperCase()

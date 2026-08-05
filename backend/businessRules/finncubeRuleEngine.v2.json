@@ -98,9 +98,9 @@
           "code": "NTC_001",
           "field": "monthlySalary",
           "operator": ">=",
-          "value": 25000,
+          "value": 20000,
           "missingDataBehavior": "INSUFFICIENT_DATA",
-          "description": "Salary must be at least INR 25,000."
+          "description": "Salary must be at least INR 20,000."
         }
       ]
     },
@@ -142,9 +142,9 @@
           "code": "SB_001",
           "field": "monthlySalary",
           "operator": ">=",
-          "value": 25000,
+          "value": 20000,
           "missingDataBehavior": "INSUFFICIENT_DATA",
-          "description": "Salary must be at least INR 25,000."
+          "description": "Salary must be at least INR 20,000."
         },
         {
           "code": "SB_002",
@@ -166,9 +166,9 @@
           "code": "SB_004",
           "field": "overdueAmountLast3Months",
           "operator": "<=",
-          "value": 25000,
+          "value": 250000,
           "missingDataBehavior": "INSUFFICIENT_DATA",
-          "description": "No overdue above INR 25,000 in last 3 months."
+          "description": "No overdue above INR 2,50,000 in last 3 months."
         }
       ]
     },
@@ -233,17 +233,17 @@
           "code": "PR_004",
           "field": "overdueAmountLast6Months",
           "operator": "<=",
-          "value": 25000,
+          "value": 250000,
           "missingDataBehavior": "INSUFFICIENT_DATA",
-          "description": "Overdue in last 6 months must be INR 25,000 or less."
+          "description": "Overdue in last 6 months must be INR 2,50,000 or less."
         },
         {
           "code": "PR_005",
           "field": "maxDpdLast3Months",
           "operator": "<=",
-          "value": 20,
+          "value": 100,
           "missingDataBehavior": "INSUFFICIENT_DATA",
-          "description": "Maximum DPD in last 3 months must be 20 or less."
+          "description": "Maximum DPD in last 3 months must be 100 or less."
         },
         {
           "code": "PR_006A",
@@ -366,9 +366,9 @@
           "code": "SP_001",
           "field": "monthlySalary",
           "operator": ">=",
-          "value": 25000,
+          "value": 20000,
           "missingDataBehavior": "INSUFFICIENT_DATA",
-          "description": "Minimum salary must be INR 25,000."
+          "description": "Minimum salary must be INR 20,000."
         },
         {
           "code": "SP_003",

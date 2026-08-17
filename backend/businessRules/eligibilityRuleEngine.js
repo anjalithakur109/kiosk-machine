@@ -916,5 +916,6 @@ module.exports = {
   buildFinncubeUnderwritingSnapshot,
   deriveIncomeValidationStatus,
   evaluateEligibilityDecision,
+  evaluateFinncubeV2,
   getFriendlyDecisionReason
 }

@@ -241,9 +241,9 @@
           "code": "PR_005",
           "field": "maxDpdLast3Months",
           "operator": "<=",
-          "value": 100,
+          "value": 10,
           "missingDataBehavior": "INSUFFICIENT_DATA",
-          "description": "Maximum DPD in last 3 months must be 100 or less."
+          "description": "Maximum DPD in last 3 months must be 10 or less."
         },
         {
           "code": "PR_006A",

@@ -616,6 +616,22 @@ function classifyTradelineType(typeText = '') {
   return 'OTHER_LOAN'
 }
 
+// PR_001 asks for a personal loan "live or closed" inside the last 3 months, so
+// an active loan disbursed in the window qualifies just as much as a closed one.
+// Kept separate from the payday-salary heuristic below, which deliberately only
+// looks at short-tenure closed loans and must not narrow this signal.
+function deriveRecentPersonalLoanAmountLast3Months(tradelines = []) {
+  const amounts = (Array.isArray(tradelines) ? tradelines : [])
+    .filter((tradeline) => classifyTradelineType(tradeline?.typeText) === 'PERSONAL_LOAN')
+    .filter((tradeline) => isWithinMonths(parseFlexibleDate(tradeline?.disbursedDate), 3)
+      || isWithinMonths(parseFlexibleDate(tradeline?.closedDate), 3))
+    .map((tradeline) => toNumber(tradeline?.amount))
+    .filter((amount) => amount !== null && amount > 0)
+
+  if (!amounts.length) return null
+  return Math.max(...amounts)
+}
+
 function derivePaydayLoanSignals(tradelines = []) {
   const normalizedTradelines = Array.isArray(tradelines) ? tradelines : []
   const paydayCandidates = normalizedTradelines
@@ -642,8 +658,7 @@ function derivePaydayLoanSignals(tradelines = []) {
   if (paydayCandidates.length < 3) {
     return {
       estimatedSalaryFromBureau: null,
-      bureauEstimatedLoanAmount: null,
-      recentPersonalLoanAmountLast3Months: null
+      bureauEstimatedLoanAmount: null
     }
   }
 
@@ -658,8 +673,7 @@ function derivePaydayLoanSignals(tradelines = []) {
   if (!hasRequiredGap) {
     return {
       estimatedSalaryFromBureau: null,
-      bureauEstimatedLoanAmount: null,
-      recentPersonalLoanAmountLast3Months: null
+      bureauEstimatedLoanAmount: null
     }
   }
 
@@ -667,22 +681,17 @@ function derivePaydayLoanSignals(tradelines = []) {
   const inferredSalary = averageLoanAmount / 0.4
   const inferredSalaryRounded = Number(inferredSalary.toFixed(2))
   const loanAmountRounded = Number(averageLoanAmount.toFixed(2))
-  const recentPersonalLoanAmountLast3Months = lastThree
-    .filter((item) => isWithinMonths(item.disbursedDate, 3) || isWithinMonths(item.closedDate, 3))
-    .reduce((max, item) => (max === null || item.amount > max ? item.amount : max), null)
 
   if (!(inferredSalaryRounded >= 25000)) {
     return {
       estimatedSalaryFromBureau: inferredSalaryRounded,
-      bureauEstimatedLoanAmount: null,
-      recentPersonalLoanAmountLast3Months
+      bureauEstimatedLoanAmount: null
     }
   }
 
   return {
     estimatedSalaryFromBureau: inferredSalaryRounded,
-    bureauEstimatedLoanAmount: loanAmountRounded,
-    recentPersonalLoanAmountLast3Months
+    bureauEstimatedLoanAmount: loanAmountRounded
   }
 }
 
@@ -812,7 +821,8 @@ function isExplicitDpdSource(source) {
 }
 
 function deriveMaxDpdLast3Months(creditReport = {}, normalizedTradelines = []) {
-  const tradelineDpds = (Array.isArray(normalizedTradelines) ? normalizedTradelines : [])
+  const tradelines = Array.isArray(normalizedTradelines) ? normalizedTradelines : []
+  const tradelineDpds = tradelines
     .filter((tradeline) => isExplicitDpdSource(tradeline?.dpdSource))
     .map((tradeline) => toNumber(tradeline?.maxDpdLast3Months))
     .filter((value) => value !== null)
@@ -841,15 +851,11 @@ function deriveMaxDpdLast3Months(creditReport = {}, normalizedTradelines = []) {
     if (numeric !== null) return numeric
   }
 
-  const delinquencySignals = [
-    toNumber(attrMap['NEW-DELINQ-ACCOUNT-IN-LAST-SIX-MONTHS']),
-    toNumber(attrMap['NUMBER-OF-LOANS-DELINQUENT-IN-LAST-12-MONTHS']),
-    toNumber(attrMap['MAX-DELINQ-INCREASE-12-MONTHS']),
-    toNumber(attrMap['TOTAL-DELINQ-INCREASE-12-MONTHS'])
-  ].filter((value) => value !== null)
-
-  if (delinquencySignals.some((value) => value > 0)) {
-    return 30
+  // Bureau history was read and nothing inside the lookback window carried a
+  // delinquency, so the applicant is clean for the last 3 months. Longer-range
+  // counters (6M/12M delinquency) deliberately do not feed a 3-month signal.
+  if (tradelines.length) {
+    return 0
   }
 
   if (creditReport?.goodRepaymentHistoryRecently === true) {
@@ -902,6 +908,7 @@ function deriveCrifUnderwritingSignals(creditReport = {}) {
   }).length
 
   const maxDpdLast3Months = deriveMaxDpdLast3Months(creditReport, normalizedTradelines)
+  const recentPersonalLoanAmountLast3Months = deriveRecentPersonalLoanAmountLast3Months(normalizedTradelines)
   const activeLoanBasedAmount = deriveActiveLoanAmountSignal(normalizedTradelines)
   const hasBureauLoanSignal = Boolean(
     creditReport?.hasHomeLoan
@@ -909,7 +916,7 @@ function deriveCrifUnderwritingSignals(creditReport = {}) {
     || creditReport?.hasOtherLoan
     || activeLoansCount > 0
     || totalBorrowingLast24Months !== null
-    || paydaySignals.recentPersonalLoanAmountLast3Months !== null
+    || recentPersonalLoanAmountLast3Months !== null
   )
 
   const paydayEstimatedSalary = toNumber(paydaySignals.estimatedSalaryFromBureau)
@@ -941,7 +948,7 @@ function deriveCrifUnderwritingSignals(creditReport = {}) {
     estimatedSalaryFromBureau,
     bureauEstimatedLoanAmount,
     totalBorrowingLast24Months,
-    recentPersonalLoanAmountLast3Months: paydaySignals.recentPersonalLoanAmountLast3Months,
+    recentPersonalLoanAmountLast3Months,
     activeLoansCount,
     hasHomeLoan: Boolean(creditReport?.hasHomeLoan),
     hasCarLoan: Boolean(creditReport?.hasCarLoan),

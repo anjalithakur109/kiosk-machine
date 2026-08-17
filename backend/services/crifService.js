@@ -20,6 +20,25 @@ const CRIF_PLACEHOLDER_NAMES = new Set([
   'N/A'
 ])
 
+// How many calendar months back a payment-history bucket may sit and still count
+// as "recent" for `maxDpdLast3Months`.
+const DPD_LOOKBACK_MONTHS = 3
+
+const MONTH_INDEX_BY_NAME = {
+  JAN: 0,
+  FEB: 1,
+  MAR: 2,
+  APR: 3,
+  MAY: 4,
+  JUN: 5,
+  JUL: 6,
+  AUG: 7,
+  SEP: 8,
+  OCT: 9,
+  NOV: 10,
+  DEC: 11
+}
+
 function normalizeCrifName(value) {
   return String(value || '')
     .trim()
@@ -186,20 +205,6 @@ function normalizeCrifDate(value) {
   return null
 }
 
-function collectScalarValues(node, collector = []) {
-  if (node === null || typeof node === 'undefined') return collector
-  if (Array.isArray(node)) {
-    node.forEach((item) => collectScalarValues(item, collector))
-    return collector
-  }
-  if (typeof node === 'object') {
-    Object.values(node).forEach((value) => collectScalarValues(value, collector))
-    return collector
-  }
-  collector.push(node)
-  return collector
-}
-
 function normalizePaymentHistoryToken(token) {
   const normalized = String(token || '').trim().toUpperCase()
   if (!normalized) return null
@@ -209,31 +214,73 @@ function normalizePaymentHistoryToken(token) {
   return null
 }
 
-function extractRecentDpdFromHistoryValue(value) {
-  if (value === null || typeof value === 'undefined') return null
-  const scalars = collectScalarValues(value, [])
-  const candidates = []
-
-  for (const scalar of scalars) {
-    const raw = String(scalar || '').trim()
-    if (!raw) continue
-
-    if (/^[A-Za-z0-9|/, -]+$/.test(raw)) {
-      const tokens = raw
-        .split(/[\s|,/-]+/)
-        .map((token) => normalizePaymentHistoryToken(token))
-        .filter((token) => token !== null)
-      if (tokens.length) {
-        candidates.push(...tokens.slice(0, 3))
-      }
-    }
-  }
-
-  if (!candidates.length) return null
-  return Math.max(...candidates)
+// A payment-history bucket is `DPD/ASSET-CLASS` (e.g. `811/STD`). Only the first
+// half is the day count; the asset class never contributes days on its own.
+function extractDpdFromHistoryBucket(bucket) {
+  const [dpdToken] = String(bucket || '').trim().split('/')
+  return normalizePaymentHistoryToken(dpdToken)
 }
 
-function extractRecentDpdSignals(tradeline, parseNumberLike) {
+// CRIF labels history months as `Jul:2024`. Convert to a month ordinal so
+// buckets can be compared against the lookback window.
+function parseHistoryMonthLabel(label) {
+  const match = String(label || '').trim().match(/^([A-Za-z]{3})[^0-9]*(\d{4})$/)
+  if (!match) return null
+  const monthIndex = MONTH_INDEX_BY_NAME[match[1].toUpperCase()]
+  if (typeof monthIndex === 'undefined') return null
+  return (Number(match[2]) * 12) + monthIndex
+}
+
+function monthOrdinalFromIsoDate(isoDate) {
+  if (!isoDate) return null
+  const match = String(isoDate).match(/^(\d{4})-(\d{2})/)
+  if (!match) return null
+  return (Number(match[1]) * 12) + (Number(match[2]) - 1)
+}
+
+function monthOrdinalFromDate(date) {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return null
+  return (date.getFullYear() * 12) + date.getMonth()
+}
+
+// Reads a `{ NAME, DATES, VALUES }` history entry and returns the worst DPD that
+// actually falls inside the lookback window. Buckets are aligned to their own
+// month label so a long-closed account cannot contribute stale days.
+function extractRecentDpdFromHistoryEntry(entry, referenceMonth, anchorMonth) {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null
+  if (referenceMonth === null) return null
+
+  const buckets = String(entry.VALUES ?? entry.values ?? '')
+    .split('|')
+    .map((bucket) => bucket.trim())
+    .filter(Boolean)
+  if (!buckets.length) return null
+
+  const monthLabels = String(entry.DATES ?? entry.dates ?? '')
+    .split('|')
+    .map((label) => label.trim())
+    .filter(Boolean)
+
+  let maxDpd = null
+  for (let index = 0; index < buckets.length; index += 1) {
+    // Prefer the bucket's own label; fall back to walking back month-by-month
+    // from the reported date, since CRIF orders history most-recent-first.
+    const bucketMonth = parseHistoryMonthLabel(monthLabels[index])
+      ?? (anchorMonth === null ? null : anchorMonth - index)
+    if (bucketMonth === null) continue
+
+    const monthsAgo = referenceMonth - bucketMonth
+    if (monthsAgo < 0 || monthsAgo >= DPD_LOOKBACK_MONTHS) continue
+
+    const dpd = extractDpdFromHistoryBucket(buckets[index])
+    if (dpd === null) continue
+    if (maxDpd === null || dpd > maxDpd) maxDpd = dpd
+  }
+
+  return maxDpd
+}
+
+function extractRecentDpdSignals(tradeline, parseNumberLike, referenceDate = new Date()) {
   const directLast3MonthKeys = [
     'MAX-DPD-LAST-3-MONTHS',
     'MAX DPD LAST 3 MONTHS',
@@ -253,6 +300,14 @@ function extractRecentDpdSignals(tradeline, parseNumberLike) {
     }
   }
 
+  const referenceMonth = monthOrdinalFromDate(referenceDate)
+  const anchorMonth = monthOrdinalFromIsoDate(normalizeCrifDate(
+    tradeline?.['REPORTED-DT']
+    ?? tradeline?.['DATE-REPORTED']
+    ?? tradeline?.['REPORTED-DATE']
+    ?? null
+  ))
+
   const paymentHistoryCandidates = Object.entries(tradeline || {})
     // DPD should come from payment-history style buckets like `013/STD`,
     // not from overdue amount fields such as `OVERDUE-AMT`.
@@ -262,11 +317,14 @@ function extractRecentDpdSignals(tradeline, parseNumberLike) {
   let dpdSource = null
 
   for (const [key, value] of paymentHistoryCandidates) {
-    const derived = extractRecentDpdFromHistoryValue(value)
-    if (derived === null) continue
-    if (maxDpdLast3Months === null || derived > maxDpdLast3Months) {
-      maxDpdLast3Months = derived
-      dpdSource = key
+    const entries = Array.isArray(value) ? value : [value]
+    for (const entry of entries) {
+      const derived = extractRecentDpdFromHistoryEntry(entry, referenceMonth, anchorMonth)
+      if (derived === null) continue
+      if (maxDpdLast3Months === null || derived > maxDpdLast3Months) {
+        maxDpdLast3Months = derived
+        dpdSource = entry?.NAME ? `${key}:${entry.NAME}` : key
+      }
     }
   }
 
@@ -286,7 +344,10 @@ function normalizeTradeline(tradeline, parseNumberLike) {
     ?? tradeline?.['AMT-OVERDUE']
   )
   const disbursedDate = normalizeCrifDate(
-    tradeline?.['DATE-DISBURSED']
+    // `DISBURSED-DT` is what CIR PRO V2 actually ships; the rest are older or
+    // vendor-specific spellings kept as fallbacks.
+    tradeline?.['DISBURSED-DT']
+    ?? tradeline?.['DATE-DISBURSED']
     ?? tradeline?.['DISBURSED-DATE']
     ?? tradeline?.['DATE OPENED']
     ?? tradeline?.['DATE-OPENED']
@@ -294,7 +355,8 @@ function normalizeTradeline(tradeline, parseNumberLike) {
     ?? null
   )
   const closedDate = normalizeCrifDate(
-    tradeline?.['DATE-CLOSED']
+    tradeline?.['CLOSED-DT']
+    ?? tradeline?.['DATE-CLOSED']
     ?? tradeline?.['CLOSED-DATE']
     ?? tradeline?.['DATE OF CLOSURE']
     ?? null
@@ -794,6 +856,8 @@ async function fetchAndStoreCrifCreditReport(params) {
 }
 
 module.exports = {
+  extractRecentDpdSignals,
+  normalizeTradeline,
   extractCrifApplicantName,
   extractCrifApplicantNameFromSegment,
   extractApplicantAddressFromCrifPayload,

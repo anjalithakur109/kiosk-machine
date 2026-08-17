@@ -2215,6 +2215,7 @@ function LoanApplication() {
     const aaTimeoutGraceTimerRef = useRef(null);
     const decisionLoaderPopupActiveRef = useRef(false);
     const decisionRejectHandledRef = useRef(false);
+    const rejectionGraceTimerRef = useRef(null);
     const borrowerSignatureCanvasRef = useRef(null);
     const borrowerSignatureStrokeRef = useRef({ drawing: false, lastX: 0, lastY: 0 });
     // Persists drawn strokes as a data URL so re-renders (e.g. consent checkbox toggle) don't wipe the canvas
@@ -2400,7 +2401,8 @@ function LoanApplication() {
                 })
                 .catch(() => showRejectionThankYouAndLogout());
         }
-    }, [fetchDetailsCountdown, isBlockingFetchVisible, closePopup, showRejectionThankYouAndLogout, refreshUserData]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [fetchDetailsCountdown, isBlockingFetchVisible, closePopup, showRejectionThankYouAndLogout]);
     const processMoneyOneIframeReturn = useEffectEvent(() => {
         const iframe = moneyOneIframeRef.current;
         if (!iframe) return false;
@@ -3143,7 +3145,8 @@ function LoanApplication() {
                 aaTimeoutGraceTimerRef.current = null;
             }
         };
-    }, [aaWaiting.timedOut, isAaDecisionReady, showRejectionThankYouAndLogout, refreshUserData, fetchedData?.currentOffer?.displayReason, fetchedData?.currentOffer?.reason]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [aaWaiting.timedOut, isAaDecisionReady, showRejectionThankYouAndLogout, fetchedData?.currentOffer?.displayReason, fetchedData?.currentOffer?.reason]);
     useEffect(() => {
         if (!isAaDecisionReady) return;
         if (aaWaiting.active) {
@@ -3167,12 +3170,54 @@ function LoanApplication() {
 
         if (!shouldHandleRejectedDecision) {
             decisionRejectHandledRef.current = false;
+            if (rejectionGraceTimerRef.current) {
+                window.clearTimeout(rejectionGraceTimerRef.current);
+                rejectionGraceTimerRef.current = null;
+            }
             return;
         }
 
         if (decisionRejectHandledRef.current) return;
         decisionRejectHandledRef.current = true;
-        showRejectionThankYouAndLogout(fetchedData?.currentOffer?.displayReason || fetchedData?.currentOffer?.reason || '');
+
+        // A NOT_ELIGIBLE/DECLINED snapshot can be a transient Push_Data-before-Processed_Data
+        // race (salary lands moments later and flips the decision to approved), so wait briefly
+        // and re-pull the decision before treating it as final -- mirrors the grace re-check
+        // already used above for the AA-timeout and fetch-retry decline paths.
+        rejectionGraceTimerRef.current = window.setTimeout(() => {
+            rejectionGraceTimerRef.current = null;
+            refreshUserData({ withLoading: false })
+                .then((latestData) => {
+                    const latestStatus = String(latestData?.currentOffer?.decisionStatus || '').trim().toUpperCase();
+                    const latestRuleCode = String(latestData?.currentOffer?.ruleCode || '').trim().toUpperCase();
+                    const latestApproved = Boolean(latestData?.currentOffer?.isEligible || latestData?.currentOffer?.approved);
+                    const latestPendingAa = latestStatus === 'PENDING' || latestRuleCode === 'AA_PENDING';
+                    if (latestApproved || latestPendingAa || !terminalRejectStatuses.has(latestStatus)) {
+                        decisionRejectHandledRef.current = false;
+                        return;
+                    }
+                    showRejectionThankYouAndLogout(
+                        latestData?.currentOffer?.displayReason
+                        || latestData?.currentOffer?.reason
+                        || fetchedData?.currentOffer?.displayReason
+                        || fetchedData?.currentOffer?.reason
+                        || ''
+                    );
+                })
+                .catch(() => {
+                    showRejectionThankYouAndLogout(fetchedData?.currentOffer?.displayReason || fetchedData?.currentOffer?.reason || '');
+                });
+        }, 6000);
+
+        return () => {
+            if (rejectionGraceTimerRef.current) {
+                // Timer never fired -- nothing was actually handled, so free the guard
+                // to let a later re-run (still declined) re-arm a fresh grace check.
+                window.clearTimeout(rejectionGraceTimerRef.current);
+                rejectionGraceTimerRef.current = null;
+                decisionRejectHandledRef.current = false;
+            }
+        };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [step, bankVerificationCompleted, isCurrentOfferPendingAa, isCurrentOfferApproved, currentOfferDecisionStatus, logoutAfterSessionEnd]);
     const applyFetchedAadhaarDetails = useEffectEvent((details) => {

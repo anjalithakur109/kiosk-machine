@@ -166,6 +166,45 @@ assert.strictEqual(
   'undated buckets anchor to the reported month and still respect the window'
 )
 
+// --- 3b. Only live accounts carry DPD ----------------------------------------
+
+const dpdOf = (tradelines) => deriveCrifUnderwritingSignals({
+  creditScore: 700,
+  accountSummary: null,
+  normalizedTradelines: tradelines
+}).maxDpdLast3Months
+
+const activeTradeline = (dpd) => ({
+  typeText: 'personal loan',
+  accountStatus: 'active',
+  isClosed: false,
+  dpdSource: 'HISTORY',
+  maxDpdLast3Months: dpd
+})
+const closedTradeline = (dpd) => ({
+  typeText: 'personal loan',
+  accountStatus: 'closed',
+  isClosed: true,
+  dpdSource: 'HISTORY',
+  maxDpdLast3Months: dpd
+})
+
+assert.strictEqual(
+  dpdOf([closedTradeline(90), activeTradeline(0)]),
+  0,
+  'a closed account cannot be delinquent today, however late it ran before closing'
+)
+assert.strictEqual(
+  dpdOf([closedTradeline(90)]),
+  0,
+  'a profile of only closed accounts carries no current delinquency'
+)
+assert.strictEqual(
+  dpdOf([activeTradeline(45), closedTradeline(90)]),
+  45,
+  'the worst live account sets the figure, not the worse closed one'
+)
+
 // --- 4. PR_005 threshold: over 10 declines, 10 or under passes ---------------
 
 const baseSnapshot = {

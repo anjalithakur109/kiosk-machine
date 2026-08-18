@@ -822,7 +822,11 @@ function isExplicitDpdSource(source) {
 
 function deriveMaxDpdLast3Months(creditReport = {}, normalizedTradelines = []) {
   const tradelines = Array.isArray(normalizedTradelines) ? normalizedTradelines : []
+  // A settled account cannot be delinquent today. DPD is meant to describe how the
+  // applicant is servicing debt right now, so only live accounts feed it — a loan
+  // that was late before it closed is history, not current risk.
   const tradelineDpds = tradelines
+    .filter((tradeline) => !tradeline?.isClosed)
     .filter((tradeline) => isExplicitDpdSource(tradeline?.dpdSource))
     .map((tradeline) => toNumber(tradeline?.maxDpdLast3Months))
     .filter((value) => value !== null)

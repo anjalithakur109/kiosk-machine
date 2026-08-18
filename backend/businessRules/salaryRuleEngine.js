@@ -298,6 +298,14 @@ function hasExplicitSalaryKeyword(text = '') {
 // credits from the same source are required, to keep the fallback conservative.
 const MIN_RECURRING_SALARY_MONTHS = 3
 
+// When the user has declared a salary bracket, we relax the minimum recurring
+// months requirement because the bracket already provides corroboration signal.
+const MIN_RECURRING_SALARY_MONTHS_BRACKET = 2
+
+// Higher variance tolerance for bracket-guided salary search. Salary components
+// (base + variable) can fluctuate more than a pure fixed salary.
+const BRACKET_GUIDED_MAX_VARIANCE_RATIO = 0.35
+
 // Rail-agnostic non-salary filter. Salary is routinely paid over IMPS/UPI/NEFT and
 // the AA narration almost always embeds the rail (e.g. "IMPS/P2A/.../EMPLOYER/..."),
 // so the rail alone is NOT evidence of non-salary — an earlier version of this
@@ -550,9 +558,9 @@ function analyzeAaSalaryTransactions(transactions = [], options = {}) {
       const bracketMin = hintSalaryBracket?.min ? Math.floor(hintSalaryBracket.min * 0.75) : MIN_SALARY_CREDIT_AMOUNT
       const bracketMax = hintSalaryBracket?.max ? Math.ceil(hintSalaryBracket.max * 1.35) : null
 
-      const inBracket = (txn) => {
+      const inBracket = (txn, ignoreMax = false) => {
         if (txn.amount < bracketMin) return false
-        if (bracketMax != null && txn.amount > bracketMax) return false
+        if (!ignoreMax && bracketMax != null && txn.amount > bracketMax) return false
         return true
       }
 
@@ -585,7 +593,7 @@ function analyzeAaSalaryTransactions(transactions = [], options = {}) {
 
       // Exact token match first
       const exactMatched = normalizedTransactions.filter((txn) => {
-        if (!inBracket(txn)) return false
+        if (!inBracket(txn, true)) return false
         const combined = `${txn.narration} ${txn.counterParty}`.toLowerCase()
         return tokens.some((token) => combined.includes(token))
       })
@@ -593,16 +601,100 @@ function analyzeAaSalaryTransactions(transactions = [], options = {}) {
       if (exactWindow) {
         return buildHintResult(exactWindow, `AA_HINT_MATCH_${hintSalaryBracket?.label || 'DECLARED'}`, 'HIGH')
       }
+      
+      // If no stable window but we have a recent exact match, use it as fallback
+      const recentExactMatches = exactMatched.filter((txn) => isWithinSalaryLookbackWindow(txn.transactionDate, new Date()) && monthKeyToIndex(getUtcMonthKey(new Date())) - monthKeyToIndex(getUtcMonthKey(txn.transactionDate)) <= 2)
+      if (recentExactMatches.length > 0) {
+         const latestExact = [...recentExactMatches].sort((a, b) => b.transactionDate.getTime() - a.transactionDate.getTime())[0]
+         return {
+            monthlySalary: latestExact.amount,
+            totalSalary: latestExact.amount,
+            salarySource: 'ACCOUNT_AGGREGATOR',
+            salaryDetectionMode: `AA_HINT_SINGLE_CREDIT_MATCH_${hintSalaryBracket?.label || 'DECLARED'}`,
+            salaryCreditCountLast3Months: 1,
+            salaryCreditCountLastWindowMonths: 1,
+            salaryWindowMonths: 1,
+            matchedMonthCount: 1,
+            inferredEmployerName: hintCompanyName,
+            latestSalaryAmount: latestExact.amount,
+            latestSalaryDate: latestExact.transactionTimestamp,
+            latestSalaryNarration: latestExact.narration || latestExact.counterParty || null,
+            meanSalaryCreditDayOfMonth: latestExact.transactionDate.getUTCDate(),
+            confidence: 'MEDIUM'
+         }
+      }
 
       // Fuzzy match fallback — handles typos and truncated narrations
       const fuzzyMatched = normalizedTransactions.filter((txn) => {
-        if (!inBracket(txn)) return false
+        if (!inBracket(txn, true)) return false
         const combined = `${txn.narration} ${txn.counterParty}`.toLowerCase()
         return tokens.some((token) => fuzzyTokenMatchInText(token, combined))
       })
       const fuzzyWindow = findBestStableMonthlyWindow(fuzzyMatched, preferredWindowMonths, maxVarianceRatio)
       if (fuzzyWindow) {
-        return buildHintResult(fuzzyWindow, `AA_HINT_FUZZY_${hintSalaryBracket?.label || 'DECLARED'}`, 'MEDIUM')
+        return buildHintResult(fuzzyWindow, `AA_HINT_FUZZY_MATCH_${hintSalaryBracket?.label || 'DECLARED'}`, 'MEDIUM')
+      }
+      
+      // If no stable window but we have a recent fuzzy match, use it as fallback
+      const recentFuzzyMatches = fuzzyMatched.filter((txn) => isWithinSalaryLookbackWindow(txn.transactionDate, new Date()) && monthKeyToIndex(getUtcMonthKey(new Date())) - monthKeyToIndex(getUtcMonthKey(txn.transactionDate)) <= 2)
+      if (recentFuzzyMatches.length > 0) {
+         const latestFuzzy = [...recentFuzzyMatches].sort((a, b) => b.transactionDate.getTime() - a.transactionDate.getTime())[0]
+         return {
+            monthlySalary: latestFuzzy.amount,
+            totalSalary: latestFuzzy.amount,
+            salarySource: 'ACCOUNT_AGGREGATOR',
+            salaryDetectionMode: `AA_HINT_SINGLE_CREDIT_FUZZY_${hintSalaryBracket?.label || 'DECLARED'}`,
+            salaryCreditCountLast3Months: 1,
+            salaryCreditCountLastWindowMonths: 1,
+            salaryWindowMonths: 1,
+            matchedMonthCount: 1,
+            inferredEmployerName: hintCompanyName,
+            latestSalaryAmount: latestFuzzy.amount,
+            latestSalaryDate: latestFuzzy.transactionTimestamp,
+            latestSalaryNarration: latestFuzzy.narration || latestFuzzy.counterParty || null,
+            meanSalaryCreditDayOfMonth: latestFuzzy.transactionDate.getUTCDate(),
+            confidence: 'LOW'
+         }
+      }
+
+      // Phase 2.5 — Bracket-guided search. When the company name hint didn't match
+      // any transaction (salary paid via payroll intermediary, EOR, etc.), look for
+      // ANY stable recurring credit within the declared salary bracket range,
+      // regardless of source name. Uses higher variance tolerance (35%) to handle
+      // variable salary components.
+      const bracketGuided = normalizedTransactions.filter((txn) => {
+        if (!inBracket(txn)) return false
+        if (isDefinitelyNonSalaryCredit(`${txn.counterParty} ${txn.narration} ${txn.classification}`)) return false
+        return true
+      })
+
+      // Group by source and find best stable window with relaxed variance
+      const bracketSourceGroups = new Map()
+      for (const txn of bracketGuided) {
+        const sourceKey = normalizeSalarySourceText(txn.sourceLabel)
+          || normalizeSalarySourceText(txn.counterParty)
+          || normalizeSalarySourceText(txn.narration)
+        if (!sourceKey) continue
+        const current = bracketSourceGroups.get(sourceKey) || []
+        current.push(txn)
+        bracketSourceGroups.set(sourceKey, current)
+      }
+
+      let bestBracketGroup = null
+      for (const [, items] of bracketSourceGroups.entries()) {
+        const stableWindow = findBestStableMonthlyWindow(items, preferredWindowMonths, BRACKET_GUIDED_MAX_VARIANCE_RATIO)
+        if (!stableWindow || stableWindow.monthsCount < MIN_RECURRING_SALARY_MONTHS_BRACKET) continue
+        if (
+          !bestBracketGroup
+          || stableWindow.monthsCount > bestBracketGroup.monthsCount
+          || (stableWindow.monthsCount === bestBracketGroup.monthsCount && stableWindow.averageAmount > bestBracketGroup.averageAmount)
+        ) {
+          bestBracketGroup = stableWindow
+        }
+      }
+
+      if (bestBracketGroup) {
+        return buildHintResult(bestBracketGroup, `AA_USER_HINT_BRACKET_${hintSalaryBracket?.label || 'DECLARED'}_${bestBracketGroup.monthsCount}M`, 'LOW')
       }
     }
   }
@@ -705,9 +797,14 @@ function analyzeAaSalaryTransactions(transactions = [], options = {}) {
       recurringGroups.set(sourceKey, current)
     }
 
+    // When user has declared a bracket, relax both the minimum months and variance
+    // tolerance to catch salary paid through intermediaries with variable components.
+    const minMonths = MIN_RECURRING_SALARY_MONTHS_BRACKET
+    const bracketVariance = BRACKET_GUIDED_MAX_VARIANCE_RATIO
+
     for (const [sourceKey, items] of recurringGroups.entries()) {
-      const stableWindow = findBestStableMonthlyWindow(items, preferredWindowMonths, maxVarianceRatio)
-      if (!stableWindow || stableWindow.monthsCount < MIN_RECURRING_SALARY_MONTHS) continue
+      const stableWindow = findBestStableMonthlyWindow(items, preferredWindowMonths, bracketVariance)
+      if (!stableWindow || stableWindow.monthsCount < minMonths) continue
 
       const candidate = {
         sourceKey,
@@ -731,11 +828,74 @@ function analyzeAaSalaryTransactions(transactions = [], options = {}) {
     }
   }
 
+  // Phase 4 — Single-credit fallback. When all structured approaches failed but the
+  // user declared a salary bracket, pick the most recent credit in that bracket range
+  // from the last 2 months. This gives at least some signal to work with.
+  if (!bestGroup && hintSalaryBracket && hintSalaryBracket.min) {
+    const bracketMin = Math.floor(hintSalaryBracket.min * 0.75)
+    const bracketMax = hintSalaryBracket.max ? Math.ceil(hintSalaryBracket.max * 1.35) : null
+
+    const twoMonthsAgo = new Date()
+    twoMonthsAgo.setUTCMonth(twoMonthsAgo.getUTCMonth() - 2)
+
+    const recentBracketCredits = normalizedTransactions
+      .filter((txn) => txn.amount >= bracketMin && (bracketMax == null || txn.amount <= bracketMax))
+      .filter((txn) => !isDefinitelyNonSalaryCredit(`${txn.counterParty} ${txn.narration} ${txn.classification}`))
+      .filter((txn) => txn.transactionDate >= twoMonthsAgo)
+      .sort((a, b) => b.transactionDate.getTime() - a.transactionDate.getTime())
+
+    if (recentBracketCredits.length > 0) {
+      const latest = recentBracketCredits[0]
+      const creditDays = recentBracketCredits
+        .slice(0, 3)
+        .map((t) => t.transactionDate.getUTCDate())
+        .filter((d) => Number.isFinite(d) && d >= 1 && d <= 31)
+      const meanDay = creditDays.length > 0
+        ? Math.min(27, Math.round(creditDays.reduce((a, b) => a + b, 0) / creditDays.length)) + 1
+        : null
+
+      bestGroup = {
+        sourceKey: normalizeSalarySourceText(latest.sourceLabel) || 'unknown',
+        items: [latest],
+        monthsCount: 1,
+        windowMonths: 1,
+        averageAmount: latest.amount,
+        hasSalaryKeyword: hasExplicitSalaryKeyword(latest.combinedText),
+        hasCompanyLikeSource: false,
+        hasStableMonthlyCredits: false,
+        latestMonthIndex: monthKeyToIndex(getUtcMonthKey(latest.transactionDate)),
+        _singleCreditFallback: true,
+        _meanSalaryCreditDayOfMonth: meanDay
+      }
+    }
+  }
+
   const fallback = buildExplicitSalaryFallback(normalizedTransactions)
   if (!bestGroup) return fallback
 
   const latest = [...bestGroup.items].sort((a, b) => b.transactionDate.getTime() - a.transactionDate.getTime())[0] || null
-  const detectionModePrefix = bestGroup.windowMonths >= 5 ? 'AA_5M' : 'AA_3M'
+
+  // Single-credit fallback gets its own detection mode and always LOW confidence
+  if (bestGroup._singleCreditFallback) {
+    return {
+      monthlySalary: bestGroup.averageAmount,
+      totalSalary: bestGroup.averageAmount,
+      salarySource: 'ACCOUNT_AGGREGATOR',
+      salaryDetectionMode: `AA_USER_HINT_SINGLE_CREDIT_${hintSalaryBracket?.label || 'DECLARED'}`,
+      salaryCreditCountLast3Months: 1,
+      salaryCreditCountLastWindowMonths: 1,
+      salaryWindowMonths: 1,
+      matchedMonthCount: 1,
+      inferredEmployerName: bestGroup.sourceKey || null,
+      latestSalaryAmount: latest?.amount || null,
+      latestSalaryDate: latest?.transactionTimestamp || null,
+      latestSalaryNarration: latest?.narration || latest?.counterParty || null,
+      meanSalaryCreditDayOfMonth: bestGroup._meanSalaryCreditDayOfMonth || null,
+      confidence: 'LOW'
+    }
+  }
+
+  const detectionModePrefix = bestGroup.windowMonths >= 5 ? 'AA_5M' : bestGroup.windowMonths >= 3 ? 'AA_3M' : 'AA_2M'
   const detectionMode = bestGroup.hasSalaryKeyword
     ? `${detectionModePrefix}_SALARY_KEYWORD`
     : bestGroup.hasCompanyLikeSource

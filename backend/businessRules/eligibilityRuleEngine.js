@@ -493,6 +493,40 @@ function evaluateFinncubeV2(snapshot, schema = FINNCUBE_RULE_SCHEMA_V2) {
     }
   }
 
+  const salaryCreditCount = toNumber(snapshot.salaryCreditCountLast3Months)
+  if (snapshot.salarySource === 'ACCOUNT_AGGREGATOR' && salaryCreditCount !== null && salaryCreditCount < 2) {
+    return {
+      engineVersion: ENGINE_VERSIONS.FINNCUBE_V2,
+      approved: false,
+      decisionStatus: 'DECLINED',
+      amount: 0,
+      offeredAmount: 0,
+      ruleCode: 'SP_005',
+      reason: 'Insufficient salary history. Minimum 2 months of continuous salary credits are required to establish job stability.',
+      segmentCode: null,
+      productCode: null,
+      pricing: {
+        interestType: 'PER_DAY',
+        interestPerDay: null,
+        processingFeePercent: null,
+        gstApplicable: Boolean(schema?.globalPolicies?.gstApplicableOnProcessingFee)
+      },
+      maxTenureDays: schema?.globalPolicies?.maxTenureDays || null,
+      reasons: [{
+        code: 'SP_005',
+        message: 'Insufficient salary history. Minimum 2 months of continuous salary credits are required to establish job stability.',
+        field: 'salaryCreditCountLast3Months',
+        category: 'RULE_FAIL'
+      }],
+      checks: {
+        score: toNumber(snapshot.cibilScore),
+        matchedSegmentCode: null,
+        monthlySalary,
+        salaryCreditCountLast3Months: salaryCreditCount
+      }
+    }
+  }
+
   const matchedSegment = findMatchedSegment(schema, snapshot)
   const fallbackMissingDataBehavior = schema?.globalPolicies?.defaultMissingDataBehavior || 'INSUFFICIENT_DATA'
 

@@ -718,6 +718,35 @@ function buildAaSalaryNotFoundDecision({ sourceContext = 'unknown' } = {}) {
   }
 }
 
+// CAMS ingest lands in two stages. The raw Processed_Data webhook row appears first;
+// the structured batch (cams_processed_data_batches -> _accounts -> _transactions) and
+// its cams_salary_profiles row follow a few seconds later. In that gap
+// getLatestCamsSalaryProfile synthesizes a provisional profile straight from the raw
+// payload (see getLatestCamsSalaryProfileFromWebhookLogs, which returns id/batch_id as
+// null), so "a profile exists" is not the same as "the data has been analyzed", and
+// salary detection has nothing to read yet.
+//
+// Measured over 1 Jul - 18 Aug 2026: of 29 applicants who received SALARY_NOT_FOUND, 18
+// got it before any analyzed profile existed. Those profiles then landed 2-29s later
+// (median 8s) and 10 of them carried a salary. A decline inside that window is a race,
+// not a verdict, so hold at AA_PENDING until the analyzed profile arrives or the window
+// closes.
+const AA_INGEST_SETTLE_WINDOW_MS = Number(process.env.AA_INGEST_SETTLE_WINDOW_MS || 120000)
+
+function isAnalyzedCamsProfile(camsProfileRaw) {
+  return Boolean(camsProfileRaw && (camsProfileRaw.batch_id || camsProfileRaw.id))
+}
+
+function isAaIngestSettled({ camsProfileRaw = null, aaUpdatedAt = null } = {}) {
+  if (isAnalyzedCamsProfile(camsProfileRaw)) return true
+  const anchorMs = aaUpdatedAt ? new Date(aaUpdatedAt).getTime() : NaN
+  // Holding requires positive evidence that the ingest is still young. Without a usable
+  // anchor we cannot prove that, so fall back to the pre-gate behaviour rather than
+  // parking the applicant on "verifying bank data" forever.
+  if (!Number.isFinite(anchorMs)) return true
+  return (Date.now() - anchorMs) >= AA_INGEST_SETTLE_WINDOW_MS
+}
+
 function registerSupportRoutes(app, deps) {
   const {
     db,
@@ -1746,9 +1775,23 @@ function registerSupportRoutes(app, deps) {
 
         const aaSalaryAmount = Number(resolvedAaSignals?.monthlySalary || resolvedAaSignals?.totalSalary || 0)
         if (aaSalaryAmount <= 0) {
-          if (aaDataArrived) {
+          const aaIngestSettled = isAaIngestSettled({
+            camsProfileRaw: latestCamsProfileRaw,
+            aaUpdatedAt: aaStatusPayload?.updatedAt || null
+          })
+          if (aaDataArrived && aaIngestSettled) {
             rawCurrentOfferDecision = buildAaSalaryNotFoundDecision({ sourceContext: 'user_data_current_offer' })
           } else {
+            if (aaDataArrived) {
+              logAaEvent?.('AA_SALARY_NOT_FOUND_HELD', {
+                mobile,
+                userId: user?.id || null,
+                reason: 'aa_ingest_not_settled',
+                hasAnalyzedProfile: isAnalyzedCamsProfile(latestCamsProfileRaw),
+                aaUpdatedAt: aaStatusPayload?.updatedAt || null,
+                settleWindowMs: AA_INGEST_SETTLE_WINDOW_MS
+              })
+            }
             rawCurrentOfferDecision = buildAaPendingCurrentOfferDecision({
               sourceContext: 'user_data_current_offer',
               aaSignals: resolvedAaSignals

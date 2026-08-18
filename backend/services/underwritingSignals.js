@@ -286,8 +286,8 @@ function buildAaBounceSignals(transactions = []) {
 
   if (!normalized.length) {
     return {
-      aaBounceCountLast1Month: null,
-      aaBounceCountLast3Months: null
+      aaBounceCountLast1Month: 0,
+      aaBounceCountLast3Months: 0
     }
   }
 

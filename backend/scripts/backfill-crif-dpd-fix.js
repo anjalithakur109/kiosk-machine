@@ -51,6 +51,16 @@ function detectAndDecodeEmbeddedReport() {
   return null
 }
 
+// DPD is stored per tradeline, never as a top-level summary field, so the summary
+// has to be reduced before the two runs can be compared.
+function maxTradelineDpd(summary) {
+  const tradelines = Array.isArray(summary?.normalizedTradelines) ? summary.normalizedTradelines : []
+  const values = tradelines
+    .map((tradeline) => Number(tradeline?.maxDpdLast3Months))
+    .filter((value) => Number.isFinite(value))
+  return values.length ? Math.max(...values) : null
+}
+
 async function main() {
   const dryRun = process.argv.includes('--dry-run')
   // Ids first, then one payload at a time. Selecting every response_payload in a
@@ -110,10 +120,10 @@ async function main() {
       preservedReportMeta += 1
     }
 
-    const before = Number(oldSummary.maxDpdLast3Months)
-    const after = Number(updatedSummary.maxDpdLast3Months)
+    const before = maxTradelineDpd(oldSummary)
+    const after = maxTradelineDpd(updatedSummary)
     const summaryChanged = JSON.stringify(oldSummary) !== JSON.stringify(updatedSummary)
-    const dpdChanged = Number.isFinite(before) && Number.isFinite(after) && before !== after
+    const dpdChanged = before !== after
 
     if (summaryChanged) {
       changed += 1

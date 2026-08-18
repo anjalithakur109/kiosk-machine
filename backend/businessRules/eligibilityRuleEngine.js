@@ -822,6 +822,13 @@ function buildFinncubeUnderwritingSnapshot({ creditReport = {}, reqBody = {}, ex
     salaryDetectionMode: reqBody.salaryDetectionMode ?? extra.salaryDetectionMode ?? null,
     salaryCreditCountLastWindowMonths: toNumber(reqBody.salaryCreditCountLastWindowMonths ?? extra.salaryCreditCountLastWindowMonths),
     salaryCreditCountLast3Months: toNumber(reqBody.salaryCreditCountLast3Months ?? extra.salaryCreditCountLast3Months),
+    salaryWindowMonths: toNumber(reqBody.salaryWindowMonths ?? extra.salaryWindowMonths),
+    salaryMonthsWithCredit: toNumber(reqBody.salaryMonthsWithCredit ?? extra.salaryMonthsWithCredit),
+    // Month-by-month employer credits behind `monthlySalary`, so a reviewer can see
+    // which months carried income and which paid nothing.
+    salaryMonthlyBreakdown: Array.isArray(reqBody.salaryMonthlyBreakdown ?? extra.salaryMonthlyBreakdown)
+      ? (reqBody.salaryMonthlyBreakdown ?? extra.salaryMonthlyBreakdown)
+      : null,
     inferredEmployerName: reqBody.inferredEmployerName ?? extra.inferredEmployerName ?? null,
     latestSalaryNarration: reqBody.latestSalaryNarration ?? extra.latestSalaryNarration ?? null,
     settlementLast3Months: toNumber(reqBody.settlementLast3Months ?? extra.settlementLast3Months),

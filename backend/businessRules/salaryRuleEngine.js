@@ -63,6 +63,62 @@ function isWithinSalaryLookbackWindow(transactionDate, referenceDate = new Date(
   return monthsAgo >= 0 && monthsAgo < MAX_SALARY_LOOKBACK_MONTHS
 }
 
+function monthIndexToKey(monthIndex) {
+  if (!Number.isFinite(monthIndex)) return null
+  const year = Math.floor(monthIndex / 12)
+  const month = String((monthIndex % 12) + 1).padStart(2, '0')
+  return `${year}-${month}`
+}
+
+// The user-hint salary path aggregates raw AA credits itself, so it needs the same
+// month-based view the stable-window analysis uses: one total per calendar month
+// across the lookback, including months where no employer credit landed at all.
+// A missing month is real income evidence, not an absence of data.
+function buildMonthlySalaryBreakdown(credits = [], referenceDate = new Date()) {
+  const currentMonthIndex = monthKeyToIndex(getUtcMonthKey(referenceDate))
+  if (currentMonthIndex === null) return []
+
+  const totalsByMonth = new Map()
+  for (const credit of Array.isArray(credits) ? credits : []) {
+    const date = credit?.transactionDate instanceof Date
+      ? credit.transactionDate
+      : parseFlexibleTimestamp(credit?.transactionDate)
+    if (!date || !isWithinSalaryLookbackWindow(date, referenceDate)) continue
+    const amount = Number(credit?.amount)
+    if (!Number.isFinite(amount) || amount <= 0) continue
+    const monthKey = getUtcMonthKey(date)
+    if (!monthKey) continue
+    totalsByMonth.set(monthKey, (totalsByMonth.get(monthKey) || 0) + amount)
+  }
+
+  const breakdown = []
+  for (let monthsAgo = 0; monthsAgo < MAX_SALARY_LOOKBACK_MONTHS; monthsAgo += 1) {
+    const monthKey = monthIndexToKey(currentMonthIndex - monthsAgo)
+    const total = totalsByMonth.get(monthKey) || 0
+    breakdown.push({
+      month: monthKey,
+      total: Number(total.toFixed(2)),
+      hasCredit: total > 0
+    })
+  }
+  return breakdown
+}
+
+// Median rather than mean: one unusually good or bad month cannot carry the figure,
+// which matters most for variable gig income.
+function medianMonthlySalary(breakdown = []) {
+  const totals = (Array.isArray(breakdown) ? breakdown : [])
+    .map((item) => Number(item?.total))
+    .filter((value) => Number.isFinite(value))
+    .sort((a, b) => a - b)
+  if (!totals.length) return null
+  const middle = Math.floor(totals.length / 2)
+  const median = totals.length % 2 === 0
+    ? (totals[middle - 1] + totals[middle]) / 2
+    : totals[middle]
+  return Number(median.toFixed(2))
+}
+
 function sortTransactionsByDateDesc(transactions = []) {
   return [...transactions].sort((a, b) => b.transactionDate.getTime() - a.transactionDate.getTime())
 }
@@ -717,6 +773,9 @@ function analyzeAaSalaryTransactions(transactions = [], options = {}) {
 }
 
 module.exports = {
+  MAX_SALARY_LOOKBACK_MONTHS,
   analyzeAaSalaryTransactions,
-  buildSalaryEvidence
+  buildMonthlySalaryBreakdown,
+  buildSalaryEvidence,
+  medianMonthlySalary
 }

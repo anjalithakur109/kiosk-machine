@@ -2456,6 +2456,8 @@ function registerAdminRoutes(app, deps) {
                   decision_method, decision_signal_summary, segment_code, product_code,
                   credit_score, salary_amount, salary_source, salary_detection_mode,
                   metadata,
+                  JSON_EXTRACT(underwriting_snapshot, '$.salaryMonthlyBreakdown') AS salary_monthly_breakdown,
+                  JSON_UNQUOTE(JSON_EXTRACT(underwriting_snapshot, '$.inferredEmployerName')) AS salary_employer_name,
                   created_at
            FROM offer_decision_audit_logs
            ${whereSql}
@@ -2473,6 +2475,9 @@ function registerAdminRoutes(app, deps) {
         rows: rows.map(r => ({
           ...r,
           metadata: parseJsonSafely(r.metadata, {}) || {},
+          // Only the salary breakdown is pulled out of the snapshot: the full snapshot
+          // would bloat every row of a list endpoint.
+          salary_monthly_breakdown: parseJsonSafely(r.salary_monthly_breakdown, null),
           approved: Boolean(r.approved),
           offered_amount: Number(r.offered_amount || 0),
           credit_score: r.credit_score != null ? Number(r.credit_score) : null,

@@ -6,6 +6,12 @@
  * - expose the assembled user profile view used by the kiosk flow
  */
 
+const {
+  MAX_SALARY_LOOKBACK_MONTHS,
+  buildMonthlySalaryBreakdown,
+  medianMonthlySalary
+} = require('../businessRules/salaryRuleEngine')
+
 function parseJsonObjectSafely(value) {
   if (!value) return null
   if (typeof value === 'object') return value
@@ -155,20 +161,22 @@ async function buildAaSignalFromUserHint({
   const bracketRange = normalizeSalaryBracketRange(salaryBracket)
   if (!mobile || !company || !bracketRange) return null
 
-  const minAmount = Number(bracketRange.min || 0)
-  const maxAmount = Number(bracketRange.max || 0)
-  const toleratedMin = Math.max(0, Math.floor(minAmount * 0.65))
-  const toleratedMax = maxAmount > 0 ? Math.ceil(maxAmount * 1.35) : null
-  const amountSql = toleratedMax != null
-    ? 'AND t.amount >= ? AND t.amount <= ?'
-    : 'AND t.amount >= ?'
+  // The declared bracket used to filter credits by amount, which silently dropped
+  // every month that paid less than the applicant claimed — so the figure could
+  // never land below the claimed band no matter how thin the real income was. The
+  // employer name is the salary signal; amount is not. Only the lookback bounds it.
+  const referenceDate = new Date()
+  const lookbackStart = new Date(Date.UTC(
+    referenceDate.getUTCFullYear(),
+    referenceDate.getUTCMonth() - (MAX_SALARY_LOOKBACK_MONTHS - 1),
+    1
+  ))
 
   const params = [
     `${mobile}@%`,
     String(panNumber || '').trim().toUpperCase(),
-    toleratedMin
+    lookbackStart.toISOString().slice(0, 19).replace('T', ' ')
   ]
-  if (toleratedMax != null) params.push(toleratedMax)
 
   const normalize = (text = '') => String(text || '')
     .toUpperCase()
@@ -188,9 +196,9 @@ async function buildAaSignalFromUserHint({
      INNER JOIN cams_processed_data_batches b ON b.id = a.batch_id
      WHERE t.txn_type = 'CREDIT'
        AND (b.customer_id LIKE ? OR UPPER(COALESCE(b.pan, '')) = ?)
-       ${amountSql}
+       AND t.transaction_timestamp >= ?
      ORDER BY t.transaction_timestamp DESC, t.id DESC
-     LIMIT 200`,
+     LIMIT 2000`,
     params
   )
 
@@ -243,7 +251,22 @@ async function buildAaSignalFromUserHint({
     .filter((value) => Number.isFinite(value) && value > 0)
   if (!amounts.length) return null
 
-  const avg = Number((amounts.slice(0, 3).reduce((sum, value) => sum + value, 0) / Math.min(amounts.length, 3)).toFixed(2))
+  const salaryMonthlyBreakdown = buildMonthlySalaryBreakdown(
+    dedupedRows.map((item) => ({
+      transactionDate: item.transaction_timestamp,
+      amount: Number(item.amount || 0)
+    })),
+    referenceDate
+  )
+  const monthlySalary = medianMonthlySalary(salaryMonthlyBreakdown)
+  if (monthlySalary === null || monthlySalary <= 0) return null
+
+  const threeMonthCutoff = new Date(referenceDate)
+  threeMonthCutoff.setUTCMonth(threeMonthCutoff.getUTCMonth() - 3)
+  const creditsInLast3Months = dedupedRows.filter((item) => {
+    const date = item.transaction_timestamp ? new Date(item.transaction_timestamp) : null
+    return date && !Number.isNaN(date.getTime()) && date >= threeMonthCutoff
+  }).length
 
   const creditDays = dedupedRows.slice(0, 3)
     .map((item) => {
@@ -256,13 +279,16 @@ async function buildAaSignalFromUserHint({
     : null
 
   return {
-    monthlySalary: avg,
-    totalSalary: avg,
+    monthlySalary,
+    totalSalary: monthlySalary,
     salarySource: 'ACCOUNT_AGGREGATOR',
-    salaryDetectionMode: `AA_USER_HINT_${bracketRange.label}`,
-    salaryCreditCountLast3Months: Math.min(dedupedRows.length, 3),
+    salaryDetectionMode: `AA_USER_HINT_${bracketRange.label}_${MAX_SALARY_LOOKBACK_MONTHS}M`,
+    salaryMonthlyBreakdown,
+    salaryMonthsWithCredit: salaryMonthlyBreakdown.filter((item) => item.hasCredit).length,
+    salaryCreditCountLast3Months: creditsInLast3Months,
     salaryCreditCountLastWindowMonths: dedupedRows.length,
-    salaryWindowMonths: 3,
+    salaryWindowMonths: MAX_SALARY_LOOKBACK_MONTHS,
+    salaryLookbackStart: lookbackStart.toISOString(),
     latestSalaryAmount: amounts[0] || null,
     latestSalaryDate: dedupedRows[0]?.transaction_timestamp || null,
     latestSalaryNarration: dedupedRows[0]?.narration || dedupedRows[0]?.counter_party || null,

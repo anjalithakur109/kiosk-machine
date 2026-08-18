@@ -53,8 +53,10 @@ function detectAndDecodeEmbeddedReport() {
 
 async function main() {
   const dryRun = process.argv.includes('--dry-run')
-  const rows = await db.query(
-    `SELECT id, inquiry_ref_no, parsed_summary, response_payload
+  // Ids first, then one payload at a time. Selecting every response_payload in a
+  // single query pulls tens of MB of LONGTEXT at once and stalls the connection.
+  const idRows = await db.query(
+    `SELECT id
      FROM credit_bureau_checks
      WHERE provider_name = 'CRIF_HIGH_MARK'
        AND response_payload IS NOT NULL
@@ -65,7 +67,15 @@ async function main() {
   let maxDpdFixed = 0
   let preservedReportMeta = 0
 
-  for (const row of rows) {
+  for (const { id } of idRows) {
+    const [row] = await db.query(
+      `SELECT id, inquiry_ref_no, parsed_summary, response_payload
+       FROM credit_bureau_checks
+       WHERE id = ?`,
+      [id]
+    )
+    if (!row) continue
+
     const responseJson = parseJsonSafely(row.response_payload)
     if (!responseJson) continue
 
@@ -119,7 +129,7 @@ async function main() {
 
   console.log(JSON.stringify({
     dryRun,
-    scanned: rows.length,
+    scanned: idRows.length,
     changed,
     maxDpdFixed,
     preservedReportMeta

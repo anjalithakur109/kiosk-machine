@@ -191,15 +191,37 @@ const getAadhaarDisplayValue = (maskedUid, aadhaarLast4) => {
     return safeAadhaarLast4 ? `XXXX XXXX ${safeAadhaarLast4}` : '--';
 };
 
+const getOverpaidAmount = (loan) => {
+    const amount = Math.max(0, Number(loan?.overpaidAmount || 0));
+    // Anything under a paisa is floating-point residue from the interest split, not money
+    // the borrower actually paid twice. The pill and the amount read this same threshold,
+    // so a loan can never be labelled overpaid without a figure to show for it.
+    return amount >= 0.01 ? Number(amount.toFixed(2)) : 0;
+};
+
 const getRepaymentDisplayState = (loan) => {
     const dueAmount = Math.max(0, Number(loan?.dueAmount || 0));
-    const overpaidAmount = Math.max(0, Number(loan?.overpaidAmount || 0));
     const paymentStatus = String(loan?.paymentStatus || '').trim().toUpperCase();
 
-    if (paymentStatus === 'OVERPAID' || overpaidAmount > 0) return 'OVERPAID';
+    if (paymentStatus === 'OVERPAID' || getOverpaidAmount(loan) > 0) return 'OVERPAID';
     if (paymentStatus === 'PENDING' || dueAmount > 0) return 'PENDING';
     return 'PAID';
 };
+
+// Overpaid and closed are not alternatives: an overpaid loan is settled too, so the
+// pill has to carry both facts rather than letting "Overpaid" hide the closure.
+const isLoanSettled = (loan) => {
+    const stage = String(loan?.stage || '').trim().toUpperCase();
+    const paymentStatus = String(loan?.paymentStatus || '').trim().toUpperCase();
+    return stage === 'CLOSED' || ['PAID', 'OVERPAID', 'CLOSED'].includes(paymentStatus);
+};
+
+// An overpayment is money owed back, so it keeps paise rather than following the rounded
+// whole-rupee formatting used for sanctioned and repayment figures.
+const formatOverpaidAmount = (value) => `₹${Math.max(0, Number(value || 0)).toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+})}`;
 
 const formatCurrencyAmount = (value) => `₹${Math.max(0, Number(value || 0)).toLocaleString('en-IN')}`;
 
@@ -1680,7 +1702,9 @@ function Dashboard() {
                                                 {getRepaymentDisplayState(loan) === 'PENDING'
                                                     ? (isHindi ? 'सक्रिय' : 'Active')
                                                     : getRepaymentDisplayState(loan) === 'OVERPAID'
-                                                        ? (isHindi ? 'अधिक भुगतान' : 'Overpaid')
+                                                        ? (isLoanSettled(loan)
+                                                            ? (isHindi ? 'बंद · अधिक भुगतान' : 'Closed · Overpaid')
+                                                            : (isHindi ? 'अधिक भुगतान' : 'Overpaid'))
                                                         : (isHindi ? 'बंद' : 'Closed')}
                                             </span>
                                         </div>
@@ -1701,6 +1725,12 @@ function Dashboard() {
                                                 <span>{isHindi ? 'पुनर्भुगतान तिथि' : 'Repayment Date'}</span>
                                                 <strong>{loan.repaymentDate || '--'}</strong>
                                             </div>
+                                            {getOverpaidAmount(loan) > 0 && (
+                                                <div>
+                                                    <span>{isHindi ? 'अधिक भुगतान राशि' : 'Overpaid Amount'}</span>
+                                                    <strong>{formatOverpaidAmount(getOverpaidAmount(loan))}</strong>
+                                                </div>
+                                            )}
                                         </div>
                                     </div>
                                 ))}
@@ -1835,7 +1865,9 @@ function Dashboard() {
                                                     : getRepaymentDisplayState(loan) === 'PENDING'
                                                     ? (isHindi ? 'अभी देय' : 'Due now')
                                                     : getRepaymentDisplayState(loan) === 'OVERPAID'
-                                                        ? (isHindi ? 'अधिक भुगतान' : 'Overpaid')
+                                                        ? (isLoanSettled(loan)
+                                                            ? (isHindi ? 'बंद · अधिक भुगतान' : 'Closed · Overpaid')
+                                                            : (isHindi ? 'अधिक भुगतान' : 'Overpaid'))
                                                         : (isHindi ? 'भुगतान हो चुका' : 'Paid')}
                                             </span>
                                         </div>
@@ -1900,6 +1932,12 @@ function Dashboard() {
                                                 <span>{isHindi ? 'अंतिम भुगतान राशि' : 'Last Payment Amount'}</span>
                                                 <strong>{formatCurrencyAmount(loan.lastPaymentAmount)}</strong>
                                             </div>
+                                            {getOverpaidAmount(loan) > 0 && (
+                                                <div className="repayment-metric-card">
+                                                    <span>{isHindi ? 'अधिक भुगतान राशि' : 'Overpaid Amount'}</span>
+                                                    <strong>{formatOverpaidAmount(getOverpaidAmount(loan))}</strong>
+                                                </div>
+                                            )}
                                         </div>
                                         <div className="repayment-loan-footer">
                                             <div className="repayment-loan-footer-meta">

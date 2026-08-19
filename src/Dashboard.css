@@ -770,6 +770,8 @@
     border: 1px solid #cbd5e1;
     background: #f8fafc;
     color: #475569;
+    white-space: nowrap;
+    flex-shrink: 0;
 }
 
 .repayment-status-pill.pending {

@@ -536,7 +536,9 @@ function registerLoanRoutes(app, deps) {
         collectionDueAmount: collectionOutstanding == null ? 0 : collectionOutstanding,
         penaltyLateInterest: isLoanClosedNow ? 0 : penaltyDue,
         dueAmount: isLoanClosedNow ? 0 : (newOverpaidAmount > 0 ? 0 : newDueAmount),
-        overpaidAmount: isLoanClosedNow ? 0 : newOverpaidAmount,
+        // Closing a loan zeroes what is still owed, not what was overpaid. The excess
+        // stays reportable so a settled loan can be shown as closed AND overpaid.
+        overpaidAmount: newOverpaidAmount,
         paymentState: newOverpaidAmount > 0 ? 'OVERPAID' : newDueAmount > 0 ? 'PENDING' : 'PAID'
       }
     }
@@ -549,7 +551,9 @@ function registerLoanRoutes(app, deps) {
       || String(loan.stage || '').trim().toUpperCase() === 'CLOSED'
 
     const penaltyLateInterest = isLoanClosed ? 0 : Math.max(0, calculatedDueAmount - baseRepaymentDue)
-    const overpaidAmount = isLoanClosed ? 0 : Math.max(0, totalPaid - totalRepaymentAmount)
+    // Closing a loan zeroes what is still owed, not what was overpaid. The excess stays
+    // reportable so a settled loan can be shown as closed AND overpaid.
+    const overpaidAmount = Math.max(0, totalPaid - totalRepaymentAmount)
     const dueAmount = isLoanClosed
       ? 0
       : (overpaidAmount > 0 ? 0 : calculatedDueAmount)

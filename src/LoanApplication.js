@@ -7364,12 +7364,18 @@ function LoanApplication() {
                         </div>
 
                         <button
-                        className="action-btn"
+                        className="action-btn disburse-btn"
                         onClick={handleDisburse}
                         style={{ width: '100%', padding: '20px', fontSize: '1.2rem', background: '#10b981' }}
                         disabled={loading || finalDisbursement <= 0}
+                        aria-busy={loading}
                     >
-                            {loading ? 'Processing Disbursal...' : 'Disburse All Amount Now →'}
+                            {loading ? (
+                                <span className="disburse-btn__content">
+                                    <span className="disburse-btn__spinner" aria-hidden="true"></span>
+                                    Processing Disbursal...
+                                </span>
+                            ) : 'Disburse All Amount Now →'}
                         </button>
                         {renderDashboardSaveButton()}
                     </div>

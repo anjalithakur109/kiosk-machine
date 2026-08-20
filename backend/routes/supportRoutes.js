@@ -590,7 +590,7 @@ async function buildAaStatusPayload({
     consentStatus: sessionStatus || null,
     consentId: effectiveMoneyoneSession?.consent_id || null,
     consentHandle: effectiveMoneyoneSession?.consent_handle || effectiveMoneyoneSession?.session_id || null,
-    hasFreshProfile,
+    hasFreshProfile, 
     hasPushData,
     fiAttempted,
     fiStatus: String(latestFiDataLog?.status || '').trim().toUpperCase() || null,

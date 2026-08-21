@@ -1712,9 +1712,13 @@ function registerSupportRoutes(app, deps) {
         }
 
         const offerDecisionSalarySignal = resolveOfferDecisionSalarySignal(latestOfferSalaryRows[0] || null)
+        // offerDecisionSalarySignal only carries salary fields (no bounce counts) -- when live
+        // salary detection is empty, fall back to it for salary but keep aaSignals' bounce counts
+        // (and any other live AA signals) instead of discarding them wholesale, which was
+        // surfacing as a spurious "Missing field: aaBounceCountLast1Month" INSUFFICIENT_DATA.
         const resolvedAaSignals = aaSignals?.monthlySalary != null || aaSignals?.totalSalary != null || Number(aaSignals?.salaryLikeCreditCount || 0) > 0
           ? aaSignals
-          : offerDecisionSalarySignal
+          : { ...(aaSignals || {}), ...(offerDecisionSalarySignal || {}) }
         const crifSignals = deriveCrifUnderwritingSignals(breInput)
         const underwritingSnapshot = buildFinncubeUnderwritingSnapshot({
           creditReport: breInput,

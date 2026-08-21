@@ -206,14 +206,6 @@
           "description": "Income path must be supported either by AA salary or bureau loan history."
         },
         {
-          "code": "PR_001",
-          "field": "recentPersonalLoanAmountLast3Months",
-          "operator": ">=",
-          "value": 20000,
-          "missingDataBehavior": "INSUFFICIENT_DATA",
-          "description": "Personal loan live or closed of at least INR 20,000 in last 3 months."
-        },
-        {
           "code": "PR_002",
           "field": "totalBorrowingLast24Months",
           "operator": ">=",

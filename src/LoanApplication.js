@@ -1517,6 +1517,7 @@ function LoanApplication() {
     const [selectedAmount, setSelectedAmount] = useState(requestedAmountFromState > 0 ? requestedAmountFromState : 0);
     const [selectedTenure, setSelectedTenure] = useState(clampLoanTenureDays(MAX_LOAN_TENURE_DAYS));
     const [loanJourney, setLoanJourney] = useState(null);
+    const [pendingDisbursalVoucher, setPendingDisbursalVoucher] = useState(null);
     const [bankDetails, setBankDetails] = useState(DEFAULT_BANK_DETAILS);
     const [bankDetailsError, setBankDetailsError] = useState('');
     const [accountNumberError, setAccountNumberError] = useState('');
@@ -5104,13 +5105,14 @@ function LoanApplication() {
     };
 
     const handleLoanSelectionSubmit = () => {
+        const spinFeeDiscountPercent = getSpinFeeDiscountPercent();
         const nextOffer = {
             bank: resolvedDisbursementBankName || '--',
             amount: formatINR(selectedAmount),
             tenure: `${selectedTenureDays} Days`,
             interest: `${interestPerDayLabel} per day`,
             interestPerDay: interestPerDayRate,
-            processingFeePercent: processingFeeRate * 100,
+            processingFeePercent: processingFeeRate * 100 * (1 - spinFeeDiscountPercent / 100),
             gstApplicable: gstApplicableOnProcessingFee,
             productCode: resolvedDisbursalProductCode || null
         };
@@ -5232,6 +5234,7 @@ function LoanApplication() {
             fetchedData?.creditReport?.applicant_name ||
             'Customer'
         ).trim();
+        const spinFeeDiscountPercent = getSpinFeeDiscountPercent();
         const journeyResponse = await fetch(`${baseUrl}/api/loan-journey/initiate`, {
             method: 'POST',
             headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
@@ -5246,7 +5249,7 @@ function LoanApplication() {
                 selectedTenureDays,
                 bankName: resolvedDisbursementBankName || 'Pawansut Holding Limited',
                 interestPerDay: interestPerDayRate,
-                processingFeePercent: processingFeeRate * 100,
+                processingFeePercent: processingFeeRate * 100 * (1 - spinFeeDiscountPercent / 100),
                 gstApplicable: gstApplicableOnProcessingFee,
                 accountNumber: enteredAccountNumber,
                 ifscCode: enteredIfscCode,
@@ -5517,35 +5520,44 @@ function LoanApplication() {
             return;
         }
 
+        const alreadyHasVoucher = pendingDisbursalVoucher?.loanId === loanId;
+
         setLoading(true);
         try {
             const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
             const baseUrl = getApiBaseUrl();
-            const response = await fetch(`${baseUrl}/api/loan-journey/send-voucher`, {
-                method: 'POST',
-                headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
-                body: JSON.stringify({
-                    loanId,
-                    productId: disbursalProductCode,
-                    amount: disbursalAmount,
-                    denominationDetails: [
-                        {
-                            amount: disbursalAmount,
-                            quantity: 1
-                        }
-                    ],
-                    customerDetails: {
-                        name: resolvedCustomerName,
-                        phoneNumber: displayMobileNumber,
-                        email: String(storedUser.email || fetchedData?.email || '').trim().toLowerCase()
-                    }
-                })
-            });
+            let referenceId = alreadyHasVoucher ? pendingDisbursalVoucher.referenceId : null;
 
-            const data = await response.json().catch(() => ({}));
-            if (!response.ok || !data?.success) {
-                showPopup(data?.message || 'Disbursement failed. Please try again.', 'error');
-                return;
+            if (!alreadyHasVoucher) {
+                const response = await fetch(`${baseUrl}/api/loan-journey/send-voucher`, {
+                    method: 'POST',
+                    headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+                    body: JSON.stringify({
+                        loanId,
+                        productId: disbursalProductCode,
+                        amount: disbursalAmount,
+                        denominationDetails: [
+                            {
+                                amount: disbursalAmount,
+                                quantity: 1
+                            }
+                        ],
+                        customerDetails: {
+                            name: resolvedCustomerName,
+                            phoneNumber: displayMobileNumber,
+                            email: String(storedUser.email || fetchedData?.email || '').trim().toLowerCase()
+                        }
+                    })
+                });
+
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok || !data?.success) {
+                    showPopup(data?.message || 'Disbursement failed. Please try again.', 'error');
+                    return;
+                }
+
+                referenceId = data?.voucherOrder?.reference_id || null;
+                setPendingDisbursalVoucher({ loanId, referenceId });
             }
 
             const markResponse = await fetch(`${baseUrl}/api/loan-journey/mark-disbursed`, {
@@ -5555,15 +5567,17 @@ function LoanApplication() {
                     loanId,
                     productId: disbursalProductCode,
                     amount: disbursalAmount,
-                    referenceId: data?.voucherOrder?.reference_id || null
+                    referenceId
                 })
             });
 
             const markData = await markResponse.json().catch(() => ({}));
             if (!markResponse.ok || !markData?.success) {
-                showPopup(markData?.message || 'Voucher was created, but disbursal confirmation failed.', 'error');
+                showPopup(markData?.message || 'Voucher was already created. Tap Confirm Disbursal to retry confirmation — funds will not be sent again.', 'error');
                 return;
             }
+
+            setPendingDisbursalVoucher(null);
 
             const completionMobile = String(
                 fetchedData?.mobile
@@ -7363,6 +7377,11 @@ function LoanApplication() {
                             </div>
                         </div>
 
+                        {pendingDisbursalVoucher?.loanId === String(loanJourney?.loanId || '').trim() && (
+                            <p style={{ color: '#b45309', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: '10px', padding: '10px 14px', margin: '0 0 16px', fontSize: '0.9rem' }}>
+                                Voucher already created — funds will not be sent again. Tap below to retry confirmation.
+                            </p>
+                        )}
                         <button
                         className="action-btn disburse-btn"
                         onClick={handleDisburse}
@@ -7373,9 +7392,9 @@ function LoanApplication() {
                             {loading ? (
                                 <span className="disburse-btn__content">
                                     <span className="disburse-btn__spinner" aria-hidden="true"></span>
-                                    Processing Disbursal...
+                                    {pendingDisbursalVoucher?.loanId === String(loanJourney?.loanId || '').trim() ? 'Confirming Disbursal...' : 'Processing Disbursal...'}
                                 </span>
-                            ) : 'Disburse All Amount Now →'}
+                            ) : (pendingDisbursalVoucher?.loanId === String(loanJourney?.loanId || '').trim() ? 'Confirm Disbursal →' : 'Disburse All Amount Now →')}
                         </button>
                         {renderDashboardSaveButton()}
                     </div>

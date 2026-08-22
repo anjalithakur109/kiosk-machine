@@ -1523,6 +1523,23 @@ function LoanApplication() {
     const [accountNumberError, setAccountNumberError] = useState('');
     const [ifscCodeError, setIfscCodeError] = useState('');
     const [savedBankSuggestion, setSavedBankSuggestion] = useState(null);
+    // Silently pre-fill account number/IFSC from a prior successful bank verification as soon as
+    // it's available. Previously this data (savedBankSuggestion, sourced from /api/user-data ->
+    // bank_verification_logs) only reached the form via the "Use Saved Details" button or when
+    // resuming a saved-progress session — a repeat customer starting a brand-new session saw a
+    // blank form even though the backend already had their verified account on file. Only fills
+    // empty fields, so it never overwrites something the customer already typed.
+    useEffect(() => {
+        if (!savedBankSuggestion) return;
+        setBankDetails((prev) => {
+            if (prev.accountNumber || prev.ifscCode) return prev;
+            return {
+                ...prev,
+                accountNumber: String(savedBankSuggestion.accountNumber || '').replace(/\D/g, ''),
+                ifscCode: String(savedBankSuggestion.ifscCode || '').trim().toUpperCase()
+            };
+        });
+    }, [savedBankSuggestion]);
     const [bankVerificationCompleted, setBankVerificationCompleted] = useState(false);
     const [moneyOneConfig] = useState(DEFAULT_MONEYONE_CONFIG);
     const [moneyOneState, setMoneyOneState] = useState(DEFAULT_MONEYONE_STATE);

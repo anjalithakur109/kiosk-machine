@@ -2677,6 +2677,7 @@ function registerLoanRoutes(app, deps) {
     const bankName = String(req.body?.bankName || 'Pawansut Holding Limited').trim()
     const interestPerDay = req.body?.interestPerDay != null ? Number(req.body.interestPerDay) : null
     const processingFeePercent = req.body?.processingFeePercent != null ? Number(req.body.processingFeePercent) : null
+    const spinDiscountPercent = Number(req.body?.spinDiscountPercent) || 0
     const gstApplicable = req.body?.gstApplicable !== false
     const ifscCode = String(req.body?.ifscCode || '').trim().toUpperCase()
     const accountNumber = String(req.body?.accountNumber || '').replace(/\D/g, '')
@@ -3015,6 +3016,30 @@ function registerLoanRoutes(app, deps) {
         )
       }
       await refreshLoanOperationalState(loanId)
+      // Records that this applicant's processing fee was discounted via the spin wheel, tied to
+      // real identity and the loan it applied to -- the wheel result itself only ever lived in the
+      // customer's browser localStorage before this, so admins had no way to see who used it.
+      // Idempotent per loan_id since this endpoint can be re-called as the same journey progresses.
+      if (spinDiscountPercent > 0) {
+        await db.execute(
+          `INSERT INTO spin_wheel_redemptions (user_id, mobile_number, pan_number, loan_id, discount_percent)
+           VALUES (?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE
+             user_id = VALUES(user_id),
+             mobile_number = VALUES(mobile_number),
+             pan_number = VALUES(pan_number),
+             discount_percent = VALUES(discount_percent)`,
+          [
+            Number.isFinite(userId) ? userId : null,
+            toDbNull(mobile),
+            toDbNull(panNumber),
+            loanId,
+            spinDiscountPercent
+          ]
+        ).catch((error) => {
+          console.error('Failed to record spin wheel redemption:', error.message)
+        })
+      }
       await db.execute(
         `INSERT INTO sanction_letter_documents
          (loan_id, user_id, document_status, sanction_letter_html, generated_source, generated_at, updated_at)

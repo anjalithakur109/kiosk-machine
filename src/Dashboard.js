@@ -1261,11 +1261,12 @@ function Dashboard() {
         if (dashboardCongratsDismissedKey) {
             sessionStorage.setItem(dashboardCongratsDismissedKey, '1');
         }
-        // An admin's manual approval (bre_pass override) already decides this applicant's offer
-        // regardless of what they'd pick here -- company/salary bracket only exist to help
-        // automated salary detection, which a manual override bypasses entirely on the backend.
-        // Asking someone who's already approved to fill it in is a pointless extra step.
-        if (user.currentOfferEligible && user.brePassApplied) {
+        // Anyone already eligible for an offer -- bre_pass override or normal engine decision --
+        // has necessarily gone through a decision run where salary was resolved (the engine
+        // declines with SALARY_NOT_FOUND otherwise). The backend falls back to that resolved
+        // salary from offer_decision_audit_logs when this hint is absent, so re-asking company/
+        // salary bracket here is a pointless extra step for anyone who's already approved.
+        if (user.currentOfferEligible) {
             const resumeLoanJourneyId = String(latestLoanJourney?.loanId || '').trim();
             navigate('/apply-loan', {
                 state: {

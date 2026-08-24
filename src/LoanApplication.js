@@ -186,7 +186,7 @@ const getSpinFeeDiscountPercent = () => {
     if (Number.isFinite(storedPercent) && storedPercent > 0) return storedPercent;
     return localStorage.getItem('spin_reward_20_percent_fee') === 'true' ? 20 : 0;
 };
-const DEFAULT_LOAN_PRINCIPAL_AMOUNT = Number(process.env.REACT_APP_MIN_LOAN_AMOUNT || 10);
+const DEFAULT_LOAN_PRINCIPAL_AMOUNT = Number(process.env.REACT_APP_MIN_LOAN_AMOUNT || 10000);
 const OFFER_DETAILS_PREVIEW_MAX_AMOUNT = 100000;
 
 const shouldSuppressAaPopupMessage = (message) => {
@@ -5267,6 +5267,7 @@ function LoanApplication() {
                 bankName: resolvedDisbursementBankName || 'Pawansut Holding Limited',
                 interestPerDay: interestPerDayRate,
                 processingFeePercent: processingFeeRate * 100 * (1 - spinFeeDiscountPercent / 100),
+                spinDiscountPercent: spinFeeDiscountPercent,
                 gstApplicable: gstApplicableOnProcessingFee,
                 accountNumber: enteredAccountNumber,
                 ifscCode: enteredIfscCode,

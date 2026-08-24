@@ -4307,6 +4307,22 @@ const buildSanctionLetterTemplateHtml = ({
     penalInterestRate = DEFAULT_PENAL_INTEREST_RATE,
     totalInterestCharge: providedTotalInterestCharge = null,
     totalRepaymentAmount: providedTotalRepaymentAmount = null,
+    // These arrive already correctly resolved by buildSanctionLetterContent (its only caller) --
+    // this function used to be self-contained and recomputed all of them from raw
+    // sanctionedAmount/processingFee/gstAmount, but the caller never actually passes those raw
+    // fields any more, only these pre-formatted strings. Because none of them were in this
+    // destructuring list, they were silently dropped and every one of these local recomputations
+    // ran on missing inputs -- back-solving the principal from finalDisbursement using the
+    // standard undiscounted rate, ignoring any real discount (spin wheel or otherwise). Preferring
+    // the passed-in value keeps a working fallback for a hypothetical future caller that doesn't
+    // supply them, while fixing the only caller that actually exists today.
+    principalAmountText: providedPrincipalAmountText = null,
+    processingFeeAmountText: providedProcessingFeeAmountText = null,
+    gstAmountText: providedGstAmountText = null,
+    totalFeesText: providedTotalFeesText = null,
+    netDisbursedAmountText: providedNetDisbursedAmountText = null,
+    totalRepaymentAmountText: providedTotalRepaymentAmountText = null,
+    totalInterestChargeText: providedTotalInterestChargeText = null,
     aprText,
     docKfsRows,
     legalDefinitions,
@@ -4348,17 +4364,35 @@ const buildSanctionLetterTemplateHtml = ({
             baseDate: sanctionDate,
             tenureDays: requestedTenureDays
         });
+    // Parses a pre-formatted "19,510" string back to a number. When the caller supplies these
+    // already-resolved text fields, they take absolute priority over everything below -- they
+    // reflect buildSanctionLetterContent's actual discount-aware resolution, which the raw
+    // sanctionedAmount/processingFee/gstAmount parameters below do not (this function isn't even
+    // passed those raw fields by its real caller, so they're always empty here).
+    const parseProvidedAmountText = (text) => {
+        if (text == null) return null;
+        const parsed = Number(String(text).replace(/,/g, '').trim());
+        return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+    };
+    const providedSanctionedAmountNumeric = parseProvidedAmountText(providedPrincipalAmountText);
+    const providedProcessingFeeNumeric = parseProvidedAmountText(providedProcessingFeeAmountText);
+    const providedGstAmountNumeric = parseProvidedAmountText(providedGstAmountText);
+    const providedTotalInterestChargeNumeric = parseProvidedAmountText(providedTotalInterestChargeText);
+    const providedTotalRepaymentAmountNumeric = parseProvidedAmountText(providedTotalRepaymentAmountText);
+
     const fb = Number.isFinite(Number(finalDisbursement)) && Number(finalDisbursement) > 0 ? Number(finalDisbursement) : 0;
     const pf = Number.isFinite(Number(processingFee)) && Number(processingFee) > 0 ? Number(processingFee) : 0;
     const gst = Number.isFinite(Number(gstAmount)) && Number(gstAmount) > 0 ? Number(gstAmount) : 0;
-    const derivedSanctioned = fb > 0 
+    const derivedSanctioned = fb > 0
         ? ((pf > 0 && gst > 0) ? (fb + pf + gst) : Math.round(fb / (1 - PROCESSING_FEE_RATE - (PROCESSING_FEE_RATE * GST_ON_FEE_RATE))))
         : 0;
-    const resolvedSanctionedAmount = Math.max(
-        0,
-        Number.isFinite(Number(sanctionedAmount)) && Number(sanctionedAmount) > 0 ? Number(sanctionedAmount) : 0,
-        derivedSanctioned
-    );
+    const resolvedSanctionedAmount = providedSanctionedAmountNumeric != null
+        ? providedSanctionedAmountNumeric
+        : Math.max(
+            0,
+            Number.isFinite(Number(sanctionedAmount)) && Number(sanctionedAmount) > 0 ? Number(sanctionedAmount) : 0,
+            derivedSanctioned
+        );
     const displayedDisbursedAmount = Math.max(
         0,
         Number.isFinite(Number(finalDisbursement)) && Number(finalDisbursement) > 0
@@ -4374,21 +4408,27 @@ const buildSanctionLetterTemplateHtml = ({
         ? inferInterestPerDayRate({ totalInterestCharge: providedTotalInterestCharge, sanctionedAmount: resolvedSanctionedAmount, tenureDays: requestedTenureDays })
         : normalizeInterestPerDayRate(interestPerDay);
     const resolvedProcessingFeeRate = processingFeeRate == null
-        ? inferProcessingFeeRate({ processingFee, sanctionedAmount: resolvedSanctionedAmount })
+        ? inferProcessingFeeRate({ processingFee: providedProcessingFeeNumeric ?? processingFee, sanctionedAmount: resolvedSanctionedAmount })
         : normalizeProcessingFeeRate(processingFeeRate);
-    const resolvedProcessingFee = Number.isFinite(Number(processingFee)) && Number(processingFee) > 0
-        ? Number(processingFee)
-        : Math.round(resolvedSanctionedAmount * resolvedProcessingFeeRate);
-    const resolvedGstAmount = Number.isFinite(Number(gstAmount)) && Number(gstAmount) > 0
-        ? Number(gstAmount)
-        : Math.round(resolvedProcessingFee * GST_ON_FEE_RATE);
+    const resolvedProcessingFee = providedProcessingFeeNumeric != null
+        ? providedProcessingFeeNumeric
+        : (Number.isFinite(Number(processingFee)) && Number(processingFee) > 0
+            ? Number(processingFee)
+            : Math.round(resolvedSanctionedAmount * resolvedProcessingFeeRate));
+    const resolvedGstAmount = providedGstAmountNumeric != null
+        ? providedGstAmountNumeric
+        : (Number.isFinite(Number(gstAmount)) && Number(gstAmount) > 0
+            ? Number(gstAmount)
+            : Math.round(resolvedProcessingFee * GST_ON_FEE_RATE));
     const resolvedPenalInterestRate = normalizeInterestPerDayRate(penalInterestRate);
-    const totalInterestCharge = Number.isFinite(Number(providedTotalInterestCharge)) && Number(providedTotalInterestCharge) > 0
-        ? Math.round(Number(providedTotalInterestCharge))
-        : Math.round(
-            resolvedSanctionedAmount * resolvedDailyInterestRate * requestedTenureDays
-        );
-    const totalRepaymentAmount = Math.round(resolvedSanctionedAmount + totalInterestCharge);
+    const totalInterestCharge = providedTotalInterestChargeNumeric != null
+        ? providedTotalInterestChargeNumeric
+        : (Number.isFinite(Number(providedTotalInterestCharge)) && Number(providedTotalInterestCharge) > 0
+            ? Math.round(Number(providedTotalInterestCharge))
+            : Math.round(resolvedSanctionedAmount * resolvedDailyInterestRate * requestedTenureDays));
+    const totalRepaymentAmount = providedTotalRepaymentAmountNumeric != null
+        ? providedTotalRepaymentAmountNumeric
+        : Math.round(resolvedSanctionedAmount + totalInterestCharge);
     const totalFees = Math.round(resolvedProcessingFee + resolvedGstAmount);
     const aprChargeAmount = Math.max(0, Number(totalInterestCharge || 0) + Number(totalFees || 0));
     const aprBaseAmount = Math.max(
@@ -4398,15 +4438,15 @@ const buildSanctionLetterTemplateHtml = ({
             : resolvedSanctionedAmount
     );
     const aprPercent = (aprChargeAmount / aprBaseAmount) * (365 / Math.max(1, requestedTenureDays)) * 100;
-    const principalAmountText = Math.round(resolvedSanctionedAmount).toLocaleString('en-IN');
+    const principalAmountText = providedPrincipalAmountText || Math.round(resolvedSanctionedAmount).toLocaleString('en-IN');
     const resolvedFinalDisbursement = Math.round(displayedDisbursedAmount);
-    const processingFeeAmountText = Number(resolvedProcessingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    const gstAmountText = Number(resolvedGstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    const totalFeesText = totalFees.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    const netDisbursedAmountText = Math.round(displayedDisbursedAmount).toLocaleString('en-IN');
-    const finalDisbursementText = Math.round(displayedDisbursedAmount).toLocaleString('en-IN');
-    const totalRepaymentAmountText = Math.round(Number(totalRepaymentAmount || 0)).toLocaleString('en-IN');
-    const totalInterestChargeText = Math.round(Number(totalInterestCharge || 0)).toLocaleString('en-IN');
+    const processingFeeAmountText = providedProcessingFeeAmountText || Number(resolvedProcessingFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const gstAmountText = providedGstAmountText || Number(resolvedGstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const totalFeesText = providedTotalFeesText || totalFees.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const netDisbursedAmountText = providedNetDisbursedAmountText || Math.round(displayedDisbursedAmount).toLocaleString('en-IN');
+    const finalDisbursementText = providedNetDisbursedAmountText || Math.round(displayedDisbursedAmount).toLocaleString('en-IN');
+    const totalRepaymentAmountText = providedTotalRepaymentAmountText || Math.round(Number(totalRepaymentAmount || 0)).toLocaleString('en-IN');
+    const totalInterestChargeText = providedTotalInterestChargeText || Math.round(Number(totalInterestCharge || 0)).toLocaleString('en-IN');
     const borrowerNameWords = normalizeWordList(safeName);
     const borrowerNameReplacementWords = borrowerNameWords.length > 1
         ? [borrowerNameWords[0], `${borrowerNameWords.slice(1).join(' ')},`]
@@ -9153,6 +9193,23 @@ async function ensureOfferDecisionAuditLogsTable() {
     `);
 }
 
+async function ensureSpinWheelRedemptionsTable() {
+    await db.execute(`
+        CREATE TABLE IF NOT EXISTS spin_wheel_redemptions (
+            id BIGINT PRIMARY KEY AUTO_INCREMENT,
+            user_id INT NULL,
+            mobile_number VARCHAR(20) NULL,
+            pan_number VARCHAR(20) NULL,
+            loan_id VARCHAR(32) NULL,
+            discount_percent DECIMAL(5,2) NOT NULL,
+            applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY uniq_spin_wheel_redemptions_loan_id (loan_id),
+            INDEX idx_spin_wheel_redemptions_mobile (mobile_number),
+            INDEX idx_spin_wheel_redemptions_pan (pan_number)
+        )
+    `);
+}
+
 function safeJsonStringify(value) {
     if (value == null) return null;
     try {
@@ -11098,6 +11155,9 @@ ensureRuntimeFeatureSettingsTable().catch((err) => {
 });
 ensureOfferDecisionAuditLogsTable().catch((err) => {
     console.error('Offer Decision Audit Logs Table Init Error:', err.message);
+});
+ensureSpinWheelRedemptionsTable().catch((err) => {
+    console.error('Spin Wheel Redemptions Table Init Error:', err.message);
 });
 ensureAdminOpsTables().catch((err) => {
     console.error('Admin Ops Tables Init Error:', err.message);

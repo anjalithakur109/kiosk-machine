@@ -1897,6 +1897,7 @@ function registerSupportRoutes(app, deps) {
               amount: currentOfferDecision?.approved ? currentOfferedAmount : 0,
               offeredAmount: currentOfferDecision?.approved ? currentOfferedAmount : 0,
               isEligible: Boolean(currentOfferDecision?.approved),
+              brePassApplied: Boolean(currentOfferDecision?.brePassApplied),
               salaryAmount: resolvedAaSignals?.monthlySalary ?? null,
               salarySource: resolvedAaSignals?.salarySource || null,
               salaryDetectionMode: resolvedAaSignals?.salaryDetectionMode || null,

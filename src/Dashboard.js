@@ -603,6 +603,7 @@ function Dashboard() {
             currentOfferEligible: Boolean(storedUser.current_offer?.isEligible) || (Number(storedUser.current_offer?.offeredAmount) || Number(storedUser.current_offer?.amount) || 0) > 0,
             currentOfferDecisionStatus: String(storedUser.current_offer?.decisionStatus || '').trim().toUpperCase(),
             currentOfferRuleCode: String(storedUser.current_offer?.ruleCode || '').trim().toUpperCase(),
+            brePassApplied: Boolean(storedUser.current_offer?.brePassApplied),
             currentOfferReason: formatCurrentOfferReason(storedUser.current_offer),
             aaStatusStatus: String(storedUser.aa_status?.status || '').trim().toUpperCase(),
             aaStatusPhase: String(storedUser.aa_status?.phase || '').trim().toUpperCase(),
@@ -666,6 +667,7 @@ function Dashboard() {
                     currentOfferEligible: backendOfferEligible,
                     currentOfferDecisionStatus: backendOfferDecisionStatus,
                     currentOfferRuleCode: String(mergedUser.current_offer?.ruleCode || '').trim().toUpperCase(),
+                    brePassApplied: Boolean(mergedUser.current_offer?.brePassApplied),
                     currentOfferReason: formatCurrentOfferReason(mergedUser.current_offer),
                     aaStatusStatus: String(mergedUser.aa_status?.status || prev.aaStatusStatus || '').trim().toUpperCase(),
                     aaStatusPhase: String(mergedUser.aa_status?.phase || prev.aaStatusPhase || '').trim().toUpperCase(),
@@ -1258,6 +1260,22 @@ function Dashboard() {
         }
         if (dashboardCongratsDismissedKey) {
             sessionStorage.setItem(dashboardCongratsDismissedKey, '1');
+        }
+        // An admin's manual approval (bre_pass override) already decides this applicant's offer
+        // regardless of what they'd pick here -- company/salary bracket only exist to help
+        // automated salary detection, which a manual override bypasses entirely on the backend.
+        // Asking someone who's already approved to fill it in is a pointless extra step.
+        if (user.currentOfferEligible && user.brePassApplied) {
+            const resumeLoanJourneyId = String(latestLoanJourney?.loanId || '').trim();
+            navigate('/apply-loan', {
+                state: {
+                    requestedAmount: displayedCongratsAmount,
+                    resumeLoanJourney: hasPendingLoanJourney ? resumeLoanJourneyId : '',
+                    salaryCompanyName: '',
+                    salaryBracket: ''
+                }
+            });
+            return;
         }
         setShowSalaryHintModal(true);
     };

@@ -95,20 +95,28 @@ function computeReducingBalanceOutstanding({
     if (eventMs > asOfMs) break
     accrueBetween(cursorMs, eventMs)
 
-    // Oldest charge first: penalty, then interest, and whatever is left reduces principal.
+    // Interest first, then principal, then penalty — mirrors the allocation
+    // order in rebuildPaymentAllocationsForLoan so the collections/repayment
+    // breakdown and the actual ledger allocation rows always agree.
     let usableAmount = event.amount
-    const penaltyOwed = Math.max(0, accruedPenalty - penaltyReceived)
-    const penaltyPortion = Math.min(penaltyOwed, usableAmount)
-    penaltyReceived += penaltyPortion
-    usableAmount -= penaltyPortion
-
     const interestOwed = Math.max(0, accruedInterest - interestReceived)
     const interestPortion = Math.min(interestOwed, usableAmount)
     interestReceived += interestPortion
     usableAmount -= interestPortion
 
+    const principalPortion = Math.min(runningPrincipal, usableAmount)
+    principalReceived += principalPortion
+    runningPrincipal -= principalPortion
+    usableAmount -= principalPortion
+
+    const penaltyOwed = Math.max(0, accruedPenalty - penaltyReceived)
+    const penaltyPortion = Math.min(penaltyOwed, usableAmount)
+    penaltyReceived += penaltyPortion
+    usableAmount -= penaltyPortion
+
+    // True overpayment beyond interest + outstanding principal + penalty owed
+    // is credited as extra principal so totalPaid still reconciles.
     principalReceived += usableAmount
-    runningPrincipal = Math.max(0, runningPrincipal - usableAmount)
     cursorMs = eventMs
   }
   accrueBetween(cursorMs, asOfMs)
@@ -828,15 +836,22 @@ function createLoanLedgerService({
       )
 
       if (ledgerSnapshot?.latestCollection) {
+        // An agent (or a prior automated close) may have deliberately set the case to a terminal
+        // status — discount/write-off/settlement/closed/resolved — with its own outstanding figures.
+        // A later payment webhook or reconcile pass must not silently recompute and overwrite those
+        // financial columns, or a manually-closed case reopens itself the next time any payment
+        // event fires for the loan. Mirrors the same guard used by the collection-cases reconcile
+        // job elsewhere.
+        const manuallyManagedStatusList = ['DISCOUNT', 'CLOSED', 'RESOLVED', 'WAIVED', 'SETTLEMENT', 'SETTLED', 'WRITEOFF', 'WRITE_OFF']
         await db.execute(
           `UPDATE collection_cases
-           SET status = ?,
+           SET status = CASE WHEN UPPER(COALESCE(status, '')) IN (${manuallyManagedStatusList.map(() => '?').join(', ')}) THEN status ELSE ? END,
                bucket_code = ?,
                days_past_due = ?,
-               total_outstanding = ?,
-               principal_outstanding = ?,
-               interest_outstanding = ?,
-               charges_outstanding = ?,
+               total_outstanding = CASE WHEN UPPER(COALESCE(status, '')) IN (${manuallyManagedStatusList.map(() => '?').join(', ')}) THEN total_outstanding ELSE ? END,
+               principal_outstanding = CASE WHEN UPPER(COALESCE(status, '')) IN (${manuallyManagedStatusList.map(() => '?').join(', ')}) THEN principal_outstanding ELSE ? END,
+               interest_outstanding = CASE WHEN UPPER(COALESCE(status, '')) IN (${manuallyManagedStatusList.map(() => '?').join(', ')}) THEN interest_outstanding ELSE ? END,
+               charges_outstanding = CASE WHEN UPPER(COALESCE(status, '')) IN (${manuallyManagedStatusList.map(() => '?').join(', ')}) THEN charges_outstanding ELSE ? END,
                customer_name = COALESCE(?, customer_name),
                mobile_number = COALESCE(?, mobile_number),
                pan_number = COALESCE(?, pan_number),
@@ -850,13 +865,13 @@ function createLoanLedgerService({
                updated_at = CURRENT_TIMESTAMP
            WHERE loan_id = ?`,
           [
-            collectionStatus,
+            ...manuallyManagedStatusList, collectionStatus,
             isDisbursedLoan ? bucketCode : 'LEAD',
             isDisbursedLoan ? daysPastDue : 0,
-            isDisbursedLoan ? dueAmount : 0,
-            isDisbursedLoan ? principalOutstanding : 0,
-            isDisbursedLoan ? interestOutstanding : 0,
-            isDisbursedLoan ? chargesOutstanding : 0,
+            ...manuallyManagedStatusList, (isDisbursedLoan ? dueAmount : 0),
+            ...manuallyManagedStatusList, (isDisbursedLoan ? principalOutstanding : 0),
+            ...manuallyManagedStatusList, (isDisbursedLoan ? interestOutstanding : 0),
+            ...manuallyManagedStatusList, (isDisbursedLoan ? chargesOutstanding : 0),
             collectionCustomerName,
             collectionMobileNumber,
             collectionPanNumber,

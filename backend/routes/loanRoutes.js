@@ -173,6 +173,10 @@ function registerLoanRoutes(app, deps) {
 
   const MIN_EARLY_REPAYMENT_INTEREST_DAYS = 7
   const DEFAULT_DAILY_INTEREST_RATE = 0.01
+  // Sub-rupee UPI collections are unreliable/confusing on the PayU QR checkout, so any
+  // non-zero due amount under this floor is shown and charged as this amount instead.
+  const MIN_PAYABLE_AMOUNT = 1
+  const applyMinimumPayableFloor = (value) => (value > 0 && value < MIN_PAYABLE_AMOUNT ? MIN_PAYABLE_AMOUNT : value)
 
   const upsertLoanJourneyFromCollectionCase = async (loanId) => {
     const normalizedLoanId = String(loanId || '').trim()
@@ -535,7 +539,7 @@ function registerLoanRoutes(app, deps) {
         collectionOutstanding,
         collectionDueAmount: collectionOutstanding == null ? 0 : collectionOutstanding,
         penaltyLateInterest: isLoanClosedNow ? 0 : penaltyDue,
-        dueAmount: isLoanClosedNow ? 0 : (newOverpaidAmount > 0 ? 0 : newDueAmount),
+        dueAmount: isLoanClosedNow ? 0 : applyMinimumPayableFloor(newOverpaidAmount > 0 ? 0 : newDueAmount),
         // Closing a loan zeroes what is still owed, not what was overpaid. The excess
         // stays reportable so a settled loan can be shown as closed AND overpaid.
         overpaidAmount: newOverpaidAmount,
@@ -556,7 +560,7 @@ function registerLoanRoutes(app, deps) {
     const overpaidAmount = Math.max(0, totalPaid - totalRepaymentAmount)
     const dueAmount = isLoanClosed
       ? 0
-      : (overpaidAmount > 0 ? 0 : calculatedDueAmount)
+      : applyMinimumPayableFloor(overpaidAmount > 0 ? 0 : calculatedDueAmount)
 
     const accruedInterestDays = isLoanClosed
       ? 0
@@ -585,6 +589,39 @@ function registerLoanRoutes(app, deps) {
       overpaidAmount,
       paymentState: overpaidAmount > 0 ? 'OVERPAID' : dueAmount > 0 ? 'PENDING' : 'PAID'
     }
+  }
+
+  // /api/create-payment and /api/loan-journey/payu-checkout both feed the result into
+  // resolveRepaymentAmountBreakdown, which reads interest_rate (from loan_applications),
+  // payment_status, stage, and closed_at. A duplicated, narrower SELECT in either route
+  // previously omitted these, so the amount actually charged on PayU could silently drift
+  // from the dueAmount /api/repayments showed the customer — always fetch through here.
+  const loadLoanForPayment = async ({ loanId, userId, mobile }) => {
+    const conditions = ['lj.loan_id = ?']
+    const params = [loanId]
+    if (Number.isFinite(userId)) {
+      conditions.push('lj.user_id = ?')
+      params.push(userId)
+    } else if (mobile) {
+      conditions.push('lj.mobile_number = ?')
+      params.push(mobile)
+    }
+
+    const selectSql = `SELECT lj.loan_id, lj.user_id, lj.mobile_number, lj.email, lj.customer_name,
+              lj.total_repayment_amount, lj.sanctioned_amount, lj.final_disbursement,
+              lj.total_interest_charge, lj.tenure_days, lj.selected_tenure_days, lj.repayment_date, lj.disbursed_at,
+              lj.payment_status, lj.stage, lj.closed_at, la.interest_rate
+       FROM loan_journeys lj
+       LEFT JOIN loan_applications la ON la.loan_id = lj.loan_id
+       WHERE ${conditions.join(' AND ')}
+       LIMIT 1`
+
+    let loans = await db.query(selectSql, params)
+    if (!loans.length) {
+      await ensureLoanJourneyByLoanId(loanId)
+      loans = await db.query(selectSql, params)
+    }
+    return loans[0] || null
   }
 
   const resolveRepaymentCollectionOutstanding = (loan = {}, ledgerSnapshot = null) => {
@@ -2323,47 +2360,12 @@ function registerLoanRoutes(app, deps) {
     }
 
     try {
-      const conditions = ['loan_id = ?']
-      const params = [loanId]
-      if (Number.isFinite(userId)) {
-        conditions.push('user_id = ?')
-        params.push(userId)
-      } else if (mobile) {
-        conditions.push('mobile_number = ?')
-        params.push(mobile)
-      }
+      const loan = await loadLoanForPayment({ loanId, userId, mobile })
 
-      const loans = await db.query(
-        `SELECT loan_id, user_id, mobile_number, email, customer_name,
-                total_repayment_amount, sanctioned_amount, final_disbursement,
-                total_interest_charge, tenure_days, selected_tenure_days, repayment_date, disbursed_at
-         FROM loan_journeys
-         WHERE ${conditions.join(' AND ')}
-         LIMIT 1`,
-        params
-      )
-
-      if (!loans.length) {
-        await ensureLoanJourneyByLoanId(loanId)
-      }
-
-      const refreshedLoans = loans.length
-        ? loans
-        : await db.query(
-          `SELECT loan_id, user_id, mobile_number, email, customer_name,
-                  total_repayment_amount, sanctioned_amount, final_disbursement,
-                  total_interest_charge, tenure_days, selected_tenure_days, repayment_date, disbursed_at
-           FROM loan_journeys
-           WHERE ${conditions.join(' AND ')}
-           LIMIT 1`,
-          params
-        )
-
-      if (!refreshedLoans.length) {
+      if (!loan) {
         return res.status(404).json({ success: false, message: 'Loan not found for payment' })
       }
 
-      const loan = refreshedLoans[0]
       const paymentSnapshot = await loadLoanLedgerSnapshot(loanId)
       const repaymentBreakdown = resolveRepaymentAmountBreakdown(loan, paymentSnapshot)
       const totalRepaymentAmount = repaymentBreakdown.totalRepaymentAmount
@@ -2454,47 +2456,12 @@ function registerLoanRoutes(app, deps) {
     }
 
     try {
-      const conditions = ['loan_id = ?']
-      const params = [loanId]
-      if (Number.isFinite(userId)) {
-        conditions.push('user_id = ?')
-        params.push(userId)
-      } else if (mobile) {
-        conditions.push('mobile_number = ?')
-        params.push(mobile)
-      }
+      const loan = await loadLoanForPayment({ loanId, userId, mobile })
 
-      const loans = await db.query(
-        `SELECT loan_id, user_id, mobile_number, email, customer_name,
-                total_repayment_amount, sanctioned_amount, final_disbursement,
-                total_interest_charge, tenure_days, selected_tenure_days, repayment_date, disbursed_at
-         FROM loan_journeys
-         WHERE ${conditions.join(' AND ')}
-         LIMIT 1`,
-        params
-      )
-
-      if (!loans.length) {
-        await ensureLoanJourneyByLoanId(loanId)
-      }
-
-      const refreshedLoans = loans.length
-        ? loans
-        : await db.query(
-          `SELECT loan_id, user_id, mobile_number, email, customer_name,
-                  total_repayment_amount, sanctioned_amount, final_disbursement,
-                  total_interest_charge, tenure_days, selected_tenure_days, repayment_date, disbursed_at
-           FROM loan_journeys
-           WHERE ${conditions.join(' AND ')}
-           LIMIT 1`,
-          params
-        )
-
-      if (!refreshedLoans.length) {
+      if (!loan) {
         return res.status(404).send('Loan not found for payment')
       }
 
-      const loan = refreshedLoans[0]
       const paymentSnapshot = await loadLoanLedgerSnapshot(loanId)
       const repaymentBreakdown = resolveRepaymentAmountBreakdown(loan, paymentSnapshot)
       const dueAmount = repaymentBreakdown.dueAmount

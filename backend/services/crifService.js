@@ -641,7 +641,15 @@ function buildCrifClientResult(summary, extra = {}, parseNumberLike) {
 }
 
 async function getLatestCreditBureauCheck(userId, panNumber, { db, cacheHours }) {
-  const cutoff = new Date(Date.now() - (cacheHours * 60 * 60 * 1000))
+  const daysCutoff = new Date(Date.now() - (cacheHours * 60 * 60 * 1000))
+  const now = new Date()
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
+  // A cached check is only reusable within cacheHours AND within the current calendar
+  // month — a check from the tail of last month can still be "fresh" by hours alone,
+  // but the business wants a fresh CRIF pull on every month change regardless of how
+  // few days have elapsed. Taking the later (stricter) of the two bounds gives both:
+  // recheck after 15 days, OR recheck the first time someone logs in during a new month.
+  const cutoff = monthStart > daysCutoff ? monthStart : daysCutoff
   const sql = userId
     ? `SELECT *
        FROM credit_bureau_checks

@@ -516,6 +516,24 @@ function fuzzyTokenMatchInText(token, text) {
   return false
 }
 
+// The AA/CAMS fetch can return a statement that stops short of "today" (a delayed FIP sync, a
+// sandbox connector serving a fixed historical window, etc.) -- anchoring the lookback window to
+// the literal wall-clock date then wrongly treats real, still-recurring salary as stale just
+// because the statement itself doesn't extend that far. Anchoring to the most recent transaction
+// the statement actually contains keeps the "must be recent, not a job the applicant has since
+// left" safeguard intact (an account whose own last activity is old still fails it) while judging
+// recency against what the fetched data can actually show, not against a date it never reached.
+function resolveSalaryReferenceDate(transactions = []) {
+  const now = new Date()
+  let latest = null
+  for (const txn of transactions) {
+    const date = parseFlexibleTimestamp(txn?.transactionTimestamp)
+    if (date && (!latest || date.getTime() > latest.getTime())) latest = date
+  }
+  if (!latest || latest.getTime() > now.getTime()) return now
+  return latest
+}
+
 function analyzeAaSalaryTransactions(transactions = [], options = {}) {
   const {
     preferredWindowMonths = [3, 5],
@@ -523,6 +541,8 @@ function analyzeAaSalaryTransactions(transactions = [], options = {}) {
     hintCompanyName = null,
     hintSalaryBracket = null
   } = options
+
+  const referenceDate = resolveSalaryReferenceDate(transactions)
 
   const normalizedTransactions = transactions
     .map((txn) => {
@@ -550,7 +570,7 @@ function analyzeAaSalaryTransactions(transactions = [], options = {}) {
     })
     .filter((txn) => txn.txnType === 'CREDIT')
     .filter((txn) => txn.amount != null && txn.amount > 0 && txn.transactionDate)
-    .filter((txn) => isWithinSalaryLookbackWindow(txn.transactionDate))
+    .filter((txn) => isWithinSalaryLookbackWindow(txn.transactionDate, referenceDate))
 
   if (hintCompanyName) {
     const tokens = buildCompanyTokens(hintCompanyName)
@@ -603,7 +623,7 @@ function analyzeAaSalaryTransactions(transactions = [], options = {}) {
       }
       
       // If no stable window but we have a recent exact match, use it as fallback
-      const recentExactMatches = exactMatched.filter((txn) => isWithinSalaryLookbackWindow(txn.transactionDate, new Date()) && monthKeyToIndex(getUtcMonthKey(new Date())) - monthKeyToIndex(getUtcMonthKey(txn.transactionDate)) <= 2)
+      const recentExactMatches = exactMatched.filter((txn) => isWithinSalaryLookbackWindow(txn.transactionDate, referenceDate) && monthKeyToIndex(getUtcMonthKey(referenceDate)) - monthKeyToIndex(getUtcMonthKey(txn.transactionDate)) <= 2)
       if (recentExactMatches.length > 0) {
          const latestExact = [...recentExactMatches].sort((a, b) => b.transactionDate.getTime() - a.transactionDate.getTime())[0]
          return {
@@ -636,7 +656,7 @@ function analyzeAaSalaryTransactions(transactions = [], options = {}) {
       }
       
       // If no stable window but we have a recent fuzzy match, use it as fallback
-      const recentFuzzyMatches = fuzzyMatched.filter((txn) => isWithinSalaryLookbackWindow(txn.transactionDate, new Date()) && monthKeyToIndex(getUtcMonthKey(new Date())) - monthKeyToIndex(getUtcMonthKey(txn.transactionDate)) <= 2)
+      const recentFuzzyMatches = fuzzyMatched.filter((txn) => isWithinSalaryLookbackWindow(txn.transactionDate, referenceDate) && monthKeyToIndex(getUtcMonthKey(referenceDate)) - monthKeyToIndex(getUtcMonthKey(txn.transactionDate)) <= 2)
       if (recentFuzzyMatches.length > 0) {
          const latestFuzzy = [...recentFuzzyMatches].sort((a, b) => b.transactionDate.getTime() - a.transactionDate.getTime())[0]
          return {
@@ -835,7 +855,7 @@ function analyzeAaSalaryTransactions(transactions = [], options = {}) {
     const bracketMin = Math.floor(hintSalaryBracket.min * 0.75)
     const bracketMax = hintSalaryBracket.max ? Math.ceil(hintSalaryBracket.max * 1.35) : null
 
-    const twoMonthsAgo = new Date()
+    const twoMonthsAgo = new Date(referenceDate)
     twoMonthsAgo.setUTCMonth(twoMonthsAgo.getUTCMonth() - 2)
 
     const recentBracketCredits = normalizedTransactions

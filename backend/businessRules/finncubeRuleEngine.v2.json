@@ -223,11 +223,11 @@
         },
         {
           "code": "PR_004",
-          "field": "overdueAmountLast6Months",
+          "field": "overdueAmountLast3Months",
           "operator": "<=",
           "value": 250000,
           "missingDataBehavior": "INSUFFICIENT_DATA",
-          "description": "Overdue in last 6 months must be INR 2,50,000 or less."
+          "description": "No overdue above INR 2,50,000 in last 3 months."
         },
         {
           "code": "PR_005",

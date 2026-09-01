@@ -4206,6 +4206,175 @@ function registerLoanRoutes(app, deps) {
     }
   })
 
+  // Admin-triggered refund to a customer's bank account, over the same ICICI transfer rail used
+  // for disbursal (ICICI has no distinct reversal/refund API -- a refund is just another outbound
+  // IMPS payment to the beneficiary already on file). Used when a customer was overcharged on
+  // repayment and the excess needs to be sent back. Gated by a shared secret from kiosk-backend's
+  // admin dashboard, NOT the customer UAT token mark-disbursed uses -- there is no other
+  // admin-to-service trust between the two repos, so this must never be reachable by a customer's
+  // own token the way /api/loan-journey/mark-disbursed is.
+  app.post('/api/admin/loan-refund', async (req, res) => {
+    const configuredSecret = String(process.env.INTERNAL_ADMIN_SERVICE_SECRET || '').trim()
+    if (!configuredSecret) {
+      return res.status(500).json({ success: false, message: 'INTERNAL_ADMIN_SERVICE_SECRET is not configured on this service.' })
+    }
+    const providedSecret = String(req.headers['x-internal-service-key'] || '').trim()
+    const providedBuf = Buffer.from(providedSecret)
+    const configuredBuf = Buffer.from(configuredSecret)
+    const secretMatches = providedBuf.length === configuredBuf.length && crypto.timingSafeEqual(providedBuf, configuredBuf)
+    if (!providedSecret || !secretMatches) {
+      return res.status(401).json({ success: false, message: 'Unauthorized.' })
+    }
+
+    const loanId = String(req.body?.loanId || '').trim()
+    const amount = Number(req.body?.amount)
+    const reason = String(req.body?.reason || '').trim()
+    const performedBy = String(req.body?.performedBy || '').trim() || 'Admin'
+
+    if (!loanId) {
+      return res.status(400).json({ success: false, message: 'loanId is required' })
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return res.status(400).json({ success: false, message: 'A valid positive amount is required' })
+    }
+    if (!reason) {
+      return res.status(400).json({ success: false, message: 'A reason is required for an admin-triggered refund' })
+    }
+    const maxRefundAmount = Number(process.env.REFUND_MAX_AMOUNT_INR || 2000) || 2000
+    if (amount > maxRefundAmount) {
+      return res.status(400).json({
+        success: false,
+        message: `Refund amount exceeds the configured limit of ₹${maxRefundAmount}. Raise REFUND_MAX_AMOUNT_INR if this is genuinely needed.`
+      })
+    }
+
+    try {
+      const loanRows = await db.query(
+        `SELECT loan_id, user_id, mobile_number, customer_name, stage, account_last4, ifsc_code
+         FROM loan_journeys
+         WHERE loan_id = ?
+         LIMIT 1`,
+        [loanId]
+      )
+      const loan = loanRows[0]
+      if (!loan) {
+        return res.status(404).json({ success: false, message: 'Loan not found' })
+      }
+      if (String(loan.stage || '').trim().toUpperCase() !== 'DISBURSED') {
+        return res.status(409).json({ success: false, message: 'Refunds are only supported for disbursed loans.' })
+      }
+
+      // Guard against a repeated click (or a retry after a slow/ambiguous response) compounding
+      // into a bigger-than-cap total -- ICICI's own tranRefNo dedup only catches an *identical*
+      // amount+reference being replayed, not a second, smaller refund stacking on top of one that
+      // already went through.
+      const priorRefundRows = await db.query(
+        `SELECT COALESCE(SUM(amount), 0) AS total
+         FROM loan_ledger_entries
+         WHERE loan_id = ? AND entry_type = 'REFUND' AND UPPER(COALESCE(status, '')) IN ('SUCCESS', 'PROCESSING')`,
+        [loanId]
+      )
+      const priorRefundTotal = Number(priorRefundRows?.[0]?.total || 0)
+      if (priorRefundTotal + amount > maxRefundAmount) {
+        return res.status(409).json({
+          success: false,
+          message: `This loan already has ₹${priorRefundTotal} refunded. Adding ₹${amount} would exceed the ₹${maxRefundAmount} limit for this loan.`
+        })
+      }
+
+      // loan_journeys only ever stores the last 4 digits -- the full account number lives on the
+      // penny_drop verification record, same lookup mark-disbursed uses for the outbound transfer.
+      const pdRows = await db.query(
+        `SELECT account_number, ifsc_code
+         FROM penny_drop_logs
+         WHERE penny_drop_status = 'VALID'
+           AND (user_id = ? OR mobile_number = ?)
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        [loan.user_id || null, loan.mobile_number || null]
+      )
+      const pdRecord = pdRows[0] || null
+      const fullAccountNumber = pdRecord?.account_number || null
+      const resolvedIfsc = pdRecord?.ifsc_code || loan.ifsc_code || null
+      if (!fullAccountNumber) {
+        return res.status(409).json({ success: false, message: 'No verified bank account found for this borrower.' })
+      }
+
+      // Deliberately distinct from disbursal's reference (never reuse loanId+amount+account+ifsc
+      // as the sole basis) so this doesn't collide with the original disbursal's idempotency key.
+      const idempotencyRef = `REFUND-${loanId}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`
+
+      const bankTransferResult = await bankTransferService.initiateBankTransfer({
+        loanId,
+        amount,
+        beneficiaryAccountNumber: fullAccountNumber,
+        beneficiaryIFSC: resolvedIfsc,
+        beneficiaryName: loan.customer_name,
+        mobileNumber: loan.mobile_number,
+        idempotencyRef
+      })
+
+      // BANK_TRANSFER_ENABLED=false makes initiateBankTransfer report status:'SKIPPED' with
+      // success:true (a valid no-op for disbursal in some environments) -- but for a refund that
+      // means no money actually moved, so it must NOT be reported to the admin as a success.
+      const transferActuallySucceeded = bankTransferResult.success && bankTransferResult.status !== 'SKIPPED'
+
+      await appendLoanLedgerEntry({
+        loanId,
+        userId: Number.isFinite(Number(loan?.user_id)) ? Number(loan.user_id) : null,
+        entryType: 'REFUND',
+        direction: 'DEBIT',
+        amount,
+        referenceType: 'BANK_TRANSFER_REFUND',
+        referenceId: bankTransferResult.transferReference || idempotencyRef,
+        status: transferActuallySucceeded ? (bankTransferResult.status || 'SUCCESS') : (bankTransferResult.status || 'FAILED'),
+        sourceTable: 'admin_refund',
+        metadata: {
+          reason,
+          performedBy,
+          provider: bankTransferResult.provider || null,
+          providerReference: bankTransferResult.providerReference || null,
+          message: bankTransferResult.message || null
+        }
+      })
+
+      if (bankTransferResult.status === 'SKIPPED') {
+        return res.status(503).json({
+          success: false,
+          message: 'Bank transfer is disabled on this service (BANK_TRANSFER_ENABLED is not true) -- refund was NOT sent.',
+          transfer: bankTransferResult
+        })
+      }
+      if (!bankTransferResult.success) {
+        return res.status(502).json({
+          success: false,
+          message: 'Bank transfer failed',
+          error: bankTransferResult.message || 'Unable to initiate refund transfer',
+          transfer: bankTransferResult
+        })
+      }
+      if (bankTransferResult.status === 'PROCESSING') {
+        return res.status(202).json({
+          success: true,
+          message: 'Refund initiated and pending confirmation with the bank.',
+          transfer: bankTransferResult
+        })
+      }
+
+      return res.json({
+        success: true,
+        message: 'Refund sent successfully.',
+        transfer: bankTransferResult
+      })
+    } catch (error) {
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to process refund',
+        error: error.message
+      })
+    }
+  })
+
   app.get('/api/loan-journey/voucher-order/:loanId', async (req, res) => {
     const loanId = String(req.params?.loanId || '').trim()
     if (!loanId) {

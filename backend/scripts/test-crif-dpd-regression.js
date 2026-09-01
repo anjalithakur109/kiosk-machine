@@ -213,6 +213,7 @@ const baseSnapshot = {
   incomeValidationStatus: 'AA_SALARY_VERIFIED',
   recentPersonalLoanAmountLast3Months: 25000,
   totalBorrowingLast24Months: 60000,
+  overdueAmountLast3Months: 0,
   overdueAmountLast6Months: 0,
   writeOffLast3Months: 0,
   defaultLast3Months: 0,

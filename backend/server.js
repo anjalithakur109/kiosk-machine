@@ -3905,10 +3905,27 @@ async function reprocessGeneralWebhookLogIntoCamsProcessedData(generalWebhookLog
         return { success: false, message: 'Failed to parse and store processed data' };
     }
 
+    // Both live webhook-receipt paths (general-ingest, direct CAMS webhook) refresh the offer
+    // decision right after a successful ingest -- a backfill/reprocess run is exactly the case
+    // where the salary numbers just changed (that's the point of reprocessing), so the decision
+    // it feeds needs the same refresh or it keeps reflecting the stale/pre-fix salary read.
+    let recompute = null;
+    if (typeof recomputeOfferDecisionFromAaWebhook === 'function') {
+        recompute = await recomputeOfferDecisionFromAaWebhook({
+            sourceContext: 'webhook_general_ingest_reprocess',
+            mobileNumber: normalized.mobileNumber || null,
+            panNumber: String(payload?.pan || '').trim().toUpperCase() || null,
+            customerId: normalized.customerId || null,
+            consentId: normalized.consentId || null,
+            batchId
+        });
+    }
+
     return {
         success: true,
         skipped: false,
         batchId,
+        recompute,
         message: 'Processed data backfilled successfully'
     };
 }
@@ -4265,6 +4282,49 @@ const formatSignedAmountWords = (amount) => {
     }
     return words;
 };
+
+const NOC_LETTER_TEMPLATE_PATH = path.join(__dirname, 'templates', 'noc_letter.html');
+let NOC_LETTER_TEMPLATE_CACHE = null;
+let NOC_LETTER_TEMPLATE_CACHE_MTIME_MS = 0;
+
+const getNocLetterTemplateHtml = () => {
+    const templateStat = fs.statSync(NOC_LETTER_TEMPLATE_PATH);
+    if (!NOC_LETTER_TEMPLATE_CACHE || NOC_LETTER_TEMPLATE_CACHE_MTIME_MS !== templateStat.mtimeMs) {
+        NOC_LETTER_TEMPLATE_CACHE = fs.readFileSync(NOC_LETTER_TEMPLATE_PATH, 'utf8');
+        NOC_LETTER_TEMPLATE_CACHE_MTIME_MS = templateStat.mtimeMs;
+    }
+    return NOC_LETTER_TEMPLATE_CACHE;
+};
+
+const buildNocLetterTemplateHtml = ({
+    loanId,
+    customerName,
+    customerAddress,
+    repaymentDate,
+    signatureImageUri = 'https://plain-apac-prod-public.komododecks.com/202605/02/Egelr2OuGx5aSyWjg2ut/image.png'
+} = {}) => {
+    let html = getNocLetterTemplateHtml();
+    
+    // Formatting date
+    const d = new Date();
+    const dateStr = d.toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    
+    html = replaceAllText(html, '{{DATE}}', dateStr);
+    html = replaceAllText(html, '{{CUSTOMER_NAME}}', escapeHtml(customerName));
+    html = replaceAllText(html, '{{ADDRESS}}', escapeHtml(customerAddress));
+    html = replaceAllText(html, '{{LOAN_ID}}', escapeHtml(loanId));
+    html = replaceAllText(html, '{{REPAYMENT_DATE}}', escapeHtml(repaymentDate));
+    
+    if (signatureImageUri) {
+        const sigHtml = `<img src="${signatureImageUri}" style="height:40px; margin-bottom:10px;" />`;
+        html = replaceAllText(html, '{{SIGNATURE_IMAGE}}', sigHtml);
+    } else {
+        html = replaceAllText(html, '{{SIGNATURE_IMAGE}}', '');
+    }
+    
+    return html;
+};
+
 const buildSanctionLetterTemplateHtml = ({
     loanId,
     customerName,
@@ -5961,6 +6021,36 @@ async function ensureLoanJourneysTable() {
              FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE`
         );
     }
+}
+
+
+async function ensureNocDocumentsTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS noc_documents (
+            id BIGINT AUTO_INCREMENT PRIMARY KEY,
+            loan_id VARCHAR(32) NOT NULL UNIQUE,
+            user_id INT NULL,
+            document_status ENUM('GENERATED','AVAILABLE','SENT') NOT NULL DEFAULT 'GENERATED',
+            noc_html LONGTEXT NULL,
+            pdf_relative_path VARCHAR(512) NULL,
+            pdf_sha256 VARCHAR(64) NULL,
+            pdf_size_bytes INT NULL,
+            generated_source VARCHAR(32) NOT NULL DEFAULT 'PDF_GENERATION',
+            generated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_noc_documents_user_id (user_id),
+            INDEX idx_noc_documents_status (document_status),
+            CONSTRAINT fk_noc_documents_user
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+        )
+    `;
+    await db.execute(sql);
+
+    await ensureTableColumn('noc_documents', 'noc_html', 'LONGTEXT NULL');
+    await ensureTableColumn('noc_documents', 'pdf_relative_path', 'VARCHAR(512) NULL');
+    await ensureTableColumn('noc_documents', 'pdf_sha256', 'VARCHAR(64) NULL');
+    await ensureTableColumn('noc_documents', 'pdf_size_bytes', 'INT NULL');
+    await ensureTableColumn('noc_documents', 'generated_source', \`VARCHAR(32) NOT NULL DEFAULT 'PDF_GENERATION'\`);
 }
 
 async function ensureSanctionLetterDocumentsTable() {
@@ -9354,6 +9444,46 @@ async function insertOfferDecisionAuditLog(payload = {}) {
     );
 }
 
+// Reads the most recent successfully-parsed manual salary slip upload for a user, shaped to
+// match buildAaCompositeSignal's return value so it can stand in for aaSignals unchanged.
+// manual_salary_verifications is created and written by kiosk-backend's admin upload endpoint
+// (same livekiosk DB both services share) -- the try/catch covers environments where that
+// migration hasn't run yet, treating a missing table the same as "no manual slip on file".
+async function getManualSalarySlipSignal({ userId }) {
+    if (!userId) return null;
+    try {
+        const rows = await db.query(
+            `SELECT salary_amount, employer_name, pay_period, created_at
+             FROM manual_salary_verifications
+             WHERE user_id = ? AND extraction_status = 'SUCCESS' AND salary_amount IS NOT NULL
+             ORDER BY created_at DESC, id DESC
+             LIMIT 1`,
+            [userId]
+        );
+        const row = rows?.[0];
+        const amount = Number(row?.salary_amount);
+        if (!row || !(amount > 0)) return null;
+        return {
+            monthlySalary: amount,
+            totalSalary: amount,
+            salarySource: 'MANUAL_SALARY_SLIP',
+            salaryDetectionMode: 'MANUAL_UPLOAD_VERIFIED',
+            salaryCreditCountLast3Months: null,
+            salaryCreditCountLastWindowMonths: null,
+            salaryWindowMonths: null,
+            matchedMonthCount: null,
+            inferredEmployerName: row.employer_name || null,
+            latestSalaryAmount: amount,
+            latestSalaryDate: row.pay_period || row.created_at || null,
+            latestSalaryNarration: row.employer_name ? `Salary slip — ${row.employer_name}` : 'Manually uploaded salary slip',
+            confidence: 'HIGH'
+        };
+    } catch (error) {
+        console.error('Manual Salary Slip Signal Lookup Error:', error.message);
+        return null;
+    }
+}
+
 async function recomputeOfferDecisionFromAaWebhook(payload = {}) {
     const sourceContext = String(payload.sourceContext || 'aa_processed_data_webhook').trim() || 'aa_processed_data_webhook';
     const mobileFromCustomer = String(payload.customerId || '').includes('@')
@@ -9416,7 +9546,13 @@ async function recomputeOfferDecisionFromAaWebhook(payload = {}) {
         parseJsonObject
     });
 
-    const aaSignals = await getRecentCamsSalarySignal({
+    // An admin-verified salary slip outranks anything inferred from bank credits -- a human
+    // read the actual payslip, so it doesn't need corroborating the way an AA narration guess
+    // does. Table lives in the shared livekiosk DB (kiosk-backend owns writes to it); the
+    // try/catch below is only for environments where kiosk-backend hasn't created it yet.
+    const manualSalarySignal = await getManualSalarySlipSignal({ userId: user?.id || null });
+
+    const aaSignals = manualSalarySignal || await getRecentCamsSalarySignal({
         mobileNumber: resolvedMobile,
         panNumber: resolvedPan,
         latestCamsProfile,
@@ -11068,6 +11204,11 @@ ensureTroubleLoginRequestsTable().catch((err) => {
 ensureLoanJourneysTable().catch((err) => {
     console.error('Loan Journeys Table Init Error:', err.message);
 });
+
+ensureNocDocumentsTable().catch((err) => {
+    console.error('Failed to ensure noc_documents table:', err.message);
+});
+
 ensureSanctionLetterDocumentsTable().catch((err) => {
     console.error('Sanction Letter Documents Table Init Error:', err.message);
 });
@@ -11248,7 +11389,8 @@ const USER_AUTH_PROTECTED_API_PATHS = new Set([
     '/api/loan-journey/send-sanction-email',
     '/api/loan-journey/send-voucher',
     '/api/loan-journey/mark-disbursed',
-    '/api/loan-journey/borrower-signature'
+    '/api/loan-journey/borrower-signature',
+    '/api/admin/recompute-offer-decision'
 ]);
 
 const resolveRequestMobileCandidate = (req) => String(

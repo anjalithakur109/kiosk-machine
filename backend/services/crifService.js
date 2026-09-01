@@ -343,6 +343,17 @@ function normalizeTradeline(tradeline, parseNumberLike) {
     ?? tradeline?.['OUTSTANDING-BAL']
     ?? tradeline?.['AMT-OVERDUE']
   )
+  // Kept distinct from currentBalance (which only falls back to AMT-OVERDUE when no
+  // real balance field exists) so a genuine overdue-amount figure is available even
+  // for tradelines that also report a normal, larger outstanding balance.
+  const overdueAmount = parseNumberLike(
+    tradeline?.['AMT-OVERDUE']
+    ?? tradeline?.['OVERDUE-AMT']
+    ?? tradeline?.['AMOUNT-OVERDUE']
+    ?? tradeline?.['OVERDUE-AMOUNT']
+    ?? tradeline?.['OVERDUE-BAL']
+    ?? null
+  )
   const disbursedDate = normalizeCrifDate(
     // `DISBURSED-DT` is what CIR PRO V2 actually ships; the rest are older or
     // vendor-specific spellings kept as fallbacks.
@@ -368,6 +379,7 @@ function normalizeTradeline(tradeline, parseNumberLike) {
     typeText: extractTradelineTypeText(tradeline),
     amount,
     currentBalance,
+    overdueAmount,
     disbursedDate,
     closedDate,
     accountStatus,

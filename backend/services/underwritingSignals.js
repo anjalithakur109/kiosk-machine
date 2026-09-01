@@ -869,6 +869,40 @@ function deriveMaxDpdLast3Months(creditReport = {}, normalizedTradelines = []) {
   return null
 }
 
+// CRIF does not ship a month-by-month overdue-AMOUNT history the way it does for DPD
+// (DPD comes pre-aggregated per tradeline as maxDpdLast3Months; there is no equivalent
+// "overdue amount in the last 3 months" bureau field). So a real 3-month window here
+// means: sum the current overdue amount only from tradelines that were genuinely
+// delinquent within the last 3 months (maxDpdLast3Months > 0, already date-windowed by
+// extractRecentDpdSignals) — not the account-summary's all-time current-overdue total,
+// and not a closed account's stale balance (mirrors deriveMaxDpdLast3Months's same
+// live-accounts-only reasoning).
+function deriveOverdueAmountLast3MonthsFromTradelines(creditReport = {}, normalizedTradelines = []) {
+  const tradelines = Array.isArray(normalizedTradelines) ? normalizedTradelines : []
+  const recentlyDelinquentTradelines = tradelines
+    .filter((tradeline) => !tradeline?.isClosed)
+    .filter((tradeline) => Number(toNumber(tradeline?.maxDpdLast3Months)) > 0)
+
+  if (recentlyDelinquentTradelines.length) {
+    return recentlyDelinquentTradelines.reduce((sum, tradeline) => {
+      const overdue = toNumber(tradeline?.overdueAmount) ?? toNumber(tradeline?.currentBalance) ?? 0
+      return sum + Math.max(0, overdue)
+    }, 0)
+  }
+
+  // Bureau history was read and no live tradeline was delinquent in the last 3
+  // months, so overdue-in-window is genuinely zero — same reasoning as the DPD signal.
+  if (tradelines.length) {
+    return 0
+  }
+
+  if (creditReport?.noCurrentOverdue === true || creditReport?.goodRepaymentHistoryRecently === true) {
+    return 0
+  }
+
+  return null
+}
+
 function deriveCrifUnderwritingSignals(creditReport = {}) {
   const normalizedTradelines = Array.isArray(creditReport?.normalizedTradelines) ? creditReport.normalizedTradelines : []
   const activeLoansCount = Number.isFinite(Number(creditReport?.activeLoansCount))
@@ -888,7 +922,12 @@ function deriveCrifUnderwritingSignals(creditReport = {}) {
 
   const primarySummary = creditReport?.accountSummary?.['PRIMARY-ACCOUNTS-SUMMARY'] || {}
   const currentOverdueAmount = toNumber(primarySummary?.['TOTAL-AMT-OVERDUE'])
-  const overdueAmountLast3Months = currentOverdueAmount == null ? (creditReport?.noCurrentOverdue === true ? 0 : null) : currentOverdueAmount
+  // Real 3-month window (see deriveOverdueAmountLast3MonthsFromTradelines) — only counts
+  // overdue amount from tradelines genuinely delinquent in the last 3 months, not the
+  // account-summary's all-time current-overdue total.
+  const overdueAmountLast3Months = deriveOverdueAmountLast3MonthsFromTradelines(creditReport, normalizedTradelines)
+  // Kept as the old all-time current-overdue snapshot — still used for display/audit
+  // text elsewhere and not fed into any 3-month rule.
   const overdueAmountLast6Months = currentOverdueAmount == null ? (creditReport?.noCurrentOverdue === true ? 0 : null) : currentOverdueAmount
 
   const settlementLast3Months = normalizedTradelines.filter((tradeline) => {

@@ -560,6 +560,34 @@ function registerWebhookRoutes(app, deps) {
     }
   })
 
+  // Admin-triggered offer-decision refresh for a user with no AA webhook to reprocess (e.g. a
+  // manually-uploaded salary slip) -- reuses the exact same recompute path the AA webhook
+  // handlers call, just without needing a batchId/webhook log to hang the trigger off of.
+  // Auth is the existing USER_AUTH_PROTECTED_API_PATHS bearer-token middleware (this path is
+  // registered there) -- the same USER_ACCESS_TOKEN_SECRET kiosk-backend already mints tokens
+  // with for run-aggregator, so no new shared secret needs configuring on either side.
+  app.post('/api/admin/recompute-offer-decision', async (req, res) => {
+    try {
+      const mobileNumber = String(req.body?.mobileNumber || '').trim()
+      const panNumber = String(req.body?.panNumber || '').trim().toUpperCase()
+      if (!mobileNumber && !panNumber) {
+        return res.status(400).json({ success: false, message: 'mobileNumber or panNumber is required' })
+      }
+      const result = await recomputeOfferDecisionFromAaWebhook({
+        sourceContext: String(req.body?.sourceContext || 'admin_manual_recompute').trim() || 'admin_manual_recompute',
+        mobileNumber,
+        panNumber
+      })
+      if (!result?.success) {
+        return res.status(400).json(result)
+      }
+      return res.json(result)
+    } catch (error) {
+      console.error('Admin Recompute Offer Decision Error:', error.message)
+      return res.status(500).json({ success: false, message: error.message })
+    }
+  })
+
   app.post('/api/webhooks/cams', async (req, res) => {
     const signature = String(
       req.headers['x-webhook-signature'] ||

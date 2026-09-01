@@ -9552,7 +9552,7 @@ async function recomputeOfferDecisionFromAaWebhook(payload = {}) {
     // try/catch below is only for environments where kiosk-backend hasn't created it yet.
     const manualSalarySignal = await getManualSalarySlipSignal({ userId: user?.id || null });
 
-    const aaSignals = manualSalarySignal || await getRecentCamsSalarySignal({
+    const liveAaSignals = await getRecentCamsSalarySignal({
         mobileNumber: resolvedMobile,
         panNumber: resolvedPan,
         latestCamsProfile,
@@ -9560,6 +9560,16 @@ async function recomputeOfferDecisionFromAaWebhook(payload = {}) {
         getLatestCamsSalaryProfile: async () => latestCamsProfile,
         parseJsonObject
     });
+    // A manual salary slip only carries salary-specific fields (no aaBounceCountLast1Month,
+    // no averageEligibleAaCreditsLast6Months, etc.) -- replacing liveAaSignals wholesale with
+    // it (the old `manualSalarySignal || liveAaSignals`) made those fields vanish, so rules
+    // like PR_007A ("no bounce in 1 month") saw a missing field and returned a spurious
+    // INSUFFICIENT_DATA instead of evaluating against the real (zero) bounce count. Merge
+    // instead: the manual slip's salary fields win, live AA signals still supply the rest.
+    // Same fix already applied once in supportRoutes.js for the equivalent replacement bug.
+    const aaSignals = manualSalarySignal
+        ? { ...(liveAaSignals || {}), ...manualSalarySignal }
+        : liveAaSignals;
     const aaSalaryAmount = Number(aaSignals?.monthlySalary || aaSignals?.totalSalary || 0);
     if (!(aaSalaryAmount > 0)) {
         return { success: false, reason: 'aa_salary_not_ready' };

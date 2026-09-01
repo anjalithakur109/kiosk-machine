@@ -58,8 +58,8 @@ async function main() {
     const dateStr = d.toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' });
     
     html = replaceAllText(html, '{{DATE}}', dateStr);
-    html = replaceAllText(html, '{{CUSTOMER_NAME}}', escapeHtml('PRABHU KUMAR SINGH'));
-    html = replaceAllText(html, '{{ADDRESS}}', escapeHtml('S/O AYODHYA PRASAD SINGH KHARAUNI KHARAUNI BIHIYA KHARAUNI BHOJPUR BIHAR 802154'));
+    html = replaceAllText(html, '{{CUSTOMER_NAME}}', escapeHtml('TUSHAR KANT'));
+    html = replaceAllText(html, '{{ADDRESS}}', escapeHtml('Gurugram, Haryana'));
     html = replaceAllText(html, '{{LOAN_ID}}', escapeHtml('FC202608240742372736'));
     html = replaceAllText(html, '{{REPAYMENT_DATE}}', escapeHtml('05/08/2026'));
     const sigUrl = 'https://plain-apac-prod-public.komododecks.com/202605/02/Egelr2OuGx5aSyWjg2ut/image.png';
@@ -89,7 +89,7 @@ async function main() {
 
     await transport.sendMail({
         from: `"${fromName}" <${fromEmail}>`,
-        to: 'ravi@fintechcloud.com',
+        to: 'tushki.kant@gmail.com',
         subject: `No Objection Certificate - FC202608240742372736`,
         text: 'Dear Customer, Please find attached the No Objection Certificate (NOC) for your Loan Account. Regards, Finncube Team',
         html: '<p>Dear Customer,</p><p>Please find attached the No Objection Certificate (NOC) for your Loan Account.</p><p>Regards,<br/>Finncube Team</p>',

@@ -6050,7 +6050,7 @@ async function ensureNocDocumentsTable() {
     await ensureTableColumn('noc_documents', 'pdf_relative_path', 'VARCHAR(512) NULL');
     await ensureTableColumn('noc_documents', 'pdf_sha256', 'VARCHAR(64) NULL');
     await ensureTableColumn('noc_documents', 'pdf_size_bytes', 'INT NULL');
-    await ensureTableColumn('noc_documents', 'generated_source', \`VARCHAR(32) NOT NULL DEFAULT 'PDF_GENERATION'\`);
+    await ensureTableColumn('noc_documents', 'generated_source', `VARCHAR(32) NOT NULL DEFAULT 'PDF_GENERATION'`);
 }
 
 async function ensureSanctionLetterDocumentsTable() {

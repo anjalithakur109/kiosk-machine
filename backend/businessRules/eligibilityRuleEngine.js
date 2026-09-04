@@ -136,6 +136,7 @@ function compareValues(actual, operator, expected) {
 function normalizeMissingDataBehavior(value, fallback = 'INSUFFICIENT_DATA') {
   const normalized = String(value || fallback).trim().toUpperCase()
   if (normalized === 'SKIP_METHOD') return 'SKIP_METHOD'
+  if (normalized === 'SKIP_RULE') return 'SKIP_RULE'
   if (normalized === 'DECLINE') return 'DECLINE'
   return 'INSUFFICIENT_DATA'
 }
@@ -182,6 +183,18 @@ function evaluateRule(rule, snapshot, fallbackMissingDataBehavior) {
   }
 
   if (isMissing(actualValue)) {
+    if (missingDataBehavior === 'SKIP_RULE') {
+      return {
+        passed: true,
+        outcome: 'SKIP_RULE',
+        reason: {
+          ...baseReason,
+          category: 'SKIPPED',
+          message: `${baseReason.message} Skipped, missing field: ${rule.field || 'unknown'}`
+        }
+      }
+    }
+
     return {
       passed: false,
       outcome: missingDataBehavior,

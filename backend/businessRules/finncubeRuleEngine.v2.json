@@ -266,7 +266,7 @@
           "field": "aaBounceCountLast1Month",
           "operator": "==",
           "value": 0,
-          "missingDataBehavior": "INSUFFICIENT_DATA",
+          "missingDataBehavior": "SKIP_RULE",
           "description": "No bounce in 1 month from Account Aggregator."
         },
         {

@@ -11753,7 +11753,8 @@ registerLoanRoutes(app, {
     insertPayuWebhookEvent,
     insertEsignLog,
     SIGNZY_ONBOARDING_CALLBACK_SECRET,
-    appendLoanLedgerEntry
+    appendLoanLedgerEntry,
+    normalizeMobileForComparison
 });
 
 registerWebhookRoutes(app, {

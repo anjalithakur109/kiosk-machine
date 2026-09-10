@@ -61,7 +61,8 @@ function registerLoanRoutes(app, deps) {
     insertPayuWebhookEvent,
     insertEsignLog,
     SIGNZY_ONBOARDING_CALLBACK_SECRET,
-    appendLoanLedgerEntry
+    appendLoanLedgerEntry,
+    normalizeMobileForComparison
   } = deps
   const { getPanBlacklistStatus, normalizePan: normalizeBlacklistPan } = require('../services/panBlacklistService')
   const loanLedgerService = createLoanLedgerService({
@@ -4098,8 +4099,12 @@ function registerLoanRoutes(app, deps) {
       // The customer-auth middleware only checks req.body.mobile against the token, and this
       // endpoint never sends a mobile in its body -- so without this, any authenticated
       // customer's token could disburse ANY loanId, not just their own.
-      const tokenMobile = String(req.userAccessToken?.mobile || '').trim()
-      const loanMobile = String(loan.mobile_number || '').trim()
+      // Compare via normalizeMobileForComparison (last-10-digits) rather than raw strings --
+      // loan.mobile_number can carry a +91/91 prefix depending on how it was originally
+      // written, while the token mobile is always the bare 10-digit form set at login, so a
+      // strict string compare falsely rejected the loan's real owner.
+      const tokenMobile = normalizeMobileForComparison(req.userAccessToken?.mobile)
+      const loanMobile = normalizeMobileForComparison(loan.mobile_number)
       if (!tokenMobile || !loanMobile || tokenMobile !== loanMobile) {
         return res.status(403).json({ success: false, message: 'You are not authorized to disburse this loan' })
       }

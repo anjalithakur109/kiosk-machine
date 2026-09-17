@@ -1214,6 +1214,7 @@ const buildPersistedLoanApplicationState = ({
     loanJourney: loanJourney
         ? {
             loanId: loanJourney.loanId || '',
+            termsRevision: loanJourney.termsRevision || 0,
             stage: loanJourney.stage || '',
             customerName: loanJourney.customerName || '',
             customerAddress: loanJourney.customerAddress || '',
@@ -1569,10 +1570,10 @@ function LoanApplication() {
             ? Number(currentOfferPricing.processingFeePercent) / 100
             : null,
         PROCESSING_FEE_RATE,
-        { treatZeroAsMissing: true }
+        { treatZeroAsMissing: false }
     );
     const gstApplicableOnProcessingFee = currentOfferPricing?.gstApplicable !== false;
-    const processingFeePercentLabel = `${Math.round(processingFeeRate * 100)}%`;
+    const processingFeePercentLabel = `${Number((processingFeeRate * 100).toFixed(2))}%`;
     const interestPerDayLabel = `${interestPerDayRate >= 1 ? interestPerDayRate : interestPerDayRate * 100}%`;
     const derivedDisbursementBankName = resolveBankNameFromIfsc(
         loanJourney?.ifscCode
@@ -1869,7 +1870,7 @@ function LoanApplication() {
                 // Borrower already chose amount/tenure (step 3) and moved on, but never finished the
                 // journey -- send them back to step 3 instead of wherever they stopped, so they can
                 // confirm or change the amount/tenure before continuing.
-                const hydratedStep = !resumeDisbursement && bankVerificationGatedStep > 3
+                const hydratedStep = savedState.loanJourney?.termsRevision ? Math.min(bankVerificationGatedStep, 6) : !resumeDisbursement && bankVerificationGatedStep > 3
                     ? 3
                     : bankVerificationGatedStep
                 setStep(hydratedStep);
@@ -2264,7 +2265,7 @@ function LoanApplication() {
     const [borrowerSignaturePath, setBorrowerSignaturePath] = useState('');
     const [borrowerSignatureSurfaceSize, setBorrowerSignatureSurfaceSize] = useState({ width: 900, height: 220 });
     const [sanctionPreviewHtmlSnapshot, setSanctionPreviewHtmlSnapshot] = useState('');
-    const borrowerSignatureStorageKey = loanJourney?.loanId ? `borrower_signature_${loanJourney.loanId}` : '';
+    const borrowerSignatureStorageKey = loanJourney?.loanId ? `borrower_signature_${loanJourney.loanId}_${loanJourney.termsRevision || 0}` : '';
     const borrowerSignatureStepRef = useRef(step);
     const profileStepFetchRef = useRef(false);
     const bankStepSyncRef = useRef(false);
@@ -5552,6 +5553,7 @@ function LoanApplication() {
                     headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
                     body: JSON.stringify({
                         loanId,
+                    termsRevision: loanJourney?.termsRevision || 0,
                         productId: disbursalProductCode,
                         amount: disbursalAmount,
                         denominationDetails: [
@@ -5583,6 +5585,7 @@ function LoanApplication() {
                 headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
                 body: JSON.stringify({
                     loanId,
+                    termsRevision: loanJourney?.termsRevision || 0,
                     productId: disbursalProductCode,
                     amount: disbursalAmount,
                     referenceId
@@ -5748,6 +5751,7 @@ function LoanApplication() {
                 headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
                 body: JSON.stringify({
                     loanId: loanJourney.loanId,
+                    termsRevision: loanJourney.termsRevision || 0,
                     signatureDataUrl
                 })
             });
@@ -5913,7 +5917,7 @@ function LoanApplication() {
     const storedProcessingFee = toPositiveNumber(loanJourney?.processingFee ?? loanJourney?.processing_fee);
     const storedGstAmount = toPositiveNumber(loanJourney?.gstAmount ?? loanJourney?.gst_amount);
     const storedFinalDisbursement = toPositiveNumber(loanJourney?.finalDisbursement ?? loanJourney?.final_disbursement);
-    const loanJourneyHasFees = storedProcessingFee > 0;
+    const loanJourneyHasFees = loanJourney?.processingFee != null || loanJourney?.processing_fee != null;
     const processingFee = loanJourneyHasFees ? storedProcessingFee : (breakdown?.processingFee ?? 0);
     const gstAmount = loanJourneyHasFees ? (storedGstAmount || 0) : (breakdown?.gst ?? 0);
     const finalDisbursement = loanJourneyHasFees

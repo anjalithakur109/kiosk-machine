@@ -9362,10 +9362,83 @@ function buildOfferDecisionBasisSummary(payload = {}) {
     ].filter(Boolean).join(' ');
 }
 
+function normalizeAuditComparableString(value) {
+    return String(value ?? '').trim().toUpperCase();
+}
+
+function normalizeAuditComparableNumber(value) {
+    const numeric = Number(value);
+    return Number.isFinite(numeric) ? Number(numeric.toFixed(2)) : null;
+}
+
+function buildOfferDecisionIdentityWhere(payload = {}) {
+    const clauses = [];
+    const params = [];
+    if (payload.userId) {
+        clauses.push('user_id = ?');
+        params.push(payload.userId);
+    }
+    const mobile = String(payload.mobileNumber || '').replace(/\D/g, '').slice(-10);
+    if (mobile) {
+        clauses.push('RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(mobile_number, \'\'), \'+\', \'\'), \'-\', \'\'), \' \', \'\'), \'.\', \'\'), 10) = ?');
+        params.push(mobile);
+    }
+    const pan = normalizeAuditComparableString(payload.panNumber);
+    if (pan) {
+        clauses.push('UPPER(COALESCE(pan_number, \'\')) = ?');
+        params.push(pan);
+    }
+    return { whereSql: clauses.length ? `(${clauses.join(' OR ')})` : '', params };
+}
+
+function isSameMaterialOfferDecision(latest = {}, payload = {}) {
+    const offeredAmount = normalizeAuditComparableNumber(payload.offeredAmount || 0);
+    const latestAmount = normalizeAuditComparableNumber(latest.offered_amount || 0);
+    return (
+        Number(latest.approved ? 1 : 0) === Number(payload.approved ? 1 : 0)
+        && latestAmount === offeredAmount
+        && normalizeAuditComparableString(latest.decision_status) === normalizeAuditComparableString(payload.decisionStatus)
+        && normalizeAuditComparableString(latest.rule_code) === normalizeAuditComparableString(payload.ruleCode)
+        && normalizeAuditComparableString(latest.segment_code) === normalizeAuditComparableString(payload.segmentCode)
+        && normalizeAuditComparableString(latest.product_code) === normalizeAuditComparableString(payload.productCode)
+        && normalizeAuditComparableNumber(latest.credit_score) === normalizeAuditComparableNumber(payload.creditScore)
+        && normalizeAuditComparableNumber(latest.salary_amount) === normalizeAuditComparableNumber(payload.salaryAmount)
+        && normalizeAuditComparableString(latest.salary_source) === normalizeAuditComparableString(payload.salarySource)
+        && normalizeAuditComparableString(latest.salary_detection_mode) === normalizeAuditComparableString(payload.salaryDetectionMode)
+        && normalizeAuditComparableString(latest.engine_version) === normalizeAuditComparableString(payload.engineVersion)
+    );
+}
+
+async function findLatestMaterialOfferDecision(payload = {}) {
+    const identity = buildOfferDecisionIdentityWhere(payload);
+    if (!identity.whereSql) return null;
+    const rows = await db.query(
+        `SELECT id, approved, offered_amount, decision_status, rule_code, segment_code, product_code,
+                credit_score, salary_amount, salary_source, salary_detection_mode, engine_version,
+                source_context, created_at
+         FROM offer_decision_audit_logs
+         WHERE ${identity.whereSql}
+         ORDER BY created_at DESC, id DESC
+         LIMIT 1`,
+        identity.params
+    );
+    return rows[0] || null;
+}
+
 async function insertOfferDecisionAuditLog(payload = {}) {
     const offeredAmount = Number(payload.offeredAmount || 0);
     const creditScore = payload.creditScore == null ? null : Number(payload.creditScore);
     const salaryAmount = payload.salaryAmount == null ? null : Number(payload.salaryAmount);
+    const materialPayload = {
+        ...payload,
+        offeredAmount,
+        creditScore,
+        salaryAmount
+    };
+    const latestMaterialDecision = await findLatestMaterialOfferDecision(materialPayload);
+    if (latestMaterialDecision && isSameMaterialOfferDecision(latestMaterialDecision, materialPayload)) {
+        return { inserted: false, skipped: true, duplicateOf: latestMaterialDecision.id };
+    }
     const decisionBasisSummary = String(payload.decisionBasisSummary || '').trim() || buildOfferDecisionBasisSummary(payload);
     const explanation = buildDecisionExplanation({
         decision: payload.decisionPayload || {
@@ -9386,7 +9459,7 @@ async function insertOfferDecisionAuditLog(payload = {}) {
         salaryDetectionMode: payload.salaryDetectionMode || null
     });
 
-    await db.execute(
+    const result = await db.execute(
         `INSERT INTO offer_decision_audit_logs (
             user_id,
             mobile_number,
@@ -9442,6 +9515,7 @@ async function insertOfferDecisionAuditLog(payload = {}) {
             safeJsonStringify(payload.metadata || null)
         ]
     );
+    return { inserted: true, id: result?.insertId || null };
 }
 
 // Reads the most recent successfully-parsed manual salary slip upload for a user, shaped to

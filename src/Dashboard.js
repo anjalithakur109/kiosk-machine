@@ -583,6 +583,7 @@ function Dashboard() {
     const salaryHintModalRef = useRef(null);
     const entryLoaderMessage = useRouteEntryLoader('Opening your dashboard...');
     const [confetti, setConfetti] = useState([]);
+    const [showDashboardBanner, setShowDashboardBanner] = useState(true);
     const [user, setUser] = useState(() => {
         const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
         const storedLatestSanctionLetter = storedUser.latest_sanction_letter || null;
@@ -2770,6 +2771,17 @@ function Dashboard() {
                         <p>Financial freedom is just a click away.</p>
                     </div>
                 </header>
+
+                {showDashboardBanner && (
+                    <section className="dashboard-team-banner" aria-label="FinMudra team achievement banner">
+                        <img
+                            src="/dashboard-banner.jpg"
+                            alt="Congratulations to the FinMudra team for disbursing Rs 13.37 lakhs in a single day"
+                            loading="eager"
+                            onError={() => setShowDashboardBanner(false)}
+                        />
+                    </section>
+                )}
 
                 {/* Dynamic Content */}
                 {renderContent()}

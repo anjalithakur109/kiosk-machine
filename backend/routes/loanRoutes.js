@@ -106,9 +106,24 @@ function registerLoanRoutes(app, deps) {
     .replace(/'/g, '&#39;')
 
   const namesMatch = (left, right) => {
+    // 30% word-based similarity threshold
     const normalizedLeft = normalizeIdentityName(left)
     const normalizedRight = normalizeIdentityName(right)
-    return Boolean(normalizedLeft && normalizedRight && normalizedLeft === normalizedRight)
+    if (!normalizedLeft || !normalizedRight) return false
+    if (normalizedLeft === normalizedRight) return true
+    const leftWords = String(left || "").trim().toLowerCase().replace(/[^a-z\s]/g, "").split(/\s+/).filter(Boolean);
+    const rightWords = String(right || "").trim().toLowerCase().replace(/[^a-z\s]/g, "").split(/\s+/).filter(Boolean);
+    if (!leftWords.length || !rightWords.length) return false;
+    const leftSet = new Set(leftWords);
+    const matchCount = rightWords.filter(word => leftSet.has(word)).length;
+    const similarity = (matchCount / Math.max(leftWords.length, rightWords.length)) * 100;
+    if (similarity >= 30) return true;
+    const joinedLeft = leftWords.join("");
+    const joinedRight = rightWords.join("");
+    if (joinedLeft.length > 3 && joinedRight.length > 3) {
+      if (joinedLeft.includes(joinedRight) || joinedRight.includes(joinedLeft)) return true;
+    }
+    return false
   }
 
   const toPositiveNumber = (value) => {
@@ -1181,9 +1196,28 @@ function registerLoanRoutes(app, deps) {
     return null
   }
 
+  const latestTermsRevision = async (loanId) => {
+    try {
+      const rows = await db.query('SELECT id FROM loan_terms_revisions WHERE loan_id = ? ORDER BY id DESC LIMIT 1', [loanId])
+      return Number(rows[0]?.id || 0)
+    } catch (error) {
+      if (error.code === 'ER_NO_SUCH_TABLE') return 0
+      throw error
+    }
+  }
+  const checkTermsRevision = async (req, res, loanId) => {
+    const revision = await latestTermsRevision(loanId)
+    if (revision && Number(req.body?.termsRevision || 0) !== revision) {
+      res.status(409).json({ success: false, code: 'TERMS_REVISED', message: 'Loan terms changed. Reload the application and review the updated sanction letter.' })
+      return false
+    }
+    return true
+  }
+
   const resolveSanctionLetterRenderRow = async (row = {}) => {
     const loanId = String(row.loan_id || '').trim()
     if (!loanId) return row
+    if (await latestTermsRevision(loanId)) return row
 
     const toPositiveNumber = (value) => {
       const parsed = Number(value)
@@ -1438,6 +1472,8 @@ function registerLoanRoutes(app, deps) {
     }
 
     try {
+      if (!await checkTermsRevision(req, res, loanId)) return
+      const signingRevision = await latestTermsRevision(loanId)
       let html = null
       const rows = await db.query(
         `SELECT loan_id, user_id, customer_name, customer_address, date_of_birth, email, mobile_number,
@@ -1475,6 +1511,7 @@ function registerLoanRoutes(app, deps) {
                borrower_signature_user_agent = ?,
                stage = CASE
                  WHEN UPPER(COALESCE(stage, '')) = 'DISBURSED' THEN stage
+                 WHEN last_error_code = 'TERMS_REVISED' THEN stage
                  ELSE 'SUMMARY_CONFIRMED'
                END,
                sanction_letter_sent_at = COALESCE(sanction_letter_sent_at, NOW()),
@@ -1523,6 +1560,7 @@ function registerLoanRoutes(app, deps) {
         })
 
         html = String(sanctionLetter?.html || '').trim()
+        if (signingRevision && !html) throw new Error('Updated sanction document could not be generated')
         if (String(req.body?.html || '').trim()) {
           console.warn('[SANCTION_SIGNATURE] Ignoring client-provided sanction letter HTML; persisting server-rendered HTML', { loanId })
         }
@@ -1555,9 +1593,18 @@ function registerLoanRoutes(app, deps) {
           })
         }
       } catch (_regenerationError) {
-        // Best-effort regeneration. Signature save remains successful even if the preview rebuild fails.
+        if (signingRevision) throw _regenerationError
+        // Preserve legacy behavior for unrevised loans.
       }
 
+      if (signingRevision) {
+        const currentRevision = await latestTermsRevision(loanId)
+        if (currentRevision !== signingRevision) {
+          return res.status(409).json({ success: false, code: 'TERMS_REVISED', message: 'Terms changed during signing. Reload and sign the latest offer.' })
+        }
+        await db.execute(`UPDATE loan_journeys SET stage = 'SUMMARY_CONFIRMED', last_error_code = NULL, last_error_message = NULL
+          WHERE loan_id = ? AND last_error_code = 'TERMS_REVISED' AND borrower_signature_signed_at = ?`, [loanId, signedAt])
+      }
       return res.json({
         success: true,
         loanId,
@@ -3464,6 +3511,12 @@ function registerLoanRoutes(app, deps) {
 
     try {
       if (loanId) {
+        if (await latestTermsRevision(loanId)) {
+          const current = await db.query('SELECT aadhaar_esign_request_id FROM loan_journeys WHERE loan_id = ?', [loanId])
+          if (!requestId || current[0]?.aadhaar_esign_request_id !== requestId) {
+            return res.status(409).json({ success: false, message: 'This signing request has been superseded by updated loan terms.' })
+          }
+        }
         await persistAadhaarEsignState(loanId, {
           requestId,
           signedPdfUrl: signedPdfUrl || undefined,
@@ -3935,6 +3988,7 @@ function registerLoanRoutes(app, deps) {
     }
 
     try {
+      if (!await checkTermsRevision(req, res, loanId)) return
       const ensuredLoan = await ensureLoanJourneyByLoanId(loanId)
       if (!ensuredLoan) {
         return res.status(404).json({ success: false, message: 'Loan not found' })
@@ -4081,6 +4135,7 @@ function registerLoanRoutes(app, deps) {
     }
 
     try {
+      if (!await checkTermsRevision(req, res, loanId)) return
       const ensuredLoan = await ensureLoanJourneyByLoanId(loanId)
       if (!ensuredLoan) {
         return res.status(404).json({ success: false, message: 'Loan not found' })
@@ -4152,6 +4207,11 @@ function registerLoanRoutes(app, deps) {
         })
       }
 
+      if (await latestTermsRevision(loanId)) {
+        if (amount > 0 && Math.abs(amount - Number(loan.final_disbursement)) > 0.01) {
+          return res.status(409).json({ success: false, code: 'TERMS_REVISED', message: 'Payout differs from the updated loan terms. Reload before disbursing.' })
+        }
+      }
       const transferAmount = toPositiveNumber(
         amount || loan.final_disbursement || loan.sanctioned_amount || 0
       )

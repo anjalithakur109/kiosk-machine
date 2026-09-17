@@ -1031,6 +1031,13 @@ function registerSupportRoutes(app, deps) {
       const user = userRows[0] || null
       const resolvedPan = normalizePanNumber(panNumber || user?.pan_number)
       const safeCurrentStep = Number.isFinite(Number(currentStep)) ? Number(currentStep) : 1
+      const savedProgress = await db.query('SELECT journey_state_json FROM loan_application_progress WHERE mobile_number = ? LIMIT 1', [mobile])
+      const savedRevisionState = typeof savedProgress[0]?.journey_state_json === 'string'
+        ? JSON.parse(savedProgress[0].journey_state_json) : savedProgress[0]?.journey_state_json
+      const savedRevision = Number(savedRevisionState?.loanJourney?.termsRevision || savedRevisionState?.termsRevision || 0)
+      if (savedRevision && Number(journeyState?.loanJourney?.termsRevision || 0) !== savedRevision) {
+        return res.status(409).json({ success: false, code: 'TERMS_REVISED', message: 'Loan terms changed. Reload before continuing.' })
+      }
       const journeyStateJson = JSON.stringify(journeyState)
       const stepCode = inferJourneyStepCode(safeCurrentStep, journeyState)
       const journeyError = extractJourneyError(journeyState)
@@ -1133,6 +1140,15 @@ function registerSupportRoutes(app, deps) {
         params.push(panNumber)
       }
 
+      {
+        const protectedRows = await db.query(`SELECT loan_id FROM loan_journeys
+          WHERE last_error_code = 'TERMS_REVISED' AND disbursed_at IS NULL
+          AND ((? <> '' AND loan_id = ?) OR (? <> '' AND mobile_number = ?) OR (? IS NOT NULL AND user_id = ?)) LIMIT 1`,
+          [loanId, loanId, mobile, mobile, Number.isFinite(userId) ? userId : null, Number.isFinite(userId) ? userId : null])
+        if (protectedRows.length) {
+          return res.status(409).json({ success: false, code: 'TERMS_REVISED', message: 'Updated loan terms are awaiting review. Reload the application.' })
+        }
+      }
       const result = await db.execute(
         `DELETE FROM loan_application_progress WHERE ${conditions.join(' OR ')}`,
         params

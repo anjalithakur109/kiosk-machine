@@ -652,32 +652,50 @@ function buildCrifClientResult(summary, extra = {}, parseNumberLike) {
   }
 }
 
-async function getLatestCreditBureauCheck(userId, panNumber, { db, cacheHours }) {
-  const daysCutoff = new Date(Date.now() - (cacheHours * 60 * 60 * 1000))
+function normalizeCrifCacheMobile(value) {
+  const digits = String(value || '').replace(/\D/g, '')
+  return digits.length >= 10 ? digits.slice(-10) : digits
+}
+
+async function getLatestCreditBureauCheck(userId, panNumber, mobile, { db }) {
   const now = new Date()
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
-  // A cached check is only reusable within cacheHours AND within the current calendar
-  // month — a check from the tail of last month can still be "fresh" by hours alone,
-  // but the business wants a fresh CRIF pull on every month change regardless of how
-  // few days have elapsed. Taking the later (stricter) of the two bounds gives both:
-  // recheck after 15 days, OR recheck the first time someone logs in during a new month.
-  const cutoff = monthStart > daysCutoff ? monthStart : daysCutoff
-  const sql = userId
-    ? `SELECT *
+  // Bureau pulls are billable/compliance-sensitive: reuse one successful CRIF report
+  // for the whole current calendar month, then allow a fresh pull after month change.
+  const cutoff = new Date(now.getFullYear(), now.getMonth(), 1)
+  const identityClauses = []
+  const identityParams = []
+  const normalizedPan = String(panNumber || '').trim().toUpperCase()
+  const normalizedMobile = normalizeCrifCacheMobile(mobile)
+
+  if (userId) {
+    identityClauses.push('user_id = ?')
+    identityParams.push(userId)
+  }
+  if (normalizedPan) {
+    identityClauses.push('UPPER(COALESCE(pan_number, \'\')) = ?')
+    identityParams.push(normalizedPan)
+  }
+  if (normalizedMobile) {
+    identityClauses.push('RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(mobile_number, \'\'), \'+\', \'\'), \'-\', \'\'), \' \', \'\'), \'.\', \'\'), 10) = ?')
+    identityParams.push(normalizedMobile)
+  }
+
+  if (!identityClauses.length) return null
+
+  const sql = `SELECT *
        FROM credit_bureau_checks
-       WHERE (user_id = ? OR pan_number = ?)
-         AND credit_score IS NOT NULL
-         AND created_at >= ?
-       ORDER BY created_at DESC, id DESC
+       WHERE provider_name = 'CRIF_HIGH_MARK'
+         AND (${identityClauses.join(' OR ')})
+         AND (
+           credit_score IS NOT NULL
+           OR bureau_status = 'SUCCESS'
+           OR report_html IS NOT NULL
+           OR decoded_report_type IS NOT NULL
+         )
+         AND COALESCE(report_generated_at, created_at) >= ?
+       ORDER BY COALESCE(report_generated_at, created_at) DESC, id DESC
        LIMIT 1`
-    : `SELECT *
-       FROM credit_bureau_checks
-       WHERE pan_number = ?
-         AND credit_score IS NOT NULL
-         AND created_at >= ?
-       ORDER BY created_at DESC, id DESC
-       LIMIT 1`
-  const params = userId ? [userId, panNumber, cutoff] : [panNumber, cutoff]
+  const params = [...identityParams, cutoff]
   const rows = await db.query(sql, params)
   return rows[0] || null
 }
@@ -727,10 +745,7 @@ async function fetchAndStoreCrifCreditReport(params) {
     ...panData
   }
 
-  const cached = await getLatestCreditBureauCheck(userId, panNumber, {
-    db,
-    cacheHours: Number.isFinite(crifConfig.cacheHours) ? crifConfig.cacheHours : 15 * 24
-  })
+  const cached = await getLatestCreditBureauCheck(userId, panNumber, mobile, { db })
   if (cached) {
     const cachedSummary = (() => {
       try {

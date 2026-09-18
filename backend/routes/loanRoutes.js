@@ -4222,7 +4222,7 @@ function registerLoanRoutes(app, deps) {
         beneficiaryIFSC: resolvedIfsc,
         beneficiaryName: loan.customer_name,
         mobileNumber: loan.mobile_number,
-        idempotencyRef: referenceId || voucherOrder?.reference_id || null
+        idempotencyRef: (referenceId || voucherOrder?.reference_id ? (referenceId || voucherOrder.reference_id) + "-" + Date.now().toString().slice(-4) : null)
       })
 
       if (!bankTransferResult.success) {

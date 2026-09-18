@@ -121,7 +121,8 @@ function createIciciCompositeProvider({ env = process.env, logger = console } = 
   // TranRefNo must uniquely identify the txn at our end (max 50 char). The deterministic
   // idempotencyRef carries hyphens, so strip to alphanumeric.
   function buildTransactionRef(idempotencyRef) {
-    return String(idempotencyRef || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 50)
+    const clean = String(idempotencyRef || '').replace(/[^A-Za-z0-9]/g, '')
+    return clean.length <= 50 ? clean : clean.slice(-50)
   }
 
   function buildImpsPaymentPayload(payload) {

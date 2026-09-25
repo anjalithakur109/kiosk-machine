@@ -136,7 +136,7 @@ const normalizeIdentityName = (value) => String(value || '')
     .trim();
 
 const SALARY_CYCLE_DUE_DAY = 7;
-const MAX_REPAYMENT_CUTOFF_DAY = 25;
+const MAX_REPAYMENT_CUTOFF_DAY = 20;
 
 const getNextSalaryCycleDueDate = (baseDate = new Date(), salaryCycleDueDay = SALARY_CYCLE_DUE_DAY) => {
     const anchor = new Date(baseDate);

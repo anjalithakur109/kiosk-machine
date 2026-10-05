@@ -782,10 +782,28 @@ function Dashboard() {
     const [repaymentLockModal, setRepaymentLockModal] = useState({ show: false, message: '' });
     const [showSalaryHintModal, setShowSalaryHintModal] = useState(false);
     const [showLowSalaryIneligibleModal, setShowLowSalaryIneligibleModal] = useState(false);
-    const [selectedCompanyName, setSelectedCompanyName] = useState('');
-    const [companySearchQuery, setCompanySearchQuery] = useState('');
+    const [selectedCompanyName, setSelectedCompanyName] = useState(() => {
+        try {
+            return localStorage.getItem('kiosk_company_name') || '';
+        } catch {
+            return '';
+        }
+    });
+    const [companySearchQuery, setCompanySearchQuery] = useState(() => {
+        try {
+            return localStorage.getItem('kiosk_company_name') || '';
+        } catch {
+            return '';
+        }
+    });
     const [showCompanySuggestions, setShowCompanySuggestions] = useState(false);
-    const [selectedSalaryBracket, setSelectedSalaryBracket] = useState('');
+    const [selectedSalaryBracket, setSelectedSalaryBracket] = useState(() => {
+        try {
+            return localStorage.getItem('kiosk_salary_bracket') || '';
+        } catch {
+            return '';
+        }
+    });
     const [reference1, setReference1] = useState(() => {
         try {
             const saved = JSON.parse(localStorage.getItem('kiosk_customer_reference1') || '{}');
@@ -874,6 +892,13 @@ function Dashboard() {
                             mobile: prev.mobile || data.reference2.mobile || '',
                             relation: prev.relation || data.reference2.relation || 'Mother'
                         }));
+                    }
+                    if (data.companyName) {
+                        setSelectedCompanyName((prev) => prev || data.companyName);
+                        setCompanySearchQuery((prev) => prev || data.companyName);
+                    }
+                    if (data.salaryBracket) {
+                        setSelectedSalaryBracket((prev) => prev || data.salaryBracket);
                     }
                 }
             })
@@ -1431,6 +1456,8 @@ function Dashboard() {
         };
 
         try {
+            localStorage.setItem('kiosk_company_name', resolvedCompanyName);
+            localStorage.setItem('kiosk_salary_bracket', selectedSalaryBracket);
             localStorage.setItem('kiosk_customer_reference1', JSON.stringify(cleanedRef1));
             localStorage.setItem('kiosk_customer_reference2', JSON.stringify(cleanedRef2));
         } catch (e) {}
@@ -1442,7 +1469,9 @@ function Dashboard() {
                 mobile: userMobile || user.mobile,
                 userId: user.id,
                 reference1: cleanedRef1,
-                reference2: cleanedRef2
+                reference2: cleanedRef2,
+                companyName: resolvedCompanyName,
+                salaryBracket: selectedSalaryBracket
             })
         }).catch(() => {});
 
@@ -2678,6 +2707,7 @@ function Dashboard() {
                                 <div style={{ position: 'relative' }}>
                                     <input
                                         ref={companyInputRef}
+                                        value={companySearchQuery || selectedCompanyName || ''}
                                         onChange={(event) => {
                                             const next = event.target.value;
                                             setCompanySearchQuery(next);

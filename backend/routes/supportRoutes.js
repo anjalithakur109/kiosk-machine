@@ -125,23 +125,31 @@ async function upsertUserSalaryHint({
   const normalizedBracket = String(salaryBracket || '').trim().toUpperCase()
   if (!normalizedMobile || !normalizedCompany || !normalizeSalaryBracketRange(normalizedBracket)) return false
 
+  let resolvedUser = user
+  if (!resolvedUser) {
+    try {
+      const uRows = await db.query('SELECT * FROM users WHERE mobile_number = ? LIMIT 1', [normalizedMobile])
+      if (uRows.length) resolvedUser = uRows[0]
+    } catch {}
+  }
+
   await db.execute(
     `INSERT INTO user_salary_hints (
       user_id, full_name, mobile_number, pan_number, company_name, salary_bracket, source_context
     ) VALUES (?, ?, ?, ?, ?, ?, ?)
     ON DUPLICATE KEY UPDATE
-      user_id = VALUES(user_id),
-      full_name = VALUES(full_name),
-      pan_number = VALUES(pan_number),
+      user_id = COALESCE(VALUES(user_id), user_id),
+      full_name = COALESCE(VALUES(full_name), full_name),
+      pan_number = COALESCE(VALUES(pan_number), pan_number),
       company_name = VALUES(company_name),
       salary_bracket = VALUES(salary_bracket),
       source_context = VALUES(source_context),
       updated_at = CURRENT_TIMESTAMP`,
     [
-      user?.id || null,
-      String(user?.full_name || '').trim() || null,
+      resolvedUser?.id || null,
+      String(resolvedUser?.full_name || '').trim() || null,
       normalizedMobile,
-      String(user?.pan_number || '').trim().toUpperCase() || null,
+      String(resolvedUser?.pan_number || '').trim().toUpperCase() || null,
       normalizedCompany,
       normalizedBracket,
       String(sourceContext || 'dashboard_continue_journey').trim()
@@ -1187,7 +1195,7 @@ function registerSupportRoutes(app, deps) {
   })
 
   app.post('/api/user-reference-hints', async (req, res) => {
-    const { mobile, userId, reference1, reference2 } = req.body || {}
+    const { mobile, userId, reference1, reference2, companyName, salaryBracket } = req.body || {}
     if (!mobile) return res.status(400).json({ success: false, message: 'Mobile is required' })
     const ref1Name = String(reference1?.name || '').trim()
     const ref1Mob = String(reference1?.mobile || reference1?.number || '').replace(/\D/g, '').slice(-10)
@@ -1228,7 +1236,41 @@ function registerSupportRoutes(app, deps) {
            updated_at = CURRENT_TIMESTAMP`,
         [Number(userId) || null, mobile, ref1Name || null, ref1Mob || null, ref1Rel, ref2Name || null, ref2Mob || null, ref2Rel]
       )
+
+      if (companyName && salaryBracket) {
+        try {
+          await upsertUserSalaryHint({
+            db,
+            user: null,
+            mobile,
+            companyName,
+            salaryBracket,
+            sourceContext: 'dashboard_salary_modal'
+          })
+        } catch (salErr) {
+          console.error('Error saving user salary hint in user-reference-hints:', salErr.message)
+        }
+      }
+
       res.json({ success: true, message: 'Reference hints saved successfully' })
+    } catch (err) {
+      res.status(500).json({ success: false, error: err.message })
+    }
+  })
+
+  app.post('/api/user-salary-hints', async (req, res) => {
+    const { mobile, userId, companyName, salaryBracket, sourceContext } = req.body || {}
+    if (!mobile) return res.status(400).json({ success: false, message: 'Mobile is required' })
+    try {
+      const saved = await upsertUserSalaryHint({
+        db,
+        user: userId ? { id: userId } : null,
+        mobile,
+        companyName,
+        salaryBracket,
+        sourceContext: sourceContext || 'dashboard_salary_modal'
+      })
+      res.json({ success: true, saved, message: 'Salary hint saved successfully' })
     } catch (err) {
       res.status(500).json({ success: false, error: err.message })
     }
@@ -1238,17 +1280,29 @@ function registerSupportRoutes(app, deps) {
     const { mobile } = req.query
     if (!mobile) return res.status(400).json({ success: false, message: 'Mobile is required' })
     try {
-      const rows = await db.query(
-        `SELECT ref1_name, ref1_mobile, ref1_relation, ref2_name, ref2_mobile, ref2_relation
-         FROM user_reference_hints
-         WHERE mobile_number = ?
-         LIMIT 1`,
-        [mobile]
-      )
+      const [refRows, salRows] = await Promise.all([
+        db.query(
+          `SELECT ref1_name, ref1_mobile, ref1_relation, ref2_name, ref2_mobile, ref2_relation
+           FROM user_reference_hints
+           WHERE mobile_number = ?
+           LIMIT 1`,
+          [mobile]
+        ).catch(() => []),
+        db.query(
+          `SELECT company_name, salary_bracket
+           FROM user_salary_hints
+           WHERE mobile_number = ?
+           ORDER BY updated_at DESC, id DESC
+           LIMIT 1`,
+          [mobile]
+        ).catch(() => [])
+      ])
       res.json({
         success: true,
-        reference1: rows[0] ? { name: rows[0].ref1_name || '', mobile: rows[0].ref1_mobile || '', relation: rows[0].ref1_relation || 'Father' } : null,
-        reference2: rows[0] ? { name: rows[0].ref2_name || '', mobile: rows[0].ref2_mobile || '', relation: rows[0].ref2_relation || 'Mother' } : null
+        reference1: refRows[0] ? { name: refRows[0].ref1_name || '', mobile: refRows[0].ref1_mobile || '', relation: refRows[0].ref1_relation || 'Father' } : null,
+        reference2: refRows[0] ? { name: refRows[0].ref2_name || '', mobile: refRows[0].ref2_mobile || '', relation: refRows[0].ref2_relation || 'Mother' } : null,
+        companyName: salRows[0]?.company_name || '',
+        salaryBracket: salRows[0]?.salary_bracket || ''
       })
     } catch (err) {
       res.status(500).json({ success: false, error: err.message })

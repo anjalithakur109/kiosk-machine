@@ -302,6 +302,12 @@ CREATE TABLE IF NOT EXISTS loan_journeys (
     borrower_signature_signed_at DATETIME NULL,
     borrower_signature_ip_address VARCHAR(64) NULL,
     borrower_signature_user_agent VARCHAR(512) NULL,
+    reference1_name VARCHAR(255) NULL,
+    reference1_number VARCHAR(15) NULL,
+    reference1_relation VARCHAR(50) NULL,
+    reference2_name VARCHAR(255) NULL,
+    reference2_number VARCHAR(15) NULL,
+    reference2_relation VARCHAR(50) NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
@@ -539,6 +545,22 @@ CREATE TABLE IF NOT EXISTS moneyone_sessions (
     INDEX idx_moneyone_sessions_consent_id (consent_id),
     INDEX idx_moneyone_sessions_session_id (session_id),
     INDEX idx_moneyone_sessions_fi_request_id (fi_request_id)
+);
+
+-- 11. User reference hints table
+CREATE TABLE IF NOT EXISTS user_reference_hints (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NULL,
+    mobile_number VARCHAR(15) NOT NULL,
+    ref1_name VARCHAR(255) NULL,
+    ref1_mobile VARCHAR(15) NULL,
+    ref1_relation VARCHAR(50) NULL,
+    ref2_name VARCHAR(255) NULL,
+    ref2_mobile VARCHAR(15) NULL,
+    ref2_relation VARCHAR(50) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_user_ref_hints_mobile (mobile_number)
 );
 
 -- Indexes for performance

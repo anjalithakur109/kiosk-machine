@@ -1004,9 +1004,32 @@ function registerSupportRoutes(app, deps) {
         [mobile, user?.id || null, normalizedPan, normalizedPan]
       )
 
+      let mappedProgress = mapLoanProgressResponse(progressRows[0] || null)
+
+      // Fallback merge from user_reference_hints if available
+      try {
+        const refHintRows = await db.query(
+          `SELECT ref1_name, ref1_mobile, ref1_relation, ref2_name, ref2_mobile, ref2_relation
+           FROM user_reference_hints
+           WHERE mobile_number = ?
+           LIMIT 1`,
+          [mobile]
+        )
+        const refRow = refHintRows[0] || null
+        if (refRow && mappedProgress?.journeyState) {
+          const js = mappedProgress.journeyState
+          if ((!js.reference1 || (!js.reference1.name && !js.reference1.mobile)) && (refRow.ref1_name || refRow.ref1_mobile)) {
+            js.reference1 = { name: refRow.ref1_name || '', mobile: refRow.ref1_mobile || '', relation: refRow.ref1_relation || 'Father' }
+          }
+          if ((!js.reference2 || (!js.reference2.name && !js.reference2.mobile)) && (refRow.ref2_name || refRow.ref2_mobile)) {
+            js.reference2 = { name: refRow.ref2_name || '', mobile: refRow.ref2_mobile || '', relation: refRow.ref2_relation || 'Mother' }
+          }
+        }
+      } catch (_e) {}
+
       res.json({
         success: true,
-        progress: mapLoanProgressResponse(progressRows[0] || null)
+        progress: mappedProgress
       })
     } catch (error) {
       res.status(500).json({ success: false, error: 'Database error', details: error.message })
@@ -1038,6 +1061,55 @@ function registerSupportRoutes(app, deps) {
       if (savedRevision && Number(journeyState?.loanJourney?.termsRevision || 0) !== savedRevision) {
         return res.status(409).json({ success: false, code: 'TERMS_REVISED', message: 'Loan terms changed. Reload before continuing.' })
       }
+
+      // Save to user_reference_hints table if references are present
+      const ref1 = journeyState?.reference1 || req.body?.reference1 || null
+      const ref2 = journeyState?.reference2 || req.body?.reference2 || null
+      const ref1Name = String(ref1?.name || '').trim()
+      const ref1Mob = String(ref1?.mobile || ref1?.number || '').replace(/\D/g, '').slice(-10)
+      const ref1Rel = String(ref1?.relation || 'Father').trim()
+      const ref2Name = String(ref2?.name || '').trim()
+      const ref2Mob = String(ref2?.mobile || ref2?.number || '').replace(/\D/g, '').slice(-10)
+      const ref2Rel = String(ref2?.relation || 'Mother').trim()
+
+      if (ref1Name || ref1Mob || ref2Name || ref2Mob) {
+        try {
+          await db.execute(
+            `CREATE TABLE IF NOT EXISTS user_reference_hints (
+               id INT AUTO_INCREMENT PRIMARY KEY,
+               user_id INT NULL,
+               mobile_number VARCHAR(15) NOT NULL,
+               ref1_name VARCHAR(255) NULL,
+               ref1_mobile VARCHAR(15) NULL,
+               ref1_relation VARCHAR(50) NULL,
+               ref2_name VARCHAR(255) NULL,
+               ref2_mobile VARCHAR(15) NULL,
+               ref2_relation VARCHAR(50) NULL,
+               created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+               updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+               UNIQUE KEY uniq_user_ref_hints_mobile (mobile_number)
+            )`
+          )
+          await db.execute(
+            `INSERT INTO user_reference_hints (
+               user_id, mobile_number, ref1_name, ref1_mobile, ref1_relation, ref2_name, ref2_mobile, ref2_relation
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               user_id = VALUES(user_id),
+               ref1_name = COALESCE(VALUES(ref1_name), ref1_name),
+               ref1_mobile = COALESCE(VALUES(ref1_mobile), ref1_mobile),
+               ref1_relation = COALESCE(VALUES(ref1_relation), ref1_relation),
+               ref2_name = COALESCE(VALUES(ref2_name), ref2_name),
+               ref2_mobile = COALESCE(VALUES(ref2_mobile), ref2_mobile),
+               ref2_relation = COALESCE(VALUES(ref2_relation), ref2_relation),
+               updated_at = CURRENT_TIMESTAMP`,
+            [user?.id || null, mobile, ref1Name || null, ref1Mob || null, ref1Rel, ref2Name || null, ref2Mob || null, ref2Rel]
+          )
+        } catch (_refTableErr) {
+          console.error('user_reference_hints save error:', _refTableErr.message)
+        }
+      }
+
       const journeyStateJson = JSON.stringify(journeyState)
       const stepCode = inferJourneyStepCode(safeCurrentStep, journeyState)
       const journeyError = extractJourneyError(journeyState)
@@ -1111,6 +1183,75 @@ function registerSupportRoutes(app, deps) {
       })
     } catch (error) {
       res.status(500).json({ success: false, error: 'Database error', details: error.message })
+    }
+  })
+
+  app.post('/api/user-reference-hints', async (req, res) => {
+    const { mobile, userId, reference1, reference2 } = req.body || {}
+    if (!mobile) return res.status(400).json({ success: false, message: 'Mobile is required' })
+    const ref1Name = String(reference1?.name || '').trim()
+    const ref1Mob = String(reference1?.mobile || reference1?.number || '').replace(/\D/g, '').slice(-10)
+    const ref1Rel = String(reference1?.relation || 'Father').trim()
+    const ref2Name = String(reference2?.name || '').trim()
+    const ref2Mob = String(reference2?.mobile || reference2?.number || '').replace(/\D/g, '').slice(-10)
+    const ref2Rel = String(reference2?.relation || 'Mother').trim()
+
+    try {
+      await db.execute(
+        `CREATE TABLE IF NOT EXISTS user_reference_hints (
+           id INT AUTO_INCREMENT PRIMARY KEY,
+           user_id INT NULL,
+           mobile_number VARCHAR(15) NOT NULL,
+           ref1_name VARCHAR(255) NULL,
+           ref1_mobile VARCHAR(15) NULL,
+           ref1_relation VARCHAR(50) NULL,
+           ref2_name VARCHAR(255) NULL,
+           ref2_mobile VARCHAR(15) NULL,
+           ref2_relation VARCHAR(50) NULL,
+           created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+           updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+           UNIQUE KEY uniq_user_ref_hints_mobile (mobile_number)
+        )`
+      )
+      await db.execute(
+        `INSERT INTO user_reference_hints (
+           user_id, mobile_number, ref1_name, ref1_mobile, ref1_relation, ref2_name, ref2_mobile, ref2_relation
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           user_id = VALUES(user_id),
+           ref1_name = VALUES(ref1_name),
+           ref1_mobile = VALUES(ref1_mobile),
+           ref1_relation = VALUES(ref1_relation),
+           ref2_name = VALUES(ref2_name),
+           ref2_mobile = VALUES(ref2_mobile),
+           ref2_relation = VALUES(ref2_relation),
+           updated_at = CURRENT_TIMESTAMP`,
+        [Number(userId) || null, mobile, ref1Name || null, ref1Mob || null, ref1Rel, ref2Name || null, ref2Mob || null, ref2Rel]
+      )
+      res.json({ success: true, message: 'Reference hints saved successfully' })
+    } catch (err) {
+      res.status(500).json({ success: false, error: err.message })
+    }
+  })
+
+  app.get('/api/user-reference-hints', async (req, res) => {
+    const { mobile } = req.query
+    if (!mobile) return res.status(400).json({ success: false, message: 'Mobile is required' })
+    try {
+      const rows = await db.query(
+        `SELECT ref1_name, ref1_mobile, ref1_relation, ref2_name, ref2_mobile, ref2_relation
+         FROM user_reference_hints
+         WHERE mobile_number = ?
+         LIMIT 1`,
+        [mobile]
+      )
+      res.json({
+        success: true,
+        reference1: rows[0] ? { name: rows[0].ref1_name || '', mobile: rows[0].ref1_mobile || '', relation: rows[0].ref1_relation || 'Father' } : null,
+        reference2: rows[0] ? { name: rows[0].ref2_name || '', mobile: rows[0].ref2_mobile || '', relation: rows[0].ref2_relation || 'Mother' } : null
+      })
+    } catch (err) {
+      res.status(500).json({ success: false, error: err.message })
     }
   })
 

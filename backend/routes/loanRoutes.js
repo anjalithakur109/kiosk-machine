@@ -2700,6 +2700,12 @@ function registerLoanRoutes(app, deps) {
     const customerName = String(req.body?.customerName || 'Customer').trim()
     const customerAddress = String(req.body?.customerAddress || '').trim()
     const dateOfBirth = String(req.body?.dateOfBirth || '').trim()
+    const reference1Name = toCleanText(req.body?.reference1_name || req.body?.reference1?.name, { maxLength: 255 })
+    const reference1Number = normalizeMobileNumber(req.body?.reference1_number || req.body?.reference1?.mobile || req.body?.reference1?.number)
+    const reference1Relation = toCleanText(req.body?.reference1_relation || req.body?.reference1?.relation, { maxLength: 50 })
+    const reference2Name = toCleanText(req.body?.reference2_name || req.body?.reference2?.name, { maxLength: 255 })
+    const reference2Number = normalizeMobileNumber(req.body?.reference2_number || req.body?.reference2?.mobile || req.body?.reference2?.number)
+    const reference2Relation = toCleanText(req.body?.reference2_relation || req.body?.reference2?.relation, { maxLength: 50 })
     const userLookupConditions = []
     const userLookupParams = []
     if (Number.isFinite(userId)) {
@@ -2964,7 +2970,13 @@ function registerLoanRoutes(app, deps) {
         toDbNull(accountLast4),
         toDbNull(ifscCode),
         toDbNull(productCode),
-        toDbNull(sanctionLetter?.html)
+        toDbNull(sanctionLetter?.html),
+        toDbNull(reference1Name),
+        toDbNull(reference1Number),
+        toDbNull(reference1Relation),
+        toDbNull(reference2Name),
+        toDbNull(reference2Number),
+        toDbNull(reference2Relation)
       ]
 
       if (reusableJourney?.loan_id) {
@@ -2993,6 +3005,12 @@ function registerLoanRoutes(app, deps) {
                ifsc_code = COALESCE(?, ifsc_code),
                product_code = COALESCE(?, product_code),
                sanction_letter_html = COALESCE(?, sanction_letter_html),
+               reference1_name = COALESCE(?, reference1_name),
+               reference1_number = COALESCE(?, reference1_number),
+               reference1_relation = COALESCE(?, reference1_relation),
+               reference2_name = COALESCE(?, reference2_name),
+               reference2_number = COALESCE(?, reference2_number),
+               reference2_relation = COALESCE(?, reference2_relation),
                updated_at = CURRENT_TIMESTAMP
            WHERE loan_id = ?`,
           [
@@ -3019,17 +3037,42 @@ function registerLoanRoutes(app, deps) {
             toDbNull(ifscCode),
             toDbNull(productCode),
             toDbNull(sanctionLetter?.html),
+            toDbNull(reference1Name),
+            toDbNull(reference1Number),
+            toDbNull(reference1Relation),
+            toDbNull(reference2Name),
+            toDbNull(reference2Number),
+            toDbNull(reference2Relation),
             loanId
           ]
         )
       } else {
         await db.execute(
           `INSERT INTO loan_journeys
-           (loan_id, user_id, mobile_number, email, customer_name, customer_address, date_of_birth, pan_number, aadhaar_request_id, aadhaar_last4, stage, sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days, selected_tenure_days, total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code, product_code, sanction_letter_html, initiated_at_kiosk_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'EMAIL_AADHAAR_VERIFIED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (loan_id, user_id, mobile_number, email, customer_name, customer_address, date_of_birth, pan_number, aadhaar_request_id, aadhaar_last4, stage, sanctioned_amount, processing_fee, gst_amount, final_disbursement, tenure_days, selected_tenure_days, total_interest_charge, total_repayment_amount, repayment_date, bank_name, account_last4, ifsc_code, product_code, sanction_letter_html, reference1_name, reference1_number, reference1_relation, reference2_name, reference2_number, reference2_relation, initiated_at_kiosk_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'EMAIL_AADHAAR_VERIFIED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [...loanJourneyValues, initiatedAtKioskId]
         )
       }
+
+      if (reference1Name || reference1Number || reference2Name || reference2Number) {
+        db.execute(
+          `INSERT INTO user_reference_hints (
+             user_id, mobile_number, ref1_name, ref1_mobile, ref1_relation, ref2_name, ref2_mobile, ref2_relation
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE
+             user_id = VALUES(user_id),
+             ref1_name = COALESCE(VALUES(ref1_name), ref1_name),
+             ref1_mobile = COALESCE(VALUES(ref1_mobile), ref1_mobile),
+             ref1_relation = COALESCE(VALUES(ref1_relation), ref1_relation),
+             ref2_name = COALESCE(VALUES(ref2_name), ref2_name),
+             ref2_mobile = COALESCE(VALUES(ref2_mobile), ref2_mobile),
+             ref2_relation = COALESCE(VALUES(ref2_relation), ref2_relation),
+             updated_at = CURRENT_TIMESTAMP`,
+          [Number.isFinite(userId) ? userId : null, mobile, reference1Name || null, reference1Number || null, reference1Relation, reference2Name || null, reference2Number || null, reference2Relation]
+        ).catch(() => {})
+      }
+
       await refreshLoanOperationalState(loanId)
       // Records that this applicant's processing fee was discounted via the spin wheel, tied to
       // real identity and the loan it applied to -- the wheel result itself only ever lived in the

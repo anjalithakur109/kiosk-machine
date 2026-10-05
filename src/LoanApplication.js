@@ -1148,6 +1148,10 @@ const isRejectedMoneyoneConsentStatus = (status) => {
 const buildPersistedLoanApplicationState = ({
     userMobile,
     step,
+    salaryCompanyNameHint,
+    salaryBracketHint,
+    reference1,
+    reference2,
     fetchedData,
     verificationData,
     aadhaarFetchState,
@@ -1163,6 +1167,10 @@ const buildPersistedLoanApplicationState = ({
 }) => ({
     userMobile,
     step,
+    salaryCompanyNameHint: salaryCompanyNameHint || '',
+    salaryBracketHint: salaryBracketHint || '',
+    reference1: reference1 || { name: '', mobile: '', relation: 'Father' },
+    reference2: reference2 || { name: '', mobile: '', relation: 'Mother' },
     fetchedData: fetchedData
         ? {
             name: fetchedData.name || '',
@@ -1518,6 +1526,24 @@ function LoanApplication() {
     const [selectedAmount, setSelectedAmount] = useState(requestedAmountFromState > 0 ? requestedAmountFromState : 0);
     const [selectedTenure, setSelectedTenure] = useState(clampLoanTenureDays(MAX_LOAN_TENURE_DAYS));
     const [loanJourney, setLoanJourney] = useState(null);
+    const [reference1, setReference1] = useState(() => {
+        const fromLoc = location.state?.reference1;
+        if (fromLoc && (fromLoc.name || fromLoc.mobile)) return fromLoc;
+        try {
+            const saved = JSON.parse(localStorage.getItem('kiosk_customer_reference1') || '{}');
+            if (saved.name || saved.mobile) return saved;
+        } catch {}
+        return { name: '', mobile: '', relation: 'Father' };
+    });
+    const [reference2, setReference2] = useState(() => {
+        const fromLoc = location.state?.reference2;
+        if (fromLoc && (fromLoc.name || fromLoc.mobile)) return fromLoc;
+        try {
+            const saved = JSON.parse(localStorage.getItem('kiosk_customer_reference2') || '{}');
+            if (saved.name || saved.mobile) return saved;
+        } catch {}
+        return { name: '', mobile: '', relation: 'Mother' };
+    });
     const [pendingDisbursalVoucher, setPendingDisbursalVoucher] = useState(null);
     const [bankDetails, setBankDetails] = useState(DEFAULT_BANK_DETAILS);
     const [bankDetailsError, setBankDetailsError] = useState('');
@@ -1995,6 +2021,12 @@ function LoanApplication() {
                     accountFetchComplete: (resetStaleAaSession || shouldClearHydratedAaArtifacts) ? false : Boolean(hydratedMoneyOneState.accountFetchComplete),
                     accountFetchBlocked: (resetStaleAaSession || shouldClearHydratedAaArtifacts) ? false : Boolean(hydratedMoneyOneState.accountFetchBlocked)
                 });
+                if (savedState.reference1 && (savedState.reference1.name || savedState.reference1.mobile)) {
+                    setReference1(savedState.reference1);
+                }
+                if (savedState.reference2 && (savedState.reference2.name || savedState.reference2.mobile)) {
+                    setReference2(savedState.reference2);
+                }
                 lastAutoSavedSnapshotRef.current = JSON.stringify(savedState);
             } catch (error) {
                 console.error('Progress hydrate failed:', error);
@@ -2022,6 +2054,10 @@ function LoanApplication() {
         const stateToSave = buildPersistedLoanApplicationState({
             userMobile: storedUser.mobile_number,
             step,
+            salaryCompanyNameHint,
+            salaryBracketHint,
+            reference1,
+            reference2,
             fetchedData,
             verificationData,
             aadhaarFetchState,
@@ -2067,7 +2103,7 @@ function LoanApplication() {
                 autoSaveTimeoutRef.current = null;
             }
         };
-    }, [loanProgressSaveEnabled, isProgressHydrated, step, fetchedData, verificationData, aadhaarFetchState, selectedOffer, selectedAmount, selectedTenure, loanJourney, bankDetails, savedBankSuggestion, bankVerificationCompleted, moneyOneConfig, moneyOneState]);
+    }, [loanProgressSaveEnabled, isProgressHydrated, step, fetchedData, verificationData, aadhaarFetchState, selectedOffer, selectedAmount, selectedTenure, loanJourney, bankDetails, savedBankSuggestion, bankVerificationCompleted, moneyOneConfig, moneyOneState, salaryCompanyNameHint, salaryBracketHint, reference1, reference2]);
     const [pennyDropStatus, setPennyDropStatus] = useState({
         started: false,
         completed: false,
@@ -5277,7 +5313,15 @@ function LoanApplication() {
                 customerAddress: fetchedData?.panAddress || '',
                 dateOfBirth: fetchedData?.dob || '',
                 kioskId: localStorage.getItem('kiosk_id') || null,
-                selfieUrl: selfieUrl
+                selfieUrl: selfieUrl,
+                reference1,
+                reference2,
+                reference1_name: reference1?.name || null,
+                reference1_number: reference1?.mobile || null,
+                reference1_relation: reference1?.relation || null,
+                reference2_name: reference2?.name || null,
+                reference2_number: reference2?.mobile || null,
+                reference2_relation: reference2?.relation || null
             })
         });
         const journeyData = await journeyResponse.json();

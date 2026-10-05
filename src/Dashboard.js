@@ -115,6 +115,17 @@ const SALARY_BRACKET_OPTIONS = [
     { value: '60K_80K', label: '60k to 80k' },
     { value: 'ABOVE_80K', label: 'Above 80k' }
 ];
+const REFERENCE_RELATION_OPTIONS = [
+    { value: 'Father', labelEn: 'Father', labelHi: 'पिता' },
+    { value: 'Mother', labelEn: 'Mother', labelHi: 'माता' },
+    { value: 'Brother', labelEn: 'Brother', labelHi: 'भाई' },
+    { value: 'Sister', labelEn: 'Sister', labelHi: 'बहन' },
+    { value: 'Spouse', labelEn: 'Spouse', labelHi: 'जीवनसाथी' },
+    { value: 'Friend', labelEn: 'Friend', labelHi: 'मित्र' },
+    { value: 'Colleague', labelEn: 'Colleague', labelHi: 'सहकर्मी' },
+    { value: 'Relative', labelEn: 'Relative', labelHi: 'रिश्तेदार' },
+    { value: 'Other', labelEn: 'Other', labelHi: 'अन्य' }
+];
 const getJourneyCompletionStorageKey = (mobile) => {
     const normalizedMobile = String(mobile || '').replace(/\D/g, '').trim();
     return normalizedMobile ? `${JOURNEY_COMPLETION_STORAGE_PREFIX}${normalizedMobile}` : '';
@@ -775,6 +786,30 @@ function Dashboard() {
     const [companySearchQuery, setCompanySearchQuery] = useState('');
     const [showCompanySuggestions, setShowCompanySuggestions] = useState(false);
     const [selectedSalaryBracket, setSelectedSalaryBracket] = useState('');
+    const [reference1, setReference1] = useState(() => {
+        try {
+            const saved = JSON.parse(localStorage.getItem('kiosk_customer_reference1') || '{}');
+            return {
+                name: saved.name || '',
+                mobile: saved.mobile || '',
+                relation: saved.relation || 'Father'
+            };
+        } catch {
+            return { name: '', mobile: '', relation: 'Father' };
+        }
+    });
+    const [reference2, setReference2] = useState(() => {
+        try {
+            const saved = JSON.parse(localStorage.getItem('kiosk_customer_reference2') || '{}');
+            return {
+                name: saved.name || '',
+                mobile: saved.mobile || '',
+                relation: saved.relation || 'Mother'
+            };
+        } catch {
+            return { name: '', mobile: '', relation: 'Mother' };
+        }
+    });
     const [showCreditScore, setShowCreditScore] = useState(true);
     const [supportToast, setSupportToast] = useState({ show: false, message: '' });
     const [kioskRuntime, setKioskRuntime] = useState({
@@ -816,6 +851,34 @@ function Dashboard() {
         document.addEventListener('mousedown', handleOutsideClick);
         return () => document.removeEventListener('mousedown', handleOutsideClick);
     }, [showSalaryHintModal, showCompanySuggestions]);
+
+    useEffect(() => {
+        const userMobile = String(user.mobile || '').replace(/\D/g, '').slice(-10);
+        if (!userMobile || userMobile.length < 10) return;
+        fetch(`${getApiBaseUrl()}/api/user-reference-hints?mobile=${encodeURIComponent(userMobile)}`, {
+            headers: buildAuthHeaders()
+        })
+            .then((res) => res.json())
+            .then((data) => {
+                if (data?.success) {
+                    if (data.reference1 && (data.reference1.name || data.reference1.mobile)) {
+                        setReference1((prev) => ({
+                            name: prev.name || data.reference1.name || '',
+                            mobile: prev.mobile || data.reference1.mobile || '',
+                            relation: prev.relation || data.reference1.relation || 'Father'
+                        }));
+                    }
+                    if (data.reference2 && (data.reference2.name || data.reference2.mobile)) {
+                        setReference2((prev) => ({
+                            name: prev.name || data.reference2.name || '',
+                            mobile: prev.mobile || data.reference2.mobile || '',
+                            relation: prev.relation || data.reference2.relation || 'Mother'
+                        }));
+                    }
+                }
+            })
+            .catch(() => {});
+    }, [user.mobile]);
     const creditScoreMetaBase = getCreditScoreMeta(user.cibilScore);
     const creditScoreMeta = {
         ...creditScoreMetaBase,
@@ -1299,6 +1362,90 @@ function Dashboard() {
             setShowLowSalaryIneligibleModal(true);
             return;
         }
+
+        const ref1Name = String(reference1.name || '').trim();
+        const ref1Mobile = String(reference1.mobile || '').replace(/\D/g, '').slice(-10);
+        const ref2Name = String(reference2.name || '').trim();
+        const ref2Mobile = String(reference2.mobile || '').replace(/\D/g, '').slice(-10);
+        const userMobile = String(user.mobile || '').replace(/\D/g, '').slice(-10);
+
+        if (!ref1Name || !ref1Mobile || !ref2Name || !ref2Mobile) {
+            setSupportToast({
+                show: true,
+                message: isHindi
+                    ? 'कृपया दोनों रेफरेंस के नाम और 10 अंकों का मोबाइल नंबर भरें।'
+                    : 'Please fill names and 10-digit mobile numbers for both reference contacts.'
+            });
+            return;
+        }
+
+        if (ref1Mobile.length !== 10 || !/^[6-9]\d{9}$/.test(ref1Mobile)) {
+            setSupportToast({
+                show: true,
+                message: isHindi
+                    ? 'रेफरेंस 1 का मोबाइल नंबर 10 अंकों का मान्य भारतीय नंबर होना चाहिए।'
+                    : 'Reference 1 mobile number must be a valid 10-digit Indian mobile number.'
+            });
+            return;
+        }
+
+        if (ref2Mobile.length !== 10 || !/^[6-9]\d{9}$/.test(ref2Mobile)) {
+            setSupportToast({
+                show: true,
+                message: isHindi
+                    ? 'रेफरेंस 2 का मोबाइल नंबर 10 अंकों का मान्य भारतीय नंबर होना चाहिए।'
+                    : 'Reference 2 mobile number must be a valid 10-digit Indian mobile number.'
+            });
+            return;
+        }
+
+        if (ref1Mobile === ref2Mobile) {
+            setSupportToast({
+                show: true,
+                message: isHindi
+                    ? 'रेफरेंस 1 और रेफरेंस 2 के मोबाइल नंबर अलग होने चाहिए।'
+                    : 'Reference 1 and Reference 2 mobile numbers must be different.'
+            });
+            return;
+        }
+
+        if ((userMobile && ref1Mobile === userMobile) || (userMobile && ref2Mobile === userMobile)) {
+            setSupportToast({
+                show: true,
+                message: isHindi
+                    ? 'रेफरेंस नंबर आपका अपना मोबाइल नंबर नहीं हो सकता।'
+                    : 'Reference mobile numbers cannot be your own mobile number.'
+            });
+            return;
+        }
+
+        const cleanedRef1 = {
+            name: ref1Name,
+            mobile: ref1Mobile,
+            relation: reference1.relation || 'Father'
+        };
+        const cleanedRef2 = {
+            name: ref2Name,
+            mobile: ref2Mobile,
+            relation: reference2.relation || 'Mother'
+        };
+
+        try {
+            localStorage.setItem('kiosk_customer_reference1', JSON.stringify(cleanedRef1));
+            localStorage.setItem('kiosk_customer_reference2', JSON.stringify(cleanedRef2));
+        } catch (e) {}
+
+        fetch(`${getApiBaseUrl()}/api/user-reference-hints`, {
+            method: 'POST',
+            headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({
+                mobile: userMobile || user.mobile,
+                userId: user.id,
+                reference1: cleanedRef1,
+                reference2: cleanedRef2
+            })
+        }).catch(() => {});
+
         const resumeLoanJourneyId = String(latestLoanJourney?.loanId || '').trim();
         setShowSalaryHintModal(false);
         navigate('/apply-loan', {
@@ -1306,7 +1453,9 @@ function Dashboard() {
                 requestedAmount: displayedCongratsAmount,
                 resumeLoanJourney: hasPendingLoanJourney ? resumeLoanJourneyId : '',
                 salaryCompanyName: resolvedCompanyName,
-                salaryBracket: selectedSalaryBracket
+                salaryBracket: selectedSalaryBracket,
+                reference1: cleanedRef1,
+                reference2: cleanedRef2
             }
         });
     };
@@ -2501,20 +2650,20 @@ function Dashboard() {
                             zIndex: 11,
                             maxWidth: '680px',
                             width: 'calc(100vw - 28px)',
-                            padding: '30px 34px',
+                            padding: '26px 28px',
                             maxHeight: 'calc(100dvh - 24px)',
                             overflowY: 'auto',
                             margin: '0 auto',
                             pointerEvents: 'auto'
                         }}
                     >
-                        <h3 style={{ marginTop: 0, color: '#0f172a' }}>
-                            {isHindi ? 'कंपनी और सैलरी चुनें' : 'Select Company & Salary'}
+                        <h3 style={{ marginTop: 0, marginBottom: '6px', color: '#0f172a' }}>
+                            {isHindi ? 'कंपनी, सैलरी और रेफरेंस विवरण' : 'Company, Salary & Reference Details'}
                         </h3>
-                        <p style={{ marginTop: 0, color: '#475569', fontSize: '0.92rem' }}>
+                        <p style={{ marginTop: 0, marginBottom: '16px', color: '#475569', fontSize: '0.9rem' }}>
                             {isHindi
-                                ? 'AA डेटा आने के बाद इसी जानकारी से सैलरी मिलान किया जाएगा।'
-                                : 'Once AA data arrives, salary matching will use this selection.'}
+                                ? 'लोन प्रक्रिया आगे बढ़ाने के लिए कृपया अपनी कंपनी, सैलरी ब्रैकेट और 2 रेफरेंस संपर्क भरें।'
+                                : 'Please provide company, salary bracket, and 2 reference contacts to proceed with your loan.'}
                         </p>
                         <div style={{ display: 'grid', gap: '12px' }}>
                             <label
@@ -2594,6 +2743,108 @@ function Dashboard() {
                                     ))}
                                 </select>
                             </label>
+
+                            {/* Reference 1 Section */}
+                            <div style={{ marginTop: '6px', padding: '14px 16px', background: '#f8fafc', borderRadius: '12px', border: '1px solid #e2e8f0', textAlign: 'left' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
+                                    <span style={{ fontSize: '12px', fontWeight: 800, letterSpacing: '0.08em', color: '#ea580c', textTransform: 'uppercase', background: '#ffedd5', padding: '3px 8px', borderRadius: '6px' }}>
+                                        {isHindi ? 'रेफरेंस 1' : 'Reference 1'}
+                                    </span>
+                                    <span style={{ fontSize: '13px', color: '#64748b', fontWeight: 500 }}>
+                                        {isHindi ? '(पारिवारिक / करीबी संपर्क)' : '(Family / Close Contact)'}
+                                    </span>
+                                </div>
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px' }}>
+                                    <label style={{ display: 'grid', gap: '4px' }}>
+                                        <span style={{ fontSize: '0.85rem', fontWeight: 600, color: '#334155' }}>{isHindi ? 'पूरा नाम' : 'Full Name'}</span>
+                                        <input
+                                            type="text"
+                                            value={reference1.name}
+                                            onChange={(e) => setReference1((prev) => ({ ...prev, name: e.target.value }))}
+                                            placeholder={isHindi ? 'उदा. रमेश शर्मा' : 'e.g. Ramesh Sharma'}
+                                            style={{ minHeight: '42px', borderRadius: '8px', border: '1px solid #cbd5e1', padding: '0 10px', fontSize: '0.92rem', color: '#0f172a' }}
+                                        />
+                                    </label>
+                                    <label style={{ display: 'grid', gap: '4px' }}>
+                                        <span style={{ fontSize: '0.85rem', fontWeight: 600, color: '#334155' }}>{isHindi ? '10-अंकों का मोबाइल नंबर' : '10-Digit Mobile Number'}</span>
+                                        <input
+                                            type="tel"
+                                            inputMode="numeric"
+                                            maxLength={10}
+                                            value={reference1.mobile}
+                                            onChange={(e) => {
+                                                const val = e.target.value.replace(/\D/g, '').slice(0, 10);
+                                                setReference1((prev) => ({ ...prev, mobile: val }));
+                                            }}
+                                            placeholder="9876543210"
+                                            style={{ minHeight: '42px', borderRadius: '8px', border: '1px solid #cbd5e1', padding: '0 10px', fontSize: '0.92rem', color: '#0f172a' }}
+                                        />
+                                    </label>
+                                    <label style={{ display: 'grid', gap: '4px' }}>
+                                        <span style={{ fontSize: '0.85rem', fontWeight: 600, color: '#334155' }}>{isHindi ? 'संबंध' : 'Relation'}</span>
+                                        <select
+                                            value={reference1.relation}
+                                            onChange={(e) => setReference1((prev) => ({ ...prev, relation: e.target.value }))}
+                                            style={{ minHeight: '42px', borderRadius: '8px', border: '1px solid #cbd5e1', padding: '0 10px', fontSize: '0.92rem', color: '#0f172a', background: '#fff' }}
+                                        >
+                                            {REFERENCE_RELATION_OPTIONS.map((opt) => (
+                                                <option key={opt.value} value={opt.value}>{isHindi ? opt.labelHi : opt.labelEn}</option>
+                                            ))}
+                                        </select>
+                                    </label>
+                                </div>
+                            </div>
+
+                            {/* Reference 2 Section */}
+                            <div style={{ marginTop: '2px', padding: '14px 16px', background: '#f8fafc', borderRadius: '12px', border: '1px solid #e2e8f0', textAlign: 'left' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
+                                    <span style={{ fontSize: '12px', fontWeight: 800, letterSpacing: '0.08em', color: '#0284c7', textTransform: 'uppercase', background: '#e0f2fe', padding: '3px 8px', borderRadius: '6px' }}>
+                                        {isHindi ? 'रेफरेंस 2' : 'Reference 2'}
+                                    </span>
+                                    <span style={{ fontSize: '13px', color: '#64748b', fontWeight: 500 }}>
+                                        {isHindi ? '(मित्र / सहकर्मी / अन्य)' : '(Friend / Colleague / Other)'}
+                                    </span>
+                                </div>
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px' }}>
+                                    <label style={{ display: 'grid', gap: '4px' }}>
+                                        <span style={{ fontSize: '0.85rem', fontWeight: 600, color: '#334155' }}>{isHindi ? 'पूरा नाम' : 'Full Name'}</span>
+                                        <input
+                                            type="text"
+                                            value={reference2.name}
+                                            onChange={(e) => setReference2((prev) => ({ ...prev, name: e.target.value }))}
+                                            placeholder={isHindi ? 'उदा. सुनीता देवी' : 'e.g. Sunita Devi'}
+                                            style={{ minHeight: '42px', borderRadius: '8px', border: '1px solid #cbd5e1', padding: '0 10px', fontSize: '0.92rem', color: '#0f172a' }}
+                                        />
+                                    </label>
+                                    <label style={{ display: 'grid', gap: '4px' }}>
+                                        <span style={{ fontSize: '0.85rem', fontWeight: 600, color: '#334155' }}>{isHindi ? '10-अंकों का मोबाइल नंबर' : '10-Digit Mobile Number'}</span>
+                                        <input
+                                            type="tel"
+                                            inputMode="numeric"
+                                            maxLength={10}
+                                            value={reference2.mobile}
+                                            onChange={(e) => {
+                                                const val = e.target.value.replace(/\D/g, '').slice(0, 10);
+                                                setReference2((prev) => ({ ...prev, mobile: val }));
+                                            }}
+                                            placeholder="9123456780"
+                                            style={{ minHeight: '42px', borderRadius: '8px', border: '1px solid #cbd5e1', padding: '0 10px', fontSize: '0.92rem', color: '#0f172a' }}
+                                        />
+                                    </label>
+                                    <label style={{ display: 'grid', gap: '4px' }}>
+                                        <span style={{ fontSize: '0.85rem', fontWeight: 600, color: '#334155' }}>{isHindi ? 'संबंध' : 'Relation'}</span>
+                                        <select
+                                            value={reference2.relation}
+                                            onChange={(e) => setReference2((prev) => ({ ...prev, relation: e.target.value }))}
+                                            style={{ minHeight: '42px', borderRadius: '8px', border: '1px solid #cbd5e1', padding: '0 10px', fontSize: '0.92rem', color: '#0f172a', background: '#fff' }}
+                                        >
+                                            {REFERENCE_RELATION_OPTIONS.map((opt) => (
+                                                <option key={opt.value} value={opt.value}>{isHindi ? opt.labelHi : opt.labelEn}</option>
+                                            ))}
+                                        </select>
+                                    </label>
+                                </div>
+                            </div>
                         </div>
                         <div style={{ display: 'flex', gap: '10px', marginTop: '16px' }}>
                             <button

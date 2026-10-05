@@ -5996,6 +5996,12 @@ async function ensureLoanJourneysTable() {
     await ensureTableColumn('loan_journeys', 'bank_transfer_status', 'VARCHAR(32) NULL');
     await ensureTableColumn('loan_journeys', 'bank_transfer_reference', 'VARCHAR(100) NULL');
     await ensureTableColumn('loan_journeys', 'bank_transfer_provider', 'VARCHAR(16) NULL');
+    await ensureTableColumn('loan_journeys', 'reference1_name', 'VARCHAR(255) NULL');
+    await ensureTableColumn('loan_journeys', 'reference1_number', 'VARCHAR(15) NULL');
+    await ensureTableColumn('loan_journeys', 'reference1_relation', 'VARCHAR(50) NULL');
+    await ensureTableColumn('loan_journeys', 'reference2_name', 'VARCHAR(255) NULL');
+    await ensureTableColumn('loan_journeys', 'reference2_number', 'VARCHAR(15) NULL');
+    await ensureTableColumn('loan_journeys', 'reference2_relation', 'VARCHAR(50) NULL');
 
     await db.execute(
         `DELETE lj
@@ -6023,6 +6029,25 @@ async function ensureLoanJourneysTable() {
     }
 }
 
+async function ensureUserReferenceHintsTable() {
+    const sql = `
+        CREATE TABLE IF NOT EXISTS user_reference_hints (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            user_id INT NULL,
+            mobile_number VARCHAR(15) NOT NULL,
+            ref1_name VARCHAR(255) NULL,
+            ref1_mobile VARCHAR(15) NULL,
+            ref1_relation VARCHAR(50) NULL,
+            ref2_name VARCHAR(255) NULL,
+            ref2_mobile VARCHAR(15) NULL,
+            ref2_relation VARCHAR(50) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY uniq_user_ref_hints_mobile (mobile_number)
+        )
+    `;
+    await db.execute(sql);
+}
 
 async function ensureNocDocumentsTable() {
     const sql = `
@@ -11287,6 +11312,9 @@ ensureTroubleLoginRequestsTable().catch((err) => {
 });
 ensureLoanJourneysTable().catch((err) => {
     console.error('Loan Journeys Table Init Error:', err.message);
+});
+ensureUserReferenceHintsTable().catch((err) => {
+    console.error('User Reference Hints Table Init Error:', err.message);
 });
 
 ensureNocDocumentsTable().catch((err) => {

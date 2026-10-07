@@ -58,6 +58,10 @@ function getFriendlyDecisionReason(decision = {}) {
     return 'We need a little more verified information before we can show your final loan offer.'
   }
 
+  if (decisionStatus === 'MANUAL_REVIEW') {
+    return 'Your application needs a manual underwriting review before a final offer can be shown.'
+  }
+
   if (decision?.approved) {
     return 'Your offer has been prepared based on the verified information available with us.'
   }
@@ -217,12 +221,14 @@ function evaluateRule(rule, snapshot, fallbackMissingDataBehavior) {
     }
   }
 
+  const failureBehavior = String(rule?.failureBehavior || 'DECLINE').trim().toUpperCase()
+  const requiresManualReview = failureBehavior === 'MANUAL_REVIEW'
   return {
     passed: false,
-    outcome: 'DECLINE',
+    outcome: requiresManualReview ? 'MANUAL_REVIEW' : 'DECLINE',
     reason: {
       ...baseReason,
-      category: 'RULE_FAIL',
+      category: requiresManualReview ? 'MANUAL_REVIEW' : 'RULE_FAIL',
       message: describeRuleFailure(rule, actualValue)
     }
   }
@@ -576,7 +582,8 @@ function evaluateFinncubeV2(snapshot, schema = FINNCUBE_RULE_SCHEMA_V2) {
 
   const mandatoryEvaluations = (matchedSegment.mandatoryRules || []).map((rule) => evaluateRule(rule, snapshot, fallbackMissingDataBehavior))
   const hardFailures = mandatoryEvaluations.filter((item) => !item.passed && item.outcome === 'DECLINE')
-  const insufficientDataFailures = mandatoryEvaluations.filter((item) => !item.passed && item.outcome !== 'DECLINE')
+  const manualReviewFailures = mandatoryEvaluations.filter((item) => !item.passed && item.outcome === 'MANUAL_REVIEW')
+  const insufficientDataFailures = mandatoryEvaluations.filter((item) => !item.passed && item.outcome !== 'DECLINE' && item.outcome !== 'MANUAL_REVIEW')
 
   if (hardFailures.length) {
     return {
@@ -597,6 +604,32 @@ function evaluateFinncubeV2(snapshot, schema = FINNCUBE_RULE_SCHEMA_V2) {
       },
       maxTenureDays: matchedSegment?.approvalPolicy?.maxTenureDays || schema?.globalPolicies?.maxTenureDays || null,
       reasons: hardFailures.map((item) => item.reason),
+      checks: {
+        score: toNumber(snapshot.cibilScore),
+        matchedSegmentCode: matchedSegment.segmentCode
+      }
+    }
+  }
+
+  if (manualReviewFailures.length) {
+    return {
+      engineVersion: ENGINE_VERSIONS.FINNCUBE_V2,
+      approved: false,
+      decisionStatus: 'MANUAL_REVIEW',
+      amount: 0,
+      offeredAmount: 0,
+      ruleCode: manualReviewFailures[0].reason.code,
+      reason: manualReviewFailures[0].reason.message,
+      segmentCode: matchedSegment.segmentCode,
+      productCode: matchedSegment.productCode || null,
+      pricing: {
+        interestType: 'PER_DAY',
+        interestPerDay: matchedSegment?.pricing?.interestPerDay ?? null,
+        processingFeePercent: matchedSegment?.pricing?.processingFeePercent ?? null,
+        gstApplicable: Boolean(matchedSegment?.pricing?.gstApplicable)
+      },
+      maxTenureDays: matchedSegment?.approvalPolicy?.maxTenureDays || schema?.globalPolicies?.maxTenureDays || null,
+      reasons: manualReviewFailures.map((item) => item.reason),
       checks: {
         score: toNumber(snapshot.cibilScore),
         matchedSegmentCode: matchedSegment.segmentCode
@@ -888,6 +921,7 @@ function buildFinncubeUnderwritingSnapshot({ creditReport = {}, reqBody = {}, ex
     writeOffLast3Months: toNumber(reqBody.writeOffLast3Months ?? extra.writeOffLast3Months),
     aaBounceCountLast1Month: toNumber(reqBody.aaBounceCountLast1Month ?? extra.aaBounceCountLast1Month),
     aaBounceCountLast3Months: toNumber(reqBody.aaBounceCountLast3Months ?? extra.aaBounceCountLast3Months),
+    aaEmiBounceCountLast6Months: toNumber(reqBody.aaEmiBounceCountLast6Months ?? extra.aaEmiBounceCountLast6Months),
     estimatedSalaryFromBureau: toNumber(reqBody.estimatedSalaryFromBureau ?? extra.estimatedSalaryFromBureau),
     bureauEstimatedLoanAmount: toNumber(reqBody.bureauEstimatedLoanAmount ?? extra.bureauEstimatedLoanAmount),
     averageEligibleAaCreditsLast6Months: toNumber(reqBody.averageEligibleAaCreditsLast6Months ?? extra.averageEligibleAaCreditsLast6Months),

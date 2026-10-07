@@ -39,6 +39,9 @@ function registerMediaRoutes(app, deps) {
     findLatestEAadhaarVerification,
     insertFaceMatchLog,
     loadImageBufferFromStoredUrl,
+    resolveInternalImageUrlParts,
+    sanitizeUploadPathSegment,
+    normalizeMobileForComparison,
     callAwsRekognitionCompareFaces,
     promoteSelfieToPermanentStorage
   } = deps
@@ -81,9 +84,23 @@ function registerMediaRoutes(app, deps) {
     })
   })
 
+  // Only a selfie this customer just uploaded via /api/upload-temp-selfie (stored under temp/<mobile>/)
+  // may be compared. Arbitrary URLs would let a caller submit the Aadhaar photo itself as the "selfie"
+  // and would make the server fetch any address it is given.
+  const isOwnTempSelfie = (selfieUrl, mobile) => {
+    const internal = resolveInternalImageUrlParts(selfieUrl)
+    const storedPath = internal?.type === 's3' ? internal.key : internal?.relativePath
+    if (!storedPath || storedPath.includes('..')) return false
+    const mobileSegments = [...new Set([mobile, normalizeMobileForComparison(mobile)].filter(Boolean))]
+      .map((value) => sanitizeUploadPathSegment(value, ''))
+      .filter(Boolean)
+    return mobileSegments.some((segment) => storedPath.startsWith(`temp/${segment}/`))
+  }
+
   app.post('/api/face-match/selfie-vs-aadhaar', async (req, res) => {
+    // Identity comes from the bearer token (enforced by the auth middleware), not the request body.
+    const mobile = String(req.userAccessToken?.mobile || '').trim()
     const userId = req.body?.userId ? Number(req.body.userId) : null
-    const mobile = String(req.body?.mobile || '').trim()
     const email = String(req.body?.email || '').trim().toLowerCase()
     const aadhaarRequestId = String(req.body?.aadhaarRequestId || '').trim()
     const selfieUrl = String(req.body?.selfieUrl || '').trim()
@@ -91,8 +108,14 @@ function registerMediaRoutes(app, deps) {
     if (!FACE_MATCH_ENABLED) {
       return res.status(503).json({ success: false, matched: false, message: 'Face match is disabled' })
     }
+    if (!mobile) {
+      return res.status(401).json({ success: false, matched: false, message: 'Login required' })
+    }
     if (!selfieUrl) {
       return res.status(400).json({ success: false, matched: false, message: 'Selfie image URL is required' })
+    }
+    if (!isOwnTempSelfie(selfieUrl, mobile)) {
+      return res.status(400).json({ success: false, matched: false, message: 'Please capture a fresh selfie and try again.' })
     }
 
     const requestPayload = {
@@ -104,7 +127,11 @@ function registerMediaRoutes(app, deps) {
     }
 
     try {
-      const eAadhaarRow = await findLatestEAadhaarVerification({ requestId: aadhaarRequestId, userId, mobile, email })
+      const candidateAadhaarRow = await findLatestEAadhaarVerification({ requestId: aadhaarRequestId, mobile })
+      const eAadhaarRow = candidateAadhaarRow
+        && normalizeMobileForComparison(candidateAadhaarRow.mobile_number) === normalizeMobileForComparison(mobile)
+        ? candidateAadhaarRow
+        : null
       if (!eAadhaarRow) {
         await insertFaceMatchLog({
           userId,

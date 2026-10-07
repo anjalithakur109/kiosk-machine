@@ -10,6 +10,8 @@
  */
 
 const crypto = require('crypto')
+const { namesMatch } = require('../services/identityNameMatch')
+const { checkAadhaarIdentity } = require('../services/aadhaarIdentityGuard')
 const { createLoanLedgerService, computeReducingBalanceOutstanding } = require('../services/loanLedgerService')
 const { createBankTransferService } = require('../services/bankTransferService')
 
@@ -93,11 +95,6 @@ function registerLoanRoutes(app, deps) {
     parsed.validAadhaarDsc
   )
 
-  const normalizeIdentityName = (value) => String(value || '')
-    .toUpperCase()
-    .replace(/[^A-Z]/g, '')
-    .trim()
-
   const escapeHtml = (value) => String(value || '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -105,25 +102,18 @@ function registerLoanRoutes(app, deps) {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;')
 
-  const namesMatch = (left, right) => {
-    // 30% word-based similarity threshold
-    const normalizedLeft = normalizeIdentityName(left)
-    const normalizedRight = normalizeIdentityName(right)
-    if (!normalizedLeft || !normalizedRight) return false
-    if (normalizedLeft === normalizedRight) return true
-    const leftWords = String(left || "").trim().toLowerCase().replace(/[^a-z\s]/g, "").split(/\s+/).filter(Boolean);
-    const rightWords = String(right || "").trim().toLowerCase().replace(/[^a-z\s]/g, "").split(/\s+/).filter(Boolean);
-    if (!leftWords.length || !rightWords.length) return false;
-    const leftSet = new Set(leftWords);
-    const matchCount = rightWords.filter(word => leftSet.has(word)).length;
-    const similarity = (matchCount / Math.max(leftWords.length, rightWords.length)) * 100;
-    if (similarity >= 30) return true;
-    const joinedLeft = leftWords.join("");
-    const joinedRight = rightWords.join("");
-    if (joinedLeft.length > 3 && joinedRight.length > 3) {
-      if (joinedLeft.includes(joinedRight) || joinedRight.includes(joinedLeft)) return true;
-    }
-    return false
+  // Normalises the DOB formats PAN and e-Aadhaar providers return (DD-MM-YYYY, DD/MM/YYYY,
+  // YYYY-MM-DD, ISO timestamps, or a bare year on older Aadhaar records).
+  const normalizeIdentityDob = (value) => {
+    const text = String(value || '').trim()
+    if (!text) return null
+    let match = text.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/)
+    if (match) return { full: `${match[1]}-${match[2].padStart(2, '0')}-${match[3].padStart(2, '0')}`, year: match[1] }
+    match = text.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/)
+    if (match) return { full: `${match[3]}-${match[2].padStart(2, '0')}-${match[1].padStart(2, '0')}`, year: match[3] }
+    match = text.match(/^(\d{4})$/)
+    if (match) return { full: null, year: match[1] }
+    return null
   }
 
   const toPositiveNumber = (value) => {
@@ -2697,7 +2687,6 @@ function registerLoanRoutes(app, deps) {
     const ifscCode = String(req.body?.ifscCode || '').trim().toUpperCase()
     const accountNumber = String(req.body?.accountNumber || '').replace(/\D/g, '')
     const productCode = String(req.body?.productCode || '').trim()
-    const customerName = String(req.body?.customerName || 'Customer').trim()
     const customerAddress = String(req.body?.customerAddress || '').trim()
     const dateOfBirth = String(req.body?.dateOfBirth || '').trim()
     const reference1Name = toCleanText(req.body?.reference1_name || req.body?.reference1?.name, { maxLength: 255 })
@@ -2820,7 +2809,7 @@ function registerLoanRoutes(app, deps) {
       const findLatestCompleteEAadhaarRow = async () => {
         if (aadhaarRequestId) {
           const exactRows = await db.query(
-            `SELECT request_id, name, masked_uid, aadhaar_last4, dob, gender, address, district, city, state, pincode, country,
+            `SELECT request_id, mobile_number, name, masked_uid, aadhaar_last4, dob, gender, address, district, city, state, pincode, country,
                     photo_url, aadhaar_pdf_url, aadhaar_jpeg_url, x509_subject_name, valid_aadhaar_dsc, response_payload
              FROM e_aadhaar_verifications
              WHERE request_id = ?
@@ -2847,7 +2836,7 @@ function registerLoanRoutes(app, deps) {
         }
 
         const rows = await db.query(
-          `SELECT request_id, name, masked_uid, aadhaar_last4, dob, gender, address, district, city, state, pincode, country,
+          `SELECT request_id, mobile_number, name, masked_uid, aadhaar_last4, dob, gender, address, district, city, state, pincode, country,
                   photo_url, aadhaar_pdf_url, aadhaar_jpeg_url, x509_subject_name, valid_aadhaar_dsc, response_payload
            FROM e_aadhaar_verifications
            WHERE ${conditions.join(' AND ')}
@@ -2859,12 +2848,23 @@ function registerLoanRoutes(app, deps) {
       }
 
       const latestCompleteAadhaarRow = await findLatestCompleteEAadhaarRow()
+      const initiatorTokenMobile = normalizeMobileForComparison(req.userAccessToken?.mobile)
+      if (
+        latestCompleteAadhaarRow
+        && (!initiatorTokenMobile || normalizeMobileForComparison(latestCompleteAadhaarRow.mobile_number) !== initiatorTokenMobile)
+      ) {
+        console.warn('[LOAN_INITIATE] e-Aadhaar session belongs to a different mobile', { userId: userIdentity?.id, aadhaarRequestId })
+        return res.status(403).json({
+          success: false,
+          message: 'This Aadhaar verification does not belong to the logged-in customer. Please complete e-Aadhaar verification again.'
+        })
+      }
       const resolvedAadhaarRequestId = String(
         latestCompleteAadhaarRow?.request_id || aadhaarRequestId || ''
       ).trim()
       const eAadhaarRow = latestCompleteAadhaarRow || {
         request_id: resolvedAadhaarRequestId || null,
-        name: customerName || 'Customer',
+        name: null,
         masked_uid: null,
         aadhaar_last4: null,
         dob: dateOfBirth || null,
@@ -2883,23 +2883,102 @@ function registerLoanRoutes(app, deps) {
       }
 
       const aadhaarBorrowerName = String(eAadhaarRow.name || '').trim()
-      const expectedBorrowerName = String(userIdentity?.full_name || customerName || '').trim()
       if (!aadhaarBorrowerName) {
         return res.status(409).json({
           success: false,
           message: 'Verified Aadhaar name is missing. Please complete e-Aadhaar verification again.'
         })
       }
-      if (expectedBorrowerName && !namesMatch(aadhaarBorrowerName, expectedBorrowerName)) {
+
+      const identityPan = normalizePan(userIdentity?.pan_number || panNumber || '')
+      const panDetailsRows = identityPan
+        ? await db.query(
+            `SELECT fullname, aadhaar_number, dob
+             FROM pan_details
+             WHERE pan = ?
+             ORDER BY verified_at DESC, id DESC
+             LIMIT 1`,
+            [identityPan]
+          )
+        : []
+      const panDetails = panDetailsRows[0] || null
+      const expectedBorrowerName = String(userIdentity?.full_name || panDetails?.fullname || '').trim()
+      if (!expectedBorrowerName) {
+        return res.status(409).json({
+          success: false,
+          message: 'PAN verification is required before continuing.'
+        })
+      }
+      if (!namesMatch(aadhaarBorrowerName, expectedBorrowerName)) {
+        console.warn('[LOAN_INITIATE] Aadhaar/PAN name mismatch', { userId: userIdentity?.id, aadhaarBorrowerName, expectedBorrowerName })
         return res.status(409).json({
           success: false,
           message: 'Verified Aadhaar details do not match this account holder. Please use the correct Aadhaar for this account.'
         })
       }
+      const aadhaarIdentity = await checkAadhaarIdentity(db, {
+        userId: userIdentity?.id ?? userId,
+        mobile: userIdentity?.mobile_number || mobile,
+        aadhaarLast4: eAadhaarRow.aadhaar_last4,
+        aadhaarName: aadhaarBorrowerName,
+        aadhaarDob: eAadhaarRow.dob
+      })
+      if (!aadhaarIdentity.ok) {
+        console.warn('[AADHAAR_IDENTITY_GUARD] Blocked loan initiation', { mobile, code: aadhaarIdentity.code, ...aadhaarIdentity.detail })
+        return res.status(409).json({ success: false, code: aadhaarIdentity.code, message: aadhaarIdentity.message })
+      }
+
+      const panAadhaarDigits = String(panDetails?.aadhaar_number || '').replace(/\D/g, '')
+      const panAadhaarLast4 = panAadhaarDigits.length >= 4 ? panAadhaarDigits.slice(-4) : ''
+      const eAadhaarLast4 = String(eAadhaarRow.aadhaar_last4 || '').replace(/\D/g, '')
+      if (panAadhaarLast4 && eAadhaarLast4 && panAadhaarLast4 !== eAadhaarLast4) {
+        console.warn('[LOAN_INITIATE] PAN-linked Aadhaar last4 mismatch', { userId: userIdentity?.id, panAadhaarLast4, eAadhaarLast4 })
+        return res.status(409).json({
+          success: false,
+          message: 'The Aadhaar linked to your PAN does not match the verified Aadhaar. Please use the Aadhaar linked to your PAN.'
+        })
+      }
+      if (!panAadhaarLast4) {
+        console.warn('[LOAN_INITIATE] PAN-linked Aadhaar unavailable; skipping last4 check', { userId: userIdentity?.id, pan: identityPan || null })
+      }
+
+      // Reasons this loan must be cleared by a reviewer before it can be disbursed.
+      const kycReviewReasons = []
+
+      const panDob = normalizeIdentityDob(panDetails?.dob)
+      const aadhaarDob = normalizeIdentityDob(eAadhaarRow.dob)
+      const dobsConflict = panDob && aadhaarDob && (
+        (panDob.full && aadhaarDob.full) ? panDob.full !== aadhaarDob.full : panDob.year !== aadhaarDob.year
+      )
+      if (dobsConflict) {
+        console.warn('[LOAN_INITIATE] PAN/Aadhaar DOB mismatch', { userId: userIdentity?.id, panDob: panDetails?.dob, aadhaarDob: eAadhaarRow.dob })
+        return res.status(409).json({
+          success: false,
+          message: 'Date of birth on your PAN does not match your Aadhaar. Please use your own PAN and Aadhaar.'
+        })
+      }
+      if (!panDob?.full || !aadhaarDob?.full) {
+        kycReviewReasons.push('DOB_NOT_FULLY_VERIFIED')
+      }
+
+      const recentFaceMatchRows = await db.query(
+        `SELECT id
+         FROM face_match_logs
+         WHERE mobile_number = ?
+           AND aadhaar_request_id = ?
+           AND match_status = 'MATCHED'
+           AND created_at >= (NOW() - INTERVAL 60 MINUTE)
+         ORDER BY id DESC
+         LIMIT 1`,
+        [String(req.userAccessToken?.mobile || '').trim(), String(eAadhaarRow.request_id || '')]
+      )
+      if (!recentFaceMatchRows.length) {
+        kycReviewReasons.push('FACE_MATCH_NOT_CONFIRMED')
+      }
 
       const resolvedCustomerName = aadhaarBorrowerName
-      const resolvedCustomerAddress = String(customerAddress || eAadhaarRow.address || '').trim()
-      const resolvedDateOfBirth = String(dateOfBirth || eAadhaarRow.dob || '').trim()
+      const resolvedCustomerAddress = String(eAadhaarRow.address || customerAddress || '').trim()
+      const resolvedDateOfBirth = String(eAadhaarRow.dob || dateOfBirth || '').trim()
       const aadhaarLast4 = String(eAadhaarRow.aadhaar_last4 || '').trim()
       const toDbNull = (value) => {
         if (value === undefined || value === null) return null
@@ -3074,6 +3153,15 @@ function registerLoanRoutes(app, deps) {
       }
 
       await refreshLoanOperationalState(loanId)
+      await db.execute(
+        `UPDATE loan_journeys
+         SET kyc_review_status = ?, kyc_review_reason = ?, kyc_reviewed_by = NULL, kyc_reviewed_at = NULL
+         WHERE loan_id = ?`,
+        [kycReviewReasons.length ? 'PENDING' : null, kycReviewReasons.join(',') || null, loanId]
+      )
+      if (kycReviewReasons.length) {
+        console.warn('[LOAN_INITIATE] Loan held for KYC review', { loanId, reasons: kycReviewReasons })
+      }
       // Records that this applicant's processing fee was discounted via the spin wheel, tied to
       // real identity and the loan it applied to -- the wheel result itself only ever lived in the
       // customer's browser localStorage before this, so admins had no way to see who used it.
@@ -4186,7 +4274,7 @@ function registerLoanRoutes(app, deps) {
 
       const loanRows = await db.query(
         `SELECT loan_id, user_id, mobile_number, email, customer_name, stage, disbursed_at,
-                sanctioned_amount, final_disbursement, account_last4, ifsc_code
+                sanctioned_amount, final_disbursement, account_last4, ifsc_code, kyc_review_status
          FROM loan_journeys
          WHERE loan_id = ?
          LIMIT 1`,
@@ -4218,6 +4306,16 @@ function registerLoanRoutes(app, deps) {
         return res.status(409).json({
           success: false,
           message: 'Loan is not ready for disbursement yet. Complete the journey first.'
+        })
+      }
+      const kycReviewStatus = String(loan.kyc_review_status || '').trim().toUpperCase()
+      if (kycReviewStatus === 'PENDING' || kycReviewStatus === 'REJECTED') {
+        return res.status(409).json({
+          success: false,
+          code: kycReviewStatus === 'PENDING' ? 'KYC_REVIEW_PENDING' : 'KYC_REVIEW_REJECTED',
+          message: kycReviewStatus === 'PENDING'
+            ? 'Your verification is under review. We will disburse your loan once it is approved.'
+            : 'Your verification could not be approved. Please contact support.'
         })
       }
 

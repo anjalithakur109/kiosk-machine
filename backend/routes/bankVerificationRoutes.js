@@ -202,12 +202,22 @@ function registerBankVerificationRoutes(app, deps) {
   app.post('/api/verify-bank-account', async (req, res) => {
     const beneficiaryAccount = String(req.body?.beneficiaryAccount || '').replace(/\D/g, '')
     const beneficiaryIFSC = String(req.body?.beneficiaryIFSC || '').trim().toUpperCase()
-    const beneficiaryMobile = String(req.body?.beneficiaryMobile || '').trim()
+    // Identity comes from the bearer token and the stored user, never the request body: otherwise a
+    // caller could pick a PAN/mobile whose holder name happens to match a mule account.
+    const beneficiaryMobile = String(req.userAccessToken?.mobile || '').trim()
     const beneficiaryName = String(req.body?.beneficiaryName || '').trim()
     const email = String(req.body?.email || '').trim().toLowerCase()
-    const panNumber = String(req.body?.panNumber || '').trim().toUpperCase()
+    const tokenUser = beneficiaryMobile ? await getUserByMobile(beneficiaryMobile) : null
+    const panNumber = String(tokenUser?.pan_number || '').trim().toUpperCase()
     const kycPanHolderName = await resolveKycPanHolderName({ beneficiaryMobile, panNumber })
-    const resolvedBeneficiaryName = kycPanHolderName || beneficiaryName
+    const resolvedBeneficiaryName = kycPanHolderName
+    if (!beneficiaryMobile || !kycPanHolderName) {
+      return res.status(400).json({
+        success: false,
+        code: 'IDENTITY_REQUIRED',
+        message: 'Please complete PAN verification before verifying your bank account.'
+      })
+    }
     const requestPayload = {
       beneficiaryAccount,
       beneficiaryIFSC,
@@ -464,7 +474,7 @@ function registerBankVerificationRoutes(app, deps) {
           requestedName: beneficiaryName || null,
           kycPanHolderName: kycPanHolderName || null,
           accountHolderName,
-          matchRule: 'first_name_or_last_name'
+          matchRule: 'all_words_min_two'
         })
         logBankVerificationEvent('failed', {
           mobile: beneficiaryMobile,
@@ -541,14 +551,16 @@ function registerBankVerificationRoutes(app, deps) {
   app.post('/api/penny-drop', async (req, res) => {
     const beneficiaryAccount = String(req.body?.beneficiaryAccount || '').replace(/\D/g, '')
     const beneficiaryIFSC = String(req.body?.beneficiaryIFSC || '').trim().toUpperCase()
-    const beneficiaryMobile = String(req.body?.beneficiaryMobile || '').trim()
-    const beneficiaryName = String(req.body?.beneficiaryName || '').trim()
+    // Identity comes from the bearer token and the stored user; the name sent to the bank and
+    // compared against the account holder is the KYC (PAN) name, never a client-supplied one.
+    const beneficiaryMobile = String(req.userAccessToken?.mobile || '').trim()
     const email = String(req.body?.email || '').trim().toLowerCase()
-    const linkedUser = await getUserByMobile(beneficiaryMobile)
-    const panNumber = String(req.body?.panNumber || linkedUser?.pan_number || '').trim().toUpperCase() || null
+    const linkedUser = beneficiaryMobile ? await getUserByMobile(beneficiaryMobile) : null
+    const panNumber = String(linkedUser?.pan_number || '').trim().toUpperCase() || null
+    const beneficiaryName = await resolveKycPanHolderName({ beneficiaryMobile, panNumber })
     const userId = linkedUser?.id || null
     const userValidationStatus = linkedUser ? 'VALID_USER' : 'INVALID_USER'
-    const nameMatchScore = String(req.body?.nameMatchScore || '0.9').trim() || '0.9'
+    const nameMatchScore = '0.9'
     const requestPayload = {
       beneficiaryAccount,
       beneficiaryIFSC,
@@ -593,7 +605,12 @@ function registerBankVerificationRoutes(app, deps) {
         panNumber
       })
 
-      if (recentSuccessfulPennyDrop) {
+      // Only skip the provider call when this exact account was already verified; a different
+      // account must go through the full penny drop and name check.
+      const isSameVerifiedAccount = recentSuccessfulPennyDrop
+        && String(recentSuccessfulPennyDrop.account_number || '').replace(/\D/g, '') === beneficiaryAccount
+        && String(recentSuccessfulPennyDrop.ifsc_code || '').trim().toUpperCase() === beneficiaryIFSC
+      if (recentSuccessfulPennyDrop && isSameVerifiedAccount) {
         const recentCreatedAt = new Date(recentSuccessfulPennyDrop.created_at)
         const recentCreatedAtMs = Number.isNaN(recentCreatedAt.getTime()) ? null : recentCreatedAt.getTime()
         const elapsedDays = recentCreatedAtMs
@@ -817,8 +834,22 @@ function registerBankVerificationRoutes(app, deps) {
 
       const pennyDropResult = pennyDropData?.result || {}
       const pennyDropResponseFields = buildPennyDropResponseFields(pennyDropResult)
-      const pennyDropActive = String(pennyDropResult.active || '').toLowerCase() === 'yes'
-      const finalMessage = pennyDropActive ? 'Penny drop completed successfully.' : (pennyDropResult.reason || 'Penny drop failed')
+      const pennyDropAccountActive = String(pennyDropResult.active || '').toLowerCase() === 'yes'
+      const pennyDropHolderName = String(pennyDropResult?.bankTransfer?.beneName || '').trim()
+      const pennyDropNameMatched = Boolean(pennyDropHolderName) && isPanNameMatchingAccountHolder(beneficiaryName, pennyDropHolderName)
+      const pennyDropActive = pennyDropAccountActive && pennyDropNameMatched
+      const finalMessage = pennyDropActive
+        ? 'Penny drop completed successfully.'
+        : pennyDropAccountActive
+          ? "PAN holder's name is not matching with the account holder name."
+          : (pennyDropResult.reason || 'Penny drop failed')
+      if (pennyDropAccountActive && !pennyDropNameMatched) {
+        logBankVerificationDetails('penny_drop_name_match_failure', {
+          panHolderName: beneficiaryName,
+          accountHolderName: pennyDropHolderName || null,
+          matchRule: 'all_words_min_two'
+        })
+      }
       logBankVerificationDetails('penny_drop_response', {
         endpoint: SIGNZY_PENNY_DROP_URL,
         statusCode: pennyDropResponse.status,
@@ -863,7 +894,7 @@ function registerBankVerificationRoutes(app, deps) {
         email,
         userValidationStatus,
         pennyDropStatus: pennyDropActive ? 'VALID' : 'INVALID',
-        failureStage: pennyDropActive ? null : 'PROVIDER_RESPONSE',
+        failureStage: pennyDropActive ? null : (pennyDropAccountActive ? 'NAME_MATCH' : 'PROVIDER_RESPONSE'),
         reason: finalMessage,
         ...pennyDropResponseFields,
         requestPayload,

@@ -329,39 +329,6 @@ function registerAuthRoutes(app, deps) {
     }
   }
 
-  function buildPanVerificationFromManualPan({ panNumber, mobile, name = null }) {
-    const normalizedPan = normalizePan(panNumber || '')
-    if (!normalizedPan) return null
-
-    const normalizedMobile = normalizeMobileForComparison(mobile)
-    const normalizedName = String(name || '').trim() || null
-    return {
-      isValid: true,
-      fromCache: false,
-      clientRefNum: null,
-      responseJson: {
-        result_code: 101,
-        request_id: null,
-        client_ref_num: null,
-        result: {
-          pan: normalizedPan,
-          fullname: normalizedName,
-          first_name: normalizedName ? normalizedName.split(/\s+/)[0] : null,
-          middle_name: null,
-          last_name: normalizedName ? normalizedName.split(/\s+/).slice(1).join(' ') || null : null,
-          gender: null,
-          aadhaar_number: null,
-          aadhaar_linked: null,
-          dob: null,
-          mobile: normalizedMobile || null,
-          email: null,
-          address_json: {},
-          address: {}
-        }
-      }
-    }
-  }
-
   async function findUsersByMobileVariants(mobile) {
     const normalizedMobile = normalizeMobileForComparison(mobile)
     const rawMobile = String(mobile || '').trim()
@@ -503,6 +470,7 @@ function registerAuthRoutes(app, deps) {
        FROM pan_details
        WHERE (mobile_number = ?
           OR (? IS NOT NULL AND user_id = ?))
+          AND api_result_code = 101
           AND verified_at >= ?
        ORDER BY verified_at DESC, id DESC
        LIMIT 1`,
@@ -1090,52 +1058,61 @@ function registerAuthRoutes(app, deps) {
     }
 
     if (!panVerification || !panNumber) {
+      let panLookup = null
       try {
-        const panLookup = await verifyPanWithDigitap(providedPanNumber, mobile)
-        const panLookupResult = panLookup?.responseJson?.result || {}
-        
-        if (panLookup?.responseJson && Number(panLookup.responseJson.result_code) === 103) {
-          return res.status(400).json({
-            success: false,
-            message: 'Invalid PAN number',
-            error: 'INVALID_PAN_NUMBER'
-          })
-        }
-
-        const resolvedPanNumber = normalizePan(panLookupResult.pan || providedPanNumber)
-        const resolvedName = buildVerifiedFullName(panLookupResult)
-          || mobileUser?.full_name
-          || leadRows[0]?.full_name
-          || null
-
-        panVerification = {
-          isValid: Boolean(panLookup?.isValid),
-          fromCache: false,
-          clientRefNum: panLookup?.clientRefNum || null,
-          responseJson: panLookup?.responseJson || {}
-        }
-        panData = panVerification.responseJson?.result || {}
-        panNumber = resolvedPanNumber
-        verifiedName = resolvedName
-        console.info('[auth][pan-fetch] lookup succeeded', {
-          mobile: normalizeMobileForComparison(mobile),
-          panNumber,
-          verifiedName
-        })
+        panLookup = await verifyPanWithDigitap(providedPanNumber, mobile)
       } catch (error) {
-        panVerification = buildPanVerificationFromManualPan({
-          panNumber: providedPanNumber,
-          mobile,
-          name: mobileUser?.full_name || leadRows[0]?.full_name || null
-        })
-        panData = panVerification?.responseJson?.result || {}
-        panNumber = normalizePan(panData.pan || providedPanNumber)
-        console.warn('[auth][pan-fetch] PAN fetch failed, falling back to PAN-only profile', {
+        // Fail closed: an unverified PAN must never be treated (or cached) as verified.
+        console.warn('[auth][pan-fetch] PAN fetch failed; rejecting login', {
           mobile: normalizeMobileForComparison(mobile),
-          panNumber,
+          panNumber: providedPanNumber,
           error: error.message
         })
+        return res.status(503).json({
+          success: false,
+          message: 'PAN verification is temporarily unavailable. Please try again in a few minutes.',
+          error: 'PAN_VERIFICATION_UNAVAILABLE'
+        })
       }
+      const panLookupResult = panLookup?.responseJson?.result || {}
+
+      if (panLookup?.responseJson && Number(panLookup.responseJson.result_code) === 103) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid PAN number',
+          error: 'INVALID_PAN_NUMBER'
+        })
+      }
+
+      const resolvedName = buildVerifiedFullName(panLookupResult)
+      if (!panLookup?.isValid || !resolvedName) {
+        console.warn('[auth][pan-fetch] PAN lookup did not return a verified identity; rejecting login', {
+          mobile: normalizeMobileForComparison(mobile),
+          panNumber: providedPanNumber,
+          resultCode: panLookup?.responseJson?.result_code ?? null,
+          hasName: Boolean(resolvedName)
+        })
+        return res.status(400).json({
+          success: false,
+          message: 'We could not verify this PAN. Please check the PAN number and try again.',
+          error: 'PAN_NOT_VERIFIED'
+        })
+      }
+
+      panVerification = {
+        isValid: true,
+        fromCache: false,
+        clientRefNum: panLookup?.clientRefNum || null,
+        responseJson: panLookup?.responseJson || {}
+      }
+      panData = panVerification.responseJson?.result || {}
+      panNumber = normalizePan(panLookupResult.pan || providedPanNumber)
+      verifiedName = resolvedName
+      console.info('[auth][pan-fetch] lookup succeeded', {
+        mobile: normalizeMobileForComparison(mobile),
+        panNumber,
+        verifiedName
+      })
     }
 
     if (!panVerification || !panNumber) {

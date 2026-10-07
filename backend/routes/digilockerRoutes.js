@@ -7,6 +7,8 @@
  * - fetch and store e-Aadhaar details after authorization
  */
 
+const { checkAadhaarIdentity } = require('../services/aadhaarIdentityGuard')
+
 function registerDigilockerRoutes(app, deps) {
   const {
     db,
@@ -75,6 +77,34 @@ function registerDigilockerRoutes(app, deps) {
       [requestId]
     )
     return rows[0] || null
+  }
+
+  // A requestId is only usable by the customer whose session created it: its stored mobile must
+  // match the bearer token's mobile, so one customer's verified Aadhaar can't be read or reused by another.
+  const normalizeMobile = (value) => String(value || '').replace(/\D/g, '').slice(-10)
+  const sessionBelongsToCaller = (sessionRow, auth) => {
+    const tokenMobile = normalizeMobile(auth?.tokenMobile)
+    return Boolean(tokenMobile && sessionRow && normalizeMobile(sessionRow.mobile_number) === tokenMobile)
+  }
+  const rejectForeignSession = (res) => res.status(403).json({
+    success: false,
+    message: 'This Digilocker session does not belong to the logged-in customer',
+    code: 'DIGILOCKER_SESSION_MISMATCH'
+  })
+
+  // Stored e-Aadhaar stays on record for audit; the customer just can't proceed with it.
+  const rejectIfAadhaarIdentityMismatch = async (res, { userId, mobile, aadhaar }) => {
+    const result = await checkAadhaarIdentity(db, {
+      userId,
+      mobile,
+      aadhaarLast4: aadhaar?.aadhaarLast4,
+      aadhaarName: aadhaar?.name,
+      aadhaarDob: aadhaar?.dob
+    })
+    if (result.ok) return false
+    console.warn('[AADHAAR_IDENTITY_GUARD] Blocked e-Aadhaar', { mobile: normalizeMobile(mobile), code: result.code, ...result.detail })
+    res.status(409).json({ success: false, authorized: false, code: result.code, message: result.message })
+    return true
   }
 
   const buildCloseOnlyHtml = () => `<!doctype html>
@@ -154,6 +184,13 @@ function registerDigilockerRoutes(app, deps) {
     if (accessToken) {
       auth = authenticateDigilockerRequest(req, res)
       if (!auth) return
+      if (requestId) {
+        sessionRow = await findDigilockerSessionByRequestId(requestId)
+        if (!sessionRow) {
+          return res.status(404).json({ success: false, message: 'Unknown Digilocker requestId' })
+        }
+        if (!sessionBelongsToCaller(sessionRow, auth)) return rejectForeignSession(res)
+      }
     } else if (requestId) {
       sessionRow = await findDigilockerSessionByRequestId(requestId)
       if (!sessionRow) {
@@ -163,8 +200,8 @@ function registerDigilockerRoutes(app, deps) {
       return res.status(401).json({ success: false, message: 'Missing bearer token or requestId' })
     }
 
-    const userId = req.body?.userId ? Number(req.body.userId) : (req.query?.userId ? Number(req.query.userId) : (sessionRow?.user_id ?? null))
-    const mobile = String(req.body?.mobile || req.body?.mobileNumber || req.query?.mobile || req.query?.mobileNumber || '').trim() || auth?.tokenMobile || sessionRow?.mobile_number || ''
+    // Identity always comes from the stored session (or the token when looking one up), never from
+    // the request: the unauthenticated callback path must not be able to rebind a session to another user.
     const email = String(req.body?.email || req.query?.email || '').trim().toLowerCase() || sessionRow?.email || ''
     // Declared here (not inside the try block) so the catch block below can still reference it —
     // it previously referenced a try-scoped `const resolvedRequestId`, which would have thrown a
@@ -173,7 +210,8 @@ function registerDigilockerRoutes(app, deps) {
 
     try {
       if (!sessionRow && !requestId) {
-        sessionRow = await findLatestDigilockerSession({ userId, mobile, email })
+        sessionRow = await findLatestDigilockerSession({ mobile: auth?.tokenMobile || '' })
+        if (sessionRow && !sessionBelongsToCaller(sessionRow, auth)) return rejectForeignSession(res)
       }
       resolvedRequestId = resolvedRequestId || sessionRow?.request_id || null
       if (!resolvedRequestId) {
@@ -185,12 +223,18 @@ function registerDigilockerRoutes(app, deps) {
 
       await upsertEAadhaarVerification({
         requestId: resolvedRequestId,
-        userId: Number.isFinite(userId) ? userId : (sessionRow?.user_id || null),
-        mobile: mobile || sessionRow?.mobile_number || '',
-        email: email || sessionRow?.email || '',
+        userId: sessionRow?.user_id || null,
+        mobile: sessionRow?.mobile_number || auth?.tokenMobile || '',
+        email: sessionRow?.email || email || '',
         parsed,
         payload
       })
+
+      if (await rejectIfAadhaarIdentityMismatch(res, {
+        userId: sessionRow?.user_id || null,
+        mobile: sessionRow?.mobile_number || auth?.tokenMobile || '',
+        aadhaar: parsed
+      })) return undefined
 
       return res.json({
         success: true,
@@ -239,8 +283,6 @@ function registerDigilockerRoutes(app, deps) {
     if (!auth) return
 
     const requestId = String(req.body?.requestId || '').trim()
-    const userId = req.body?.userId ? Number(req.body.userId) : null
-    const mobile = String(req.body?.mobile || '').trim() || auth.tokenMobile
     const email = String(req.body?.email || '').trim().toLowerCase()
 
     try {
@@ -257,14 +299,20 @@ function registerDigilockerRoutes(app, deps) {
         )
         sessionRow = rows[0] || null
       } else {
-        sessionRow = await findLatestDigilockerSession({ userId, mobile, email })
+        sessionRow = await findLatestDigilockerSession({ mobile: auth.tokenMobile })
       }
 
       if (!sessionRow?.request_id) {
         return res.status(404).json({ success: false, message: 'No Digilocker session found for this user' })
       }
+      if (!sessionBelongsToCaller(sessionRow, auth)) return rejectForeignSession(res)
 
       if (sessionRow.aadhaar_last4) {
+        if (await rejectIfAadhaarIdentityMismatch(res, {
+          userId: sessionRow.user_id,
+          mobile: sessionRow.mobile_number,
+          aadhaar: mapEAadhaarRowToResponse(sessionRow)
+        })) return undefined
         return res.json({
           success: true,
           authorized: true,
@@ -280,12 +328,18 @@ function registerDigilockerRoutes(app, deps) {
         if (hasMeaningfulEAadhaarData(parsed)) {
           await upsertEAadhaarVerification({
             requestId: sessionRow.request_id,
-            userId: Number.isFinite(userId) ? userId : sessionRow.user_id,
-            mobile: mobile || sessionRow.mobile_number || '',
-            email: email || sessionRow.email || '',
+            userId: sessionRow.user_id,
+            mobile: sessionRow.mobile_number || '',
+            email: sessionRow.email || email || '',
             parsed,
             payload
           })
+
+          if (await rejectIfAadhaarIdentityMismatch(res, {
+            userId: sessionRow.user_id,
+            mobile: sessionRow.mobile_number,
+            aadhaar: parsed
+          })) return undefined
 
           return res.json({
             success: true,

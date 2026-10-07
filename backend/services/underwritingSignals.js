@@ -287,7 +287,10 @@ function buildAaBounceSignals(transactions = []) {
   if (!normalized.length) {
     return {
       aaBounceCountLast1Month: 0,
-      aaBounceCountLast3Months: 0
+      aaBounceCountLast3Months: 0,
+      // Do not translate "no AA rows" to six months of clean EMI history. That
+      // would turn unavailable data into an automatic approval signal.
+      aaEmiBounceCountLast6Months: null
     }
   }
 
@@ -295,6 +298,8 @@ function buildAaBounceSignals(transactions = []) {
   oneMonthAgo.setUTCMonth(oneMonthAgo.getUTCMonth() - 1)
   const threeMonthsAgo = new Date()
   threeMonthsAgo.setUTCMonth(threeMonthsAgo.getUTCMonth() - 3)
+  const sixMonthsAgo = new Date()
+  sixMonthsAgo.setUTCMonth(sixMonthsAgo.getUTCMonth() - 6)
   const bounceKeywords = [
     'bounce',
     'bounced',
@@ -308,11 +313,37 @@ function buildAaBounceSignals(transactions = []) {
     'nach return',
     'return charge'
   ]
+  const emiOrMandateKeywords = [
+    ' emi',
+    'emi ',
+    'nach',
+    'ecs',
+    'ach',
+    'e-mandate',
+    'emandate',
+    'mandate',
+    'auto debit',
+    'autodebit',
+    'autopay',
+    'loan repayment'
+  ]
 
   const bouncedTransactions = normalized.filter((txn) => bounceKeywords.some((keyword) => txn.combinedText.includes(keyword)))
+  // Only count a returned EMI / mandate debit for the new underwriting rule.
+  // Generic transfer, cheque or charge narrations may contain the word "return"
+  // but do not prove that a loan instalment was missed.
+  const emiBounceTransactions = bouncedTransactions.filter((txn) => (
+    emiOrMandateKeywords.some((keyword) => txn.combinedText.includes(keyword))
+  ))
+  // A six-month rule is valid only when the AA statement actually reaches six
+  // months back. Recent-only data must stay missing, never be reported as zero.
+  const hasSixMonthHistory = normalized.some((txn) => txn.transactionDate <= sixMonthsAgo)
   return {
     aaBounceCountLast1Month: bouncedTransactions.filter((txn) => txn.transactionDate >= oneMonthAgo).length,
-    aaBounceCountLast3Months: bouncedTransactions.filter((txn) => txn.transactionDate >= threeMonthsAgo).length
+    aaBounceCountLast3Months: bouncedTransactions.filter((txn) => txn.transactionDate >= threeMonthsAgo).length,
+    aaEmiBounceCountLast6Months: hasSixMonthHistory
+      ? emiBounceTransactions.filter((txn) => txn.transactionDate >= sixMonthsAgo).length
+      : null
   }
 }
 
@@ -1005,5 +1036,6 @@ function deriveCrifUnderwritingSignals(creditReport = {}) {
 
 module.exports = {
   getRecentCamsSalarySignal,
-  deriveCrifUnderwritingSignals
+  deriveCrifUnderwritingSignals,
+  deriveAaEmiBounceSignals: buildAaBounceSignals
 }

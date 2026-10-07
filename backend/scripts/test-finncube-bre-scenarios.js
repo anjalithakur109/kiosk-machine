@@ -2,9 +2,15 @@ const { buildFinncubeUnderwritingSnapshot, evaluateEligibilityDecision, ENGINE_V
 const { deriveCrifUnderwritingSignals } = require('../services/underwritingSignals')
 
 function evaluateSnapshotCase(name, input) {
+  // These fixture-only cases represent a known clean six-month AA history unless
+  // a case explicitly overrides the value below.
+  const normalizedInput = {
+    aaEmiBounceCountLast6Months: 0,
+    ...input
+  }
   const snapshot = buildFinncubeUnderwritingSnapshot({
-    reqBody: input,
-    extra: input
+    reqBody: normalizedInput,
+    extra: normalizedInput
   })
 
   const { decision, underwritingSnapshot } = evaluateEligibilityDecision({
@@ -54,7 +60,7 @@ const cases = [
     totalSalary: 30000,
     salarySource: 'ACCOUNT_AGGREGATOR'
   }),
-  evaluateSnapshotCase('Phase 1: No score with salary below 25k -> decline', {
+  evaluateSnapshotCase('Phase 1: No score with salary at 20k -> fixed 10k', {
     cibilScore: null,
     monthlySalary: 20000,
     totalSalary: 20000,
@@ -85,6 +91,7 @@ const cases = [
     salarySource: 'ACCOUNT_AGGREGATOR',
     recentPersonalLoanAmountLast3Months: 30000,
     totalBorrowingLast24Months: 120000,
+    overdueAmountLast3Months: 0,
     overdueAmountLast6Months: 0,
     maxDpdLast3Months: 0,
     writeOffLast3Months: 0,
@@ -93,7 +100,7 @@ const cases = [
     aaBounceCountLast1Month: 0,
     aaBounceCountLast3Months: 1
   }),
-  evaluateSnapshotCase('Phase 3B: CIBIL 680, bureau payday fallback -> 16000', {
+  evaluateSnapshotCase('Phase 3B: CIBIL 680, bureau-only income path remains declined without verified salary', {
     cibilScore: 680,
     recentPersonalLoanAmountLast3Months: 25000,
     totalBorrowingLast24Months: 75000,
@@ -108,13 +115,14 @@ const cases = [
     estimatedSalaryFromBureau: 40000,
     bureauEstimatedLoanAmount: 16000
   }),
-  evaluateSnapshotCase('Phase 3C: CIBIL 680, multi-method average rounds to 29000', {
+  evaluateSnapshotCase('Phase 3C: CIBIL 680, salary method remains preferred over other amount methods', {
     cibilScore: 680,
     monthlySalary: 90000,
     totalSalary: 90000,
     salarySource: 'ACCOUNT_AGGREGATOR',
     recentPersonalLoanAmountLast3Months: 30000,
     totalBorrowingLast24Months: 120000,
+    overdueAmountLast3Months: 0,
     overdueAmountLast6Months: 0,
     maxDpdLast3Months: 0,
     writeOffLast3Months: 0,
@@ -125,20 +133,34 @@ const cases = [
     averageEligibleAaCreditsLast6Months: 22000,
     netSurplusIncomeEstimateAmount: 30000
   }),
-  evaluateSnapshotCase('Phase 3: CIBIL 680, AA bounce in last month -> reject', {
+  evaluateSnapshotCase('Phase 3: CIBIL 680, generic AA return in last month -> manual review', {
     cibilScore: 680,
     monthlySalary: 90000,
     totalSalary: 90000,
     salarySource: 'ACCOUNT_AGGREGATOR',
     recentPersonalLoanAmountLast3Months: 30000,
     totalBorrowingLast24Months: 120000,
-    overdueAmountLast6Months: 0,
+    overdueAmountLast3Months: 0,
     maxDpdLast3Months: 0,
     writeOffLast3Months: 0,
     defaultLast3Months: 0,
     settlementLast3Months: 0,
-    aaBounceCountLast1Month: 1,
-    aaBounceCountLast3Months: 1
+    aaBounceCountLast1Month: 1
+  }),
+  evaluateSnapshotCase('Phase 3: CIBIL 680, 3 EMI returns in 6 months -> manual review', {
+    cibilScore: 680,
+    monthlySalary: 90000,
+    totalSalary: 90000,
+    salarySource: 'ACCOUNT_AGGREGATOR',
+    recentPersonalLoanAmountLast3Months: 30000,
+    totalBorrowingLast24Months: 120000,
+    overdueAmountLast3Months: 0,
+    maxDpdLast3Months: 0,
+    writeOffLast3Months: 0,
+    defaultLast3Months: 0,
+    settlementLast3Months: 0,
+    aaBounceCountLast1Month: 0,
+    aaEmiBounceCountLast6Months: 3
   }),
   evaluateSnapshotCase('Phase 4: CIBIL 780, AA salary, no active loans -> 80000', {
     cibilScore: 780,

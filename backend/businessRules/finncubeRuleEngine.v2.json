@@ -2,7 +2,7 @@
   "metadata": {
     "documentTitle": "Finncube Banking Rule Engine - Backend Ready Version",
     "engineVersion": "finncube_v2",
-    "schemaVersion": "2026-04-01",
+    "schemaVersion": "2026-10-04",
     "currency": "INR",
     "strategy": "Risk-segmented instant loan decisioning using four score bands"
   },
@@ -34,6 +34,7 @@
       "writeOffLast3Months",
       "aaBounceCountLast1Month",
       "aaBounceCountLast3Months",
+      "aaEmiBounceCountLast6Months",
       "estimatedSalaryFromBureau",
       "bureauEstimatedLoanAmount",
       "averageEligibleAaCreditsLast6Months",
@@ -44,7 +45,7 @@
   },
   "responseSchema": {
     "approved": "boolean",
-    "decisionStatus": "APPROVED|DECLINED|INSUFFICIENT_DATA",
+    "decisionStatus": "APPROVED|DECLINED|INSUFFICIENT_DATA|MANUAL_REVIEW",
     "segmentCode": "string|null",
     "productCode": "string|null",
     "loanAmount": "number|null",
@@ -101,6 +102,15 @@
           "value": 20000,
           "missingDataBehavior": "INSUFFICIENT_DATA",
           "description": "Salary must be at least INR 20,000."
+        },
+        {
+          "code": "NTC_002",
+          "field": "aaEmiBounceCountLast6Months",
+          "operator": "<=",
+          "value": 2,
+          "missingDataBehavior": "INSUFFICIENT_DATA",
+          "failureBehavior": "MANUAL_REVIEW",
+          "description": "More than 2 detected EMI or mandate returns in the last 6 months require manual underwriting review."
         }
       ]
     },
@@ -169,6 +179,15 @@
           "value": 250000,
           "missingDataBehavior": "INSUFFICIENT_DATA",
           "description": "No overdue above INR 2,50,000 in last 3 months."
+        },
+        {
+          "code": "SB_005",
+          "field": "aaEmiBounceCountLast6Months",
+          "operator": "<=",
+          "value": 2,
+          "missingDataBehavior": "INSUFFICIENT_DATA",
+          "failureBehavior": "MANUAL_REVIEW",
+          "description": "More than 2 detected EMI or mandate returns in the last 6 months require manual underwriting review."
         }
       ]
     },
@@ -267,15 +286,17 @@
           "operator": "==",
           "value": 0,
           "missingDataBehavior": "SKIP_RULE",
-          "description": "No bounce in 1 month from Account Aggregator."
+          "failureBehavior": "MANUAL_REVIEW",
+          "description": "A generic returned transaction in the last month requires manual underwriting review."
         },
         {
           "code": "PR_007B",
-          "field": "aaBounceCountLast3Months",
-          "operator": "<",
-          "value": 6,
+          "field": "aaEmiBounceCountLast6Months",
+          "operator": "<=",
+          "value": 2,
           "missingDataBehavior": "INSUFFICIENT_DATA",
-          "description": "Fewer than 6 bounces in 3 months from Account Aggregator."
+          "failureBehavior": "MANUAL_REVIEW",
+          "description": "More than 2 detected EMI or mandate returns in the last 6 months require manual underwriting review."
         }
       ],
       "amountMethods": [
@@ -380,6 +401,15 @@
           ],
           "missingDataBehavior": "INSUFFICIENT_DATA",
           "description": "Salary must be validated through Account Aggregator or CRIF fallback."
+        },
+        {
+          "code": "SP_005",
+          "field": "aaEmiBounceCountLast6Months",
+          "operator": "<=",
+          "value": 2,
+          "missingDataBehavior": "INSUFFICIENT_DATA",
+          "failureBehavior": "MANUAL_REVIEW",
+          "description": "More than 2 detected EMI or mandate returns in the last 6 months require manual underwriting review."
         }
       ],
       "amountMethods": [

@@ -61,6 +61,7 @@ const {
     validateAccountAgainstCamsProfile
 } = require('./services/camsProfileService');
 const { ensurePanBlacklistTable } = require('./services/panBlacklistService');
+const { namesMatch: identityNamesMatch } = require('./services/identityNameMatch');
 
 // Load env for local development. Vercel injects env vars at runtime.
 loadEnv();
@@ -764,7 +765,7 @@ const SIGNZY_DOC_SIGNER_Y = Number.isFinite(Number.parseInt(process.env.SIGNZY_D
 const SIGNZY_DOC_SIGNER_HEIGHT = Math.max(70, Number.isFinite(Number.parseInt(process.env.SIGNZY_DOC_SIGNER_HEIGHT, 10)) ? Number.parseInt(process.env.SIGNZY_DOC_SIGNER_HEIGHT, 10) : 70);
 const SIGNZY_DOC_SIGNER_WIDTH = Math.max(130, Number.isFinite(Number.parseInt(process.env.SIGNZY_DOC_SIGNER_WIDTH, 10)) ? Number.parseInt(process.env.SIGNZY_DOC_SIGNER_WIDTH, 10) : 130);
 const FACE_MATCH_AWS_REGION = String(process.env.FACE_MATCH_AWS_REGION || process.env.AWS_REGION || 'ap-south-1').trim();
-const FACE_MATCH_SIMILARITY_THRESHOLD = Math.min(99, Math.max(50, Number(process.env.FACE_MATCH_SIMILARITY_THRESHOLD || 50) || 50));
+const FACE_MATCH_SIMILARITY_THRESHOLD = Math.min(99, Math.max(50, Number(process.env.FACE_MATCH_SIMILARITY_THRESHOLD || 80) || 80));
 const FACE_MATCH_ENABLED = String(process.env.FACE_MATCH_ENABLED || 'true').trim().toLowerCase() !== 'false';
 const MONEYONE_BASE_URL = String(process.env.MONEYONE_BASE_URL || '').trim();
 const MONEYONE_CLIENT_ID = String(process.env.MONEYONE_CLIENT_ID || '').trim();
@@ -4092,26 +4093,8 @@ const appendLoanLedgerEntry = async (details = {}) => {
     }
 };
 
-const normalizeNameForMatch = (value) => String(value || '')
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-const getNameTokens = (value) => normalizeNameForMatch(value)
-    .split(' ')
-    .map((token) => token.trim())
-    .filter(Boolean);
-
-const isPanNameMatchingAccountHolder = (panHolderName, accountHolderName) => {
-    const panTokens = getNameTokens(panHolderName);
-    const accountTokens = new Set(getNameTokens(accountHolderName));
-    if (!panTokens.length || !accountTokens.size) return false;
-    const firstName = panTokens[0];
-    const lastName = panTokens[panTokens.length - 1];
-    return accountTokens.has(firstName) || accountTokens.has(lastName);
-};
+// Bank account holder must match the PAN holder under the same strict rule used for Aadhaar vs PAN.
+const isPanNameMatchingAccountHolder = (panHolderName, accountHolderName) => identityNamesMatch(panHolderName, accountHolderName);
 
 const csvEscape = (value) => {
     const str = String(value ?? '');
@@ -5994,6 +5977,10 @@ async function ensureLoanJourneysTable() {
     await ensureTableColumn('loan_journeys', 'borrower_signature_user_agent', 'VARCHAR(512) NULL');
     await ensureTableColumn('loan_journeys', 'utr_number', 'VARCHAR(100) NULL');
     await ensureTableColumn('loan_journeys', 'bank_transfer_status', 'VARCHAR(32) NULL');
+    await ensureTableColumn('loan_journeys', 'kyc_review_status', 'VARCHAR(16) NULL');
+    await ensureTableColumn('loan_journeys', 'kyc_review_reason', 'VARCHAR(255) NULL');
+    await ensureTableColumn('loan_journeys', 'kyc_reviewed_by', 'VARCHAR(100) NULL');
+    await ensureTableColumn('loan_journeys', 'kyc_reviewed_at', 'DATETIME NULL');
     await ensureTableColumn('loan_journeys', 'bank_transfer_reference', 'VARCHAR(100) NULL');
     await ensureTableColumn('loan_journeys', 'bank_transfer_provider', 'VARCHAR(16) NULL');
     await ensureTableColumn('loan_journeys', 'reference1_name', 'VARCHAR(255) NULL');
@@ -10104,6 +10091,7 @@ async function getSavedPanVerification(pan, userId = null, mobile = null) {
         `SELECT *
          FROM pan_details
          WHERE pan = ?
+           AND api_result_code = 101
            AND (
                (? IS NOT NULL AND user_id = ?)
                OR (? IS NOT NULL AND mobile_number = ?)
@@ -11502,7 +11490,8 @@ const USER_AUTH_PROTECTED_API_PATHS = new Set([
     '/api/loan-journey/send-voucher',
     '/api/loan-journey/mark-disbursed',
     '/api/loan-journey/borrower-signature',
-    '/api/admin/recompute-offer-decision'
+    '/api/admin/recompute-offer-decision',
+    '/api/face-match/selfie-vs-aadhaar'
 ]);
 
 const resolveRequestMobileCandidate = (req) => String(
@@ -12128,6 +12117,9 @@ registerMediaRoutes(app, {
     findLatestEAadhaarVerification,
     insertFaceMatchLog,
     loadImageBufferFromStoredUrl,
+    resolveInternalImageUrlParts,
+    sanitizeUploadPathSegment,
+    normalizeMobileForComparison,
     callAwsRekognitionCompareFaces,
     promoteSelfieToPermanentStorage
 });

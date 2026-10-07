@@ -4168,6 +4168,18 @@ function LoanApplication() {
                     return false;
                 }
                 const isCreditsExhausted = response.status === 403 && /no remaining api credits/i.test(String(data.message || ''));
+                const isAadhaarIdentityBlocked = response.status === 409 && ['AADHAAR_PAN_MISMATCH', 'AADHAAR_ALREADY_USED'].includes(data.code);
+                if (isAadhaarIdentityBlocked) {
+                    digilockerTerminalRequestRef.current = requestId;
+                    setVerificationData((prev) => ({
+                        ...prev,
+                        aadhaarRequestId: prev.aadhaarRequestId === requestId ? '' : prev.aadhaarRequestId
+                    }));
+                    stopDigilockerPolling({ closePopup: true, clearSession: true });
+                    setDigilockerState((prev) => ({ ...prev, requestId: '', url: '', polling: false }));
+                    showPopup(data.message, 'error');
+                    return false;
+                }
                 if (isCreditsExhausted) {
                     digilockerTerminalRequestRef.current = requestId;
                     stopDigilockerPolling({
@@ -5271,10 +5283,37 @@ function LoanApplication() {
             setStep(2);
             return false;
         }
-        // Face match is advisory only. Keep the selfie for the journey and continue.
+        // Face match never blocks the customer here: the server records the result, and a loan
+        // without a recent MATCHED result is held for manual KYC review before disbursal.
+        let journeySelfieUrl = selfieUrl;
+        try {
+            const faceMatchResponse = await fetch(`${baseUrl}/api/face-match/selfie-vs-aadhaar`, {
+                method: 'POST',
+                headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+                body: JSON.stringify({
+                    userId: storedUser.id || null,
+                    mobile: storedUser.mobile_number || fetchedData?.mobile || '',
+                    email,
+                    aadhaarRequestId: resolvedAadhaarRequestId,
+                    selfieUrl
+                })
+            });
+            const faceMatchPayload = await faceMatchResponse.json().catch(() => ({}));
+            if (faceMatchPayload?.matched) {
+                resolvedAadhaarRequestId = String(faceMatchPayload.aadhaarRequestId || resolvedAadhaarRequestId).trim();
+                journeySelfieUrl = String(faceMatchPayload.selfieUrl || selfieUrl).trim();
+            }
+            setVerificationData((prev) => ({
+                ...prev,
+                faceMatchDone: Boolean(faceMatchPayload?.matched),
+                faceMatchSimilarity: faceMatchPayload?.similarity ?? null
+            }));
+        } catch (faceMatchError) {
+            console.warn('Face match request failed; continuing for manual review', faceMatchError);
+        }
         setVerificationData((prev) => ({
             ...prev,
-            selfieTempUrl: prev.selfieTempUrl || selfieUrl
+            selfieTempUrl: prev.selfieTempUrl || journeySelfieUrl
         }));
         const selectedOfferAmount = Number(String(selectedOffer?.amount || '').replace(/[^\d.-]/g, '')) || 0;
         const requestedJourneyAmount = Number(selectedOfferAmount || selectedAmount || approvedLimitAmount || requestedAmount || 0);
@@ -5313,7 +5352,7 @@ function LoanApplication() {
                 customerAddress: fetchedData?.panAddress || '',
                 dateOfBirth: fetchedData?.dob || '',
                 kioskId: localStorage.getItem('kiosk_id') || null,
-                selfieUrl: selfieUrl,
+                selfieUrl: journeySelfieUrl,
                 reference1,
                 reference2,
                 reference1_name: reference1?.name || null,

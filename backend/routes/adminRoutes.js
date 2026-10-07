@@ -472,6 +472,81 @@ function registerAdminRoutes(app, deps) {
 
   app.use('/api/admin', ensureAdminTokenContext)
 
+  // Loans held at initiate because face match or DOB could not be confirmed. Disbursal stays
+  // blocked until a reviewer clears them here.
+  app.get('/api/admin/kyc-reviews', async (req, res) => {
+    const status = String(req.query?.status || 'PENDING').trim().toUpperCase()
+    if (!['PENDING', 'CLEARED', 'REJECTED'].includes(status)) {
+      return res.status(400).json({ success: false, message: 'status must be PENDING, CLEARED or REJECTED' })
+    }
+    try {
+      const rows = await db.query(
+        `SELECT lj.loan_id, lj.user_id, lj.customer_name, lj.mobile_number, lj.pan_number, lj.date_of_birth,
+                lj.aadhaar_request_id, lj.stage, lj.final_disbursement, lj.kyc_review_status, lj.kyc_review_reason,
+                lj.kyc_reviewed_by, lj.kyc_reviewed_at, lj.created_at,
+                (SELECT fm.similarity_score FROM face_match_logs fm
+                  WHERE fm.aadhaar_request_id = lj.aadhaar_request_id ORDER BY fm.id DESC LIMIT 1) AS latest_face_similarity,
+                (SELECT fm.match_status FROM face_match_logs fm
+                  WHERE fm.aadhaar_request_id = lj.aadhaar_request_id ORDER BY fm.id DESC LIMIT 1) AS latest_face_status,
+                (SELECT fm.selfie_image_url FROM face_match_logs fm
+                  WHERE fm.aadhaar_request_id = lj.aadhaar_request_id ORDER BY fm.id DESC LIMIT 1) AS latest_selfie_url,
+                (SELECT fm.aadhaar_image_url FROM face_match_logs fm
+                  WHERE fm.aadhaar_request_id = lj.aadhaar_request_id ORDER BY fm.id DESC LIMIT 1) AS aadhaar_image_url
+         FROM loan_journeys lj
+         WHERE lj.kyc_review_status = ?
+         ORDER BY lj.created_at DESC
+         LIMIT 200`,
+        [status]
+      )
+      return res.json({ success: true, reviews: rows })
+    } catch (error) {
+      console.error('KYC review list error:', error.message)
+      return res.status(500).json({ success: false, message: 'Unable to load KYC reviews' })
+    }
+  })
+
+  app.post('/api/admin/kyc-reviews/:loanId', async (req, res) => {
+    const loanId = String(req.params.loanId || '').trim()
+    const decision = String(req.body?.decision || '').trim().toUpperCase()
+    const note = String(req.body?.note || '').trim().slice(0, 200)
+    const reviewer = req.adminAuth?.username
+    if (String(req.adminAuth?.role || '').toUpperCase() === 'VIEW_ONLY') {
+      return res.status(403).json({ success: false, message: 'View-only admins cannot decide KYC reviews' })
+    }
+    if (!['CLEARED', 'REJECTED'].includes(decision)) {
+      return res.status(400).json({ success: false, message: 'decision must be CLEARED or REJECTED' })
+    }
+    if (decision === 'REJECTED' && !note) {
+      return res.status(400).json({ success: false, message: 'A note is required when rejecting' })
+    }
+    try {
+      const rows = await db.query(
+        'SELECT loan_id, kyc_review_status, kyc_review_reason FROM loan_journeys WHERE loan_id = ? LIMIT 1',
+        [loanId]
+      )
+      const before = rows[0] || null
+      if (!before) return res.status(404).json({ success: false, message: 'Loan not found' })
+      if (String(before.kyc_review_status || '').toUpperCase() !== 'PENDING') {
+        return res.status(409).json({ success: false, message: 'This loan is not awaiting KYC review' })
+      }
+      await db.execute(
+        `UPDATE loan_journeys
+         SET kyc_review_status = ?, kyc_reviewed_by = ?, kyc_reviewed_at = NOW()
+         WHERE loan_id = ? AND kyc_review_status = 'PENDING'`,
+        [decision, reviewer, loanId]
+      )
+      await logAudit(req, reviewer, null, `KYC_REVIEW_${decision}`, { loanId, note, reason: before.kyc_review_reason }, before, {
+        loan_id: loanId,
+        kyc_review_status: decision,
+        kyc_reviewed_by: reviewer
+      })
+      return res.json({ success: true, loanId, kycReviewStatus: decision })
+    } catch (error) {
+      console.error('KYC review decision error:', error.message)
+      return res.status(500).json({ success: false, message: 'Unable to save KYC review decision' })
+    }
+  })
+
   app.post('/api/admin/approval/request', async (req, res) => {
     const { action, targetAdminId, requestedBy, secondApprover } = req.body
     if (!action || !requestedBy || !secondApprover) {

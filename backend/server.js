@@ -15,8 +15,8 @@ const os = require('os');
 const nodemailer = require('nodemailer');
 const { loadEnv } = require('./loadEnv');
 const { DEFAULT_OFFER_RULE_CONFIG, evaluateOfferFromCreditReport } = require('./businessRules/offerRuleEngine');
-const { ENGINE_VERSIONS, buildFinncubeUnderwritingSnapshot, evaluateEligibilityDecision, getFriendlyDecisionReason } = require('./businessRules/eligibilityRuleEngine');
-const { analyzeAaSalaryTransactions } = require('./businessRules/salaryRuleEngine');
+const { ENGINE_VERSIONS, buildFinncubeUnderwritingSnapshot, buildSalaryRejectionMessage, evaluateEligibilityDecision, getFriendlyDecisionReason } = require('./businessRules/eligibilityRuleEngine');
+const { analyzeAaSalaryDetailed, MIN_SALARY_CREDIT_AMOUNT, MAX_SALARY_LOOKBACK_MONTHS, SALARY_RECENCY_DAYS } = require('./businessRules/salaryRuleEngine');
 const { getRecentCamsSalarySignal, deriveCrifUnderwritingSignals } = require('./services/underwritingSignals');
 const { fetchAndStoreCrifCreditReport: fetchAndStoreCrifCreditReportService } = require('./services/crifService');
 const { createAdminAccessTokenService } = require('./services/adminAccessTokenService');
@@ -804,7 +804,9 @@ const FINDUIT_REDIRECT_AA_PATH = String(process.env.FINDUIT_REDIRECT_AA_PATH || 
 const FINDUIT_GET_CONSENT_DATA_PATH = String(process.env.FINDUIT_GET_CONSENT_DATA_PATH || '/api/fidata/GetConsentData').trim();
 const FINDUIT_FETCH_PERIODIC_DATA_PATH = String(process.env.FINDUIT_FETCH_PERIODIC_DATA_PATH || '/api/FIData/v2/FetchPeriodicData').trim();
 const CAMS_WEBHOOK_SECRET = String(process.env.CAMS_WEBHOOK_SECRET || process.env.GENERAL_WEBHOOK_SECRET || '').trim();
-const FINDUIT_CONSENT_DEFAULT_MONTHS = Math.max(1, Number(process.env.FINDUIT_CONSENT_DEFAULT_MONTHS || 5));
+// Twelve months of statement for every customer: salary stability is judged on the last six, and
+// the rest covers bounce / lender history. Env can only raise this, never lower it.
+const FINDUIT_CONSENT_DEFAULT_MONTHS = Math.max(12, Number(process.env.FINDUIT_CONSENT_DEFAULT_MONTHS || 12) || 12);
 const FINDUIT_CONSENT_DEFAULT_FETCH_TYPE = String(process.env.FINDUIT_CONSENT_DEFAULT_FETCH_TYPE || 'PERIODIC').trim().toUpperCase();
 const FINDUIT_CONSENT_DEFAULT_FREQUENCY_UNIT = String(process.env.FINDUIT_CONSENT_DEFAULT_FREQUENCY_UNIT || 'MONTH').trim().toUpperCase();
 const FINDUIT_CONSENT_DEFAULT_FREQUENCY_VALUE = Math.max(1, Number(process.env.FINDUIT_CONSENT_DEFAULT_FREQUENCY_VALUE || 1));
@@ -3181,33 +3183,33 @@ async function getUserSalaryHint(mobileNumber) {
     }
 }
 
+const SALARY_CONFIDENCE_RANK = { HIGH: 3, MEDIUM: 2, LOW: 1 };
+
 function extractSalaryFromTransactions(accounts = [], hintOptions = {}) {
-    const accountCandidates = (Array.isArray(accounts) ? accounts : [])
-        .map((account, accountIndex) => {
-            const transactions = Array.isArray(account?.transactions) ? account.transactions : [];
-            const inferredSalary = analyzeAaSalaryTransactions(transactions, hintOptions);
-            if (!inferredSalary) return null;
+    const accountResults = (Array.isArray(accounts) ? accounts : []).map((account, accountIndex) => {
+        const transactions = Array.isArray(account?.transactions) ? account.transactions : [];
+        const detailed = analyzeAaSalaryDetailed(transactions, hintOptions);
+        return { accountIndex, account, detailed };
+    });
 
-            const latestSalaryDateMs = inferredSalary.latestSalaryDate
-                ? new Date(inferredSalary.latestSalaryDate).getTime()
-                : 0;
-
+    const accountCandidates = accountResults
+        .filter((item) => item.detailed.salary)
+        .map((item) => {
+            const inferredSalary = item.detailed.salary;
+            const latestSalaryDateMs = inferredSalary.latestSalaryDate ? new Date(inferredSalary.latestSalaryDate).getTime() : 0;
             return {
-                accountIndex,
-                account,
+                ...item,
                 inferredSalary,
+                confidenceRank: SALARY_CONFIDENCE_RANK[inferredSalary.confidence] || 0,
                 latestSalaryDateMs: Number.isFinite(latestSalaryDateMs) ? latestSalaryDateMs : 0,
-                salaryCreditCount: Number(
-                    inferredSalary.salaryCreditCountLastWindowMonths
-                    || inferredSalary.salaryCreditCountLast3Months
-                    || 0
-                ),
                 salaryWindowMonths: Number(inferredSalary.salaryWindowMonths || inferredSalary.matchedMonthCount || 0)
             };
-        })
-        .filter(Boolean);
+        });
 
     if (!accountCandidates.length) {
+        // Prefer the account that at least carried recent data when explaining why nothing qualified.
+        const explained = accountResults
+            .sort((left, right) => (right.detailed.dataCoverage?.transactionCount || 0) - (left.detailed.dataCoverage?.transactionCount || 0))[0] || null;
         return {
             salaryAmount: null,
             latestSalaryAmount: null,
@@ -3215,21 +3217,18 @@ function extractSalaryFromTransactions(accounts = [], hintOptions = {}) {
             latestSalaryNarration: null,
             salaryWindowMonths: 0,
             salaryCreditCount: 0,
-            salaryAccount: null
+            salaryDetectionMode: null,
+            salaryConfidence: null,
+            salaryRejectionReason: explained?.detailed?.rejectionReason || 'NO_TRANSACTIONS',
+            salaryAccount: explained?.account || null
         };
     }
 
     const bestCandidate = accountCandidates
         .sort((left, right) => {
-            if ((right.salaryWindowMonths || 0) !== (left.salaryWindowMonths || 0)) {
-                return (right.salaryWindowMonths || 0) - (left.salaryWindowMonths || 0);
-            }
-            if ((right.salaryCreditCount || 0) !== (left.salaryCreditCount || 0)) {
-                return (right.salaryCreditCount || 0) - (left.salaryCreditCount || 0);
-            }
-            if ((right.latestSalaryDateMs || 0) !== (left.latestSalaryDateMs || 0)) {
-                return (right.latestSalaryDateMs || 0) - (left.latestSalaryDateMs || 0);
-            }
+            if (right.confidenceRank !== left.confidenceRank) return right.confidenceRank - left.confidenceRank;
+            if (right.salaryWindowMonths !== left.salaryWindowMonths) return right.salaryWindowMonths - left.salaryWindowMonths;
+            if (right.latestSalaryDateMs !== left.latestSalaryDateMs) return right.latestSalaryDateMs - left.latestSalaryDateMs;
             return (right.inferredSalary.monthlySalary || 0) - (left.inferredSalary.monthlySalary || 0);
         })[0];
 
@@ -3238,9 +3237,12 @@ function extractSalaryFromTransactions(accounts = [], hintOptions = {}) {
         latestSalaryAmount: bestCandidate.inferredSalary.latestSalaryAmount,
         latestSalaryDate: bestCandidate.inferredSalary.latestSalaryDate,
         latestSalaryNarration: bestCandidate.inferredSalary.latestSalaryNarration,
-        salaryWindowMonths: bestCandidate.inferredSalary.salaryWindowMonths || bestCandidate.inferredSalary.matchedMonthCount || 0,
+        salaryWindowMonths: bestCandidate.salaryWindowMonths,
         salaryCreditCount: bestCandidate.inferredSalary.salaryCreditCountLastWindowMonths || bestCandidate.inferredSalary.salaryCreditCountLast3Months || 0,
         salaryCreditDayOfMonth: bestCandidate.inferredSalary.meanSalaryCreditDayOfMonth || null,
+        salaryDetectionMode: bestCandidate.inferredSalary.salaryDetectionMode || null,
+        salaryConfidence: bestCandidate.inferredSalary.confidence || null,
+        salaryRejectionReason: null,
         salaryAccount: bestCandidate.account || null
     };
 }
@@ -3250,7 +3252,13 @@ function buildCamsSalaryProfile(payload = {}, normalized = {}, model = null, hin
     if (!model?.accounts?.length) return null;
 
     const accounts = model.accounts;
-    const txnSalary = extractSalaryFromTransactions(accounts, hintOptions);
+    const fullName = extractNameFromPayload(payload);
+    const txnSalary = extractSalaryFromTransactions(accounts, {
+        ...(hintOptions || {}),
+        // The account holder's name lets the engine recognise their own transfers between accounts.
+        customerName: hintOptions?.customerName || fullName || null,
+        referenceDate: hintOptions?.referenceDate || new Date()
+    });
     const salaryAccount = txnSalary.salaryAccount || accounts[0] || null;
     const ifscCode = extractIfscCodeFromPayload(payload);
     const mobileNumber = normalized?.mobileNumber || null;
@@ -3268,7 +3276,7 @@ function buildCamsSalaryProfile(payload = {}, normalized = {}, model = null, hin
         mobileNumber,
         panNumber: String(payload?.pan || '').trim().toUpperCase() || null,
         aadhaarLast4: extractAadhaarLast4FromPayload(payload),
-        fullName: extractNameFromPayload(payload),
+        fullName,
         bankName: salaryAccount?.bankName || accounts[0]?.bankName || null,
         accountType: salaryAccount?.accType || accounts[0]?.accType || null,
         accountNumberMasked: salaryAccount?.accountNumberMasked || accounts[0]?.accountNumberMasked || normalized?.maskedAccountNumber || null,
@@ -3280,7 +3288,10 @@ function buildCamsSalaryProfile(payload = {}, normalized = {}, model = null, hin
         latestSalaryNarration: txnSalary.latestSalaryNarration,
         salaryWindowMonths: txnSalary.salaryWindowMonths || 0,
         salaryCreditCount: txnSalary.salaryCreditCount,
-        salaryCreditDayOfMonth: txnSalary.salaryCreditDayOfMonth || null
+        salaryCreditDayOfMonth: txnSalary.salaryCreditDayOfMonth || null,
+        salaryDetectionMode: txnSalary.salaryDetectionMode || null,
+        salaryConfidence: txnSalary.salaryConfidence || null,
+        salaryRejectionReason: txnSalary.salaryRejectionReason || null
     };
 }
 
@@ -3703,8 +3714,8 @@ async function ingestCamsProcessedData(payload = {}, normalized = {}, refs = {})
         if (salaryProfile) {
             await executeWebhookDb(
                 `INSERT INTO cams_salary_profiles
-                 (batch_id, general_webhook_log_id, cams_webhook_event_id, source, consent_id, consent_handle, clienttxnid, txnid, customer_id, mobile_number, pan_number, aadhaar_last4, full_name, bank_name, account_type, account_number_masked, account_last4, ifsc_code, salary_amount, latest_salary_amount, latest_salary_date, latest_salary_narration, salary_credit_count)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                 (batch_id, general_webhook_log_id, cams_webhook_event_id, source, consent_id, consent_handle, clienttxnid, txnid, customer_id, mobile_number, pan_number, aadhaar_last4, full_name, bank_name, account_type, account_number_masked, account_last4, ifsc_code, salary_amount, latest_salary_amount, latest_salary_date, latest_salary_narration, salary_credit_count, salary_window_months, salary_detection_mode, salary_confidence, salary_rejection_reason)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                 [
                     batchId,
                     refs.generalWebhookLogId || null,
@@ -3728,7 +3739,11 @@ async function ingestCamsProcessedData(payload = {}, normalized = {}, refs = {})
                     salaryProfile.latestSalaryAmount,
                     salaryProfile.latestSalaryDate,
                     salaryProfile.latestSalaryNarration,
-                    salaryProfile.salaryCreditCount
+                    salaryProfile.salaryCreditCount,
+                    salaryProfile.salaryWindowMonths || 0,
+                    salaryProfile.salaryDetectionMode || null,
+                    salaryProfile.salaryConfidence || null,
+                    salaryProfile.salaryRejectionReason || null
                 ]
             );
         }
@@ -7166,6 +7181,12 @@ async function ensureCamsProcessedDataTables() {
             INDEX idx_cams_salary_profiles_account_last4 (account_last4)
         )`
     );
+    // How the salary figure was reached (or why none was), so reviewers and later recomputes do
+    // not have to re-derive it from the audit log.
+    await ensureDatabaseTableColumn(GENERAL_WEBHOOK_DB_NAME, 'cams_salary_profiles', 'salary_window_months', 'INT NOT NULL DEFAULT 0');
+    await ensureDatabaseTableColumn(GENERAL_WEBHOOK_DB_NAME, 'cams_salary_profiles', 'salary_detection_mode', 'VARCHAR(64) NULL');
+    await ensureDatabaseTableColumn(GENERAL_WEBHOOK_DB_NAME, 'cams_salary_profiles', 'salary_confidence', 'VARCHAR(16) NULL');
+    await ensureDatabaseTableColumn(GENERAL_WEBHOOK_DB_NAME, 'cams_salary_profiles', 'salary_rejection_reason', 'VARCHAR(48) NULL');
 
     await executeWebhookDb(
         `CREATE TABLE IF NOT EXISTS cams_push_data_records (
@@ -9583,7 +9604,7 @@ async function recomputeOfferDecisionFromAaWebhook(payload = {}) {
     }
 
     const userRows = await db.query(
-        `SELECT id, mobile_number, pan_number
+        `SELECT id, mobile_number, pan_number, full_name
          FROM users
          WHERE mobile_number = ? OR UPPER(COALESCE(pan_number, '')) = ?
          ORDER BY id DESC
@@ -9644,7 +9665,11 @@ async function recomputeOfferDecisionFromAaWebhook(payload = {}) {
         latestCamsProfile,
         queryWebhookDb,
         getLatestCamsSalaryProfile: async () => latestCamsProfile,
-        parseJsonObject
+        parseJsonObject,
+        hint: {
+            ...(await getUserSalaryHint(resolvedMobile)),
+            customerName: user?.full_name || null
+        }
     });
     // A manual salary slip only carries salary-specific fields (no aaBounceCountLast1Month,
     // no averageEligibleAaCreditsLast6Months, etc.) -- replacing liveAaSignals wholesale with
@@ -9658,7 +9683,16 @@ async function recomputeOfferDecisionFromAaWebhook(payload = {}) {
         : liveAaSignals;
     const aaSalaryAmount = Number(aaSignals?.monthlySalary || aaSignals?.totalSalary || 0);
     if (!(aaSalaryAmount > 0)) {
-        return { success: false, reason: 'aa_salary_not_ready' };
+        // Say why, so the admin's "Re-run BRE" shows the cause instead of a bare code.
+        const salaryRejectionReason = aaSignals?.salaryRejectionReason || null;
+        return {
+            success: false,
+            reason: 'aa_salary_not_ready',
+            salaryRejectionReason,
+            salaryRejectionMessage: buildSalaryRejectionMessage(salaryRejectionReason, aaSignals?.aaDataCoverage || null),
+            aaDataCoverage: aaSignals?.aaDataCoverage || null,
+            message: `Salary not detected${salaryRejectionReason ? ` (${salaryRejectionReason})` : ''}: ${buildSalaryRejectionMessage(salaryRejectionReason, aaSignals?.aaDataCoverage || null) || 'no verified salary credits in the linked account.'}`
+        };
     }
 
     const crifSignals = deriveCrifUnderwritingSignals(breInput);
@@ -9743,6 +9777,199 @@ async function recomputeOfferDecisionFromAaWebhook(payload = {}) {
         ruleCode: offerDecision?.ruleCode || null,
         approved: Boolean(offerDecision?.approved),
         offeredAmount: Number(offerDecision?.offeredAmount || offerDecision?.amount || 0)
+    };
+}
+
+// Read-only admin view of salary detection for one customer. It runs the same engine with the
+// same inputs the BRE uses (declared employer and band, account holder's name, AA fetch date as
+// the reference date) over the same batch, and adds what a reviewer needs on top: every candidate
+// payer, the per-credit verdicts and the full statement. Nothing here writes to the database.
+async function buildAdminSalaryAnalysis({ mobileNumber, panNumber, batchId = null, includeTransactions = true } = {}) {
+    const mobile = String(mobileNumber || '').trim();
+    const pan = String(panNumber || '').trim().toUpperCase();
+    if (!mobile && !pan) {
+        return { success: false, reason: 'missing_identifier', message: 'mobileNumber or panNumber is required' };
+    }
+
+    const userRows = await db.query(
+        `SELECT id, mobile_number, pan_number, full_name
+         FROM users
+         WHERE (? <> '' AND mobile_number = ?) OR (? <> '' AND UPPER(COALESCE(pan_number, '')) = ?)
+         ORDER BY id DESC
+         LIMIT 1`,
+        [mobile, mobile, pan, pan]
+    );
+    const user = userRows[0] || null;
+    const resolvedMobile = String(user?.mobile_number || mobile || '').trim();
+    const resolvedPan = String(user?.pan_number || pan || '').trim().toUpperCase();
+    const customer = {
+        userId: user?.id || null,
+        mobileNumber: resolvedMobile || null,
+        panNumber: resolvedPan || null,
+        fullName: user?.full_name || null
+    };
+    const rawHint = await getUserSalaryHint(resolvedMobile);
+    const hint = {
+        companyName: rawHint?.hintCompanyName || null,
+        salaryBracket: rawHint?.hintSalaryBracket?.label || null,
+        salaryBracketRange: rawHint?.hintSalaryBracket || null
+    };
+    const manualSalary = await getManualSalarySlipSignal({ userId: user?.id || null });
+    const policy = {
+        minPayEvents: 2,
+        minPayEventsForIndividualPayer: 3,
+        recencyDays: SALARY_RECENCY_DAYS,
+        minCreditAmount: MIN_SALARY_CREDIT_AMOUNT,
+        lookbackMonths: MAX_SALARY_LOOKBACK_MONTHS,
+        upiNeverSalary: true
+    };
+
+    const batchRows = await queryWebhookDb(
+        `SELECT id, created_at, customer_id, pan, fip_name, purpose, source, total_accounts, total_transactions, consent_id
+         FROM cams_processed_data_batches
+         WHERE (? <> '' AND (customer_id LIKE CONCAT(?, '@%') OR customer_id = ?))
+            OR (? <> '' AND UPPER(COALESCE(pan, '')) = ?)
+         ORDER BY created_at DESC, id DESC
+         LIMIT 12`,
+        [resolvedMobile, resolvedMobile, resolvedMobile, resolvedPan, resolvedPan]
+    );
+    const batchIds = batchRows.map((row) => Number(row.id)).filter(Boolean);
+    const accountRows = batchIds.length
+        ? await queryWebhookDb(
+            `SELECT id, batch_id, entity_index, acc_type, account_number_masked, bank_name, current_balance, end_date
+             FROM cams_processed_accounts
+             WHERE batch_id IN (${batchIds.map(() => '?').join(',')})
+             ORDER BY batch_id DESC, entity_index ASC`,
+            batchIds
+        )
+        : [];
+    const batches = batchRows.map((row) => ({
+        id: Number(row.id),
+        createdAt: row.created_at,
+        customerId: row.customer_id || null,
+        pan: row.pan || null,
+        purpose: row.purpose || null,
+        source: row.source || null,
+        fipName: row.fip_name || null,
+        consentId: row.consent_id || null,
+        totalTransactions: Number(row.total_transactions || 0),
+        accounts: accountRows
+            .filter((account) => Number(account.batch_id) === Number(row.id))
+            .map((account) => ({
+                id: Number(account.id),
+                accType: account.acc_type || null,
+                accountNumberMasked: account.account_number_masked || null,
+                bankName: account.bank_name || null,
+                currentBalance: account.current_balance != null ? Number(account.current_balance) : null,
+                endDate: account.end_date || null
+            }))
+    }));
+
+    const base = { success: true, customer, hint, manualSalary, policy, batches };
+    if (!batches.length) {
+        return {
+            ...base,
+            batch: null,
+            salary: null,
+            breWillUse: manualSalary ? { source: 'MANUAL_SALARY_SLIP', monthlySalary: manualSalary.monthlySalary, salaryDetectionMode: manualSalary.salaryDetectionMode } : null,
+            rejectionReason: 'NO_TRANSACTIONS',
+            rejectionMessage: buildSalaryRejectionMessage('NO_TRANSACTIONS'),
+            dataCoverage: null,
+            candidates: [],
+            otherRecurringIncome: [],
+            staleSalary: null,
+            exclusionCounts: {},
+            transactions: [],
+            transactionCount: 0
+        };
+    }
+
+    // The BRE reads the batch behind the latest salary profile; analyse the same one unless the
+    // reviewer asked for a specific batch.
+    const profileRows = await queryWebhookDb(
+        `SELECT batch_id
+         FROM cams_salary_profiles
+         WHERE (? <> '' AND mobile_number = ?) OR (? <> '' AND pan_number = ?)
+         ORDER BY created_at DESC, id DESC
+         LIMIT 1`,
+        [resolvedMobile, resolvedMobile, resolvedPan, resolvedPan]
+    ).catch(() => []);
+    const profileBatchId = Number(profileRows?.[0]?.batch_id) || null;
+    const requestedBatchId = Number(batchId) || null;
+    const targetBatch = batches.find((row) => row.id === requestedBatchId)
+        || batches.find((row) => row.id === profileBatchId)
+        || batches[0];
+
+    const txnRows = await queryWebhookDb(
+        `SELECT t.id, t.account_id, t.txn_id, t.reference_id, t.transaction_timestamp, t.txn_type, t.amount, t.classification,
+                t.counter_party, t.narration, t.purpose, t.txn_mode, t.instrument, t.current_balance, t.category_name
+         FROM cams_processed_transactions t
+         INNER JOIN cams_processed_accounts a ON a.id = t.account_id
+         WHERE a.batch_id = ?
+         ORDER BY t.transaction_timestamp DESC, t.id DESC`,
+        [targetBatch.id]
+    );
+    const transactions = txnRows.map((row) => ({
+        id: row.id,
+        accountId: row.account_id,
+        txnId: row.txn_id || null,
+        referenceId: row.reference_id || null,
+        transactionTimestamp: row.transaction_timestamp,
+        txnType: row.txn_type || null,
+        amount: row.amount != null ? Number(row.amount) : null,
+        classification: row.classification || null,
+        counterParty: row.counter_party || null,
+        narration: row.narration || null,
+        purpose: row.purpose || null,
+        txnMode: row.txn_mode || null,
+        instrument: row.instrument || null,
+        currentBalance: row.current_balance != null ? Number(row.current_balance) : null,
+        categoryName: row.category_name || null
+    }));
+
+    const detailed = analyzeAaSalaryDetailed(transactions, {
+        hintCompanyName: hint.companyName,
+        hintSalaryBracket: hint.salaryBracketRange,
+        customerName: user?.full_name || null,
+        referenceDate: targetBatch.createdAt,
+        includeTransactionVerdicts: true
+    });
+    const verdictByIndex = new Map((detailed.transactionVerdicts || []).map((verdict) => [verdict.index, verdict]));
+    const annotated = transactions.map((txn, index) => {
+        const verdict = verdictByIndex.get(index) || null;
+        return {
+            ...txn,
+            salaryVerdict: verdict
+                ? {
+                    status: verdict.status,
+                    exclusion: verdict.exclusion || null,
+                    payer: verdict.payer || null,
+                    evidenceLevel: verdict.evidenceLevel || null,
+                    candidateStatus: verdict.candidateStatus || null
+                }
+                : null
+        };
+    });
+    const breWillUse = manualSalary
+        ? { source: 'MANUAL_SALARY_SLIP', monthlySalary: manualSalary.monthlySalary, salaryDetectionMode: manualSalary.salaryDetectionMode }
+        : (detailed.salary
+            ? { source: 'ACCOUNT_AGGREGATOR', monthlySalary: detailed.salary.monthlySalary, salaryDetectionMode: detailed.salary.salaryDetectionMode }
+            : null);
+
+    return {
+        ...base,
+        batch: targetBatch,
+        salary: detailed.salary,
+        breWillUse,
+        rejectionReason: detailed.rejectionReason,
+        rejectionMessage: detailed.rejectionReason ? buildSalaryRejectionMessage(detailed.rejectionReason, detailed.dataCoverage) : null,
+        dataCoverage: detailed.dataCoverage,
+        candidates: detailed.candidates,
+        otherRecurringIncome: detailed.otherRecurringIncome,
+        staleSalary: detailed.staleSalary,
+        exclusionCounts: detailed.exclusionCounts,
+        transactions: includeTransactions ? annotated : [],
+        transactionCount: transactions.length
     };
 }
 
@@ -11491,6 +11718,7 @@ const USER_AUTH_PROTECTED_API_PATHS = new Set([
     '/api/loan-journey/mark-disbursed',
     '/api/loan-journey/borrower-signature',
     '/api/admin/recompute-offer-decision',
+    '/api/admin/salary-analysis',
     '/api/face-match/selfie-vs-aadhaar'
 ]);
 
@@ -11784,6 +12012,7 @@ registerEligibilityRoutes(app, {
     buildCamsSalaryProfile,
     ACTIVE_BRE_ENGINE_VERSION,
     getRecentCamsSalarySignal,
+    getUserSalaryHint,
     deriveCrifUnderwritingSignals,
     buildFinncubeUnderwritingSnapshot,
     buildSanctionLetterContent,
@@ -11883,7 +12112,8 @@ registerWebhookRoutes(app, {
     reprocessGeneralWebhookLogIntoCamsProcessedData,
     reprocessAllGeneralWebhookLogsIntoCamsProcessedData,
     logAaEvent,
-    recomputeOfferDecisionFromAaWebhook
+    recomputeOfferDecisionFromAaWebhook,
+    buildAdminSalaryAnalysis
 });
 
 registerBankVerificationRoutes(app, {

@@ -6,12 +6,6 @@
  * - expose the assembled user profile view used by the kiosk flow
  */
 
-const {
-  MAX_SALARY_LOOKBACK_MONTHS,
-  buildMonthlySalaryBreakdown,
-  medianMonthlySalary
-} = require('../businessRules/salaryRuleEngine')
-
 function parseJsonObjectSafely(value) {
   if (!value) return null
   if (typeof value === 'object') return value
@@ -91,11 +85,22 @@ function resolveOfferDecisionSalarySignal(row = {}) {
   const salaryAmount = toPositiveNumber(safeRow.salary_amount ?? safeRow.salaryAmount)
   if (!salaryAmount) return null
 
+  // Only a figure the current engine (or a human) verified, and recently, may be carried forward.
+  // Older audit rows hold single-credit and bracket guesses from the previous engine; reusing
+  // them here would keep those alive after the statement itself no longer supports them.
+  const detectionMode = String(safeRow.salary_detection_mode || safeRow.salaryDetectionMode || '').trim()
+  const verifiedMode = /^AA_\dM_(EMPLOYER_MATCH|SALARY_KEYWORD|COMPANY_PATTERN|FIXED_CREDIT_PATTERN)$/.test(detectionMode)
+    || detectionMode === 'MANUAL_UPLOAD_VERIFIED'
+  const decidedAt = safeRow.created_at || safeRow.decided_at || safeRow.createdAt || null
+  const decidedMs = decidedAt ? new Date(decidedAt).getTime() : NaN
+  const recent = Number.isFinite(decidedMs) && (Date.now() - decidedMs) <= 45 * 24 * 60 * 60 * 1000
+  if (!verifiedMode || !recent) return null
+
   return {
     monthlySalary: salaryAmount,
     totalSalary: salaryAmount,
     salarySource: safeRow.salary_source || safeRow.salarySource || 'ACCOUNT_AGGREGATOR',
-    salaryDetectionMode: safeRow.salary_detection_mode || safeRow.salaryDetectionMode || 'AA_AUDIT_LOG_FALLBACK'
+    salaryDetectionMode: detectionMode
   }
 }
 
@@ -156,154 +161,6 @@ async function upsertUserSalaryHint({
     ]
   )
   return true
-}
-
-async function buildAaSignalFromUserHint({
-  mobile,
-  panNumber,
-  companyName,
-  salaryBracket,
-  queryWebhookDb
-} = {}) {
-  const company = String(companyName || '').trim()
-  const bracketRange = normalizeSalaryBracketRange(salaryBracket)
-  if (!mobile || !company || !bracketRange) return null
-
-  // The declared bracket used to filter credits by amount, which silently dropped
-  // every month that paid less than the applicant claimed — so the figure could
-  // never land below the claimed band no matter how thin the real income was. The
-  // employer name is the salary signal; amount is not. Only the lookback bounds it.
-  const referenceDate = new Date()
-  const lookbackStart = new Date(Date.UTC(
-    referenceDate.getUTCFullYear(),
-    referenceDate.getUTCMonth() - (MAX_SALARY_LOOKBACK_MONTHS - 1),
-    1
-  ))
-
-  const params = [
-    `${mobile}@%`,
-    String(panNumber || '').trim().toUpperCase(),
-    lookbackStart.toISOString().slice(0, 19).replace('T', ' ')
-  ]
-
-  const normalize = (text = '') => String(text || '')
-    .toUpperCase()
-    .replace(/[^A-Z0-9 ]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-  const stopWords = new Set(['PRIVATE', 'PVT', 'LTD', 'LIMITED', 'COMPANY', 'SERVICES', 'SERVICE', 'INDIA'])
-  const companyTokens = normalize(company)
-    .split(' ')
-    .map((token) => token.trim())
-    .filter((token) => token.length >= 3 && !stopWords.has(token))
-
-  const rows = await queryWebhookDb(
-    `SELECT t.transaction_timestamp, t.amount, t.narration, t.counter_party, t.txn_id, t.reference_id
-     FROM cams_processed_transactions t
-     INNER JOIN cams_processed_accounts a ON a.id = t.account_id
-     INNER JOIN cams_processed_data_batches b ON b.id = a.batch_id
-     WHERE t.txn_type = 'CREDIT'
-       AND (b.customer_id LIKE ? OR UPPER(COALESCE(b.pan, '')) = ?)
-       AND t.transaction_timestamp >= ?
-     ORDER BY t.transaction_timestamp DESC, t.id DESC
-     LIMIT 2000`,
-    params
-  )
-
-  if (!rows.length) return null
-
-  const scoredRows = rows
-    .map((item) => {
-      const amount = Number(item.amount || 0)
-      if (!Number.isFinite(amount) || amount <= 0) return null
-
-      const counterParty = normalize(item.counter_party)
-      const narration = normalize(item.narration)
-      const combined = `${counterParty} ${narration}`.trim()
-      if (!combined) return null
-
-      let score = 0
-      for (const token of companyTokens) {
-        if (combined.includes(token)) score += 3
-        else if (token.length >= 5 && combined.includes(token.slice(0, 5))) score += 1
-      }
-      if (combined.includes(normalize(company))) score += 4
-      if (score <= 0) return null
-
-      return { ...item, _score: score }
-    })
-    .filter(Boolean)
-    .sort((a, b) => {
-      if (b._score !== a._score) return b._score - a._score
-      return new Date(b.transaction_timestamp).getTime() - new Date(a.transaction_timestamp).getTime()
-    })
-
-  if (!scoredRows.length) return null
-
-  const seenKeys = new Set()
-  const dedupedRows = scoredRows.filter((item) => {
-    const key = [
-      String(item.txn_id || '').trim(),
-      String(item.reference_id || '').trim(),
-      String(item.transaction_timestamp || '').trim(),
-      String(item.amount || '').trim()
-    ].join('|')
-    if (seenKeys.has(key)) return false
-    seenKeys.add(key)
-    return true
-  })
-  if (!dedupedRows.length) return null
-
-  const amounts = dedupedRows
-    .map((item) => Number(item.amount || 0))
-    .filter((value) => Number.isFinite(value) && value > 0)
-  if (!amounts.length) return null
-
-  const salaryMonthlyBreakdown = buildMonthlySalaryBreakdown(
-    dedupedRows.map((item) => ({
-      transactionDate: item.transaction_timestamp,
-      amount: Number(item.amount || 0)
-    })),
-    referenceDate
-  )
-  const monthlySalary = medianMonthlySalary(salaryMonthlyBreakdown)
-  if (monthlySalary === null || monthlySalary <= 0) return null
-
-  const threeMonthCutoff = new Date(referenceDate)
-  threeMonthCutoff.setUTCMonth(threeMonthCutoff.getUTCMonth() - 3)
-  const creditsInLast3Months = dedupedRows.filter((item) => {
-    const date = item.transaction_timestamp ? new Date(item.transaction_timestamp) : null
-    return date && !Number.isNaN(date.getTime()) && date >= threeMonthCutoff
-  }).length
-
-  const creditDays = dedupedRows.slice(0, 3)
-    .map((item) => {
-      const d = item.transaction_timestamp ? new Date(item.transaction_timestamp) : null
-      return d && !Number.isNaN(d.getTime()) ? d.getUTCDate() : null
-    })
-    .filter((d) => d != null && d >= 1 && d <= 31)
-  const meanSalaryCreditDayOfMonth = creditDays.length > 0
-    ? Math.min(27, Math.round(creditDays.reduce((a, b) => a + b, 0) / creditDays.length)) + 1
-    : null
-
-  return {
-    monthlySalary,
-    totalSalary: monthlySalary,
-    salarySource: 'ACCOUNT_AGGREGATOR',
-    salaryDetectionMode: `AA_USER_HINT_${bracketRange.label}_${MAX_SALARY_LOOKBACK_MONTHS}M`,
-    salaryMonthlyBreakdown,
-    salaryMonthsWithCredit: salaryMonthlyBreakdown.filter((item) => item.hasCredit).length,
-    salaryCreditCountLast3Months: creditsInLast3Months,
-    salaryCreditCountLastWindowMonths: dedupedRows.length,
-    salaryWindowMonths: MAX_SALARY_LOOKBACK_MONTHS,
-    salaryLookbackStart: lookbackStart.toISOString(),
-    latestSalaryAmount: amounts[0] || null,
-    latestSalaryDate: dedupedRows[0]?.transaction_timestamp || null,
-    latestSalaryNarration: dedupedRows[0]?.narration || dedupedRows[0]?.counter_party || null,
-    inferredEmployerName: company,
-    meanSalaryCreditDayOfMonth,
-    confidence: 'MEDIUM'
-  }
 }
 
 function safeNormalizeCurrentOfferDecision(decision = {}, context = {}) {
@@ -1883,43 +1740,25 @@ function registerSupportRoutes(app, deps) {
         // actually been analyzed. Treating hasPushData as equivalent here raced
         // against Processed_Data arriving moments later and produced spurious
         // SALARY_NOT_FOUND declines for users who were in fact eligible.
-        const aaDataArrived = Boolean(aaStatusPayload?.hasFreshProfile || aaStatusPayload?.camsProfile)
+        // One engine for every path: the declared employer / bracket and the customer's own name go
+        // in as hints, and the engine decides from the full statement.
         let aaSignals = null
-        if (aaDataArrived && salaryCompanyName && salaryBracket) {
-          try {
-            const hintSignal = await buildAaSignalFromUserHint({
-              mobile,
-              panNumber: user.pan_number || '',
-              companyName: salaryCompanyName,
-              salaryBracket,
-              queryWebhookDb
-            })
-            if (hintSignal) {
-              aaSignals = {
-                ...(aaSignals || {}),
-                ...hintSignal
-              }
+        try {
+          aaSignals = await getRecentCamsSalarySignal({
+            mobileNumber: mobile,
+            panNumber: user.pan_number || '',
+            latestCamsProfile: latestCamsProfileRaw || latestCamsProfile,
+            queryWebhookDb,
+            getLatestCamsSalaryProfile: async () => latestCamsProfileRaw || latestCamsProfile,
+            parseJsonObject,
+            hint: {
+              companyName: salaryCompanyName || null,
+              salaryBracket: salaryBracket ? normalizeSalaryBracketRange(salaryBracket) : null,
+              customerName: user.full_name || null
             }
-          } catch (error) {
-            console.error('AA user-hint salary lookup error:', error.message)
-          }
-        }
-        if (!aaSignals || Number(aaSignals?.monthlySalary || aaSignals?.totalSalary || 0) <= 0) {
-          try {
-            aaSignals = await getRecentCamsSalarySignal({
-              mobileNumber: mobile,
-              panNumber: user.pan_number || '',
-              latestCamsProfile: latestCamsProfileRaw || latestCamsProfile,
-              queryWebhookDb,
-              getLatestCamsSalaryProfile: async () => latestCamsProfileRaw || latestCamsProfile,
-              parseJsonObject,
-              hint: salaryCompanyName && salaryBracket
-                ? { companyName: salaryCompanyName, salaryBracket: normalizeSalaryBracketRange(salaryBracket) }
-                : null
-            })
-          } catch (error) {
-            console.error('AA salary signal lookup error:', error.message)
-          }
+          })
+        } catch (error) {
+          console.error('AA salary signal lookup error:', error.message)
         }
 
         const offerDecisionSalarySignal = resolveOfferDecisionSalarySignal(latestOfferSalaryRows[0] || null)

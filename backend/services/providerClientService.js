@@ -472,12 +472,16 @@ function createProviderClientService({ fetchImpl, crypto, env = process.env } = 
     return value
   }
 
-  function buildDefaultFinduitConsentWindow(months = 6) {
+  // Consent validity runs forward from now; the statement (data range) runs backwards from now.
+  function buildDefaultFinduitConsentWindow(months = 12) {
     const start = new Date()
     const end = addMonthsPreservingIso(start, months)
+    const dataFrom = addMonthsPreservingIso(start, -months)
     return {
       consentStartDate: start.toISOString(),
-      consentEndDate: end ? end.toISOString() : null
+      consentEndDate: end ? end.toISOString() : null,
+      dataRangeFrom: dataFrom ? dataFrom.toISOString() : null,
+      dataRangeTo: start.toISOString()
     }
   }
 

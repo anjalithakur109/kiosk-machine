@@ -43,7 +43,8 @@ function registerWebhookRoutes(app, deps) {
     reprocessGeneralWebhookLogIntoCamsProcessedData,
     reprocessAllGeneralWebhookLogsIntoCamsProcessedData,
     logAaEvent,
-    recomputeOfferDecisionFromAaWebhook
+    recomputeOfferDecisionFromAaWebhook,
+    buildAdminSalaryAnalysis
   } = deps
 
   const runWebhookBackgroundTask = (taskName, task) => {
@@ -584,6 +585,33 @@ function registerWebhookRoutes(app, deps) {
       return res.json(result)
     } catch (error) {
       console.error('Admin Recompute Offer Decision Error:', error.message)
+      return res.status(500).json({ success: false, message: error.message })
+    }
+  })
+
+  // Read-only admin (kiosk-backend) view of the salary engine for one customer: the same engine,
+  // inputs and batch the BRE uses, plus per-credit verdicts and the full statement, so the admin
+  // panel shows the figure the BRE sees instead of computing its own. Same bearer-token auth as
+  // recompute-offer-decision above.
+  app.post('/api/admin/salary-analysis', async (req, res) => {
+    try {
+      const mobileNumber = String(req.body?.mobileNumber || '').trim()
+      const panNumber = String(req.body?.panNumber || '').trim().toUpperCase()
+      if (!mobileNumber && !panNumber) {
+        return res.status(400).json({ success: false, message: 'mobileNumber or panNumber is required' })
+      }
+      const result = await buildAdminSalaryAnalysis({
+        mobileNumber,
+        panNumber,
+        batchId: req.body?.batchId || null,
+        includeTransactions: req.body?.includeTransactions !== false
+      })
+      if (!result?.success) {
+        return res.status(400).json(result)
+      }
+      return res.json(result)
+    } catch (error) {
+      console.error('Admin Salary Analysis Error:', error.message)
       return res.status(500).json({ success: false, message: error.message })
     }
   })

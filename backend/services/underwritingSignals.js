@@ -7,7 +7,7 @@
  * - expose a stronger set of CRIF-derived underwriting fields
  * - keep heuristics out of route files so the flow stays readable
  */
-const { analyzeAaSalaryTransactions, buildSalaryEvidence } = require('../businessRules/salaryRuleEngine')
+const { analyzeAaSalaryDetailed, SALARY_RECENCY_DAYS } = require('../businessRules/salaryRuleEngine')
 
 const SMALL_CREDIT_LENDER_KEYWORDS = [
   'salary advance',
@@ -347,82 +347,68 @@ function buildAaBounceSignals(transactions = []) {
   }
 }
 
+// The hint carries what the customer declared (employer, bracket) plus what the engine needs to
+// read the statement correctly: their name (self-transfers) and the AA fetch date (recency).
+function buildSalaryEngineOptions(hint = null) {
+  return {
+    hintCompanyName: hint?.companyName || hint?.hintCompanyName || null,
+    hintSalaryBracket: hint?.salaryBracket || hint?.hintSalaryBracket || null,
+    customerName: hint?.customerName || null,
+    referenceDate: hint?.referenceDate || null
+  }
+}
+
 function buildAaCompositeSignal(transactions = [], fallbackProfile = null, hint = null) {
-  const inferredSalary = analyzeAaSalaryTransactions(transactions, {
-    hintCompanyName: hint?.companyName || null,
-    hintSalaryBracket: hint?.salaryBracket || null
-  })
-  const salaryEvidence = buildSalaryEvidence(transactions)
+  const detailed = analyzeAaSalaryDetailed(transactions, buildSalaryEngineOptions(hint))
   const supplementalSignals = buildAaSmallCreditSignals(transactions)
   const bounceSignals = buildAaBounceSignals(transactions)
-  const fallbackSalaryAmount = toNumber(
-    fallbackProfile?.salary_amount
-    ?? fallbackProfile?.salaryAmount
-  )
-  const fallbackSalaryCreditCount = Number(
-    fallbackProfile?.salary_credit_count
-    ?? fallbackProfile?.salaryCreditCount
-    ?? 0
-  )
-  const fallbackSalaryWindowMonths = Number(
-    fallbackProfile?.salary_window_months
-    ?? fallbackProfile?.salaryWindowMonths
-    ?? fallbackSalaryCreditCount
-    ?? 0
-  )
+  const reviewContext = {
+    salaryRejectionReason: detailed.rejectionReason,
+    aaDataCoverage: detailed.dataCoverage,
+    aaSalaryCandidates: detailed.candidates,
+    aaOtherRecurringIncome: detailed.otherRecurringIncome,
+    aaStaleSalary: detailed.staleSalary
+  }
 
-  if (inferredSalary) {
+  if (detailed.salary) {
     return {
-      ...inferredSalary,
+      ...detailed.salary,
+      ...reviewContext,
       ...supplementalSignals,
       ...bounceSignals
     }
   }
 
-  if (fallbackSalaryAmount != null && fallbackSalaryWindowMonths >= 5) {
-    return {
-      monthlySalary: fallbackSalaryAmount,
-      totalSalary: fallbackSalaryAmount,
-      salarySource: 'ACCOUNT_AGGREGATOR',
-      salaryDetectionMode: 'AA_PROFILE_STABLE_5M',
-      salaryCreditCountLast3Months: fallbackSalaryCreditCount,
-      salaryCreditCountLastWindowMonths: fallbackSalaryCreditCount,
-      salaryWindowMonths: 5,
-      matchedMonthCount: null,
-      inferredEmployerName: null,
-      latestSalaryAmount: fallbackProfile.latest_salary_amount == null
-        ? (fallbackProfile.latestSalaryAmount == null ? null : Number(fallbackProfile.latestSalaryAmount))
-        : Number(fallbackProfile.latest_salary_amount),
-      latestSalaryDate: fallbackProfile.latest_salary_date || fallbackProfile.latestSalaryDate || null,
-      latestSalaryNarration: fallbackProfile.latest_salary_narration || fallbackProfile.latestSalaryNarration || null,
-      confidence: 'LOW',
-      ...supplementalSignals,
-      ...bounceSignals
-    }
-  }
-
-  if (fallbackSalaryAmount != null && fallbackSalaryCreditCount >= 3) {
+  // A stored profile is only reused when it was itself a recurring, recent salary — never to
+  // revive a figure from a statement that has since gone stale.
+  const fallbackSalaryAmount = toNumber(fallbackProfile?.salary_amount ?? fallbackProfile?.salaryAmount)
+  const fallbackSalaryCreditCount = Number(fallbackProfile?.salary_credit_count ?? fallbackProfile?.salaryCreditCount ?? 0)
+  const fallbackLatestDate = parseFlexibleDate(fallbackProfile?.latest_salary_date || fallbackProfile?.latestSalaryDate || null)
+  const fallbackIsRecent = fallbackLatestDate
+    ? (Date.now() - fallbackLatestDate.getTime()) / (24 * 60 * 60 * 1000) <= SALARY_RECENCY_DAYS
+    : false
+  if (!transactions.length && fallbackSalaryAmount != null && fallbackSalaryCreditCount >= 2 && fallbackIsRecent) {
     return {
       monthlySalary: fallbackSalaryAmount,
       totalSalary: fallbackSalaryAmount,
       salarySource: 'ACCOUNT_AGGREGATOR',
-      salaryDetectionMode: 'AA_PROFILE_STABLE_3M',
-      salaryCreditCountLast3Months: fallbackSalaryCreditCount,
+      salaryDetectionMode: fallbackProfile.salary_detection_mode || fallbackProfile.salaryDetectionMode || `AA_PROFILE_STABLE_${Math.min(fallbackSalaryCreditCount, 6)}M`,
+      salaryCreditCountLast3Months: Math.min(fallbackSalaryCreditCount, 3),
       salaryCreditCountLastWindowMonths: fallbackSalaryCreditCount,
-      salaryWindowMonths: fallbackSalaryWindowMonths >= 3 ? 3 : fallbackSalaryCreditCount,
-      matchedMonthCount: null,
+      salaryWindowMonths: Number(fallbackProfile.salary_window_months ?? fallbackProfile.salaryWindowMonths ?? fallbackSalaryCreditCount) || fallbackSalaryCreditCount,
+      matchedMonthCount: fallbackSalaryCreditCount,
       inferredEmployerName: null,
-      latestSalaryAmount: fallbackProfile.latest_salary_amount == null
-        ? (fallbackProfile.latestSalaryAmount == null ? null : Number(fallbackProfile.latestSalaryAmount))
-        : Number(fallbackProfile.latest_salary_amount),
+      latestSalaryAmount: toNumber(fallbackProfile.latest_salary_amount ?? fallbackProfile.latestSalaryAmount),
       latestSalaryDate: fallbackProfile.latest_salary_date || fallbackProfile.latestSalaryDate || null,
       latestSalaryNarration: fallbackProfile.latest_salary_narration || fallbackProfile.latestSalaryNarration || null,
       confidence: 'LOW',
+      ...reviewContext,
       ...supplementalSignals,
       ...bounceSignals
     }
   }
 
+  const strongest = detailed.candidates.find((candidate) => candidate.evidenceLevel !== 'NAMED_SOURCE') || detailed.staleSalary || null
   return {
     monthlySalary: null,
     totalSalary: null,
@@ -432,12 +418,13 @@ function buildAaCompositeSignal(transactions = [], fallbackProfile = null, hint 
     salaryCreditCountLastWindowMonths: 0,
     salaryWindowMonths: 0,
     matchedMonthCount: 0,
-    inferredEmployerName: salaryEvidence?.inferredEmployerName || null,
-    latestSalaryAmount: salaryEvidence?.latestSalaryLikeAmount || null,
-    latestSalaryDate: salaryEvidence?.latestSalaryLikeDate || null,
-    latestSalaryNarration: salaryEvidence?.latestSalaryLikeNarration || null,
-    salaryLikeCreditCount: Number(salaryEvidence?.salaryLikeCreditCount || 0),
+    inferredEmployerName: strongest?.payer || null,
+    latestSalaryAmount: strongest?.events?.[0]?.amount ?? null,
+    latestSalaryDate: strongest?.latestDate || null,
+    latestSalaryNarration: strongest?.events?.[0]?.narration || null,
+    salaryLikeCreditCount: strongest ? Number(strongest.eventCount || 0) : 0,
     confidence: 'LOW',
+    ...reviewContext,
     ...supplementalSignals,
     ...bounceSignals
   }
@@ -460,12 +447,14 @@ async function getRawProcessedDataSalarySignal({
     if (normalizedPan) searchTerms.push(normalizedPan)
     if (!searchTerms.length) return null
 
-    const identityWhere = `(${searchTerms.map(() => 'payload LIKE ?').join(' OR ')})`
-    const identityParams = searchTerms.map((term) => `%${term}%`)
+    // Match the webhook's own customer id / PAN, not any payload that happens to contain the digits
+    // (another customer's narration can carry this mobile number).
+    const identityWhere = `(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.customerId')) LIKE ? OR (? <> '' AND UPPER(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.pan'))) = ?))`
+    const identityParams = [normalizedMobile ? `${normalizedMobile}@%` : '__none__@%', normalizedPan, normalizedPan]
     const sources = [
       {
         label: 'general_webhook_logs_processed',
-        sql: `SELECT id, payload, event_type
+        sql: `SELECT id, payload, event_type, created_at
               FROM general_webhook_logs
               WHERE (
                   event_type = 'Processed_Data'
@@ -479,7 +468,7 @@ async function getRawProcessedDataSalarySignal({
       },
       {
         label: 'general_webhook_logs_push',
-        sql: `SELECT id, payload, event_type
+        sql: `SELECT id, payload, event_type, created_at
               FROM general_webhook_logs
               WHERE (
                   event_type = 'Push_Data'
@@ -507,7 +496,10 @@ async function getRawProcessedDataSalarySignal({
         if (!payload || typeof payload !== 'object') continue
 
         const transactions = normalizeCamsTransactionsFromPayload(payload)
-        const signal = buildAaCompositeSignal(transactions, null, hint)
+        const signal = buildAaCompositeSignal(transactions, null, {
+          ...(hint || {}),
+          referenceDate: hint?.referenceDate || row.created_at || null
+        })
         if (
           signal.monthlySalary != null
           || signal.averageEligibleAaCreditsLast6Months != null
@@ -565,15 +557,18 @@ async function getRecentCamsSalarySignal({
 
     if (batchId) {
       try {
+        // The whole statement, not the newest N rows: a heavy UPI user can push 1,000 rows in ten
+        // weeks, which used to hide every salary credit older than that.
         const rows = await queryWebhookDb(
-          `SELECT t.transaction_timestamp, t.txn_type, t.amount, t.classification, t.counter_party, t.narration, t.purpose
+          `SELECT t.transaction_timestamp, t.txn_type, t.amount, t.classification, t.counter_party, t.narration,
+                  t.purpose, t.txn_mode, t.instrument
            FROM cams_processed_transactions t
            INNER JOIN cams_processed_accounts a ON a.id = t.account_id
            WHERE a.batch_id = ?
-           ORDER BY t.transaction_timestamp DESC, t.id DESC
-           LIMIT 1000`,
+           ORDER BY t.transaction_timestamp DESC, t.id DESC`,
           [batchId]
         )
+        const batchRows = await queryWebhookDb('SELECT created_at FROM cams_processed_data_batches WHERE id = ? LIMIT 1', [batchId])
 
         const transactions = (rows || []).map((row) => ({
           transactionTimestamp: row.transaction_timestamp || null,
@@ -582,11 +577,18 @@ async function getRecentCamsSalarySignal({
           classification: row.classification || null,
           counterParty: row.counter_party || null,
           narration: row.narration || null,
-          purpose: row.purpose || null
+          purpose: row.purpose || null,
+          txnMode: row.txn_mode || null,
+          instrument: row.instrument || null
         }))
-        const inferredFromBatch = buildAaCompositeSignal(transactions, null, hint)
+        const inferredFromBatch = buildAaCompositeSignal(transactions, null, {
+          ...(hint || {}),
+          referenceDate: hint?.referenceDate || batchRows?.[0]?.created_at || profile?.created_at || null
+        })
 
-        if (inferredFromBatch?.monthlySalary != null || inferredFromBatch?.averageEligibleAaCreditsLast6Months != null) {
+        // With the statement in hand the answer is final, whether or not a salary was found;
+        // waiting or re-reading the raw webhook cannot change it.
+        if (transactions.length) {
           return inferredFromBatch
         }
       } catch (error) {

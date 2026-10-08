@@ -4405,7 +4405,7 @@ function LoanApplication() {
                 pan: panNumber || undefined,
                 fetchType: 'PERIODIC',
                 consent: 'Y',
-                months: 5,
+                months: 12,
                 frequencyUnit: 'MONTH',
                 frequencyValue: 1,
                 redirectUrl: `${window.location.origin}/apply-loan`

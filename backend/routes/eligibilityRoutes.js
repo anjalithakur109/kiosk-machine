@@ -40,6 +40,7 @@ function registerEligibilityRoutes(app, deps) {
     buildCamsSalaryProfile,
     ACTIVE_BRE_ENGINE_VERSION,
     getRecentCamsSalarySignal,
+    getUserSalaryHint,
     deriveCrifUnderwritingSignals,
     buildFinncubeUnderwritingSnapshot,
     findActiveBrePass,
@@ -275,8 +276,10 @@ function registerEligibilityRoutes(app, deps) {
         buildCamsProcessedDataModel,
         buildCamsSalaryProfile
       })
+      const salaryMobile = String(mobile || panData.mobile_number || panData.mobile || '').trim()
+      const salaryHint = typeof getUserSalaryHint === 'function' ? await getUserSalaryHint(salaryMobile) : {}
       const aaSignals = await getRecentCamsSalarySignal({
-        mobileNumber: String(mobile || panData.mobile_number || panData.mobile || '').trim(),
+        mobileNumber: salaryMobile,
         panNumber,
         latestCamsProfile,
         queryWebhookDb,
@@ -285,7 +288,11 @@ function registerEligibilityRoutes(app, deps) {
         buildCamsProcessedDataModel,
         buildCamsSalaryProfile,
         waitForMs: 45000,
-        pollIntervalMs: 1500
+        pollIntervalMs: 1500,
+        hint: {
+          ...(salaryHint || {}),
+          customerName: String(panData?.fullname || panData?.full_name || panData?.name || '').trim() || null
+        }
       })
       const crifSignals = deriveCrifUnderwritingSignals(breInput)
       const underwritingSnapshot = buildFinncubeUnderwritingSnapshot({

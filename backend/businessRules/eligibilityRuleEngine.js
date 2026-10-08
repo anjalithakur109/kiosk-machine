@@ -864,7 +864,7 @@ function deriveIncomeValidationStatus(snapshot = {}) {
       scoreEvaluationStatus,
       incomeValidationStatus: 'AA_SALARY_NOT_DETECTED',
       needsManualSalaryAccountReview: false,
-      manualSalaryAccountMessage: null,
+      manualSalaryAccountMessage: buildSalaryRejectionMessage(snapshot.salaryRejectionReason, snapshot.aaDataCoverage),
       fallbackFromAaToCrif: false
     }
   }
@@ -888,8 +888,35 @@ function deriveIncomeValidationStatus(snapshot = {}) {
     scoreEvaluationStatus,
     incomeValidationStatus: 'AA_SALARY_NOT_DETECTED',
     needsManualSalaryAccountReview: false,
-    manualSalaryAccountMessage: null,
+    manualSalaryAccountMessage: buildSalaryRejectionMessage(snapshot.salaryRejectionReason, snapshot.aaDataCoverage),
     fallbackFromAaToCrif: false
+  }
+}
+
+// Customer / reviewer-facing explanation for the salary engine's rejection reason.
+function buildSalaryRejectionMessage(reason, coverage = null) {
+  const newest = coverage?.newestTransaction ? String(coverage.newestTransaction).slice(0, 10) : null
+  switch (String(reason || '').trim()) {
+    case 'AA_DATA_STALE':
+      return `The linked bank account has no recent transactions${newest ? ` (last one on ${newest})` : ''}. Please link the account where your salary is credited.`
+    case 'SALARY_STALE':
+      return 'Salary credits were found but stopped more than 45 days ago. Please link the account where your current salary is credited.'
+    case 'INSUFFICIENT_SALARY_MONTHS':
+      return 'Only one salary credit was found. At least two consecutive monthly salary credits are required.'
+    case 'INCOME_OUTSIDE_DECLARED_BRACKET':
+      return 'The recurring credits found do not match the declared salary range and could not be attributed to an employer.'
+    case 'ONLY_UPI_CREDITS':
+      return 'Only UPI credits were found in this account. Salary must be received by bank transfer (NEFT/IMPS/ACH) to be verified.'
+    case 'NO_IDENTIFIABLE_PAYER':
+      return 'The credits in this account could not be attributed to an employer. Please link the account where your salary is credited.'
+    case 'NO_LARGE_CREDITS':
+      return 'No salary-sized credits were found in this account. Please link the account where your salary is credited.'
+    case 'NO_TRANSACTIONS':
+      return 'No bank transactions were received for this account.'
+    case '':
+      return null
+    default:
+      return 'No salary credits could be verified in the linked bank account. Please link the account where your salary is credited.'
   }
 }
 
@@ -911,6 +938,13 @@ function buildFinncubeUnderwritingSnapshot({ creditReport = {}, reqBody = {}, ex
       : null,
     inferredEmployerName: reqBody.inferredEmployerName ?? extra.inferredEmployerName ?? null,
     latestSalaryNarration: reqBody.latestSalaryNarration ?? extra.latestSalaryNarration ?? null,
+    // Why the salary engine found nothing (AA_DATA_STALE, SALARY_STALE, ONLY_UPI_CREDITS, ...) and
+    // what the statement covered, so a reviewer sees the cause, not just a missing figure.
+    salaryRejectionReason: extra.salaryRejectionReason ?? null,
+    salaryConfidence: extra.confidence ?? null,
+    aaDataCoverage: extra.aaDataCoverage ?? null,
+    aaStaleSalary: extra.aaStaleSalary ?? null,
+    aaOtherRecurringIncome: Array.isArray(extra.aaOtherRecurringIncome) ? extra.aaOtherRecurringIncome : null,
     settlementLast3Months: toNumber(reqBody.settlementLast3Months ?? extra.settlementLast3Months),
     defaultLast3Months: toNumber(reqBody.defaultLast3Months ?? extra.defaultLast3Months),
     overdueAmountLast3Months: toNumber(reqBody.overdueAmountLast3Months ?? extra.overdueAmountLast3Months),
@@ -1002,6 +1036,7 @@ module.exports = {
   ENGINE_VERSIONS,
   FINNCUBE_RULE_SCHEMA_V2,
   buildFinncubeUnderwritingSnapshot,
+  buildSalaryRejectionMessage,
   deriveIncomeValidationStatus,
   evaluateEligibilityDecision,
   evaluateFinncubeV2,

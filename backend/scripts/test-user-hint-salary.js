@@ -5,7 +5,7 @@ const {
   medianMonthlySalary
 } = require('../businessRules/salaryRuleEngine')
 
-assert.strictEqual(MAX_SALARY_LOOKBACK_MONTHS, 5, 'salary lookback is a 5-month window')
+assert.strictEqual(MAX_SALARY_LOOKBACK_MONTHS, 6, 'salary lookback is a 6-month window')
 
 const referenceDate = new Date('2026-08-18T00:00:00Z')
 
@@ -25,10 +25,10 @@ const employerCredits = [
 
 const breakdown = buildMonthlySalaryBreakdown(employerCredits, referenceDate)
 
-assert.strictEqual(breakdown.length, 5, 'breakdown covers exactly the lookback window')
+assert.strictEqual(breakdown.length, 6, 'breakdown covers exactly the lookback window')
 assert.deepStrictEqual(
   breakdown.map((item) => item.month),
-  ['2026-08', '2026-07', '2026-06', '2026-05', '2026-04'],
+  ['2026-08', '2026-07', '2026-06', '2026-05', '2026-04', '2026-03'],
   'months run newest first across the window'
 )
 
@@ -46,14 +46,14 @@ assert.strictEqual(
 
 // Nothing outside the window leaks in.
 assert.ok(
-  !breakdown.some((item) => ['2026-03', '2026-02', '2025-11'].includes(item.month)),
+  !breakdown.some((item) => ['2026-02', '2025-11'].includes(item.month)),
   'months beyond the lookback are excluded entirely'
 )
 
 assert.strictEqual(
   medianMonthlySalary(breakdown),
-  9831,
-  'median of the five monthly totals, so one strong month cannot carry the figure'
+  11125.5,
+  'median of the six monthly totals, so one strong month cannot carry the figure'
 )
 
 // The old derivation averaged the top three individual credits regardless of date,

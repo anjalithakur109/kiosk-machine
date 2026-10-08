@@ -214,28 +214,23 @@ function registerMoneyoneRoutes(app, deps) {
           providerPayload.Fetchtype ||
           FINDUIT_CONSENT_DEFAULT_FETCH_TYPE
         ).trim().toUpperCase() || 'PERIODIC'
+        // Every customer is asked for the full default window (12 months). A client may ask for
+        // more, never for less.
         const requestedMonths = Math.max(
-          1,
+          FINDUIT_CONSENT_DEFAULT_MONTHS,
           Number(
             providerPayload.months ||
             providerPayload.consentMonths ||
             providerPayload.lookbackMonths ||
-            FINDUIT_CONSENT_DEFAULT_MONTHS
-          ) || FINDUIT_CONSENT_DEFAULT_MONTHS
+            0
+          ) || 0
         )
         const defaultConsentWindow = buildDefaultFinduitConsentWindow(requestedMonths)
-        const consentStartDate = String(
-          providerPayload.consentStartDate ||
-          providerPayload.fromDate ||
-          defaultConsentWindow.consentStartDate ||
-          ''
-        ).trim() || null
-        const consentEndDate = String(
-          providerPayload.consentEndDate ||
-          providerPayload.toDate ||
-          defaultConsentWindow.consentEndDate ||
-          ''
-        ).trim() || null
+        const consentStartDate = defaultConsentWindow.consentStartDate
+        const consentEndDate = defaultConsentWindow.consentEndDate
+        // The statement itself is requested backwards from today, the consent validity forwards.
+        const dataRangeFrom = defaultConsentWindow.dataRangeFrom
+        const dataRangeTo = defaultConsentWindow.dataRangeTo
         const requestedFrequencyUnit = String(
           providerPayload.frequencyUnit ||
           providerPayload.FrequencyUnit ||
@@ -305,8 +300,8 @@ function registerMoneyoneRoutes(app, deps) {
           Fetchtype: requestedFetchType,
           consentStartDate,
           consentEndDate,
-          fromDate: consentStartDate,
-          toDate: consentEndDate,
+          fromDate: dataRangeFrom,
+          toDate: dataRangeTo,
           months: requestedMonths,
           frequencyUnit: requestedFrequencyUnit,
           frequencyValue: requestedFrequencyValue,

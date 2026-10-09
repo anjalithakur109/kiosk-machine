@@ -66,6 +66,22 @@ export function clearUserSession() {
     localStorage.removeItem('user');
     localStorage.removeItem('token');
     localStorage.removeItem('loan_application_saved_state');
+    localStorage.removeItem('kiosk_customer_reference1');
+    localStorage.removeItem('kiosk_customer_reference2');
+    localStorage.removeItem('kiosk_company_name');
+    localStorage.removeItem('kiosk_salary_bracket');
+    try {
+        Object.keys(localStorage).forEach((key) => {
+            if (
+                key.startsWith('kiosk_customer_reference') ||
+                key.startsWith('kiosk_company_name') ||
+                key.startsWith('kiosk_salary_bracket')
+            ) {
+                localStorage.removeItem(key);
+            }
+        });
+    } catch (_error) {}
+    userDataResponseCache.clear();
     sessionStorage.clear();
 }
 

@@ -782,16 +782,20 @@ function Dashboard() {
     const [repaymentLockModal, setRepaymentLockModal] = useState({ show: false, message: '' });
     const [showSalaryHintModal, setShowSalaryHintModal] = useState(false);
     const [showLowSalaryIneligibleModal, setShowLowSalaryIneligibleModal] = useState(false);
+    const activeUserMobile = String(user.mobile || '').replace(/\D/g, '').slice(-10);
+
     const [selectedCompanyName, setSelectedCompanyName] = useState(() => {
         try {
-            return localStorage.getItem('kiosk_company_name') || '';
+            if (!activeUserMobile) return '';
+            return localStorage.getItem(`kiosk_company_name_${activeUserMobile}`) || '';
         } catch {
             return '';
         }
     });
     const [companySearchQuery, setCompanySearchQuery] = useState(() => {
         try {
-            return localStorage.getItem('kiosk_company_name') || '';
+            if (!activeUserMobile) return '';
+            return localStorage.getItem(`kiosk_company_name_${activeUserMobile}`) || '';
         } catch {
             return '';
         }
@@ -799,14 +803,16 @@ function Dashboard() {
     const [showCompanySuggestions, setShowCompanySuggestions] = useState(false);
     const [selectedSalaryBracket, setSelectedSalaryBracket] = useState(() => {
         try {
-            return localStorage.getItem('kiosk_salary_bracket') || '';
+            if (!activeUserMobile) return '';
+            return localStorage.getItem(`kiosk_salary_bracket_${activeUserMobile}`) || '';
         } catch {
             return '';
         }
     });
     const [reference1, setReference1] = useState(() => {
         try {
-            const saved = JSON.parse(localStorage.getItem('kiosk_customer_reference1') || '{}');
+            if (!activeUserMobile) return { name: '', mobile: '', relation: 'Father' };
+            const saved = JSON.parse(localStorage.getItem(`kiosk_customer_reference1_${activeUserMobile}`) || '{}');
             return {
                 name: saved.name || '',
                 mobile: saved.mobile || '',
@@ -818,7 +824,8 @@ function Dashboard() {
     });
     const [reference2, setReference2] = useState(() => {
         try {
-            const saved = JSON.parse(localStorage.getItem('kiosk_customer_reference2') || '{}');
+            if (!activeUserMobile) return { name: '', mobile: '', relation: 'Mother' };
+            const saved = JSON.parse(localStorage.getItem(`kiosk_customer_reference2_${activeUserMobile}`) || '{}');
             return {
                 name: saved.name || '',
                 mobile: saved.mobile || '',
@@ -873,6 +880,15 @@ function Dashboard() {
     useEffect(() => {
         const userMobile = String(user.mobile || '').replace(/\D/g, '').slice(-10);
         if (!userMobile || userMobile.length < 10) return;
+
+        // Clean up any legacy un-scoped localStorage keys
+        try {
+            localStorage.removeItem('kiosk_customer_reference1');
+            localStorage.removeItem('kiosk_customer_reference2');
+            localStorage.removeItem('kiosk_company_name');
+            localStorage.removeItem('kiosk_salary_bracket');
+        } catch {}
+
         fetch(`${getApiBaseUrl()}/api/user-reference-hints?mobile=${encodeURIComponent(userMobile)}`, {
             headers: buildAuthHeaders()
         })
@@ -880,25 +896,57 @@ function Dashboard() {
             .then((data) => {
                 if (data?.success) {
                     if (data.reference1 && (data.reference1.name || data.reference1.mobile)) {
-                        setReference1((prev) => ({
-                            name: prev.name || data.reference1.name || '',
-                            mobile: prev.mobile || data.reference1.mobile || '',
-                            relation: prev.relation || data.reference1.relation || 'Father'
-                        }));
+                        setReference1({
+                            name: data.reference1.name || '',
+                            mobile: data.reference1.mobile || '',
+                            relation: data.reference1.relation || 'Father'
+                        });
+                    } else {
+                        try {
+                            const saved = JSON.parse(localStorage.getItem(`kiosk_customer_reference1_${userMobile}`) || '{}');
+                            setReference1({
+                                name: saved.name || '',
+                                mobile: saved.mobile || '',
+                                relation: saved.relation || 'Father'
+                            });
+                        } catch {
+                            setReference1({ name: '', mobile: '', relation: 'Father' });
+                        }
                     }
+
                     if (data.reference2 && (data.reference2.name || data.reference2.mobile)) {
-                        setReference2((prev) => ({
-                            name: prev.name || data.reference2.name || '',
-                            mobile: prev.mobile || data.reference2.mobile || '',
-                            relation: prev.relation || data.reference2.relation || 'Mother'
-                        }));
+                        setReference2({
+                            name: data.reference2.name || '',
+                            mobile: data.reference2.mobile || '',
+                            relation: data.reference2.relation || 'Mother'
+                        });
+                    } else {
+                        try {
+                            const saved = JSON.parse(localStorage.getItem(`kiosk_customer_reference2_${userMobile}`) || '{}');
+                            setReference2({
+                                name: saved.name || '',
+                                mobile: saved.mobile || '',
+                                relation: saved.relation || 'Mother'
+                            });
+                        } catch {
+                            setReference2({ name: '', mobile: '', relation: 'Mother' });
+                        }
                     }
+
                     if (data.companyName) {
-                        setSelectedCompanyName((prev) => prev || data.companyName);
-                        setCompanySearchQuery((prev) => prev || data.companyName);
+                        setSelectedCompanyName(data.companyName);
+                        setCompanySearchQuery(data.companyName);
+                    } else {
+                        const savedComp = localStorage.getItem(`kiosk_company_name_${userMobile}`) || '';
+                        setSelectedCompanyName(savedComp);
+                        setCompanySearchQuery(savedComp);
                     }
+
                     if (data.salaryBracket) {
-                        setSelectedSalaryBracket((prev) => prev || data.salaryBracket);
+                        setSelectedSalaryBracket(data.salaryBracket);
+                    } else {
+                        const savedSal = localStorage.getItem(`kiosk_salary_bracket_${userMobile}`) || '';
+                        setSelectedSalaryBracket(savedSal);
                     }
                 }
             })
@@ -1456,11 +1504,17 @@ function Dashboard() {
         };
 
         try {
-            localStorage.setItem('kiosk_company_name', resolvedCompanyName);
-            localStorage.setItem('kiosk_salary_bracket', selectedSalaryBracket);
-            localStorage.setItem('kiosk_customer_reference1', JSON.stringify(cleanedRef1));
-            localStorage.setItem('kiosk_customer_reference2', JSON.stringify(cleanedRef2));
-        } catch (e) {}
+            if (userMobile) {
+                localStorage.setItem(`kiosk_company_name_${userMobile}`, resolvedCompanyName);
+                localStorage.setItem(`kiosk_salary_bracket_${userMobile}`, selectedSalaryBracket);
+                localStorage.setItem(`kiosk_customer_reference1_${userMobile}`, JSON.stringify(cleanedRef1));
+                localStorage.setItem(`kiosk_customer_reference2_${userMobile}`, JSON.stringify(cleanedRef2));
+            }
+            localStorage.removeItem('kiosk_company_name');
+            localStorage.removeItem('kiosk_salary_bracket');
+            localStorage.removeItem('kiosk_customer_reference1');
+            localStorage.removeItem('kiosk_customer_reference2');
+        } catch (_e) {}
 
         fetch(`${getApiBaseUrl()}/api/user-reference-hints`, {
             method: 'POST',
@@ -1490,9 +1544,7 @@ function Dashboard() {
     };
 
     const confirmLogout = useCallback(() => {
-        localStorage.removeItem('user');
-        localStorage.removeItem('token');
-        sessionStorage.clear();
+        clearUserSession();
         navigate('/login', { replace: true });
     }, [navigate]);
 

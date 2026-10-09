@@ -1,5 +1,6 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
+import { clearUserSession } from './authSession';
 
 const INACTIVITY_LIMIT = 10 * 60 * 1000; // 10 minutes in milliseconds, matches backend USER_SESSION_INACTIVITY_MINUTES
 const LAST_ACTIVITY_KEY = 'kiosk_last_activity_at';
@@ -35,9 +36,7 @@ const SessionManager = () => {
             localStorage.removeItem(LAST_ACTIVITY_KEY);
         } catch (_error) {
         }
-        localStorage.removeItem('user');
-        localStorage.removeItem('token');
-        sessionStorage.clear();
+        clearUserSession();
         navigate('/login', { replace: true });
     }, [navigate]);
 

@@ -1529,19 +1529,25 @@ function LoanApplication() {
     const [reference1, setReference1] = useState(() => {
         const fromLoc = location.state?.reference1;
         if (fromLoc && (fromLoc.name || fromLoc.mobile)) return fromLoc;
-        try {
-            const saved = JSON.parse(localStorage.getItem('kiosk_customer_reference1') || '{}');
-            if (saved.name || saved.mobile) return saved;
-        } catch {}
+        const userMob = String(storedUserSnapshot.mobile_number || storedUserSnapshot.phone_number || '').replace(/\D/g, '').slice(-10);
+        if (userMob) {
+            try {
+                const saved = JSON.parse(localStorage.getItem(`kiosk_customer_reference1_${userMob}`) || '{}');
+                if (saved.name || saved.mobile) return saved;
+            } catch {}
+        }
         return { name: '', mobile: '', relation: 'Father' };
     });
     const [reference2, setReference2] = useState(() => {
         const fromLoc = location.state?.reference2;
         if (fromLoc && (fromLoc.name || fromLoc.mobile)) return fromLoc;
-        try {
-            const saved = JSON.parse(localStorage.getItem('kiosk_customer_reference2') || '{}');
-            if (saved.name || saved.mobile) return saved;
-        } catch {}
+        const userMob = String(storedUserSnapshot.mobile_number || storedUserSnapshot.phone_number || '').replace(/\D/g, '').slice(-10);
+        if (userMob) {
+            try {
+                const saved = JSON.parse(localStorage.getItem(`kiosk_customer_reference2_${userMob}`) || '{}');
+                if (saved.name || saved.mobile) return saved;
+            } catch {}
+        }
         return { name: '', mobile: '', relation: 'Mother' };
     });
     const [pendingDisbursalVoucher, setPendingDisbursalVoucher] = useState(null);

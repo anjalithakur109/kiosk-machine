@@ -722,6 +722,35 @@ function registerSupportRoutes(app, deps) {
     }
   }
 
+  const authorizeCustomerMobile = (req, res, mobile) => {
+    const accessToken = extractBearerToken(req.headers.authorization)
+    if (!accessToken) {
+      res.status(401).json({ success: false, message: 'Missing bearer token' })
+      return false
+    }
+
+    const tokenVerification = verifyUserAccessToken(accessToken)
+    if (!tokenVerification.valid) {
+      res.status(401).json({
+        success: false,
+        message: tokenVerification.message || 'Invalid bearer token',
+        code: tokenVerification.code || 'TOKEN_INVALID'
+      })
+      return false
+    }
+
+    if (String(tokenVerification.payload.mobile || '').trim() !== String(mobile || '').trim()) {
+      res.status(403).json({
+        success: false,
+        message: 'Access token mobile does not match requested mobile',
+        code: 'TOKEN_MOBILE_MISMATCH'
+      })
+      return false
+    }
+
+    return true
+  }
+
   const buildRenderedSanctionLetterHtml = (row) => {
     if (!row || typeof buildSanctionLetterContent !== 'function') return null
 
@@ -1054,6 +1083,7 @@ function registerSupportRoutes(app, deps) {
   app.post('/api/user-reference-hints', async (req, res) => {
     const { mobile, userId, reference1, reference2, companyName, salaryBracket } = req.body || {}
     if (!mobile) return res.status(400).json({ success: false, message: 'Mobile is required' })
+    if (!authorizeCustomerMobile(req, res, mobile)) return
     const ref1Name = String(reference1?.name || '').trim()
     const ref1Mob = String(reference1?.mobile || reference1?.number || '').replace(/\D/g, '').slice(-10)
     const ref1Rel = String(reference1?.relation || 'Father').trim()
@@ -1118,6 +1148,7 @@ function registerSupportRoutes(app, deps) {
   app.post('/api/user-salary-hints', async (req, res) => {
     const { mobile, userId, companyName, salaryBracket, sourceContext } = req.body || {}
     if (!mobile) return res.status(400).json({ success: false, message: 'Mobile is required' })
+    if (!authorizeCustomerMobile(req, res, mobile)) return
     try {
       const saved = await upsertUserSalaryHint({
         db,
@@ -1136,6 +1167,7 @@ function registerSupportRoutes(app, deps) {
   app.get('/api/user-reference-hints', async (req, res) => {
     const { mobile } = req.query
     if (!mobile) return res.status(400).json({ success: false, message: 'Mobile is required' })
+    if (!authorizeCustomerMobile(req, res, mobile)) return
     try {
       const [refRows, salRows] = await Promise.all([
         db.query(

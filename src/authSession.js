@@ -3,6 +3,12 @@ import { getApiBaseUrl } from './apiBaseUrl';
 const USER_DATA_CACHE_TTL_MS = 15000;
 const userDataResponseCache = new Map();
 const userDataRequestInflight = new Map();
+const LEGACY_CUSTOMER_PREFILL_KEYS = [
+    'kiosk_company_name',
+    'kiosk_salary_bracket',
+    'kiosk_customer_reference1',
+    'kiosk_customer_reference2'
+];
 
 const buildUserDataCacheKey = (mobile, options = {}) => {
     const normalizedMobile = String(mobile || '').trim();
@@ -66,17 +72,11 @@ export function clearUserSession() {
     localStorage.removeItem('user');
     localStorage.removeItem('token');
     localStorage.removeItem('loan_application_saved_state');
-    localStorage.removeItem('kiosk_customer_reference1');
-    localStorage.removeItem('kiosk_customer_reference2');
-    localStorage.removeItem('kiosk_company_name');
-    localStorage.removeItem('kiosk_salary_bracket');
+    LEGACY_CUSTOMER_PREFILL_KEYS.forEach((key) => localStorage.removeItem(key));
+    // Earlier builds stored these per customer (kiosk_company_name_<mobile>, ...); clear those too.
     try {
         Object.keys(localStorage).forEach((key) => {
-            if (
-                key.startsWith('kiosk_customer_reference') ||
-                key.startsWith('kiosk_company_name') ||
-                key.startsWith('kiosk_salary_bracket')
-            ) {
+            if (LEGACY_CUSTOMER_PREFILL_KEYS.some((prefix) => key.startsWith(prefix))) {
                 localStorage.removeItem(key);
             }
         });

@@ -1740,6 +1740,7 @@ function registerSupportRoutes(app, deps) {
         // actually been analyzed. Treating hasPushData as equivalent here raced
         // against Processed_Data arriving moments later and produced spurious
         // SALARY_NOT_FOUND declines for users who were in fact eligible.
+        const aaDataArrived = Boolean(aaStatusPayload?.hasFreshProfile || aaStatusPayload?.camsProfile)
         // One engine for every path: the declared employer / bracket and the customer's own name go
         // in as hints, and the engine decides from the full statement.
         let aaSignals = null

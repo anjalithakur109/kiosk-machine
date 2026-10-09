@@ -11,7 +11,7 @@
 
 const crypto = require('crypto')
 const { namesMatch } = require('../services/identityNameMatch')
-const { checkAadhaarIdentity } = require('../services/aadhaarIdentityGuard')
+const { checkAadhaarIdentity, panAadhaarMatches } = require('../services/aadhaarIdentityGuard')
 const { createLoanLedgerService, computeReducingBalanceOutstanding } = require('../services/loanLedgerService')
 const { createBankTransferService } = require('../services/bankTransferService')
 
@@ -2939,18 +2939,20 @@ function registerLoanRoutes(app, deps) {
         return res.status(409).json({ success: false, code: aadhaarIdentity.code, message: aadhaarIdentity.message })
       }
 
-      const panAadhaarDigits = String(panDetails?.aadhaar_number || '').replace(/\D/g, '')
-      const panAadhaarLast4 = panAadhaarDigits.length >= 4 ? panAadhaarDigits.slice(-4) : ''
+      // Same rule as the guard above, on the PAN row found by PAN number: only the last 2 real digits
+      // of the masked Aadhaar are compared. Stripping the X's and keeping "the last 4" turned the
+      // "12XXXXXXXX34" mask into "1234" and blocked genuine customers.
+      const panMaskedAadhaar = String(panDetails?.aadhaar_number || '').trim()
       const eAadhaarLast4 = String(eAadhaarRow.aadhaar_last4 || '').replace(/\D/g, '')
-      if (panAadhaarLast4 && eAadhaarLast4 && panAadhaarLast4 !== eAadhaarLast4) {
-        console.warn('[LOAN_INITIATE] PAN-linked Aadhaar last4 mismatch', { userId: userIdentity?.id, panAadhaarLast4, eAadhaarLast4 })
+      if (!panAadhaarMatches(panMaskedAadhaar, eAadhaarLast4)) {
+        console.warn('[LOAN_INITIATE] PAN-linked Aadhaar last2 mismatch', { userId: userIdentity?.id, panMaskedAadhaar, eAadhaarLast4 })
         return res.status(409).json({
           success: false,
           message: 'The Aadhaar linked to your PAN does not match the verified Aadhaar. Please use the Aadhaar linked to your PAN.'
         })
       }
-      if (!panAadhaarLast4) {
-        console.warn('[LOAN_INITIATE] PAN-linked Aadhaar unavailable; skipping last4 check', { userId: userIdentity?.id, pan: identityPan || null })
+      if (!/\d{2}$/.test(panMaskedAadhaar)) {
+        console.warn('[LOAN_INITIATE] PAN-linked Aadhaar unavailable; skipping last2 check', { userId: userIdentity?.id, pan: identityPan || null })
       }
 
       // Reasons this loan must be cleared by a reviewer before it can be disbursed.

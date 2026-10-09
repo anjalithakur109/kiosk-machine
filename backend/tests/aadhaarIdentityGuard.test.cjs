@@ -1,10 +1,12 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');
 const {panAadhaarMatches,checkAadhaarIdentity}=require('../services/aadhaarIdentityGuard');
 
-test('PAN-linked Aadhaar comparison uses only the real trailing digits',()=>{
+test('PAN-linked Aadhaar comparison uses only the last 2 real digits',()=>{
  assert.equal(panAadhaarMatches('XXXXXXXX6897','6897'),true);
+ assert.equal(panAadhaarMatches('XXXXXXXX6897','1297'),true);
  assert.equal(panAadhaarMatches('XXXXXXXX6897','3871'),false);
  assert.equal(panAadhaarMatches('86XXXXXXXX59','9959'),true);
+ assert.equal(panAadhaarMatches('86XXXXXXXX59','8659'),true);
  assert.equal(panAadhaarMatches('84XXXXXXXX13','3871'),false);
  assert.equal(panAadhaarMatches(null,'3871'),true);
  assert.equal(panAadhaarMatches('XXXXXXXXXXXX','3871'),true);

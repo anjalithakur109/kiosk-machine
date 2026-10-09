@@ -3,8 +3,8 @@
  * another account.
  *
  * 1. PAN mismatch: the PAN API returns the PAN-linked Aadhaar masked either as "XXXXXXXX1234"
- *    (last 4 digits real) or "12XXXXXXXX34" (only the last 2 real). Those trailing digits must
- *    match the e-Aadhaar's last 4.
+ *    (last 4 digits real) or "12XXXXXXXX34" (only the last 2 real). Only the last 2 digits are
+ *    compared with the e-Aadhaar, so both formats are judged the same way.
  * 2. Reuse: an e-Aadhaar with the same last 4, DOB and name already verified on a different
  *    mobile number that also has a loan or a different PAN is the same Aadhaar backing a second
  *    account. Abandoned attempts on another mobile (no PAN, no loan) don't count, so a genuine
@@ -23,17 +23,19 @@ const MESSAGES = {
 
 const lastTenDigits = (value) => String(value || '').replace(/\D/g, '').slice(-10)
 
-// Real digits at the end of the PAN API's masked Aadhaar, capped at 4. Empty when unusable.
+// The last 2 real digits of the PAN API's masked Aadhaar. Empty when the mask ends in X's.
 const panAadhaarTail = (maskedAadhaar) => {
   const tail = (String(maskedAadhaar || '').match(/(\d+)$/) || [])[1] || ''
-  return tail.length >= 2 ? tail.slice(-4) : ''
+  return tail.length >= 2 ? tail.slice(-2) : ''
 }
 
+// Only the last 2 digits are compared: that is all the "12XXXXXXXX34" mask exposes, and judging
+// the "XXXXXXXX1234" mask by the same 2 digits keeps the rule identical for every customer.
 const panAadhaarMatches = (maskedAadhaar, aadhaarLast4) => {
   const tail = panAadhaarTail(maskedAadhaar)
-  const last4 = String(aadhaarLast4 || '').replace(/\D/g, '')
-  if (!tail || last4.length !== 4) return true
-  return last4.endsWith(tail)
+  const digits = String(aadhaarLast4 || '').replace(/\D/g, '')
+  if (!tail || digits.length < 2) return true
+  return digits.endsWith(tail)
 }
 
 async function checkAadhaarIdentity(db, { userId, mobile, aadhaarLast4, aadhaarName, aadhaarDob }) {

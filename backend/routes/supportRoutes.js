@@ -6,6 +6,8 @@
  * - expose the assembled user profile view used by the kiosk flow
  */
 
+const { buildSalaryRejectionMessage } = require('../businessRules/eligibilityRuleEngine')
+
 function parseJsonObjectSafely(value) {
   if (!value) return null
   if (typeof value === 'object') return value
@@ -527,9 +529,9 @@ function buildAaPendingCurrentOfferDecision({ sourceContext = 'unknown', aaSigna
   const latestSalaryLikeAmount = Number(aaSignals?.latestSalaryAmount || 0)
   const latestSalaryNarration = String(aaSignals?.latestSalaryNarration || '').trim()
   const hasPartialSalaryEvidence = salaryLikeCreditCount > 0
-  const processingMessage = 'Your bank data is being verified. This usually takes a few seconds.'
+  const processingMessage = 'Your bank statement is being checked. This usually takes 1-2 minutes.'
   const salaryEvidenceSummary = hasPartialSalaryEvidence
-    ? `${salaryLikeCreditCount} salary-like AA credit${salaryLikeCreditCount === 1 ? '' : 's'} detected${latestSalaryLikeAmount > 0 ? `, latest Rs.${latestSalaryLikeAmount.toLocaleString('en-IN')}` : ''}${latestSalaryNarration ? ` (${latestSalaryNarration})` : ''}. At least 3 salary credits are required for final offer.`
+    ? `${salaryLikeCreditCount} salary-like AA credit${salaryLikeCreditCount === 1 ? '' : 's'} detected${latestSalaryLikeAmount > 0 ? `, latest Rs.${latestSalaryLikeAmount.toLocaleString('en-IN')}` : ''}${latestSalaryNarration ? ` (${latestSalaryNarration})` : ''}. At least 2 consecutive monthly salary credits are required for the final offer.`
     : null
   const reason = salaryEvidenceSummary || 'Waiting for AA data before final offer'
   const explanation = salaryEvidenceSummary || processingMessage
@@ -558,8 +560,26 @@ function buildAaPendingCurrentOfferDecision({ sourceContext = 'unknown', aaSigna
   }
 }
 
-function buildAaSalaryNotFoundDecision({ sourceContext = 'unknown' } = {}) {
-  const reason = 'Salary could not be detected in the account data shared via Account Aggregator.'
+// Reviewer-facing titles for the salary engine's rejection reasons (customer copy lives in the
+// kiosk frontend, bilingual, keyed by the same codes).
+const SALARY_REJECTION_TITLES = {
+  AA_DATA_STALE: 'Linked account has no recent activity',
+  SALARY_STALE: 'Salary credits stopped',
+  INSUFFICIENT_SALARY_MONTHS: 'Salary history too short',
+  INCOME_OUTSIDE_DECLARED_BRACKET: 'Income does not match the declared range',
+  ONLY_UPI_CREDITS: 'Only UPI credits found',
+  NO_IDENTIFIABLE_PAYER: 'Employer could not be identified',
+  NO_LARGE_CREDITS: 'No salary-sized credits found',
+  NO_TRANSACTIONS: 'No bank transactions received'
+}
+
+function buildAaSalaryNotFoundDecision({ sourceContext = 'unknown', aaSignals = null } = {}) {
+  const genericReason = 'Salary could not be detected in the account data shared via Account Aggregator.'
+  // Why the engine found nothing (ONLY_UPI_CREDITS, SALARY_STALE, ...) so the customer sees the
+  // cause and the next step instead of a bare "salary not found".
+  const salaryRejectionReason = String(aaSignals?.salaryRejectionReason || '').trim().toUpperCase() || null
+  const salaryRejectionMessage = buildSalaryRejectionMessage(salaryRejectionReason, aaSignals?.aaDataCoverage || null) || null
+  const reason = salaryRejectionMessage || genericReason
   return {
     approved: false,
     isEligible: false,
@@ -569,10 +589,13 @@ function buildAaSalaryNotFoundDecision({ sourceContext = 'unknown' } = {}) {
     ruleCode: 'SALARY_NOT_FOUND',
     reason,
     displayReason: reason,
-    decisionExplanationTitle: 'Salary not found',
+    decisionExplanationTitle: SALARY_REJECTION_TITLES[salaryRejectionReason] || 'Salary not found',
     decisionExplanation: reason,
     decisionMethod: 'AA_SALARY_NOT_FOUND',
-    decisionSignalSummary: `AA data received but no salary detected for ${sourceContext}.`,
+    decisionSignalSummary: `AA data received but no salary detected for ${sourceContext}${salaryRejectionReason ? ` (${salaryRejectionReason})` : ''}.`,
+    salaryRejectionReason,
+    salaryRejectionMessage,
+    aaNewestTransactionDate: aaSignals?.aaDataCoverage?.newestTransaction || null,
     segmentCode: null,
     productCode: null,
     pricing: null,
@@ -1867,7 +1890,7 @@ function registerSupportRoutes(app, deps) {
             aaUpdatedAt: aaStatusPayload?.updatedAt || null
           })
           if (aaDataArrived && aaIngestSettled) {
-            rawCurrentOfferDecision = buildAaSalaryNotFoundDecision({ sourceContext: 'user_data_current_offer' })
+            rawCurrentOfferDecision = buildAaSalaryNotFoundDecision({ sourceContext: 'user_data_current_offer', aaSignals: resolvedAaSignals })
           } else {
             if (aaDataArrived) {
               logAaEvent?.('AA_SALARY_NOT_FOUND_HELD', {
@@ -1995,6 +2018,15 @@ function registerSupportRoutes(app, deps) {
               decisionMethod: currentOfferDecision?.decisionMethod || null,
               decisionSignalSummary: currentOfferDecision?.decisionSignalSummary || null,
               manualSalaryAccountMessage: currentOfferDecision?.manualSalaryAccountMessage || null,
+              // Cause of a missing salary and the figures behind a thin one, for the kiosk's guidance card.
+              salaryRejectionReason: currentOfferDecision?.salaryRejectionReason || resolvedAaSignals?.salaryRejectionReason || null,
+              salaryRejectionMessage: currentOfferDecision?.salaryRejectionMessage
+                || currentOfferDecision?.manualSalaryAccountMessage
+                || (resolvedAaSignals?.salaryRejectionReason
+                  ? buildSalaryRejectionMessage(resolvedAaSignals.salaryRejectionReason, resolvedAaSignals?.aaDataCoverage || null)
+                  : null),
+              salaryCreditCountLast3Months: resolvedAaSignals?.salaryCreditCountLast3Months ?? null,
+              aaNewestTransactionDate: resolvedAaSignals?.aaDataCoverage?.newestTransaction || null,
               fallbackFromAaToCrif: Boolean(currentOfferDecision?.fallbackFromAaToCrif),
               pricing: currentOfferDecision?.pricing || null,
               maxTenureDays: currentOfferDecision?.maxTenureDays || null

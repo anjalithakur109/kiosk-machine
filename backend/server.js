@@ -11719,6 +11719,8 @@ const USER_AUTH_PROTECTED_API_PATHS = new Set([
     '/api/loan-journey/borrower-signature',
     '/api/admin/recompute-offer-decision',
     '/api/admin/salary-analysis',
+    '/api/salary-slip/status',
+    '/api/salary-slip/upload',
     '/api/face-match/selfie-vs-aadhaar'
 ]);
 

@@ -16,6 +16,7 @@ import { getLocalizedName } from './nameLocalization';
 import SupportRequestForm from './SupportRequestForm';
 import { FullPageLoader, useRouteEntryLoader } from './navigationLoader';
 import { COMPANY_NAME_OPTIONS } from './companyNameOptions';
+import { AaProgressCard, SalaryGuidanceCard, SalarySlipUploadModal, fetchSalarySlipStatus } from './salaryGuidance';
 
 const formatCurrentOfferReason = (offer) => {
     const explanation = String(offer?.decisionExplanationTitle || offer?.decisionExplanation || '').trim();
@@ -617,6 +618,8 @@ function Dashboard() {
             currentOfferRuleCode: String(storedUser.current_offer?.ruleCode || '').trim().toUpperCase(),
             brePassApplied: Boolean(storedUser.current_offer?.brePassApplied),
             currentOfferReason: formatCurrentOfferReason(storedUser.current_offer),
+            currentOffer: storedUser.current_offer || null,
+            aaStatusRaw: storedUser.aa_status || null,
             aaStatusStatus: String(storedUser.aa_status?.status || '').trim().toUpperCase(),
             aaStatusPhase: String(storedUser.aa_status?.phase || '').trim().toUpperCase(),
             profilePic: storedUser.profile_pic_url || null,
@@ -681,6 +684,8 @@ function Dashboard() {
                     currentOfferRuleCode: String(mergedUser.current_offer?.ruleCode || '').trim().toUpperCase(),
                     brePassApplied: Boolean(mergedUser.current_offer?.brePassApplied),
                     currentOfferReason: formatCurrentOfferReason(mergedUser.current_offer),
+                    currentOffer: mergedUser.current_offer || prev.currentOffer || null,
+                    aaStatusRaw: mergedUser.aa_status || prev.aaStatusRaw || null,
                     aaStatusStatus: String(mergedUser.aa_status?.status || prev.aaStatusStatus || '').trim().toUpperCase(),
                     aaStatusPhase: String(mergedUser.aa_status?.phase || prev.aaStatusPhase || '').trim().toUpperCase(),
                     aadhaarLast4: mergedUser.aadhaar_last4 || null,
@@ -757,6 +762,16 @@ function Dashboard() {
         user.mobile
     ]);
 
+    useEffect(() => {
+        const userMobile = String(user.mobile || '').replace(/\D/g, '').slice(-10);
+        if (!userMobile || userMobile.length < 10) return undefined;
+        let cancelled = false;
+        fetchSalarySlipStatus(userMobile)
+            .then((status) => { if (!cancelled && status) setSalarySlipStatus(status); })
+            .catch(() => {});
+        return () => { cancelled = true; };
+    }, [user.mobile]);
+
     const [activeTab, setActiveTab] = useState(() => {
         const requestedTab = String(location.state?.tab || '').trim();
         return requestedTab || 'dashboard';
@@ -781,6 +796,13 @@ function Dashboard() {
     const [showSupportModal, setShowSupportModal] = useState(false);
     const [repaymentLockModal, setRepaymentLockModal] = useState({ show: false, message: '' });
     const [showSalaryHintModal, setShowSalaryHintModal] = useState(false);
+    const [showSalarySlipModal, setShowSalarySlipModal] = useState(false);
+    const [salarySlipStatus, setSalarySlipStatus] = useState(null);
+    const [aaPendingSince, setAaPendingSince] = useState(null);
+    const [aaManualRefreshing, setAaManualRefreshing] = useState(false);
+    // Set by the guidance card's "link another bank account" button; carried into /apply-loan so the
+    // Account Aggregator step starts a fresh consent instead of reusing today's profile.
+    const restartAaRequestedRef = useRef(false);
     const [showLowSalaryIneligibleModal, setShowLowSalaryIneligibleModal] = useState(false);
     const [selectedCompanyName, setSelectedCompanyName] = useState('');
     const [companySearchQuery, setCompanySearchQuery] = useState('');
@@ -1005,6 +1027,24 @@ function Dashboard() {
         || latestLoanJourney?.loanId
     );
     const hasCurrentOffer = Number(user.currentOfferAmount || 0) > 0 && user.currentOfferEligible;
+    const isAaOfferPending = Boolean(user.mobile && user.mobile !== '--')
+        && !user.currentOfferEligible
+        && (['PENDING', 'CONSENT_ACTIVE', 'DATA_PENDING'].includes(String(user.aaStatusPhase || '')) || String(user.aaStatusStatus || '') === 'PENDING')
+        && (String(user.currentOfferDecisionStatus || '') === 'PENDING' || String(user.currentOfferRuleCode || '') === 'AA_PENDING');
+    const showOfferGuidance = !user.currentOfferEligible
+        && !isAaOfferPending
+        && Boolean(user.currentOfferRuleCode || user.currentOfferDecisionStatus);
+    useEffect(() => {
+        setAaPendingSince((prev) => (isAaOfferPending ? (prev || Date.now()) : null));
+    }, [isAaOfferPending]);
+    const handleAaManualRefresh = async () => {
+        setAaManualRefreshing(true);
+        try {
+            await refreshDashboardUserData();
+        } finally {
+            setAaManualRefreshing(false);
+        }
+    };
     const displayedJourneyEntryAmount = DASHBOARD_PREVIEW_OFFER_AMOUNT;
     const displayedCongratsAmount = DASHBOARD_PREVIEW_OFFER_AMOUNT;
     const journeyCompletionStorageKey = getJourneyCompletionStorageKey(user.mobile);
@@ -1327,6 +1367,7 @@ function Dashboard() {
             navigate('/apply-loan', {
                 state: {
                     requestedAmount: displayedCongratsAmount,
+                    restartAa: restartAaRequestedRef.current,
                     resumeLoanJourney: hasPendingLoanJourney ? resumeLoanJourneyId : '',
                     salaryCompanyName: '',
                     salaryBracket: ''
@@ -1440,6 +1481,7 @@ function Dashboard() {
         navigate('/apply-loan', {
             state: {
                 requestedAmount: displayedCongratsAmount,
+                restartAa: restartAaRequestedRef.current,
                 resumeLoanJourney: hasPendingLoanJourney ? resumeLoanJourneyId : '',
                 salaryCompanyName: resolvedCompanyName,
                 salaryBracket: selectedSalaryBracket,
@@ -1447,6 +1489,11 @@ function Dashboard() {
                 reference2: cleanedRef2
             }
         });
+    };
+
+    const handleLinkAnotherAccount = () => {
+        restartAaRequestedRef.current = true;
+        handleApplyLoan();
     };
 
     const confirmLogout = useCallback(() => {
@@ -1666,7 +1713,25 @@ function Dashboard() {
                                         <div className="hero-pill">KYC Status: Verified</div>
                                     </div>
                                 </section>
-
+                                {isAaOfferPending && (
+                                    <AaProgressCard
+                                        aaPhase={user.aaStatusPhase}
+                                        isHindi={isHindi}
+                                        startedAt={aaPendingSince}
+                                        onRefresh={handleAaManualRefresh}
+                                        refreshing={aaManualRefreshing}
+                                    />
+                                )}
+                                {showOfferGuidance && (
+                                    <SalaryGuidanceCard
+                                        offer={user.currentOffer}
+                                        fallbackReason={user.currentOfferReason}
+                                        isHindi={isHindi}
+                                        slipStatus={salarySlipStatus}
+                                        onLinkAccount={handleLinkAnotherAccount}
+                                        onUploadSlip={() => setShowSalarySlipModal(true)}
+                                    />
+                                )}
                             </section>
 
                             <section className="dashboard-summary-bar">
@@ -2532,6 +2597,16 @@ function Dashboard() {
                 </div>
             )}
 
+            <SalarySlipUploadModal
+                open={showSalarySlipModal}
+                mobile={String(user.mobile || '')}
+                isHindi={isHindi}
+                onClose={() => setShowSalarySlipModal(false)}
+                onUploaded={(status) => {
+                    setSalarySlipStatus(status);
+                    if (status?.status === 'VERIFIED') refreshDashboardUserData();
+                }}
+            />
             {/* Congratulations Modal */}
             {showCongrats && (
                 <div className="popup-overlay">

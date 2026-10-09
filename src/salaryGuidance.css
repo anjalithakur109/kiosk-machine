@@ -1,0 +1,280 @@
+/* Salary guidance, AA progress and salary-slip upload (shared by Dashboard and LoanApplication). */
+
+.sg-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 24px;
+    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.05);
+    padding: 22px 24px;
+    text-align: left;
+}
+
+.sg-card--action {
+    border-color: #fdba74;
+    background: linear-gradient(180deg, #fff7ed 0%, #ffffff 70%);
+}
+
+.sg-card--pending {
+    border-color: #bfdbfe;
+    background: linear-gradient(180deg, #eff6ff 0%, #ffffff 70%);
+}
+
+.sg-card--compact {
+    padding: 16px 18px;
+    border-radius: 16px;
+    box-shadow: none;
+    margin: 14px 0 6px;
+}
+
+.sg-kicker {
+    margin: 0 0 6px;
+    color: #94a3b8;
+    font-size: 0.76rem;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.sg-title {
+    margin: 0 0 8px;
+    color: #0f172a;
+    font-size: 1.15rem;
+    line-height: 1.3;
+}
+
+.sg-card--compact .sg-title {
+    font-size: 1.02rem;
+}
+
+.sg-body {
+    margin: 0 0 14px;
+    color: #475569;
+    font-size: 0.95rem;
+    line-height: 1.6;
+}
+
+.sg-body--success {
+    color: #166534;
+}
+
+.sg-status {
+    margin: 0 0 14px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: #ecfdf5;
+    border: 1px solid #a7f3d0;
+    color: #065f46;
+    font-size: 0.9rem;
+    font-weight: 600;
+}
+
+.sg-note {
+    margin: 10px 0 0;
+    color: #94a3b8;
+    font-size: 0.82rem;
+}
+
+.sg-error {
+    margin: 0 0 12px;
+    color: #b91c1c;
+    font-size: 0.9rem;
+    font-weight: 600;
+}
+
+.sg-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.sg-actions--inline {
+    align-items: center;
+}
+
+.sg-timer {
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+    color: #1d4ed8;
+    padding: 8px 12px;
+    border-radius: 999px;
+    background: #dbeafe;
+}
+
+.sg-btn {
+    min-height: 46px;
+    padding: 10px 18px;
+    border-radius: 12px;
+    border: none;
+    font-size: 0.95rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.sg-btn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.sg-btn--primary {
+    background: linear-gradient(135deg, #f97316 0%, #ea580c 100%);
+    color: #ffffff;
+}
+
+.sg-btn--primary:not(:disabled):hover {
+    transform: translateY(-1px);
+    box-shadow: 0 6px 14px rgba(234, 88, 12, 0.3);
+}
+
+.sg-btn--secondary {
+    background: #ffffff;
+    color: #0f172a;
+    border: 1px solid #cbd5e1;
+}
+
+.sg-btn--secondary:not(:disabled):hover {
+    border-color: #94a3b8;
+}
+
+.sg-steps {
+    list-style: none;
+    margin: 0 0 14px;
+    padding: 0;
+    display: grid;
+    gap: 8px;
+}
+
+.sg-step {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: #94a3b8;
+    font-size: 0.95rem;
+}
+
+.sg-step-dot {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.8rem;
+    font-weight: 800;
+    background: #f1f5f9;
+    color: #94a3b8;
+    flex: 0 0 auto;
+}
+
+.sg-step--done {
+    color: #166534;
+}
+
+.sg-step--done .sg-step-dot {
+    background: #dcfce7;
+    color: #166534;
+}
+
+.sg-step--active {
+    color: #1e3a8a;
+    font-weight: 700;
+}
+
+.sg-step--active .sg-step-dot {
+    background: #2563eb;
+    color: #ffffff;
+    box-shadow: 0 0 0 4px #dbeafe;
+    animation: sg-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes sg-pulse {
+    0%, 100% { box-shadow: 0 0 0 4px #dbeafe; }
+    50% { box-shadow: 0 0 0 8px rgba(219, 234, 254, 0.5); }
+}
+
+.sg-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.6);
+    backdrop-filter: blur(6px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    z-index: 13000;
+}
+
+.sg-modal {
+    background: #ffffff;
+    border-radius: 24px;
+    padding: 26px 28px;
+    width: min(520px, 100%);
+    max-height: calc(100dvh - 32px);
+    overflow-y: auto;
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
+    text-align: left;
+}
+
+.sg-modal .sg-actions {
+    justify-content: flex-end;
+}
+
+.sg-file {
+    display: block;
+    margin: 0 0 14px;
+    padding: 18px;
+    border: 2px dashed #cbd5e1;
+    border-radius: 14px;
+    background: #f8fafc;
+    cursor: pointer;
+    text-align: center;
+}
+
+.sg-file input {
+    display: none;
+}
+
+.sg-file-label {
+    color: #0f172a;
+    font-weight: 700;
+    word-break: break-all;
+}
+
+.sg-field {
+    display: grid;
+    gap: 6px;
+    margin: 0 0 14px;
+    color: #1e293b;
+    font-weight: 600;
+}
+
+.sg-field input {
+    min-height: 46px;
+    border-radius: 10px;
+    border: 1px solid #cbd5e1;
+    padding: 0 12px;
+    font-size: 1rem;
+    color: #0f172a;
+}
+
+.rejection-thankyou-card--guided {
+    max-width: 640px;
+    width: calc(100vw - 32px);
+}
+
+.rejection-thankyou-card__note {
+    margin: 12px 0 0;
+    color: #94a3b8;
+    font-size: 0.82rem;
+}
+
+@media (max-width: 640px) {
+    .sg-card {
+        padding: 18px;
+        border-radius: 18px;
+    }
+
+    .sg-actions .sg-btn {
+        flex: 1 1 100%;
+    }
+}

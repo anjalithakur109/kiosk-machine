@@ -8,6 +8,7 @@ import { useLanguage } from './languageContext';
 import { getLocalizedName } from './nameLocalization';
 import { isKioskBridgeAvailable, launchExternalJourneyInKioskWrapper } from './kioskBridge';
 import { FullPageLoader, useRouteEntryLoader } from './navigationLoader';
+import { SalaryGuidanceCard, SalarySlipUploadModal } from './salaryGuidance';
 
 const PROCESSING_FEE_RATE = 0.10;
 const GST_ON_FEE_RATE = 0.18;
@@ -660,6 +661,9 @@ const getJourneyCompletionStorageKey = (mobile) => {
     return normalizedMobile ? `${JOURNEY_COMPLETION_STORAGE_PREFIX}${normalizedMobile}` : '';
 };
 const LOAN_JOURNEY_FORCE_FRESH_START_KEY = 'loan_journey_force_fresh_start';
+// A declined customer gets a minute on the rejection screen to act (link another account,
+// upload a salary slip) before the kiosk session closes itself.
+const REJECTION_SCREEN_AUTO_LOGOUT_MS = 60000;
 const markLoanJourneyForceFreshStart = () => {
     try {
         localStorage.setItem(LOAN_JOURNEY_FORCE_FRESH_START_KEY, '1');
@@ -1564,6 +1568,11 @@ function LoanApplication() {
     const [moneyOneState, setMoneyOneState] = useState(DEFAULT_MONEYONE_STATE);
     const [isProgressHydrated, setIsProgressHydrated] = useState(false);
     const forceFreshStartRef = useRef(consumeLoanJourneyForceFreshStart());
+    // "Link another bank account": start a fresh AA consent even though today's profile exists, and
+    // keep the old (declined) decision from ending the session until the new statement has arrived.
+    const restartAaRequested = Boolean(location.state?.restartAa);
+    const aaRestartRef = useRef({ active: restartAaRequested, startedAt: restartAaRequested ? Date.now() : 0, stepApplied: false });
+    const [showSalarySlipModal, setShowSalarySlipModal] = useState(false);
     const autoSaveTimeoutRef = useRef(null);
     const lastAutoSavedSnapshotRef = useRef('');
     const currentOfferAmountSource = fetchedData?.currentOffer?.offeredAmount ?? fetchedData?.currentOffer?.amount ?? 0;
@@ -1991,7 +2000,7 @@ function LoanApplication() {
                     polling: false,
                     fetchingData: false
                 };
-                const resetStaleAaSession = shouldResetStaleAaSession({
+                const resetStaleAaSession = aaRestartRef.current.active || shouldResetStaleAaSession({
                     aaStatus: savedAaStatus,
                     camsProfile: sanitizedFetchedData?.camsProfile || null,
                     moneyOneState: hydratedMoneyOneState
@@ -2425,8 +2434,40 @@ function LoanApplication() {
                     window.location.replace('/login');
                 }
             }, 250);
-        }, 4000);
+        }, REJECTION_SCREEN_AUTO_LOGOUT_MS);
     }, [clearSalaryNotFoundLogoutTimer, navigate]);
+    const beginAaRestart = useCallback(() => {
+        clearSalaryNotFoundLogoutTimer();
+        aaRestartRef.current = { active: true, startedAt: aaRestartRef.current.startedAt || Date.now(), stepApplied: true };
+        if (moneyOnePollRef.current) {
+            window.clearInterval(moneyOnePollRef.current);
+            moneyOnePollRef.current = null;
+        }
+        moneyOneAutoFetchRef.current = '';
+        setMoneyOneState({ ...DEFAULT_MONEYONE_STATE });
+        setAaWaiting({ active: false, countdown: 60, timedOut: false });
+        setRejectionThankYou(false);
+        setRejectionReason('');
+        setLoading(false);
+        setSelectedAmount(0);
+        setSelectedTenure(clampLoanTenureDays(MAX_LOAN_TENURE_DAYS));
+        setStep(2);
+    }, [clearSalaryNotFoundLogoutTimer]);
+    useEffect(() => {
+        if (!aaRestartRef.current.active || aaRestartRef.current.stepApplied || !fetchedData) return;
+        aaRestartRef.current.stepApplied = true;
+        beginAaRestart();
+    }, [fetchedData, beginAaRestart]);
+    const openSalarySlipUploadFromRejection = () => {
+        clearSalaryNotFoundLogoutTimer();
+        setShowSalarySlipModal(true);
+    };
+    const handleSalarySlipUploaded = (status) => {
+        if (status?.status !== 'VERIFIED') return;
+        setRejectionThankYou(false);
+        setRejectionReason('');
+        refreshUserData({ withLoading: true });
+    };
     useEffect(() => {
         if (fetchDetailsCountdown > 0 || !isBlockingFetchVisible) return;
         if (aaFetchRetryCountRef.current < 1) {
@@ -3450,6 +3491,10 @@ function LoanApplication() {
                     })
                     : null;
                 const nextCurrentOffer = nextFetchedData.currentOffer || null;
+                if (aaRestartRef.current.active) {
+                    const profileCreatedMs = new Date(nextFetchedData?.camsProfile?.createdAt || 0).getTime();
+                    if (profileCreatedMs > aaRestartRef.current.startedAt) aaRestartRef.current.active = false;
+                }
                 setFetchedData(isDemoUserPayload
                     ? {
                         ...nextFetchedData,
@@ -3499,7 +3544,7 @@ function LoanApplication() {
                     || moneyOneState.accountFetchComplete
                     || moneyOneState.accountFetchBlocked
                     || Boolean(moneyOneState.consentId);
-                if (nextCurrentOffer && !nextCurrentOfferApproved && !nextCurrentOfferPendingAa && shouldForceDeclinedOfferExit && !priorCurrentOfferApproved) {
+                if (nextCurrentOffer && !nextCurrentOfferApproved && !nextCurrentOfferPendingAa && shouldForceDeclinedOfferExit && !priorCurrentOfferApproved && !aaRestartRef.current.active) {
                     clearPersistedLoanApplicationState();
                     const completionKey = getJourneyCompletionStorageKey(mobile);
                     if (completionKey) {
@@ -3832,8 +3877,13 @@ function LoanApplication() {
                 aaStatus: data.aaStatus || prev?.aaStatus || null,
                 camsProfile: data.camsProfile || prev?.camsProfile || null
             }));
+            if (aaRestartRef.current.active) {
+                const profileCreatedMs = new Date(data.camsProfile?.createdAt || 0).getTime();
+                if (profileCreatedMs > aaRestartRef.current.startedAt) aaRestartRef.current.active = false;
+            }
 
-            const resetStaleAaSession = shouldResetStaleAaSession({
+            const restartAwaitingNewConsent = aaRestartRef.current.active && !moneyOneState.consentHandle && !moneyOneState.connecting;
+            const resetStaleAaSession = restartAwaitingNewConsent || shouldResetStaleAaSession({
                 aaStatus: data.aaStatus || null,
                 camsProfile: data.camsProfile || null,
                 moneyOneState: {
@@ -4357,7 +4407,7 @@ function LoanApplication() {
         const aaHandle = String(moneyOneConfig.aaHandle || DEFAULT_MONEYONE_AA_HANDLE).trim() || DEFAULT_MONEYONE_AA_HANDLE;
         const useKioskJourneyWindow = isKioskBridgeAvailable();
 
-        if (hasFreshAaProfile) {
+        if (hasFreshAaProfile && !aaRestartRef.current.active) {
             showPopup("Today's Account Aggregator details are already available. Bank AA is verified.", "success");
             return;
         }
@@ -6165,7 +6215,7 @@ function LoanApplication() {
                 {/* Rejection Thank You Screen */}
                 {rejectionThankYou && (
                     <div className="rejection-thankyou-overlay">
-                        <div className="rejection-thankyou-card">
+                        <div className="rejection-thankyou-card rejection-thankyou-card--guided">
                             <div className="rejection-thankyou-icon">
                                 <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
                                     <circle cx="32" cy="32" r="30" stroke="#f97316" strokeWidth="3" fill="#fff7ed" />
@@ -6174,22 +6224,35 @@ function LoanApplication() {
                                     <path d="M24 36l8 6 8-6" stroke="#fff" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                                 </svg>
                             </div>
-                            <h3 className="rejection-thankyou-card__title">Thanks for Applying!</h3>
+                            <h3 className="rejection-thankyou-card__title">{isHindi ? 'आवेदन के लिए धन्यवाद!' : 'Thanks for Applying!'}</h3>
                             <p className="rejection-thankyou-card__subtitle">
-                                Thanks for applying with <strong>Finncube</strong>.<br />
-                                Our team will reach out to you soon.
+                                {isHindi
+                                    ? <>अभी <strong>Finncube</strong> से ऑफर तैयार नहीं हो पाया। नीचे देखें कि क्यों, और आगे क्या किया जा सकता है।</>
+                                    : <>We could not prepare a <strong>Finncube</strong> offer right now. Here is why, and what you can do next.</>}
                             </p>
-                            {rejectionReason && (
-                                <p className="rejection-thankyou-card__reason">
-                                    {rejectionReason}
-                                </p>
-                            )}
-                            <div className="rejection-thankyou-card__dots">
-                                <span></span><span></span><span></span>
-                            </div>
+                            <SalaryGuidanceCard
+                                offer={fetchedData?.currentOffer}
+                                fallbackReason={rejectionReason}
+                                isHindi={isHindi}
+                                compact
+                                onLinkAccount={beginAaRestart}
+                                onUploadSlip={openSalarySlipUploadFromRejection}
+                            />
+                            <p className="rejection-thankyou-card__note">
+                                {isHindi
+                                    ? 'कुछ न करने पर यह सेशन 60 सेकंड में अपने आप बंद हो जाएगा।'
+                                    : 'This session will close by itself in 60 seconds if nothing is done.'}
+                            </p>
                         </div>
                     </div>
                 )}
+                <SalarySlipUploadModal
+                    open={showSalarySlipModal}
+                    mobile={String(fetchedData?.mobile || '')}
+                    isHindi={isHindi}
+                    onClose={() => setShowSalarySlipModal(false)}
+                    onUploaded={handleSalarySlipUploaded}
+                />
                 {/* Custom Popup Modal */}
                 {popup.show && (
                     <div
@@ -6470,7 +6533,8 @@ function LoanApplication() {
                         <form className="bank-form" onSubmit={handleBankDetailsSubmit} noValidate>
                             <div className="moneyone-panel">
                                 {(() => {
-                                    const aaVerifiedToday = hasStrictAaVerified;
+                                    const aaRestartActive = aaRestartRef.current.active;
+                                    const aaVerifiedToday = hasStrictAaVerified && !aaRestartActive;
                                     const aaTrackingStartMs = moneyOneState.consentStartedAt
                                         ? new Date(moneyOneState.consentStartedAt).getTime()
                                         : 0;
@@ -6478,16 +6542,16 @@ function LoanApplication() {
                                         ? Math.max(0, Math.floor((aaTrackerNow - aaTrackingStartMs) / 1000))
                                         : 0;
                                     const aaStatusView = getAaStatusViewModel({
-                                        aaStatus: fetchedData?.aaStatus,
-                                        hasFreshAaProfile,
+                                        aaStatus: aaRestartActive ? null : fetchedData?.aaStatus,
+                                        hasFreshAaProfile: hasFreshAaProfile && !aaRestartActive,
                                         moneyOneState,
                                         trackingElapsedSeconds
                                     });
-                                    const aaPhase = String(fetchedData?.aaStatus?.phase || '').trim().toUpperCase();
+                                    const aaPhase = aaRestartActive ? '' : String(fetchedData?.aaStatus?.phase || '').trim().toUpperCase();
                                     const hasReusableConsentLink = Boolean(moneyOneState.redirectUrl);
                                     const hasPendingConsentSession = Boolean(moneyOneState.consentHandle || moneyOneState.consentId);
                                     const hasConfirmedConsent = Boolean(
-                                        String(moneyOneState.consentId || fetchedData?.aaStatus?.consentId || '').trim()
+                                        String(moneyOneState.consentId || (aaRestartActive ? '' : fetchedData?.aaStatus?.consentId) || '').trim()
                                     );
                                     const isAaDataPending = aaPhase === 'DATA_PENDING' && hasConfirmedConsent;
                                     const isConsentAwaitingUserAction = !aaVerifiedToday

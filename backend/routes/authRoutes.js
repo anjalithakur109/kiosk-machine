@@ -1,3 +1,5 @@
+const dns = require('dns')
+
 /**
  * Auth and OTP routes.
  *
@@ -729,6 +731,219 @@ function registerAuthRoutes(app, deps) {
     } catch (error) {
       console.error('Email OTP Verify Error:', error.message)
       return res.status(500).json({ success: false, message: 'Email verification failed', error: error.message })
+    }
+  })
+
+  app.post('/api/verify-email-deliverability', async (req, res) => {
+    const email = String(req.body?.email || '').trim().toLowerCase()
+    if (!email) {
+      return res.status(400).json({ success: false, deliverable: false, message: 'Email address is required.' })
+    }
+
+    if (!EMAIL_REGEX.test(email)) {
+      return res.status(200).json({
+        success: true,
+        deliverable: false,
+        reason: 'invalid_format',
+        message: 'Please enter a valid email format (e.g. name@example.com).'
+      })
+    }
+
+    const atIndex = email.lastIndexOf('@')
+    const domain = email.slice(atIndex + 1)
+    const localPart = email.slice(0, atIndex)
+
+    if (!domain || !localPart || !domain.includes('.')) {
+      return res.status(200).json({
+        success: true,
+        deliverable: false,
+        reason: 'invalid_domain',
+        message: 'Please enter a valid email address with a complete domain.'
+      })
+    }
+
+    // 1. Check disposable / temporary email domains
+    const DISPOSABLE_DOMAINS = new Set([
+      'mailinator.com', '10minutemail.com', 'tempmail.com', 'guerrillamail.com',
+      'yopmail.com', 'trashmail.com', 'sharklasers.com', 'dispostable.com',
+      'getairmail.com', 'throwawaymail.com', 'fakeinbox.com', 'temp-mail.org',
+      'burnermail.io', 'mytemp.email', 'tempail.com', 'disposablemail.com'
+    ])
+    if (DISPOSABLE_DOMAINS.has(domain)) {
+      return res.status(200).json({
+        success: true,
+        deliverable: false,
+        reason: 'disposable_email',
+        message: 'Temporary or disposable emails are not allowed. Please enter an active email address.'
+      })
+    }
+
+    // 2. Third-party deliverability API check (Listclean / Abstract API / ZeroBounce / Hunter) if configured
+    const listcleanApiKey = process.env.LISTCLEAN_API_KEY || process.env.LISTCLEAN_API_TOKEN || process.env.LISTCLEAN_TOKEN
+    const abstractApiKey = process.env.ABSTRACT_EMAIL_API_KEY
+    const zeroBounceApiKey = process.env.ZEROBOUNCE_API_KEY
+    const hunterApiKey = process.env.HUNTER_API_KEY
+    const fetchClient = typeof fetchImpl === 'function' ? fetchImpl : global.fetch
+
+    if (listcleanApiKey && fetchClient) {
+      try {
+        const resp = await fetchClient(`https://api.listclean.xyz/v1/verify/email/${encodeURIComponent(email)}`, {
+          headers: {
+            'X-Auth-Token': listcleanApiKey
+          }
+        })
+        if (resp.ok) {
+          const result = await resp.json()
+          const data = result?.data || {}
+          if (data.status === 'dirty') {
+            if (data.disposable) {
+              return res.json({
+                success: true,
+                deliverable: false,
+                reason: 'disposable_email',
+                message: 'Temporary or disposable emails are not allowed. Please enter an active email address.'
+              })
+            }
+            if (data.remarks && data.remarks !== 'Role-Based Email') {
+              return res.json({
+                success: true,
+                deliverable: false,
+                reason: 'undeliverable_mailbox',
+                message: data.remarks.includes('Invalid')
+                  ? `Invalid email: ${data.remarks}. Please check and re-enter.`
+                  : `${data.remarks}. Please enter an active email address.`
+              })
+            }
+          }
+          if (data.status === 'clean' || (data.status === 'dirty' && data.remarks === 'Role-Based Email' && data.mx_found)) {
+            return res.json({
+              success: true,
+              deliverable: true,
+              message: 'Email is active and deliverable.'
+            })
+          }
+        }
+      } catch (_err) {
+        // Fall back to next provider or native DNS MX check
+      }
+    } else if (abstractApiKey && fetchClient) {
+      try {
+        const resp = await fetchClient(`https://emailvalidation.abstractapi.com/v1/?api_key=${abstractApiKey}&email=${encodeURIComponent(email)}`)
+        if (resp.ok) {
+          const data = await resp.json()
+          const isDeliverable = data.deliverability === 'DELIVERABLE' || (data.is_valid_format?.value && data.is_mx_found?.value && data.is_smtp_valid?.value)
+          if (!isDeliverable && data.deliverability === 'UNDELIVERABLE') {
+            return res.json({
+              success: true,
+              deliverable: false,
+              reason: 'undeliverable_mailbox',
+              message: 'This email is inactive or cannot receive emails. Please enter an active email address.'
+            })
+          }
+          if (isDeliverable) {
+            return res.json({
+              success: true,
+              deliverable: true,
+              message: 'Email is active and deliverable.'
+            })
+          }
+        }
+      } catch (_err) {
+        // Fall back to native DNS MX check
+      }
+    } else if (zeroBounceApiKey && fetchClient) {
+      try {
+        const resp = await fetchClient(`https://api.zerobounce.net/v2/validate?api_key=${zeroBounceApiKey}&email=${encodeURIComponent(email)}`)
+        if (resp.ok) {
+          const data = await resp.json()
+          if (data.status === 'invalid') {
+            return res.json({
+              success: true,
+              deliverable: false,
+              reason: 'invalid_mailbox',
+              message: 'This email address does not exist or is inactive. Please enter an active email.'
+            })
+          }
+          if (data.status === 'valid') {
+            return res.json({
+              success: true,
+              deliverable: true,
+              message: 'Email is active and deliverable.'
+            })
+          }
+        }
+      } catch (_err) {
+        // Fall back to native DNS MX check
+      }
+    } else if (hunterApiKey && fetchClient) {
+      try {
+        const resp = await fetchClient(`https://api.hunter.io/v2/email-verifier?email=${encodeURIComponent(email)}&api_key=${hunterApiKey}`)
+        if (resp.ok) {
+          const data = await resp.json()
+          const hunterStatus = data.data?.status
+          if (hunterStatus === 'invalid') {
+            return res.json({
+              success: true,
+              deliverable: false,
+              reason: 'invalid_mailbox',
+              message: 'This email address does not exist or is inactive. Please enter an active email.'
+            })
+          }
+          if (hunterStatus === 'valid') {
+            return res.json({
+              success: true,
+              deliverable: true,
+              message: 'Email is active and deliverable.'
+            })
+          }
+        }
+      } catch (_err) {
+        // Fall back to native DNS MX check
+      }
+    }
+
+    // 3. DNS MX Resolution (checks if domain has active mail exchanger records)
+    try {
+      const mxRecords = await dns.promises.resolveMx(domain)
+      if (!mxRecords || mxRecords.length === 0) {
+        return res.json({
+          success: true,
+          deliverable: false,
+          reason: 'no_mx_records',
+          message: `The domain "${domain}" has no active mail server (MX records). Please enter an active email.`
+        })
+      }
+
+      const hasValidExchange = mxRecords.some(r => r && r.exchange && String(r.exchange).trim().length > 0)
+      if (!hasValidExchange) {
+        return res.json({
+          success: true,
+          deliverable: false,
+          reason: 'invalid_mx',
+          message: `The domain "${domain}" is not configured to receive emails. Please enter an active email.`
+        })
+      }
+
+      return res.json({
+        success: true,
+        deliverable: true,
+        message: 'Email domain is active and verified.'
+      })
+    } catch (dnsError) {
+      if (dnsError.code === 'ENOTFOUND' || dnsError.code === 'ENODATA' || dnsError.code === 'NXDOMAIN') {
+        return res.json({
+          success: true,
+          deliverable: false,
+          reason: 'domain_not_found',
+          message: `The email domain "${domain}" does not exist. Please enter an active email address.`
+        })
+      }
+
+      return res.json({
+        success: true,
+        deliverable: true,
+        message: 'Email format is valid.'
+      })
     }
   })
 

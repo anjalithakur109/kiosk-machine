@@ -2152,6 +2152,133 @@ function LoanApplication() {
     };
 
     const isValidEmail = (value) => !getEmailValidationMessage(value);
+    const [isCheckingEmailActive, setIsCheckingEmailActive] = useState(false);
+    const [emailOtpSent, setEmailOtpSent] = useState(false);
+    const [emailOtp, setEmailOtp] = useState('');
+    const [isEmailVerified, setIsEmailVerified] = useState(false);
+    const [verifiedEmailAddress, setVerifiedEmailAddress] = useState('');
+    const [isSendingEmailOtp, setIsSendingEmailOtp] = useState(false);
+    const [isVerifyingEmailOtp, setIsVerifyingEmailOtp] = useState(false);
+    const [emailOtpCountdown, setEmailOtpCountdown] = useState(0);
+
+    useEffect(() => {
+        let timer;
+        if (emailOtpCountdown > 0) {
+            timer = setTimeout(() => setEmailOtpCountdown((prev) => prev - 1), 1000);
+        }
+        return () => clearTimeout(timer);
+    }, [emailOtpCountdown]);
+
+    const handleSendEmailOtp = async () => {
+        const email = String(officialEmailDraft || verificationData.officialEmail || '').trim().toLowerCase();
+        if (!email) {
+            showPopup("Please enter an email address.", "error");
+            return;
+        }
+        if (!isValidEmail(email)) {
+            showPopup(getEmailValidationMessage(email) || "Please enter a valid email address.", "error");
+            return;
+        }
+
+        setIsSendingEmailOtp(true);
+        try {
+            const baseUrl = getApiBaseUrl();
+            const res = await fetch(`${baseUrl}/api/send-email-otp`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok && data.success) {
+                setEmailOtpSent(true);
+                setEmailOtpCountdown(30);
+                showPopup(`OTP sent to ${email}`, "success");
+            } else {
+                showPopup(data.message || "Failed to send email OTP. Please retry.", "error");
+            }
+        } catch (err) {
+            showPopup("Network error while sending email OTP.", "error");
+        } finally {
+            setIsSendingEmailOtp(false);
+        }
+    };
+
+    const handleVerifyEmailOtp = async () => {
+        const email = String(officialEmailDraft || verificationData.officialEmail || '').trim().toLowerCase();
+        const otp = String(emailOtp || '').trim();
+        if (!email) {
+            showPopup("Please enter an email address.", "error");
+            return;
+        }
+        if (!otp || otp.length !== 4) {
+            showPopup("Please enter a valid 4-digit OTP.", "error");
+            return;
+        }
+
+        setIsVerifyingEmailOtp(true);
+        try {
+            const baseUrl = getApiBaseUrl();
+            const res = await fetch(`${baseUrl}/api/verify-email-otp`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email, otp })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok && data.success) {
+                setIsEmailVerified(true);
+                setVerifiedEmailAddress(email);
+                setVerificationData((prev) => ({
+                    ...prev,
+                    officialEmail: email
+                }));
+                showPopup("Email verified successfully!", "success");
+            } else {
+                showPopup(data.message || "Invalid or expired OTP. Please try again.", "error");
+            }
+        } catch (err) {
+            showPopup("Network error while verifying OTP.", "error");
+        } finally {
+            setIsVerifyingEmailOtp(false);
+        }
+    };
+
+    const verifyEmailDeliverability = async (emailToVerify) => {
+        const email = String(emailToVerify || '').trim().toLowerCase();
+        if (!email) return { deliverable: true };
+        if (!isValidEmail(email)) {
+            return {
+                deliverable: false,
+                message: getEmailValidationMessage(email) || 'Please enter a valid email format.'
+            };
+        }
+        try {
+            const baseUrl = getApiBaseUrl();
+            const response = await fetch(`${baseUrl}/api/verify-email-deliverability`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email })
+            });
+            const data = await response.json().catch(() => ({}));
+            if (response.ok && data.success) {
+                if (data.deliverable === false) {
+                    return {
+                        deliverable: false,
+                        message: data.message || 'The email address is inactive or undeliverable. Please enter an active email.'
+                    };
+                }
+                return { deliverable: true };
+            }
+            if (data && data.deliverable === false) {
+                return {
+                    deliverable: false,
+                    message: data.message || 'The email entered appears inactive. Please enter an active email.'
+                };
+            }
+            return { deliverable: true };
+        } catch (_err) {
+            return { deliverable: true };
+        }
+    };
 
     useEffect(() => {
         if (isEmailEditing) return;
@@ -5588,8 +5715,8 @@ function LoanApplication() {
         }
     };
 
-    const handleAadhaarVerificationContinue = (e) => {
-        e.preventDefault();
+    const handleAadhaarVerificationContinue = async (e) => {
+        if (e && e.preventDefault) e.preventDefault();
         if (isDemoAadhaarBypassEnabled) {
             applyDemoAadhaarBypass();
             return;
@@ -5617,6 +5744,14 @@ function LoanApplication() {
             showPopup("Please enter a valid email address.", "error");
             return;
         }
+
+        if (officialEmail) {
+            if (!isEmailVerified || verifiedEmailAddress !== officialEmail) {
+                showPopup("Please verify your email address using OTP before continuing.", "error");
+                return;
+            }
+        }
+
         if (!isAadhaarVerified) {
             showPopup("Please fetch verified e-Aadhaar details before continuing.", "error");
             return;
@@ -7051,27 +7186,35 @@ function LoanApplication() {
 
                             <form onSubmit={handleAadhaarVerificationContinue} noValidate>
                                 <div className="form-group">
-                                    <label className="email-section-label">Email</label>
-                                    <div className="email-verification-card">
-                                        <div className="email-verification-card__header">
-                                            {/* <div className={`email-verification-chip ${isValidEmail(verificationData.officialEmail) ? 'email-verification-chip--success' : 'email-verification-chip--idle'}`}>
-                                                {isValidEmail(verificationData.officialEmail) ? 'Added' : 'Required'}
-                                            </div> */}
-                                        </div>
-
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                                        <label className="email-section-label" style={{ margin: 0 }}>Email</label>
+                                        {isEmailVerified && (
+                                            <span style={{ color: '#16a34a', fontWeight: 'bold', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                                ✓ Verified
+                                            </span>
+                                        )}
+                                    </div>
+                                    <div className="email-verification-card" style={{ background: '#ffffff', border: isEmailVerified ? '2px solid #86efac' : '2px solid #e2e8f0', borderRadius: '16px', padding: '16px' }}>
                                         <div className="email-verification-card__body">
-                                            <div className="email-verification-card__row">
+                                            <div className="email-verification-card__row" style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
                                                 <input
                                                     type="text"
                                                     id="officialEmail"
                                                     className="email-verification-card__input"
-                                                    placeholder="Enter email"
+                                                    placeholder="Enter email address"
                                                     data-layout="email"
                                                     value={officialEmailDraft}
+                                                    disabled={isEmailVerified}
                                                     onFocus={() => setIsEmailEditing(true)}
                                                     onChange={(e) => {
                                                         const nextEmail = e.target.value;
                                                         setOfficialEmailDraft(nextEmail);
+                                                        if (isEmailVerified) {
+                                                            setIsEmailVerified(false);
+                                                            setVerifiedEmailAddress('');
+                                                            setEmailOtpSent(false);
+                                                            setEmailOtp('');
+                                                        }
                                                     }}
                                                     onBlur={(e) => {
                                                         setIsEmailEditing(false);
@@ -7083,16 +7226,110 @@ function LoanApplication() {
                                                         }));
                                                     }}
                                                     maxLength={254}
-                                                    title={getEmailValidationMessage(officialEmailDraft || verificationData.officialEmail) || "Optional. Leave blank to continue without email."}
                                                     autoComplete="email"
                                                 />
+                                                {!isEmailVerified ? (
+                                                    <button
+                                                        type="button"
+                                                        className="btn-primary"
+                                                        style={{
+                                                            background: '#ea580c',
+                                                            color: '#fff',
+                                                            border: 'none',
+                                                            borderRadius: '10px',
+                                                            padding: '12px 18px',
+                                                            fontWeight: '600',
+                                                            cursor: (!officialEmailDraft || !isValidEmail(officialEmailDraft) || isSendingEmailOtp || emailOtpCountdown > 0) ? 'not-allowed' : 'pointer',
+                                                            opacity: (!officialEmailDraft || !isValidEmail(officialEmailDraft) || isSendingEmailOtp || emailOtpCountdown > 0) ? 0.6 : 1,
+                                                            whiteSpace: 'nowrap',
+                                                            minWidth: '110px'
+                                                        }}
+                                                        disabled={!officialEmailDraft || !isValidEmail(officialEmailDraft) || isSendingEmailOtp || emailOtpCountdown > 0}
+                                                        onClick={handleSendEmailOtp}
+                                                    >
+                                                        {isSendingEmailOtp ? 'Sending...' : emailOtpCountdown > 0 ? `Resend (${emailOtpCountdown}s)` : emailOtpSent ? 'Resend OTP' : 'Send OTP'}
+                                                    </button>
+                                                ) : (
+                                                    <button
+                                                        type="button"
+                                                        style={{
+                                                            background: '#f1f5f9',
+                                                            color: '#475569',
+                                                            border: '1px solid #cbd5e1',
+                                                            borderRadius: '10px',
+                                                            padding: '10px 16px',
+                                                            fontWeight: '600',
+                                                            cursor: 'pointer',
+                                                            fontSize: '0.85rem'
+                                                        }}
+                                                        onClick={() => {
+                                                            setIsEmailVerified(false);
+                                                            setVerifiedEmailAddress('');
+                                                            setEmailOtpSent(false);
+                                                            setEmailOtp('');
+                                                        }}
+                                                    >
+                                                        Change
+                                                    </button>
+                                                )}
                                             </div>
-                                            <span className="email-verification-card__hint">
-                                                {verificationData.officialEmail
-                                                    ? (isValidEmail(verificationData.officialEmail)
-                                                        ? 'This email is ready for loan communication.'
-                                                        : getEmailValidationMessage(verificationData.officialEmail))
-                                                    : 'Email is optional. You can leave this blank and continue.'}
+
+                                            {/* Email OTP Verification box */}
+                                            {emailOtpSent && !isEmailVerified && (
+                                                <div style={{ marginTop: '12px', padding: '14px', background: '#fff7ed', borderRadius: '12px', border: '1px solid #fed7aa' }}>
+                                                    <p style={{ margin: '0 0 10px', fontSize: '0.85rem', color: '#c2410c', fontWeight: '500' }}>
+                                                        OTP has been sent to <strong>{officialEmailDraft}</strong>. Please check your inbox.
+                                                    </p>
+                                                    <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+                                                        <input
+                                                            type="text"
+                                                            inputMode="numeric"
+                                                            maxLength={4}
+                                                            placeholder="Enter 4-digit OTP"
+                                                            value={emailOtp}
+                                                            onChange={(e) => setEmailOtp(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                                                            style={{
+                                                                width: '180px',
+                                                                padding: '10px 14px',
+                                                                borderRadius: '8px',
+                                                                border: '2px solid #fdba74',
+                                                                fontSize: '1.1rem',
+                                                                letterSpacing: '4px',
+                                                                textAlign: 'center',
+                                                                fontWeight: '700',
+                                                                background: '#fff'
+                                                            }}
+                                                            data-layout="numeric"
+                                                        />
+                                                        <button
+                                                            type="button"
+                                                            style={{
+                                                                background: emailOtp.length === 4 ? '#16a34a' : '#94a3b8',
+                                                                color: '#fff',
+                                                                border: 'none',
+                                                                borderRadius: '8px',
+                                                                padding: '10px 20px',
+                                                                fontWeight: '600',
+                                                                cursor: emailOtp.length === 4 && !isVerifyingEmailOtp ? 'pointer' : 'not-allowed',
+                                                                minWidth: '110px'
+                                                            }}
+                                                            disabled={emailOtp.length !== 4 || isVerifyingEmailOtp}
+                                                            onClick={handleVerifyEmailOtp}
+                                                        >
+                                                            {isVerifyingEmailOtp ? 'Verifying...' : 'Verify OTP'}
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            )}
+
+                                            <span className="email-verification-card__hint" style={{ color: isEmailVerified ? '#16a34a' : '#64748b' }}>
+                                                {isEmailVerified
+                                                    ? '✓ This email is verified and ready for loan communication.'
+                                                    : officialEmailDraft && !isValidEmail(officialEmailDraft)
+                                                        ? getEmailValidationMessage(officialEmailDraft)
+                                                        : emailOtpSent
+                                                            ? 'Please enter the 4-digit OTP sent to your email.'
+                                                            : 'Enter email and click Send OTP to verify.'}
                                             </span>
                                         </div>
                                     </div>
@@ -7170,9 +7407,9 @@ function LoanApplication() {
                                     type="submit"
                                     className="action-btn"
                                     style={{ width: '100%', padding: '18px', fontSize: '1.1rem', marginTop: '20px' }}
-                                    disabled={loading}
+                                    disabled={loading || isCheckingEmailActive}
                                 >
-                                    {loading ? 'Verifying Details...' : 'Continue to Selfie KYC →'}
+                                    {isCheckingEmailActive ? 'Verifying Active Email...' : loading ? 'Verifying Details...' : 'Continue to Selfie KYC →'}
                                 </button>
                                 {renderDashboardSaveButton()}
                             </form>

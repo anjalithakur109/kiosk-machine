@@ -109,9 +109,20 @@ function registerLoanRoutes(app, deps) {
     if (!text) return null
     let match = text.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/)
     if (match) return { full: `${match[1]}-${match[2].padStart(2, '0')}-${match[3].padStart(2, '0')}`, year: match[1] }
-    match = text.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/)
+    // A trailing time ("01/01/1998 00:00:00") used to make this unparseable, which held the loan for
+    // review as if the DOB were missing.
+    match = text.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?!\d)/)
     if (match) return { full: `${match[3]}-${match[2].padStart(2, '0')}-${match[1].padStart(2, '0')}`, year: match[3] }
+    const monthIndex = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 }
+    match = text.match(/^(\d{1,2})[-/. ]([A-Za-z]{3,9})[-/., ]+(\d{4})(?!\d)/)
+    if (match && monthIndex[match[2].slice(0, 3).toLowerCase()]) {
+      const month = String(monthIndex[match[2].slice(0, 3).toLowerCase()]).padStart(2, '0')
+      return { full: `${match[3]}-${month}-${match[1].padStart(2, '0')}`, year: match[3] }
+    }
     match = text.match(/^(\d{4})$/)
+    if (match) return { full: null, year: match[1] }
+    // A masked date such as "XX/XX/1998" still carries the birth year to compare.
+    match = text.match(/(?:^|\D)((?:19|20)\d{2})(?!\d)/)
     if (match) return { full: null, year: match[1] }
     return null
   }
@@ -2957,23 +2968,32 @@ function registerLoanRoutes(app, deps) {
           message: 'Date of birth on your PAN does not match your Aadhaar. Please use your own PAN and Aadhaar.'
         })
       }
-      if (!panDob?.full || !aadhaarDob?.full) {
-        kycReviewReasons.push('DOB_NOT_FULLY_VERIFIED')
+      // Only a check that could not be made goes to a reviewer. A conflict between PAN and Aadhaar DOB
+      // is rejected above; a birth-year-only document whose year agrees with the other one is a match,
+      // not a reason to hold the loan.
+      if (!panDob || !aadhaarDob) {
+        kycReviewReasons.push('DOB_NOT_AVAILABLE')
       }
 
-      const recentFaceMatchRows = await db.query(
-        `SELECT id
+      // Any confirmed match for this Aadhaar verification counts. The old query wanted one in the last
+      // 60 minutes with the mobile stored in exactly the token's format, so a customer who matched and
+      // then took over an hour to finish, or whose mobile was saved with +91, was held although their
+      // face had matched. Mobile is compared on its last 10 digits and the window is 24 hours.
+      const faceMatchRows = await db.query(
+        `SELECT match_status
          FROM face_match_logs
-         WHERE mobile_number = ?
-           AND aadhaar_request_id = ?
-           AND match_status = 'MATCHED'
-           AND created_at >= (NOW() - INTERVAL 60 MINUTE)
+         WHERE aadhaar_request_id = ?
+           AND RIGHT(REGEXP_REPLACE(COALESCE(mobile_number, ''), '[^0-9]', ''), 10) = RIGHT(?, 10)
+           AND created_at >= (NOW() - INTERVAL 24 HOUR)
          ORDER BY id DESC
-         LIMIT 1`,
-        [String(req.userAccessToken?.mobile || '').trim(), String(eAadhaarRow.request_id || '')]
+         LIMIT 20`,
+        [String(eAadhaarRow.request_id || ''), normalizeMobileForComparison(req.userAccessToken?.mobile) || '']
       )
-      if (!recentFaceMatchRows.length) {
-        kycReviewReasons.push('FACE_MATCH_NOT_CONFIRMED')
+      const faceStatuses = faceMatchRows.map((row) => String(row.match_status || '').toUpperCase())
+      if (!faceStatuses.includes('MATCHED')) {
+        // MISMATCH: the selfie was compared and did not match. Otherwise the match never completed
+        // (not run, Aadhaar image missing, provider error) so identity is unconfirmed.
+        kycReviewReasons.push(faceStatuses.includes('MISMATCH') ? 'FACE_MISMATCH' : 'FACE_MATCH_NOT_CONFIRMED')
       }
 
       const resolvedCustomerName = aadhaarBorrowerName

@@ -765,7 +765,9 @@ const SIGNZY_DOC_SIGNER_Y = Number.isFinite(Number.parseInt(process.env.SIGNZY_D
 const SIGNZY_DOC_SIGNER_HEIGHT = Math.max(70, Number.isFinite(Number.parseInt(process.env.SIGNZY_DOC_SIGNER_HEIGHT, 10)) ? Number.parseInt(process.env.SIGNZY_DOC_SIGNER_HEIGHT, 10) : 70);
 const SIGNZY_DOC_SIGNER_WIDTH = Math.max(130, Number.isFinite(Number.parseInt(process.env.SIGNZY_DOC_SIGNER_WIDTH, 10)) ? Number.parseInt(process.env.SIGNZY_DOC_SIGNER_WIDTH, 10) : 130);
 const FACE_MATCH_AWS_REGION = String(process.env.FACE_MATCH_AWS_REGION || process.env.AWS_REGION || 'ap-south-1').trim();
-const FACE_MATCH_SIMILARITY_THRESHOLD = Math.min(99, Math.max(50, Number(process.env.FACE_MATCH_SIMILARITY_THRESHOLD || 80) || 80));
+// Default lowered from 80 to 50 (ops decision, Oct 2026): genuine selfies against the low-resolution
+// Aadhaar photo were scoring below 80 and sending real customers to KYC review. 50 is also the floor.
+const FACE_MATCH_SIMILARITY_THRESHOLD = Math.min(99, Math.max(50, Number(process.env.FACE_MATCH_SIMILARITY_THRESHOLD || 50) || 50));
 const FACE_MATCH_ENABLED = String(process.env.FACE_MATCH_ENABLED || 'true').trim().toLowerCase() !== 'false';
 const MONEYONE_BASE_URL = String(process.env.MONEYONE_BASE_URL || '').trim();
 const MONEYONE_CLIENT_ID = String(process.env.MONEYONE_CLIENT_ID || '').trim();

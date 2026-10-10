@@ -105,25 +105,48 @@ function registerMediaRoutes(app, deps) {
     const aadhaarRequestId = String(req.body?.aadhaarRequestId || '').trim()
     const selfieUrl = String(req.body?.selfieUrl || '').trim()
 
-    if (!FACE_MATCH_ENABLED) {
-      return res.status(503).json({ success: false, matched: false, message: 'Face match is disabled' })
-    }
-    if (!mobile) {
-      return res.status(401).json({ success: false, matched: false, message: 'Login required' })
-    }
-    if (!selfieUrl) {
-      return res.status(400).json({ success: false, matched: false, message: 'Selfie image URL is required' })
-    }
-    if (!isOwnTempSelfie(selfieUrl, mobile)) {
-      return res.status(400).json({ success: false, matched: false, message: 'Please capture a fresh selfie and try again.' })
-    }
-
     const requestPayload = {
       userId: Number.isFinite(userId) ? userId : null,
       mobile: mobile || null,
       email: email || null,
       aadhaarRequestId: aadhaarRequestId || null,
       selfieUrl
+    }
+    // A comparison that never starts still leaves a NOT_RUN row with the reason. Without it the
+    // reviewer only saw "face match never completed" and the server log had nothing either.
+    const recordNotRun = async (reason) => {
+      console.warn('[FACE_MATCH] Not run', { mobile: normalizeMobileForComparison(mobile) || null, reason, selfieUrl: selfieUrl || null })
+      try {
+        await insertFaceMatchLog({
+          userId,
+          mobile,
+          email,
+          aadhaarRequestId,
+          selfieImageUrl: selfieUrl,
+          matchStatus: 'NOT_RUN',
+          reason,
+          requestPayload
+        })
+      } catch (logError) {
+        console.error('Face Match Log Error:', logError.message)
+      }
+    }
+
+    if (!FACE_MATCH_ENABLED) {
+      await recordNotRun('Face match is disabled (FACE_MATCH_ENABLED)')
+      return res.status(503).json({ success: false, matched: false, message: 'Face match is disabled' })
+    }
+    if (!mobile) {
+      console.warn('[FACE_MATCH] Not run', { reason: 'No mobile on the access token' })
+      return res.status(401).json({ success: false, matched: false, message: 'Login required' })
+    }
+    if (!selfieUrl) {
+      await recordNotRun('Selfie image URL missing from the request')
+      return res.status(400).json({ success: false, matched: false, message: 'Selfie image URL is required' })
+    }
+    if (!isOwnTempSelfie(selfieUrl, mobile)) {
+      await recordNotRun('Selfie URL is not a temp upload for this mobile')
+      return res.status(400).json({ success: false, matched: false, message: 'Please capture a fresh selfie and try again.' })
     }
 
     try {

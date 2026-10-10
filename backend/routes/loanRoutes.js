@@ -3175,14 +3175,27 @@ function registerLoanRoutes(app, deps) {
       }
 
       await refreshLoanOperationalState(loanId)
-      await db.execute(
-        `UPDATE loan_journeys
-         SET kyc_review_status = ?, kyc_review_reason = ?, kyc_reviewed_by = NULL, kyc_reviewed_at = NULL
-         WHERE loan_id = ?`,
-        [kycReviewReasons.length ? 'PENDING' : null, kycReviewReasons.join(',') || null, loanId]
+      // A reviewer's decision on this loan outlives a re-run of this endpoint. The pending journey is
+      // reused when the customer comes back (kiosk session timed out, walked away) and goes through
+      // the selfie step again; recomputing the hold here used to overwrite an admin's CLEARED (or
+      // REJECTED) with PENDING, so approvals never stuck and rejections could be shaken off.
+      const existingReviewRows = await db.query(
+        'SELECT kyc_review_status FROM loan_journeys WHERE loan_id = ? LIMIT 1',
+        [loanId]
       )
-      if (kycReviewReasons.length) {
-        console.warn('[LOAN_INITIATE] Loan held for KYC review', { loanId, reasons: kycReviewReasons })
+      const existingReviewStatus = String(existingReviewRows[0]?.kyc_review_status || '').trim().toUpperCase()
+      if (existingReviewStatus === 'CLEARED' || existingReviewStatus === 'REJECTED') {
+        console.warn('[LOAN_INITIATE] Keeping reviewer KYC decision', { loanId, kycReviewStatus: existingReviewStatus, recomputedReasons: kycReviewReasons })
+      } else {
+        await db.execute(
+          `UPDATE loan_journeys
+           SET kyc_review_status = ?, kyc_review_reason = ?, kyc_reviewed_by = NULL, kyc_reviewed_at = NULL
+           WHERE loan_id = ?`,
+          [kycReviewReasons.length ? 'PENDING' : null, kycReviewReasons.join(',') || null, loanId]
+        )
+        if (kycReviewReasons.length) {
+          console.warn('[LOAN_INITIATE] Loan held for KYC review', { loanId, reasons: kycReviewReasons })
+        }
       }
       // Records that this applicant's processing fee was discounted via the spin wheel, tied to
       // real identity and the loan it applied to -- the wheel result itself only ever lived in the

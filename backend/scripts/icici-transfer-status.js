@@ -23,9 +23,16 @@ if (!transferReference) {
   process.exit(1);
 }
 
+// The vendor SDK console.logs its request DTO, including passCode and bcID. Keep that out of the
+// terminal (and out of anything pasted into a chat); only this script's own summary is printed.
+const quiet = { info() {}, warn() {}, error: console.error };
+const originalLog = console.log;
+console.log = () => {};
+
 (async () => {
-  const service = createBankTransferService({ env: process.env, logger: console });
+  const service = createBankTransferService({ env: process.env, logger: quiet });
   const result = await service.fetchTransferStatus({ transferReference });
+  console.log = originalLog;
   const mapped = result?.mappedStatus || {};
   console.log(JSON.stringify({
     transferReference,
@@ -45,6 +52,7 @@ if (!transferReference) {
   }
   process.exit(0);
 })().catch((error) => {
+  console.log = originalLog;
   console.error('Inquiry failed:', error.message);
   if (error.response?.data) console.error('Bank response:', JSON.stringify(error.response.data));
   process.exit(2);

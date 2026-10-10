@@ -7383,7 +7383,7 @@ function LoanApplication() {
                                             {isAadhaarVerified ? 'e-Aadhaar check done' : digilockerState.polling ? 'Waiting for e-Aadhaar approval' : 'Not started'}
                                         </div>
 
-                                        <div className="digilocker-actions" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                        <div className="digilocker-actions">
                                             <button
                                                 type="button"
                                                 className="action-btn digilocker-primary-btn"
@@ -7396,30 +7396,6 @@ function LoanApplication() {
                                                         ? 'Starting verification...'
                                                         : 'Start e-Aadhaar Verification'}
                                             </button>
-                                            {isAadhaarVerified && (
-                                                <button
-                                                    type="button"
-                                                    style={{
-                                                        background: '#f8fafc',
-                                                        color: '#475569',
-                                                        border: '1px solid #cbd5e1',
-                                                        borderRadius: '10px',
-                                                        padding: '10px 16px',
-                                                        fontWeight: '600',
-                                                        cursor: 'pointer',
-                                                        fontSize: '0.9rem'
-                                                    }}
-                                                    onClick={() => {
-                                                        setAadhaarFetchState(DEFAULT_AADHAAR_FETCH_STATE);
-                                                        setFetchedData((prev) => prev ? { ...prev, aadhaarVerification: null } : prev);
-                                                        setVerificationData((prev) => ({ ...prev, aadhaarRequestId: '' }));
-                                                        clearStoredDigilockerSession();
-                                                        showPopup("Please verify e-Aadhaar again.", "info");
-                                                    }}
-                                                >
-                                                    Re-verify Aadhaar
-                                                </button>
-                                            )}
                                         </div>
 
                                         {digilockerState.polling && (

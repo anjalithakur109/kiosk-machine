@@ -307,7 +307,7 @@ function registerDigilockerRoutes(app, deps) {
       }
       if (!sessionBelongsToCaller(sessionRow, auth)) return rejectForeignSession(res)
 
-      if (sessionRow.aadhaar_last4) {
+      if (sessionRow.aadhaar_last4 && sessionRow.name && String(sessionRow.name).trim().toLowerCase() !== 'customer') {
         if (await rejectIfAadhaarIdentityMismatch(res, {
           userId: sessionRow.user_id,
           mobile: sessionRow.mobile_number,

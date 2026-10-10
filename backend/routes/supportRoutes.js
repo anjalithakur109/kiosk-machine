@@ -1468,6 +1468,9 @@ function registerSupportRoutes(app, deps) {
              FROM e_aadhaar_verifications
              WHERE (user_id = ? OR mobile_number = ? OR email = ?)
                AND aadhaar_last4 IS NOT NULL
+               AND name IS NOT NULL
+               AND TRIM(name) != ''
+               AND LOWER(TRIM(name)) != 'customer'
              ORDER BY updated_at DESC, id DESC
              LIMIT 1`,
             [user.id, mobile, user.email || '']

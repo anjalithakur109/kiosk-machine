@@ -86,6 +86,13 @@ function createBankTransferService({ env = process.env, logger = console } = {})
     return getActiveProvider().fetchStatus(input)
   }
 
+  // The reference the bank will see for this request, computed without calling the bank, so the
+  // caller can record the attempt first and follow an ambiguous answer up by reference. Throws
+  // the same validation errors initiateBankTransfer would.
+  function resolveTransferReference(input = {}) {
+    return buildValidatedPayload(input).idempotencyRef
+  }
+
   async function initiateBankTransfer(input = {}) {
     const payload = buildValidatedPayload(input)
 
@@ -154,6 +161,7 @@ function createBankTransferService({ env = process.env, logger = console } = {})
     getProvider: () => provider,
     getActiveProvider,
     fetchTransferStatus,
+    resolveTransferReference,
     initiateBankTransfer,
     generateIdfcJwtAssertion: delegateProviderMethod('generateIdfcJwtAssertion'),
     exchangeBearerToken: delegateProviderMethod('exchangeBearerToken'),

@@ -4391,7 +4391,7 @@ function registerLoanRoutes(app, deps) {
       const transferAmount = toPositiveNumber(
         amount || loan.final_disbursement || loan.sanctioned_amount || 0
       )
-      const bankTransferResult = await bankTransferService.initiateBankTransfer({
+      const transferRequest = {
         loanId,
         amount: transferAmount,
         beneficiaryAccountNumber: fullAccountNumber,
@@ -4399,7 +4399,142 @@ function registerLoanRoutes(app, deps) {
         beneficiaryName: loan.customer_name,
         mobileNumber: loan.mobile_number,
         idempotencyRef: (referenceId || voucherOrder?.reference_id ? (referenceId || voucherOrder.reference_id) + "-" + Date.now().toString().slice(-4) : null)
-      })
+      }
+
+      // ---- Transfer attempt ledger ----------------------------------------------------------
+      // An earlier attempt that never got a verdict (bank 5xx, timeout, "do status check after
+      // sometime") may already have paid. It is confirmed with a status inquiry first: SUCCESS
+      // finishes the disbursal with that reference, FAILED allows a fresh attempt, anything else
+      // blocks a new transfer so a retry cannot pay twice.
+      const bankTransferLive = bankTransferService.isEnabled()
+      const unresolvedRows = bankTransferLive
+        ? await db.query(
+            `SELECT id, transfer_reference, status
+             FROM bank_transfer_attempts
+             WHERE loan_id = ? AND status IN ('INITIATED', 'AMBIGUOUS', 'PROCESSING')
+             ORDER BY id DESC
+             LIMIT 1`,
+            [loanId]
+          )
+        : []
+      const unresolvedAttempt = unresolvedRows[0] || null
+      if (unresolvedAttempt) {
+        let inquiry = null
+        try {
+          inquiry = await bankTransferService.fetchTransferStatus({ transferReference: unresolvedAttempt.transfer_reference })
+        } catch (inquiryError) {
+          console.warn('[BANK_TRANSFER] Status inquiry failed for unresolved attempt', {
+            loanId,
+            transferReference: unresolvedAttempt.transfer_reference,
+            error: inquiryError.message
+          })
+        }
+        const inquiryStatus = String(inquiry?.mappedStatus?.status || '').toUpperCase()
+        const inquiryMessage = String(inquiry?.mappedStatus?.providerStatusMessage || '').slice(0, 255) || null
+        if (inquiryStatus === 'SUCCESS') {
+          await db.execute(
+            `UPDATE bank_transfer_attempts
+             SET status = 'SUCCESS', provider_reference = ?, provider_status_code = ?, provider_message = ?, resolved_at = NOW()
+             WHERE id = ?`,
+            [inquiry.mappedStatus.providerReference || null, inquiry.mappedStatus.providerStatusCode || null, inquiryMessage, unresolvedAttempt.id]
+          )
+          console.warn('[BANK_TRANSFER] Earlier attempt confirmed paid by inquiry; finishing disbursal without a new transfer', {
+            loanId,
+            transferReference: unresolvedAttempt.transfer_reference,
+            providerReference: inquiry.mappedStatus.providerReference || null
+          })
+          await markLoanAsDisbursed({
+            loan,
+            loanId,
+            productId,
+            amount: transferAmount,
+            referenceId: unresolvedAttempt.transfer_reference,
+            context: 'bank_transfer',
+            utrNumber: inquiry.mappedStatus.providerReference || null,
+            bankTransferStatus: 'SUCCESS',
+            bankTransferReference: unresolvedAttempt.transfer_reference,
+            bankTransferProvider: bankTransferService.getProvider()
+          })
+          return res.json({
+            success: true,
+            message: 'Bank confirmed the earlier transfer; loan marked as disbursed',
+            transfer: {
+              status: 'SUCCESS',
+              transferReference: unresolvedAttempt.transfer_reference,
+              providerReference: inquiry.mappedStatus.providerReference || null
+            }
+          })
+        }
+        if (inquiryStatus === 'FAILED') {
+          await db.execute(
+            `UPDATE bank_transfer_attempts
+             SET status = 'FAILED', provider_status_code = ?, provider_message = ?, resolved_at = NOW()
+             WHERE id = ?`,
+            [inquiry.mappedStatus.providerStatusCode || null, inquiryMessage, unresolvedAttempt.id]
+          )
+        } else {
+          return res.status(409).json({
+            success: false,
+            code: 'TRANSFER_CONFIRMATION_PENDING',
+            message: 'Your previous transfer is still being confirmed with the bank. Please try again after some time. No new transfer will be made until it is confirmed.',
+            transfer: { status: unresolvedAttempt.status, transferReference: unresolvedAttempt.transfer_reference }
+          })
+        }
+      }
+
+      // Validation errors surface here, before anything is recorded; an error after this point
+      // means the bank call itself did not return a verdict.
+      const transferReference = bankTransferLive ? bankTransferService.resolveTransferReference(transferRequest) : null
+      let attemptId = null
+      if (bankTransferLive) {
+        const attemptInsert = await db.execute(
+          `INSERT INTO bank_transfer_attempts (loan_id, provider, transfer_reference, amount, status)
+           VALUES (?, ?, ?, ?, 'INITIATED')`,
+          [loanId, bankTransferService.getProvider(), transferReference, transferAmount]
+        )
+        attemptId = attemptInsert?.insertId || null
+      }
+
+      let bankTransferResult
+      try {
+        bankTransferResult = await bankTransferService.initiateBankTransfer(transferRequest)
+      } catch (transferError) {
+        const httpStatus = Number(transferError?.response?.status || transferError?.statusCode || 0) || null
+        const errorMessage = String(transferError?.message || 'Bank transfer error').slice(0, 255)
+        console.error('[BANK_TRANSFER] Transfer attempt ended without a bank verdict', { loanId, transferReference, httpStatus, error: errorMessage })
+        if (attemptId) {
+          await db.execute(
+            `UPDATE bank_transfer_attempts SET status = 'AMBIGUOUS', http_status = ?, error_message = ? WHERE id = ?`,
+            [httpStatus, errorMessage, attemptId]
+          ).catch((logError) => console.error('[BANK_TRANSFER] Attempt update failed:', logError.message))
+        }
+        return res.status(502).json({
+          success: false,
+          code: 'TRANSFER_UNCONFIRMED',
+          message: 'The bank did not confirm the transfer. We will verify it with the bank before any retry; please try again after some time.',
+          error: errorMessage
+        })
+      }
+
+      if (attemptId) {
+        const attemptStatus = !bankTransferResult.success
+          ? 'FAILED'
+          : (bankTransferResult.status === 'PROCESSING' ? 'PROCESSING' : 'SUCCESS')
+        await db.execute(
+          `UPDATE bank_transfer_attempts
+           SET status = ?, provider_reference = ?, provider_status_code = ?, provider_message = ?,
+               resolved_at = CASE WHEN ? IN ('SUCCESS', 'FAILED') THEN NOW() ELSE NULL END
+           WHERE id = ?`,
+          [
+            attemptStatus,
+            bankTransferResult.providerReference || null,
+            bankTransferResult.providerStatusCode || null,
+            String(bankTransferResult.providerStatusMessage || bankTransferResult.message || '').slice(0, 255) || null,
+            attemptStatus,
+            attemptId
+          ]
+        ).catch((logError) => console.error('[BANK_TRANSFER] Attempt update failed:', logError.message))
+      }
 
       if (!bankTransferResult.success) {
         return res.status(502).json({
@@ -4439,6 +4574,7 @@ function registerLoanRoutes(app, deps) {
         transfer: bankTransferResult
       })
     } catch (error) {
+      console.error('[MARK_DISBURSED] Failed', { loanId: req.body?.loanId || null, error: error.message })
       return res.status(500).json({
         success: false,
         message: 'Failed to mark loan as disbursed',

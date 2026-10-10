@@ -9281,6 +9281,33 @@ async function getRuntimeFeatureConfigFromDb() {
     return config;
 }
 
+// One row per attempt to move money for a loan, under the exact reference sent to the bank.
+// The bank can answer with an ambiguous error (ICICI 501 "do status check after sometime")
+// after it has already paid; such attempts stay AMBIGUOUS until a status inquiry resolves them,
+// and mark-disbursed refuses to start a new transfer for the loan while one is unresolved.
+async function ensureBankTransferAttemptsTable() {
+    await db.execute(`
+        CREATE TABLE IF NOT EXISTS bank_transfer_attempts (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            loan_id VARCHAR(64) NOT NULL,
+            provider VARCHAR(32) NULL,
+            transfer_reference VARCHAR(120) NOT NULL,
+            amount DECIMAL(12, 2) NULL,
+            status VARCHAR(16) NOT NULL,
+            provider_reference VARCHAR(64) NULL,
+            provider_status_code VARCHAR(32) NULL,
+            provider_message VARCHAR(255) NULL,
+            error_message VARCHAR(255) NULL,
+            http_status INT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            resolved_at DATETIME NULL,
+            INDEX idx_bank_transfer_attempts_loan (loan_id, created_at),
+            INDEX idx_bank_transfer_attempts_reference (transfer_reference)
+        )
+    `);
+}
+
 async function ensureOfferDecisionAuditLogsTable() {
     await db.execute(`
         CREATE TABLE IF NOT EXISTS offer_decision_audit_logs (
@@ -11625,6 +11652,9 @@ ensureRuntimeFeatureSettingsTable().catch((err) => {
 });
 ensureOfferDecisionAuditLogsTable().catch((err) => {
     console.error('Offer Decision Audit Logs Table Init Error:', err.message);
+});
+ensureBankTransferAttemptsTable().catch((err) => {
+    console.error('Bank Transfer Attempts Table Init Error:', err.message);
 });
 ensureSpinWheelRedemptionsTable().catch((err) => {
     console.error('Spin Wheel Redemptions Table Init Error:', err.message);

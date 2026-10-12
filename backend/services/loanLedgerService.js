@@ -410,6 +410,23 @@ function createLoanLedgerService({
     return repairedRows[0] || null
   }
 
+  // One row per real payment. The same PayU payment is written to the ledger by two services --
+  // the admin backend as reference_type PAYMENT_TXN and this one as PAYU_TXN -- under the same
+  // payment_transaction_id. Summing every SUCCESS row counted that money twice: a customer who
+  // paid Rs 10,000 of Rs 17,681 showed Rs 20,000, became OVERPAID and had the loan closed with
+  // the balance written off. A payment is identified by its payment_transactions row, else by its
+  // reference id (whatever the reference_type), else it stands alone.
+  const loadDistinctPaymentEvents = (loanId) => db.query(
+    `SELECT MAX(amount) AS amount, MIN(created_at) AS created_at
+     FROM loan_ledger_entries
+     WHERE loan_id = ?
+       AND entry_type = 'PAYMENT_EVENT'
+       AND status = 'SUCCESS'
+     GROUP BY COALESCE(CONCAT('txn:', payment_transaction_id), CONCAT('ref:', NULLIF(TRIM(reference_id), '')), CONCAT('entry:', id))
+     ORDER BY created_at ASC`,
+    [loanId]
+  )
+
   const loadLedgerSnapshot = async (loanId) => {
     const normalizedLoanId = String(loanId || '').trim()
     if (!normalizedLoanId) return null
@@ -457,17 +474,11 @@ function createLoanLedgerService({
       [normalizedLoanId]
     )
 
-    const paymentEventRows = await db.query(
-      `SELECT amount, created_at
-       FROM loan_ledger_entries
-       WHERE loan_id = ?
-         AND entry_type = 'PAYMENT_EVENT'
-         AND status = 'SUCCESS'
-       ORDER BY created_at ASC`,
-      [normalizedLoanId]
-    )
+    const paymentEventRows = await loadDistinctPaymentEvents(normalizedLoanId)
 
     const paymentRow = rows[0] || {}
+    // total_paid from the SUM above counts a doubly-recorded payment twice; use the distinct rows.
+    paymentRow.total_paid = paymentEventRows.reduce((total, row) => total + (Number(row.amount) || 0), 0)
     const collectionRow = latestCollectionRows[0] || null
     const latestPaymentRow = latestPaymentRows[0] || null
     const disbursalRow = latestDisbursalRows[0] || null
@@ -562,11 +573,15 @@ function createLoanLedgerService({
     let remainingPrincipal = safeNumber(loan.sanctioned_amount)
     let remainingPenalty = safeNumber(loan.penalty_amount)
 
+    // A payment written to the ledger by both services (PAYMENT_TXN and PAYU_TXN rows, same txnid)
+    // joins to its payment_transactions row twice; allocate it once.
+    const allocatedPaymentTransactionIds = new Set()
     for (const payment of successfulPayments) {
       const paymentTransactionId = Number(payment.payment_transaction_id || 0)
-      if (!paymentTransactionId) {
+      if (!paymentTransactionId || allocatedPaymentTransactionIds.has(paymentTransactionId)) {
         continue
       }
+      allocatedPaymentTransactionIds.add(paymentTransactionId)
 
       let remaining = safeNumber(payment.amount)
 
@@ -729,15 +744,7 @@ function createLoanLedgerService({
     // the day-by-day walk on the principal actually still outstanding, so it is zero
     // for any loan settled on or before its due date, however many calendar days have
     // since passed.
-    const paymentEventRows = await db.query(
-      `SELECT amount, created_at
-       FROM loan_ledger_entries
-       WHERE loan_id = ?
-         AND entry_type = 'PAYMENT_EVENT'
-         AND status = 'SUCCESS'
-       ORDER BY created_at ASC`,
-      [normalizedLoanId]
-    )
+    const paymentEventRows = await loadDistinctPaymentEvents(normalizedLoanId)
     const reducingBalance = computeReducingBalanceOutstanding({
       principal: sanctionedAmount,
       ratePercent: loan.interest_rate,
@@ -805,10 +812,12 @@ function createLoanLedgerService({
       // Undo a stray close. The status is carried forward from the last ledger snapshot, and the
       // UPDATE below never overwrites CLOSED/RESOLVED (it normally means an agent decided it), so a
       // case closed by mistake stays closed for the life of the loan and the admin's Collections
-      // screen hides it -- 30 unpaid loans were hidden this way in Oct 2026. A loan that has not
-      // received a single rupee and still owes money cannot be closed unless an agent closed it
-      // through the admin's Collection Action, which leaves its audit line in the case notes.
-      if (isDisbursedLoan && ['CLOSED', 'RESOLVED'].includes(latestCollectionStatus) && totalPaid <= 0 && dueAmount > 1) {
+      // screen hides it -- 30 unpaid loans were hidden this way in Oct 2026, and one more was
+      // closed on a payment that had been counted twice. A loan that still owes principal or
+      // interest cannot be closed unless an agent closed it through the admin's Collection Action,
+      // which leaves its audit line in the case notes. Penalty alone does not reopen a case: the
+      // admin's payment flow resolves a loan once principal and interest are covered.
+      if (isDisbursedLoan && ['CLOSED', 'RESOLVED'].includes(latestCollectionStatus) && (principalDue + interestDue) > 1) {
         const caseRows = await db.query('SELECT notes FROM collection_cases WHERE loan_id = ? LIMIT 1', [normalizedLoanId])
         const closedByAgent = /Collection action by [^\n]*status=(CLOSED|RESOLVED)/i.test(String(caseRows[0]?.notes || ''))
         if (!closedByAgent) {
@@ -817,7 +826,7 @@ function createLoanLedgerService({
              WHERE loan_id = ? AND UPPER(COALESCE(status, '')) IN ('CLOSED', 'RESOLVED')`,
             [normalizedLoanId]
           )
-          console.warn('[loan-ledger] reopened a collection case closed with no payment', { loanId: normalizedLoanId, dueAmount, previousStatus: latestCollectionStatus })
+          console.warn('[loan-ledger] reopened a collection case that was closed while money is still owed', { loanId: normalizedLoanId, dueAmount, totalPaid, previousStatus: latestCollectionStatus })
           latestCollectionStatus = ''
         }
       }

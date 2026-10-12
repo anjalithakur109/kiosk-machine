@@ -801,7 +801,26 @@ function createLoanLedgerService({
     )
 
     if (shouldMaintainCollectionCase) {
-      const latestCollectionStatus = String(ledgerSnapshot?.latestCollection?.status || '').trim().toUpperCase()
+      let latestCollectionStatus = String(ledgerSnapshot?.latestCollection?.status || '').trim().toUpperCase()
+      // Undo a stray close. The status is carried forward from the last ledger snapshot, and the
+      // UPDATE below never overwrites CLOSED/RESOLVED (it normally means an agent decided it), so a
+      // case closed by mistake stays closed for the life of the loan and the admin's Collections
+      // screen hides it -- 30 unpaid loans were hidden this way in Oct 2026. A loan that has not
+      // received a single rupee and still owes money cannot be closed unless an agent closed it
+      // through the admin's Collection Action, which leaves its audit line in the case notes.
+      if (isDisbursedLoan && ['CLOSED', 'RESOLVED'].includes(latestCollectionStatus) && totalPaid <= 0 && dueAmount > 1) {
+        const caseRows = await db.query('SELECT notes FROM collection_cases WHERE loan_id = ? LIMIT 1', [normalizedLoanId])
+        const closedByAgent = /Collection action by [^\n]*status=(CLOSED|RESOLVED)/i.test(String(caseRows[0]?.notes || ''))
+        if (!closedByAgent) {
+          await db.execute(
+            `UPDATE collection_cases SET status = 'OPEN'
+             WHERE loan_id = ? AND UPPER(COALESCE(status, '')) IN ('CLOSED', 'RESOLVED')`,
+            [normalizedLoanId]
+          )
+          console.warn('[loan-ledger] reopened a collection case closed with no payment', { loanId: normalizedLoanId, dueAmount, previousStatus: latestCollectionStatus })
+          latestCollectionStatus = ''
+        }
+      }
       const collectionStatus = isDisbursedLoan
         ? ((latestCollectionStatus && latestCollectionStatus !== 'WAITING_ON_CUSTOMER')
           ? latestCollectionStatus

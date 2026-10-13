@@ -243,6 +243,17 @@ function createPoolForDatabase(databaseName) {
         console.warn('[DB Debug] WARNING: No DB_PASSWORD found!');
     }
 
+    // One pool per database (livekiosk, admin, general_webhook) per process, and more than one
+    // process can share the same small MySQL. Idle connections are released after a minute and
+    // only a couple are kept warm, so the steady-state footprint is a few connections per process
+    // instead of connectionLimit x 3; the limit itself is tunable per host.
+    const configuredLimit = Number.parseInt(process.env.DB_POOL_CONNECTION_LIMIT || '', 10);
+    const connectionLimit = Number.isFinite(configuredLimit) ? Math.max(2, Math.min(50, configuredLimit)) : 10;
+    const configuredMaxIdle = Number.parseInt(process.env.DB_POOL_MAX_IDLE || '', 10);
+    const maxIdle = Number.isFinite(configuredMaxIdle) ? Math.max(0, Math.min(connectionLimit, configuredMaxIdle)) : Math.min(2, connectionLimit);
+    const configuredIdleTimeout = Number.parseInt(process.env.DB_POOL_IDLE_TIMEOUT_MS || '', 10);
+    const idleTimeout = Number.isFinite(configuredIdleTimeout) ? Math.max(5000, configuredIdleTimeout) : 60000;
+
     return mysql.createPool({
         host: dbHost,
         port: dbPort,
@@ -250,7 +261,9 @@ function createPoolForDatabase(databaseName) {
         password: dbPass,
         database: dbName,
         waitForConnections: true,
-        connectionLimit: 10,
+        connectionLimit,
+        maxIdle,
+        idleTimeout,
         queueLimit: 0,
         connectTimeout: 8000
     });

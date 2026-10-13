@@ -11,8 +11,22 @@ import { useLanguage } from './languageContext';
 import LanguageToggle from './LanguageToggle';
 import { FullPageLoader, useRouteEntryLoader } from './navigationLoader';
 
-// const IDLE_CAROUSEL_DELAY = 3 * 60 * 1000;
-const IDLE_CAROUSEL_DELAY = 10 * 1000;
+// Idle time on the start page before the attract-loop carousel takes over.
+const IDLE_CAROUSEL_DELAY = 5 * 60 * 1000;
+
+// A customer mid-journey (logged in, or with a saved application) must never be covered by the
+// attract loop, even if the kiosk is left idling on the start page.
+const isLoanJourneyInProgress = () => {
+  try {
+    const token = String(localStorage.getItem('token') || '').trim();
+    const user = JSON.parse(localStorage.getItem('user') || 'null');
+    const hasSession = Boolean(token && user && typeof user === 'object' && Object.keys(user).length > 0);
+    const hasSavedApplication = Boolean(String(localStorage.getItem('loan_application_saved_state') || '').trim());
+    return hasSession || hasSavedApplication;
+  } catch (_error) {
+    return false;
+  }
+};
 
 const TRANSLATIONS = {
   en: {
@@ -315,6 +329,11 @@ function LandingPage() {
       if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
       setShowIdleCarousel(false);
       idleTimerRef.current = setTimeout(() => {
+        if (isLoanJourneyInProgress()) {
+          // Someone is still inside a journey: stay quiet and look again after another idle window.
+          resetIdleTimer();
+          return;
+        }
         setShowIdleCarousel(true);
         // Dismiss the spin result popup so it isn't left open for the next visitor
         setShowResult(false);

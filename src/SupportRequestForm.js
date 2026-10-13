@@ -196,7 +196,7 @@ const SupportRequestForm = ({
                     <h2 className={embedded ? 'support-form-title' : ''}>Trouble Logging In?</h2>
                     <p className={embedded ? 'support-form-subtitle' : 'subtitle'}>Submit your details and we&apos;ll help you get back in.</p>
 
-                    <form onSubmit={handleSubmit} autoComplete="off">
+                    <form className="lg-form" onSubmit={handleSubmit} autoComplete="off">
                         <div className="form-group">
                             <label htmlFor="contactNo">Contact Number</label>
                             <div className="input-with-toggle">

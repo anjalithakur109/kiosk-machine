@@ -1,5 +1,7 @@
 import React, { useCallback, useState, useEffect, useRef } from 'react';
 import './Dashboard.css';
+import './kioskTheme.css';
+import './Dashboard.theme.css';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
 import { buildAuthHeaders, clearUserSession, compactUserForStorage, fetchUserDataWithAuth } from './authSession';
@@ -2577,7 +2579,7 @@ function Dashboard() {
     if (entryLoaderMessage) return <FullPageLoader message={entryLoaderMessage} />;
 
     return (
-        <div className={`dashboard-wrapper ${isSidebarExpanded ? 'sidebar-expanded' : ''}`}>
+        <div className={`kiosk-theme db-page dashboard-wrapper ${isSidebarExpanded ? 'sidebar-expanded' : ''}`}>
             {/* Confetti / Flower Effect */}
             {confetti.length > 0 && (
                 <div className="confetti-container">

@@ -1,0 +1,145 @@
+/* Payment result pages (PaymentSuccess.js, PaymentFailure.js).
+ * Palette and recipes come from kioskTheme.css. Text colours on h1/p/a use
+ * !important because App.css forces black text on those elements. */
+
+.pay-page {
+    min-height: 100vh;
+    min-height: 100dvh;
+    display: grid;
+    place-items: center;
+    padding: 48px 40px;
+    background:
+        radial-gradient(ellipse at 15% 0%, rgba(255, 246, 214, 0.9), transparent 45%),
+        var(--kiosk-page-bg);
+}
+
+/* Outer card with the landing page's layered wave accent */
+.pay-card {
+    width: min(820px, 100%);
+    padding: 64px 56px 52px;
+    border: 1px solid rgba(255, 255, 255, 0.7);
+    border-radius: 36px;
+    text-align: center;
+    background:
+        radial-gradient(ellipse 60% 45% at 0% 0%, rgba(255, 250, 232, 0.95), transparent 70%),
+        var(--kiosk-wave-card) center bottom / 100% 300px no-repeat,
+        var(--kiosk-card-bg);
+    box-shadow: var(--kiosk-card-shadow);
+}
+
+.pay-icon {
+    width: 132px;
+    height: 132px;
+    margin: 0 auto 28px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    font-size: 4.2rem;
+    font-weight: 900;
+    line-height: 1;
+    color: #ffffff;
+}
+
+.pay-page--success .pay-icon {
+    background: linear-gradient(180deg, #4ade80, #16a34a);
+    box-shadow: 0 0 0 14px rgba(34, 197, 94, 0.14), 0 18px 32px rgba(22, 163, 74, 0.3);
+}
+
+.pay-page--failure .pay-icon {
+    background: linear-gradient(180deg, #f87171, #dc2626);
+    box-shadow: 0 0 0 14px rgba(239, 68, 68, 0.14), 0 18px 32px rgba(220, 38, 38, 0.28);
+}
+
+.pay-title {
+    margin: 0 0 12px;
+    font-size: 4.2rem;
+    font-weight: 900;
+    line-height: 1.1;
+    letter-spacing: -0.02em;
+    text-shadow: none;
+    color: var(--kiosk-ink) !important;
+}
+
+.pay-subtitle {
+    margin: 0 0 40px;
+    font-size: 2rem;
+    font-weight: 600;
+    line-height: 1.4;
+    color: var(--kiosk-ink-soft) !important;
+}
+
+/* Inner panel holding the transaction details */
+.pay-details {
+    margin: 0;
+    padding: 12px 36px;
+    border: 1px solid rgba(255, 255, 255, 0.7);
+    border-radius: 28px;
+    background: var(--kiosk-panel-bg);
+    box-shadow: var(--kiosk-panel-shadow);
+    text-align: left;
+}
+
+.pay-detail {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 24px;
+    padding: 24px 0;
+}
+
+.pay-detail + .pay-detail {
+    border-top: 1px dashed var(--kiosk-line);
+}
+
+.pay-detail dt {
+    flex: none;
+    font-size: 1.6rem;
+    font-weight: 700;
+    color: var(--kiosk-muted);
+}
+
+.pay-detail dd {
+    margin: 0;
+    font-size: 1.8rem;
+    font-weight: 800;
+    text-align: right;
+    word-break: break-word;
+    color: var(--kiosk-ink);
+}
+
+.pay-page--success .pay-detail:last-child dd {
+    color: var(--kiosk-success);
+}
+
+.pay-page--failure .pay-detail:last-child dd {
+    color: var(--kiosk-danger);
+}
+
+.pay-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    width: 100%;
+    margin-top: 40px;
+    padding: 30px;
+    border-radius: 999px;
+    background: var(--kiosk-btn-gradient);
+    box-shadow: var(--kiosk-btn-shadow);
+    font-size: 2.2rem;
+    font-weight: 900;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    text-decoration: none;
+    text-shadow: 0 1px 2px rgba(160, 70, 0, 0.35);
+    color: #ffffff !important;
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.pay-btn::after {
+    content: '→';
+}
+
+.pay-btn:active {
+    transform: scale(0.98);
+}

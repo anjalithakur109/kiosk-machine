@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import './App.css';
 import './LandingPage.css';
+import './kioskTheme.css';
 import Carousel from './Carousel';
 import slide1 from './assets/slide1.png';
 import slide3 from './assets/slide3.png';
+import foxHero from './assets/fox-money.png';
 import { useNavigate } from 'react-router-dom';
 import { useLanguage } from './languageContext';
 import LanguageToggle from './LanguageToggle';
@@ -18,6 +20,13 @@ const TRANSLATIONS = {
     headingLine2: 'for Salaried Professionals',
     subtitle: 'Zero Paperwork. 100% Digital.',
     applyNow: 'APPLY NOW',
+    tagline: 'Your Goals, Our Support',
+    trust: {
+      rewards: 'Exciting Rewards',
+      process: 'Fast & Easy Process',
+      safety: 'Your Data is Safe with Us',
+      digital: '100% Digital'
+    },
     luckyDraw: 'Lucky Draw',
     spinTitle: 'Spin & Win!',
     spinSub: 'Win cashback, fee cuts, and surprise perks in one quick spin.',
@@ -58,6 +67,13 @@ const TRANSLATIONS = {
     headingLine2: 'इंस्टेंट लोन',
     subtitle: 'जीरो पेपरवर्क। 100% डिजिटल।',
     applyNow: 'अभी अप्लाई करें',
+    tagline: 'आपके लक्ष्य, हमारा साथ',
+    trust: {
+      rewards: 'शानदार रिवॉर्ड',
+      process: 'तेज़ और आसान प्रक्रिया',
+      safety: 'आपका डेटा हमारे पास सुरक्षित',
+      digital: '100% डिजिटल'
+    },
     luckyDraw: 'लकी ड्रॉ',
     spinTitle: 'स्पिन करो और जीतों!',
     spinSub: 'एक स्पिन में कैशबैक, प्रोसेसिंग फी छूट और सरप्राइज फायदे पाएं।',
@@ -102,6 +118,52 @@ const SEGMENT_META = [
   { key: 'fee20', percent: 20, color: '#f59e0b', textColor: '#fff', emoji: '🎁' }
 ];
 
+const WHEEL_RIM_BULBS = 16;
+const WHEEL_LABEL_FONT = "800 30px 'Nunito'";
+
+// Outline icons for the trust strip, keyed by the `trust` translation keys.
+const TRUST_ICONS = {
+  rewards: (
+    <>
+      <rect x="3" y="8" width="18" height="4" rx="1" />
+      <path d="M12 8v13M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7" />
+      <path d="M7.5 8a2.5 2.5 0 0 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 0 1 0 5" />
+    </>
+  ),
+  process: <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z" />,
+  safety: (
+    <>
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+      <path d="m9 12 2 2 4-4" />
+    </>
+  ),
+  digital: (
+    <>
+      <rect x="5" y="2" width="14" height="20" rx="2.5" />
+      <path d="M11 18h2" />
+    </>
+  )
+};
+
+const TRUST_KEYS = Object.keys(TRUST_ICONS);
+
+function TrustIcon({ name }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {TRUST_ICONS[name]}
+    </svg>
+  );
+}
+
 function LandingPage() {
   const navigate = useNavigate();
   const { language } = useLanguage();
@@ -145,69 +207,107 @@ function LandingPage() {
     const size = canvas.width;
     const cx = size / 2;
     const cy = size / 2;
-    const r = cx - 6;
+    const outerR = cx - 4;
+    const rimWidth = size * 0.05;
+    const r = outerR - rimWidth;
     const n = segments.length;
     const arc = (2 * Math.PI) / n;
 
     ctx.clearRect(0, 0, size, size);
 
-    // Outer glow ring
-    ctx.save();
-    ctx.shadowColor = 'rgba(249,115,22,0.6)';
-    ctx.shadowBlur = 18;
+    // Golden rim
+    const rim = ctx.createLinearGradient(0, 0, 0, size);
+    rim.addColorStop(0, '#fde68a');
+    rim.addColorStop(0.5, '#fbbf24');
+    rim.addColorStop(1, '#f59e0b');
     ctx.beginPath();
-    ctx.arc(cx, cy, r + 2, 0, 2 * Math.PI);
-    ctx.strokeStyle = 'rgba(249,115,22,0.4)';
-    ctx.lineWidth = 4;
-    ctx.stroke();
-    ctx.restore();
+    ctx.arc(cx, cy, outerR, 0, 2 * Math.PI);
+    ctx.fillStyle = rim;
+    ctx.fill();
 
+    // Segments
     segments.forEach((seg, i) => {
       const start = rotation + i * arc;
-      const end = start + arc;
-      const mid = start + arc / 2;
 
       ctx.beginPath();
       ctx.moveTo(cx, cy);
-      ctx.arc(cx, cy, r, start, end);
+      ctx.arc(cx, cy, r, start, start + arc);
       ctx.closePath();
       ctx.fillStyle = seg.color;
       ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.55)';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+      ctx.lineWidth = Math.max(2, size * 0.004);
       ctx.stroke();
+    });
+
+    // Soft top-light sheen for depth
+    const sheen = ctx.createRadialGradient(cx, cy - r * 0.4, r * 0.1, cx, cy, r);
+    sheen.addColorStop(0, 'rgba(255,255,255,0.2)');
+    sheen.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, 2 * Math.PI);
+    ctx.fillStyle = sheen;
+    ctx.fill();
+
+    // Inner rim edge
+    ctx.strokeStyle = 'rgba(180,83,9,0.3)';
+    ctx.lineWidth = Math.max(2, size * 0.006);
+    ctx.stroke();
+
+    // Labels
+    segments.forEach((seg, i) => {
+      const mid = rotation + i * arc + arc / 2;
 
       ctx.save();
-      ctx.translate(cx + Math.cos(mid) * r * 0.60, cy + Math.sin(mid) * r * 0.60);
+      ctx.translate(cx + Math.cos(mid) * r * 0.58, cy + Math.sin(mid) * r * 0.58);
       ctx.rotate(mid + Math.PI / 2);
-      ctx.shadowColor = 'rgba(15, 23, 42, 0.3)';
-      ctx.shadowBlur = 8;
+      ctx.shadowColor = 'rgba(15, 23, 42, 0.35)';
+      ctx.shadowBlur = 6;
       ctx.shadowOffsetY = 2;
       ctx.fillStyle = seg.textColor;
-      ctx.strokeStyle = 'rgba(15, 23, 42, 0.22)';
-      ctx.lineWidth = Math.max(2, size * 0.003);
-      ctx.font = `800 ${size * 0.043}px Arial,sans-serif`;
+      ctx.font = `800 ${size * 0.043}px Nunito, 'Segoe UI', Arial, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       seg.label.split('\n').forEach((ln, li, arr) => {
-        const y = (li - (arr.length - 1) / 2) * size * 0.05;
-        ctx.strokeText(ln, 0, y);
+        const y = (li - (arr.length - 1) / 2) * size * 0.052;
         ctx.fillText(ln, 0, y);
       });
       ctx.restore();
     });
 
+    // Rim bulbs (fixed, so they read as part of the frame)
+    const bulbOrbit = outerR - rimWidth / 2;
+    ctx.save();
+    ctx.shadowColor = 'rgba(255,255,255,0.9)';
+    ctx.shadowBlur = size * 0.012;
+    ctx.fillStyle = '#fffbeb';
+    for (let i = 0; i < WHEEL_RIM_BULBS; i += 1) {
+      const angle = (i / WHEEL_RIM_BULBS) * 2 * Math.PI;
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(angle) * bulbOrbit, cy + Math.sin(angle) * bulbOrbit, rimWidth * 0.17, 0, 2 * Math.PI);
+      ctx.fill();
+    }
+    ctx.restore();
+
     // Hub
-    const hub = ctx.createRadialGradient(cx, cy, 0, cx, cy, r * 0.11);
-    hub.addColorStop(0, '#fff');
+    const hubR = r * 0.12;
+    ctx.save();
+    ctx.shadowColor = 'rgba(15, 23, 42, 0.25)';
+    ctx.shadowBlur = size * 0.02;
+    ctx.shadowOffsetY = size * 0.006;
+    ctx.beginPath();
+    ctx.arc(cx, cy, hubR, 0, 2 * Math.PI);
+    ctx.fillStyle = '#fbbf24';
+    ctx.fill();
+    ctx.restore();
+
+    const hub = ctx.createRadialGradient(cx - hubR * 0.3, cy - hubR * 0.3, 0, cx, cy, hubR * 0.78);
+    hub.addColorStop(0, '#ffffff');
     hub.addColorStop(1, '#f1f5f9');
     ctx.beginPath();
-    ctx.arc(cx, cy, r * 0.11, 0, 2 * Math.PI);
+    ctx.arc(cx, cy, hubR * 0.78, 0, 2 * Math.PI);
     ctx.fillStyle = hub;
     ctx.fill();
-    ctx.strokeStyle = '#e2e8f0';
-    ctx.lineWidth = 2;
-    ctx.stroke();
   };
 
   useEffect(() => {
@@ -216,6 +316,8 @@ function LandingPage() {
       setShowIdleCarousel(false);
       idleTimerRef.current = setTimeout(() => {
         setShowIdleCarousel(true);
+        // Dismiss the spin result popup so it isn't left open for the next visitor
+        setShowResult(false);
       }, IDLE_CAROUSEL_DELAY);
     };
 
@@ -241,6 +343,17 @@ function LandingPage() {
     return () => cancelAnimationFrame(ref.rafId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wheelSize, segments]);
+
+  // Canvas text doesn't re-render on font load, so redraw once the web font is ready.
+  useEffect(() => {
+    if (!document.fonts) return undefined;
+    let active = true;
+    document.fonts.load(WHEEL_LABEL_FONT).then(() => {
+      if (active) drawWheel(spinRef.current.rotation);
+    }).catch(() => {});
+    return () => { active = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [segments]);
 
   const handleSpin = () => {
     if (isSpinning || hasSpun) return;
@@ -292,22 +405,36 @@ function LandingPage() {
   const handleApplyNow = () => navigate('/login');
 
   return (
-    <div className="kiosk-container">
+    <div className="kiosk-container kiosk-theme lp-page">
       {entryLoaderMessage && <FullPageLoader message={entryLoaderMessage} />}
-      {!showIdleCarousel && <LanguageToggle />}
       <div className="kiosk-bottom">
         <div className="lp-inner">
           <div className="lp-cta">
-            <h1>{t.headingLine1}<br />{t.headingLine2}</h1>
-            <p className="subtitle">{t.subtitle}</p>
+            <div className="lp-topbar">
+              {!showIdleCarousel && <LanguageToggle />}
+              <p className="lp-tagline">{t.tagline}</p>
+            </div>
+            <div className="lp-hero">
+              <div className="lp-hero-media" aria-hidden="true">
+                <img className="lp-hero-fox" src={foxHero} alt="" />
+              </div>
+              <div className="lp-hero-copy">
+                <h1>
+                  <span className="lp-hero-title-lead">{t.headingLine1}</span>
+                  <br />
+                  {t.headingLine2}
+                </h1>
+                <p className="subtitle">{t.subtitle}</p>
 
-            <button
-              type="button"
-              className="primary-btn landing-apply-btn"
-              onClick={handleApplyNow}
-            >
-              {t.applyNow}
-            </button>
+                <button
+                  type="button"
+                  className="primary-btn landing-apply-btn"
+                  onClick={handleApplyNow}
+                >
+                  {t.applyNow}
+                </button>
+              </div>
+            </div>
 
             <div className="lp-spin">
               <div className="lp-spin-header">
@@ -332,6 +459,7 @@ function LandingPage() {
               </div>
 
               <button
+                type="button"
                 className={`lp-spin-btn${isSpinning ? ' spinning' : ''}${hasSpun ? ' spun' : ''}`}
                 onClick={handleSpin}
                 disabled={isSpinning || hasSpun}
@@ -355,6 +483,7 @@ function LandingPage() {
                 <span className="lp-spin-btn-copy">
                   {isSpinning ? t.spinning : hasSpun ? t.rewardLocked : t.spinNow}
                 </span>
+                <span className="lp-spin-arrow" aria-hidden="true">→</span>
               </button>
 
               {hasSpun && !showResult && spinResult && (
@@ -364,6 +493,17 @@ function LandingPage() {
                   </p>
                 </div>
               )}
+
+              <ul className="lp-trust">
+                {TRUST_KEYS.map((key) => (
+                  <li key={key} className="lp-trust-item">
+                    <span className="lp-trust-icon">
+                      <TrustIcon name={key} />
+                    </span>
+                    <strong>{t.trust[key]}</strong>
+                  </li>
+                ))}
+              </ul>
             </div>
           </div>
         </div>

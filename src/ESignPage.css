@@ -1,157 +1,214 @@
+/* E-sign page (ESignPage.js). Palette and recipes come from kioskTheme.css
+ * (`kiosk-theme` on the page root). Text colours on h1/h2/p/span/a/button use
+ * !important because App.css forces black text on those elements. */
+
 .esign-page {
     min-height: 100vh;
     height: 100vh;
     overflow-y: auto;
     background:
-        radial-gradient(circle at top left, rgba(251, 191, 36, 0.32), transparent 28%),
-        radial-gradient(circle at top right, rgba(249, 115, 22, 0.18), transparent 24%),
-        linear-gradient(180deg, #fff7ed 0%, #fffaf0 48%, #f8fafc 100%);
-    color: #1f2937;
+        radial-gradient(ellipse at 15% 0%, rgba(255, 246, 214, 0.9), transparent 45%),
+        var(--kiosk-page-bg);
 }
 
+/* Outer card */
 .esign-shell {
-    width: min(1180px, calc(100vw - 40px));
-    margin: 0 auto;
-    padding: 36px 0 48px;
+    width: min(1040px, calc(100vw - 40px));
+    margin: 40px auto;
+    padding: 40px 30px 34px;
+    border: 1px solid rgba(255, 255, 255, 0.7);
+    border-radius: 36px;
+    background:
+        radial-gradient(ellipse 60% 45% at 0% 0%, rgba(255, 250, 232, 0.95), transparent 70%),
+        var(--kiosk-wave-card) center top 200px / 100% 340px no-repeat,
+        linear-gradient(var(--kiosk-wave-card-base), var(--kiosk-wave-card-base)) center top 539px / 100% 100% no-repeat,
+        var(--kiosk-card-bg);
+    box-shadow: var(--kiosk-card-shadow);
 }
 
 .esign-hero {
     display: flex;
-    gap: 20px;
+    flex-direction: column;
     align-items: flex-start;
-    margin-bottom: 24px;
+    gap: 24px;
+    margin-bottom: 32px;
 }
 
 .esign-back {
-    border: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    width: auto;
+    padding: 14px 28px;
+    border: 2px solid var(--kiosk-amber);
     border-radius: 999px;
-    padding: 12px 18px;
-    background: #111827;
-    color: #fff;
-    font-weight: 700;
+    background: var(--kiosk-field-bg);
+    font-size: 1.4rem;
+    font-weight: 800;
+    letter-spacing: 0.02em;
     cursor: pointer;
-    box-shadow: 0 14px 30px rgba(17, 24, 39, 0.18);
+    color: var(--kiosk-ink) !important;
+}
+
+.esign-back::before {
+    content: '←';
 }
 
 .esign-kicker {
-    margin: 0 0 8px;
-    color: #c2410c;
-    font-size: 0.86rem;
+    margin: 0 0 10px;
+    font-size: 1.2rem;
     font-weight: 800;
-    letter-spacing: 0.08em;
+    letter-spacing: 0.18em;
     text-transform: uppercase;
+    color: var(--kiosk-orange) !important;
 }
 
 .esign-hero h1 {
-    margin: 0 0 10px;
-    font-size: clamp(2rem, 3vw, 3rem);
-    color: #111827;
+    margin: 0 0 12px;
+    font-size: 3.4rem;
+    font-weight: 900;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+    text-align: left;
+    text-shadow: none;
+    color: var(--kiosk-ink) !important;
 }
 
 .esign-subtitle {
     margin: 0;
-    max-width: 760px;
-    color: #4b5563;
-    font-size: 1rem;
-    line-height: 1.6;
+    max-width: 820px;
+    font-size: 1.5rem;
+    font-weight: 500;
+    line-height: 1.5;
+    text-align: left;
+    color: var(--kiosk-ink-soft) !important;
 }
 
+/* The two forms sit side by side; each stacks its fields one per row */
 .esign-grid {
     display: grid;
-    grid-template-columns: 1.4fr 1fr;
-    gap: 22px;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    align-items: start;
+    gap: 24px;
 }
 
 .esign-card {
-    background: rgba(255, 255, 255, 0.88);
-    border: 1px solid rgba(251, 146, 60, 0.24);
-    border-radius: 24px;
-    padding: 24px;
-    box-shadow: 0 26px 60px rgba(251, 146, 60, 0.12);
-    backdrop-filter: blur(10px);
+    padding: 28px 22px 26px;
+    border: 1px solid rgba(255, 255, 255, 0.7);
+    border-radius: 28px;
+    background:
+        var(--kiosk-wave-panel) center bottom / 100% 260px no-repeat,
+        var(--kiosk-panel-bg);
+    box-shadow: var(--kiosk-panel-shadow);
 }
 
 .esign-card-secondary {
-    background: rgba(255, 255, 255, 0.92);
+    background: var(--kiosk-strip-bg);
 }
 
 .esign-card-head h2 {
     margin: 0;
-    color: #111827;
+    font-size: 2.1rem;
+    font-weight: 900;
+    line-height: 1.2;
+    text-align: left;
+    color: var(--kiosk-ink) !important;
 }
 
 .esign-card-head p {
     margin: 8px 0 0;
-    color: #6b7280;
+    font-size: 1.3rem;
+    line-height: 1.5;
+    color: var(--kiosk-muted) !important;
 }
 
+/* Each form is one two-column grid: fields pair up two per row regardless of
+ * how ESignPage.js groups them, so no field is left alone on a row
+ * (Sign PDF has 14 fields, Generate Certificate has 6). */
 .esign-form {
-    margin-top: 20px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px 16px;
+    margin-top: 28px;
 }
 
 .esign-field-row {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 14px;
+    display: contents;
 }
 
-.esign-field-row + .esign-field-row,
-.esign-field + .esign-field-row,
-.esign-field-row + .esign-field,
-.esign-field + .esign-field {
-    margin-top: 14px;
+.esign-primary,
+.esign-secondary {
+    grid-column: 1 / -1;
 }
 
 .esign-field {
     display: flex;
     flex-direction: column;
     gap: 8px;
+    margin: 0;
 }
 
 .esign-field span {
-    font-size: 0.92rem;
-    font-weight: 700;
-    color: #374151;
+    font-size: 1.15rem;
+    font-weight: 800;
+    color: var(--kiosk-ink) !important;
 }
 
 .esign-field input,
 .esign-field select {
     width: 100%;
-    border: 1px solid #d1d5db;
-    border-radius: 14px;
-    padding: 13px 14px;
-    background: #fff;
-    color: #111827;
-    font-size: 0.98rem;
+    padding: 16px 14px;
+    border: 2px solid var(--kiosk-field-border);
+    border-radius: 16px;
+    background: var(--kiosk-field-bg);
+    font-size: 1.1rem;
+    font-weight: 600;
+    color: var(--kiosk-ink) !important;
+    box-shadow: inset 0 2px 4px rgba(180, 110, 20, 0.06);
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.esign-field input[type='file'] {
+    padding: 16px 18px;
+    font-size: 1.2rem;
 }
 
 .esign-field input:focus,
 .esign-field select:focus {
     outline: none;
-    border-color: #f97316;
-    box-shadow: 0 0 0 4px rgba(249, 115, 22, 0.14);
+    border-color: var(--kiosk-amber);
+    background: #ffffff;
+    box-shadow: var(--kiosk-focus-ring);
 }
 
 .esign-primary,
 .esign-secondary {
     width: 100%;
-    margin-top: 18px;
-    border: 0;
-    border-radius: 16px;
-    padding: 15px 18px;
-    font-size: 1rem;
-    font-weight: 800;
+    margin-top: 28px;
+    padding: 24px 20px;
+    border-radius: 999px;
+    font-size: 1.3rem;
+    font-weight: 900;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
     cursor: pointer;
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
 
+/* Primary: same pill as the landing page's Apply Now */
 .esign-primary {
-    background: linear-gradient(135deg, #ea580c 0%, #f97316 100%);
-    color: #fff;
+    border: 0;
+    background: var(--kiosk-btn-gradient);
+    box-shadow: var(--kiosk-btn-shadow);
+    text-shadow: 0 1px 2px rgba(160, 70, 0, 0.35);
+    color: #ffffff !important;
 }
 
+/* Secondary: outlined pill */
 .esign-secondary {
-    background: #111827;
-    color: #fff;
+    border: 2px solid var(--kiosk-amber);
+    background: var(--kiosk-field-bg);
+    color: var(--kiosk-ink) !important;
 }
 
 .esign-primary:disabled,
@@ -161,60 +218,61 @@
 }
 
 .esign-message {
-    margin: 16px 0 0;
-    padding: 12px 14px;
-    border-radius: 14px;
-    font-weight: 600;
+    margin: 20px 0 0;
+    padding: 18px 22px;
+    border-radius: 18px;
+    font-size: 1.3rem;
+    font-weight: 700;
 }
 
 .esign-error {
-    background: #fef2f2;
-    color: #b91c1c;
-    border: 1px solid #fecaca;
+    border: 1px solid var(--kiosk-danger-line);
+    background: var(--kiosk-danger-bg);
+    color: var(--kiosk-danger) !important;
 }
 
 .esign-result {
-    margin-top: 18px;
-    padding: 16px;
-    border-radius: 18px;
-    background: #eff6ff;
-    border: 1px solid #bfdbfe;
+    margin-top: 22px;
+    padding: 22px 24px;
+    border: 1px solid var(--kiosk-success-line);
+    border-radius: 20px;
+    background: var(--kiosk-success-bg);
 }
 
 .esign-result p {
     margin: 0 0 8px;
+    font-size: 1.3rem;
     font-weight: 800;
-    color: #1d4ed8;
+    color: var(--kiosk-success) !important;
 }
 
 .esign-result a,
 .esign-result code {
-    color: #1e3a8a;
+    font-size: 1.2rem;
     word-break: break-word;
+    color: var(--kiosk-ink) !important;
 }
 
 @media (max-width: 920px) {
+    .esign-shell {
+        width: calc(100vw - 24px);
+        margin: 12px auto;
+        padding: 28px 20px;
+    }
+
+    /* Not enough room for two columns: stack the forms */
     .esign-grid {
         grid-template-columns: 1fr;
-    }
-
-    .esign-shell {
-        width: min(100vw - 24px, 1180px);
-        padding-top: 24px;
-    }
-
-    .esign-hero {
-        flex-direction: column;
     }
 }
 
 @media (max-width: 640px) {
-    .esign-field-row {
+    .esign-form {
         grid-template-columns: 1fr;
     }
 
     .esign-card {
-        padding: 18px;
-        border-radius: 20px;
+        padding: 22px 18px;
+        border-radius: 22px;
     }
 }

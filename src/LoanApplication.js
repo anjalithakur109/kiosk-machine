@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback, useEffectEvent } from 'react';
 import './LoanApplication.css';
 import './LoginPage.css';
+import './kioskTheme.css';
+import './LoanApplication.theme.css';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
 import { buildAuthHeaders, clearUserSession, fetchUserDataWithAuth } from './authSession';
@@ -6279,7 +6281,7 @@ function LoanApplication() {
 
     if (step === 9) {
         return (
-            <div className="loan-app-container" style={{ textAlign: 'center', padding: '100px 40px', background: 'white', minHeight: '100vh' }}>
+            <div className="kiosk-theme la-page la-success-screen loan-app-container" style={{ textAlign: 'center', padding: '100px 40px', background: 'white', minHeight: '100vh' }}>
                 {/* Confetti Effect */}
                 {confetti.length > 0 && (
                     <div className="confetti-container">
@@ -6323,7 +6325,7 @@ function LoanApplication() {
     }
 
     return (
-        <div className="loan-app-page">
+        <div className="kiosk-theme la-page loan-app-page">
             {entryLoaderMessage && <FullPageLoader message={entryLoaderMessage} />}
             {loading && (step === 2 || step === 5) && (
                 <div className="app-page-loader-overlay" aria-live="polite" aria-busy="true">

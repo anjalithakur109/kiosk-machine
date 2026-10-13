@@ -1,0 +1,110 @@
+/* Idle animations for the SVG fox mascot (FoxMascot.js).
+ * Transform origins are in the SVG's viewBox units (0 0 300 330). */
+
+.fox-mascot {
+  display: block;
+  overflow: visible;
+}
+
+.fox-mascot .fox-shadow {
+  fill: rgba(180, 110, 20, 0.2);
+}
+
+.fox-mascot .fox-tail,
+.fox-mascot .fox-torso,
+.fox-mascot .fox-head,
+.fox-mascot .fox-ear,
+.fox-mascot .fox-coin-hold,
+.fox-mascot .fox-coin-shine,
+.fox-mascot .fox-sparkle {
+  transform-box: view-box;
+}
+
+.fox-mascot .fox-tail {
+  transform-origin: 122px 270px;
+  animation: foxTailWag 1.3s ease-in-out infinite alternate;
+}
+
+.fox-mascot .fox-torso {
+  transform-origin: 150px 316px;
+  animation: foxBreathe 2.6s ease-in-out infinite;
+}
+
+.fox-mascot .fox-head {
+  transform-origin: 150px 196px;
+  animation: foxHeadTilt 3.4s ease-in-out infinite;
+}
+
+.fox-mascot .fox-ear-left {
+  transform-origin: 112px 84px;
+  animation: foxEarTwitch 3.8s ease-in-out infinite;
+}
+
+.fox-mascot .fox-ear-right {
+  transform-origin: 188px 84px;
+  animation: foxEarTwitch 3.8s ease-in-out 1.9s infinite;
+}
+
+.fox-mascot .fox-coin-hold {
+  transform-origin: 178px 250px;
+  animation: foxCoinBob 1.6s ease-in-out infinite;
+}
+
+.fox-mascot .fox-coin-shine {
+  transform-origin: 156px 250px;
+  animation: foxCoinShine 2.8s ease-in-out infinite;
+}
+
+.fox-mascot .fox-sparkle-a {
+  transform-origin: 262px 76px;
+  animation: foxTwinkle 1.8s ease-in-out infinite;
+}
+
+.fox-mascot .fox-sparkle-b {
+  transform-origin: 236px 207px;
+  animation: foxTwinkle 1.8s ease-in-out 0.9s infinite;
+}
+
+@keyframes foxTailWag {
+  from { transform: rotate(-7deg); }
+  to { transform: rotate(9deg); }
+}
+
+@keyframes foxBreathe {
+  0%, 100% { transform: scale(1, 1); }
+  50% { transform: scale(1.02, 1.03); }
+}
+
+@keyframes foxHeadTilt {
+  0%, 100% { transform: rotate(0deg); }
+  30% { transform: rotate(-6deg); }
+  65% { transform: rotate(4deg); }
+}
+
+@keyframes foxEarTwitch {
+  0%, 82%, 100% { transform: rotate(0deg); }
+  86% { transform: rotate(-12deg); }
+  90% { transform: rotate(5deg); }
+  94% { transform: rotate(-3deg); }
+}
+
+@keyframes foxCoinBob {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50% { transform: translateY(-4px) rotate(-3deg); }
+}
+
+@keyframes foxCoinShine {
+  0%, 55% { transform: translateX(-12px) rotate(25deg); }
+  100% { transform: translateX(76px) rotate(25deg); }
+}
+
+@keyframes foxTwinkle {
+  0%, 100% { transform: scale(0.4); opacity: 0.2; }
+  50% { transform: scale(1); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fox-mascot * {
+    animation: none !important;
+  }
+}

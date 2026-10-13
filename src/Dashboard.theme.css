@@ -1,0 +1,796 @@
+/* ==========================================================================
+ * Dashboard theme (matches the landing and login pages)
+ * Loaded after Dashboard.css and scoped to `.db-page` (the dashboard root, which
+ * also carries `kiosk-theme` for the shared palette from kioskTheme.css).
+ *
+ * Why !important appears here:
+ *  - App.css forces `color: #000 !important` on all text elements, so text
+ *    colours must be !important to apply.
+ *  - Some elements carry inline styles in Dashboard.js (header gradients,
+ *    avatar and badge colours, popup buttons); overriding them needs !important.
+ * ========================================================================== */
+
+/* ---------- Layout ---------- */
+
+.db-page .dashboard-container {
+    padding: 32px 36px 48px;
+    gap: 28px;
+    background:
+        radial-gradient(ellipse at 15% 0%, rgba(255, 246, 214, 0.9), transparent 45%),
+        var(--kiosk-page-bg);
+}
+
+.db-page .dashboard-header {
+    padding-bottom: 20px;
+    border-bottom: 1px solid var(--kiosk-line);
+}
+
+.db-page .user-welcome h2 {
+    font-size: 2.6rem;
+    font-weight: 900;
+    letter-spacing: -0.02em;
+    text-align: left;
+    color: var(--kiosk-ink) !important;
+}
+
+.db-page .user-welcome p {
+    margin-top: 6px;
+    font-size: 1.3rem;
+    font-weight: 600;
+    color: var(--kiosk-muted) !important;
+}
+
+/* Section headings shared by panels */
+.db-page .panel-kicker,
+.db-page .settings-kicker,
+.db-page .settings-card-kicker,
+.db-page .hero-kicker {
+    font-size: 0.95rem;
+    font-weight: 800;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--kiosk-orange) !important;
+}
+
+.db-page .section-title,
+.db-page .journey-head h3,
+.db-page .settings-card-head h3 {
+    font-size: 1.7rem;
+    font-weight: 900;
+    color: var(--kiosk-ink) !important;
+}
+
+/* Small pill chips */
+.db-page .panel-chip,
+.db-page .journey-step-count,
+.db-page .hero-pill,
+.db-page .action-status-chip,
+.db-page .settings-status-pill {
+    padding: 6px 14px;
+    border: 1px solid rgba(255, 255, 255, 0.7);
+    border-radius: 999px;
+    background: var(--kiosk-chip-bg);
+    font-size: 0.95rem;
+    font-weight: 800;
+    color: var(--kiosk-ink) !important;
+}
+
+.db-page .panel-chip-success,
+.db-page .settings-status-pill {
+    border-color: var(--kiosk-success-line);
+    background: var(--kiosk-success-bg);
+    color: var(--kiosk-success) !important;
+}
+
+/* ---------- Sidebar ---------- */
+
+.db-page .sidebar {
+    border-right: 1px solid var(--kiosk-line);
+    background: var(--kiosk-card-bg);
+    box-shadow: 6px 0 24px rgba(180, 110, 20, 0.08);
+}
+
+.db-page .sidebar-toggle {
+    border: 1px solid var(--kiosk-line);
+    background: var(--kiosk-field-bg);
+    color: var(--kiosk-ink) !important;
+}
+
+.db-page .sidebar-icon {
+    color: var(--kiosk-muted);
+}
+
+.db-page .sidebar-icon:hover,
+.db-page .sidebar-icon.active {
+    background: var(--kiosk-chip-bg);
+    color: var(--kiosk-orange);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.7);
+}
+
+.db-page .sidebar-label {
+    font-weight: 800;
+    color: inherit !important;
+}
+
+.db-page .sidebar-icon.logout {
+    color: var(--kiosk-danger);
+}
+
+.db-page .sidebar-icon.logout:hover {
+    background: var(--kiosk-danger-bg);
+}
+
+/* ---------- Dashboard tab: overview layout ---------- */
+
+/* Two-column layouts only; below 769px Dashboard.css stacks these into one column */
+@media (min-width: 769px) {
+    /* Gives the journey card a little more room beside the offer card */
+    .db-page .dashboard-overview-grid {
+        grid-template-columns: minmax(0, 1.55fr) minmax(340px, 1fr);
+    }
+
+    /* Widens the Account Snapshot panel next to Quick Actions */
+    .db-page .dashboard-panel-grid {
+        grid-template-columns: minmax(0, 1.25fr) minmax(320px, 1fr);
+    }
+}
+
+/* ---------- Dashboard tab: offer hero ---------- */
+
+.db-page .dashboard-hero {
+    padding: 40px 36px;
+    border: 1px solid rgba(255, 255, 255, 0.7);
+    border-radius: 32px;
+    background:
+        radial-gradient(ellipse 60% 45% at 0% 0%, rgba(255, 250, 232, 0.95), transparent 70%),
+        var(--kiosk-wave-card) center bottom / 100% 220px no-repeat,
+        var(--kiosk-card-bg);
+    box-shadow: var(--kiosk-card-shadow);
+}
+
+/* Dashboard.css caps this at 60%; use the full card, leaving room for the KYC pill below */
+.db-page .hero-content {
+    max-width: 100%;
+    width: 100%;
+    padding-bottom: 36px;
+}
+
+.db-page .hero-content h1 {
+    margin: 10px 0 14px;
+    font-size: 3.6rem;
+    font-weight: 900;
+    line-height: 1.05;
+    letter-spacing: -0.02em;
+    text-align: left;
+    text-shadow: none;
+    color: var(--kiosk-orange) !important;
+}
+
+.db-page .hero-content p {
+    font-size: 1.2rem;
+    font-weight: 600;
+    line-height: 1.5;
+    color: var(--kiosk-ink-soft) !important;
+}
+
+/* The kicker is also a <p>; keep it orange over the paragraph rule above */
+.db-page .hero-content .hero-kicker {
+    font-size: 0.95rem;
+    font-weight: 800;
+    color: var(--kiosk-orange) !important;
+}
+
+/* Small note below the buttons (inline-styled in Dashboard.js) */
+.db-page .hero-content .hero-cta-row ~ p {
+    font-size: 1rem !important;
+    color: var(--kiosk-muted) !important;
+}
+
+/* Buttons stack as full-width pills so their labels stay on one line */
+.db-page .hero-cta-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+}
+
+.db-page .hero-cta-row .apply-btn,
+.db-page .hero-cta-row .hero-ghost-btn {
+    flex: none;
+    width: 100%;
+}
+
+.db-page .apply-btn,
+.db-page .celebrate-btn {
+    padding: 18px 28px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--kiosk-btn-gradient);
+    box-shadow: var(--kiosk-btn-shadow);
+    font-size: 1.2rem;
+    font-weight: 900;
+    letter-spacing: 0.03em;
+    text-shadow: 0 1px 2px rgba(160, 70, 0, 0.35);
+    color: #ffffff !important;
+}
+
+.db-page .hero-ghost-btn {
+    padding: 18px 28px;
+    border: 2px solid var(--kiosk-amber);
+    border-radius: 999px;
+    background: var(--kiosk-field-bg);
+    font-size: 1.2rem;
+    font-weight: 800;
+    color: var(--kiosk-ink) !important;
+}
+
+.db-page .hero-ghost-btn:hover {
+    background: #fff1cf;
+}
+
+/* Big rupee mark */
+.db-page .hero-visual {
+    color: rgba(247, 162, 27, 0.35);
+}
+
+/* ---------- Dashboard tab: journey ---------- */
+
+.db-page .journey-card {
+    padding: 26px 28px;
+    border: 1px solid rgba(255, 255, 255, 0.7);
+    border-radius: 28px;
+    background:
+        var(--kiosk-wave-panel) center bottom / 100% 160px no-repeat,
+        var(--kiosk-panel-bg);
+    box-shadow: var(--kiosk-panel-shadow);
+}
+
+.db-page .journey-head h3 {
+    font-size: 1.35rem;
+    white-space: nowrap;
+}
+
+.db-page .journey-step-count {
+    flex: none;
+    white-space: nowrap;
+}
+
+/* More inner padding so step text doesn't run up to the card edge */
+.db-page .journey-item {
+    padding: 12px 16px;
+    border-radius: 16px;
+}
+
+.db-page .journey-meta {
+    min-width: 0;
+}
+
+.db-page .journey-item.current {
+    border: 1px solid rgba(255, 255, 255, 0.8);
+    background: var(--kiosk-chip-bg);
+}
+
+.db-page .journey-dot {
+    border: 2px solid var(--kiosk-field-border);
+    background: var(--kiosk-field-bg);
+    font-weight: 900;
+    color: var(--kiosk-muted);
+}
+
+.db-page .journey-item.completed .journey-dot {
+    border-color: transparent;
+    background: linear-gradient(180deg, #4ade80, #16a34a);
+    color: #ffffff;
+}
+
+.db-page .journey-item.current .journey-dot {
+    border-color: transparent;
+    background: var(--kiosk-btn-gradient);
+    color: #ffffff;
+}
+
+.db-page .journey-meta h4 {
+    font-size: 1.05rem;
+    font-weight: 800;
+    color: var(--kiosk-ink) !important;
+}
+
+.db-page .journey-meta p {
+    color: var(--kiosk-muted) !important;
+}
+
+/* ---------- Dashboard tab: summary pills ---------- */
+
+.db-page .summary-pill-card {
+    border: 1px solid rgba(255, 255, 255, 0.8);
+    border-radius: 24px;
+    background: var(--kiosk-strip-bg);
+    box-shadow: var(--kiosk-panel-shadow);
+}
+
+.db-page .summary-pill-card-success {
+    border-color: var(--kiosk-success-line);
+    background: var(--kiosk-success-bg);
+}
+
+.db-page .summary-pill-label {
+    font-size: 0.85rem;
+    font-weight: 800;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--kiosk-muted) !important;
+}
+
+.db-page .summary-pill-card strong {
+    font-size: 1.7rem;
+    font-weight: 900;
+    color: var(--kiosk-ink) !important;
+}
+
+.db-page .summary-pill-card-success strong {
+    color: var(--kiosk-success) !important;
+}
+
+.db-page .summary-pill-card small {
+    font-size: 0.95rem;
+    color: var(--kiosk-ink-soft) !important;
+}
+
+/* ---------- Dashboard tab: panels ---------- */
+
+.db-page .dashboard-panel {
+    padding: 28px 26px;
+    border: 1px solid rgba(255, 255, 255, 0.7);
+    border-radius: 28px;
+    background: var(--kiosk-panel-bg);
+    box-shadow: var(--kiosk-panel-shadow);
+}
+
+.db-page .action-card {
+    border: 1px solid var(--kiosk-line);
+    border-radius: 22px;
+    background: var(--kiosk-field-bg);
+    box-shadow: 0 4px 12px rgba(180, 110, 20, 0.06);
+}
+
+.db-page .action-card:hover {
+    border-color: var(--kiosk-amber);
+    background: #ffffff;
+    box-shadow: 0 10px 22px rgba(214, 140, 40, 0.14);
+}
+
+.db-page .action-info h4,
+.db-page .insight-item h4 {
+    font-size: 1.15rem;
+    font-weight: 800;
+    color: var(--kiosk-ink) !important;
+}
+
+.db-page .action-info p,
+.db-page .insight-item p {
+    font-size: 1rem;
+    line-height: 1.45;
+    color: var(--kiosk-ink-soft) !important;
+}
+
+.db-page .action-arrow {
+    color: var(--kiosk-orange);
+}
+
+.db-page .insight-item {
+    border: 1px solid rgba(255, 255, 255, 0.8);
+    border-radius: 20px;
+    background: var(--kiosk-strip-bg);
+}
+
+.db-page .insight-icon {
+    background: var(--kiosk-chip-bg);
+    font-weight: 900;
+    color: var(--kiosk-orange) !important;
+}
+
+.db-page .insight-icon-success {
+    background: var(--kiosk-success-bg);
+    color: var(--kiosk-success) !important;
+}
+
+/* ---------- Loans / Repayment / Profile ---------- */
+
+/* Section header cards (background and colours are inline-styled in Dashboard.js) */
+.db-page .profile-header-card {
+    border: 1px solid rgba(255, 255, 255, 0.7) !important;
+    border-radius: 32px !important;
+    background:
+        radial-gradient(ellipse 60% 45% at 0% 0%, rgba(255, 250, 232, 0.95), transparent 70%),
+        var(--kiosk-wave-card) center bottom / 100% 200px no-repeat,
+        var(--kiosk-card-bg) !important;
+    box-shadow: var(--kiosk-card-shadow) !important;
+}
+
+.db-page .profile-header-info h2 {
+    font-weight: 900;
+    color: var(--kiosk-ink) !important;
+}
+
+.db-page .profile-header-info p {
+    font-weight: 600;
+    color: var(--kiosk-muted) !important;
+}
+
+.db-page .repayment-header-card .profile-avatar {
+    background: var(--kiosk-chip-bg) !important;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.8);
+}
+
+/* Profile photo / initials tile */
+.db-page .profile-section > .profile-header-card:not(.repayment-header-card) .profile-avatar {
+    border-color: rgba(255, 255, 255, 0.9) !important;
+    background: var(--kiosk-btn-gradient);
+    box-shadow: 0 18px 36px rgba(242, 107, 15, 0.28) !important;
+}
+
+.db-page .kyc-badge,
+.db-page .repayment-badge {
+    border: 1px solid var(--kiosk-success-line) !important;
+    background: var(--kiosk-success-bg) !important;
+    font-weight: 800;
+    color: var(--kiosk-success) !important;
+}
+
+.db-page .profile-info-card {
+    border: 1px solid rgba(255, 255, 255, 0.8);
+    border-radius: 22px;
+    background: var(--kiosk-strip-bg);
+    box-shadow: var(--kiosk-panel-shadow);
+}
+
+.db-page .profile-info-card:hover {
+    border-color: var(--kiosk-line);
+}
+
+.db-page .info-label {
+    font-size: 0.9rem;
+    font-weight: 800;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--kiosk-muted) !important;
+}
+
+.db-page .info-value {
+    font-size: 1.35rem;
+    font-weight: 800;
+    color: var(--kiosk-ink) !important;
+}
+
+.db-page .profile-stats-row {
+    border: 1px solid rgba(255, 255, 255, 0.7);
+    border-radius: 28px;
+    background: var(--kiosk-panel-bg);
+    box-shadow: var(--kiosk-panel-shadow);
+}
+
+.db-page .profile-stat-value {
+    font-weight: 900;
+}
+
+.db-page .profile-stat-label {
+    font-weight: 800;
+    color: var(--kiosk-ink);
+}
+
+.db-page .profile-stat-sub {
+    color: var(--kiosk-muted);
+}
+
+.db-page .profile-stat-divider {
+    background: var(--kiosk-line);
+}
+
+/* "No Active Loans" empty state on the Loans tab (inline-styled in Dashboard.js) */
+.db-page .profile-section > div[style*='dashed'] {
+    border: 2px dashed var(--kiosk-field-border) !important;
+    border-radius: 28px !important;
+    background: var(--kiosk-panel-bg) !important;
+}
+
+/* Repayment loan cards */
+.db-page .repayment-loan-card,
+.db-page .repayment-empty-card {
+    border: 1px solid rgba(255, 255, 255, 0.7);
+    border-radius: 28px;
+    background: var(--kiosk-panel-bg);
+    box-shadow: var(--kiosk-panel-shadow);
+}
+
+.db-page .repayment-empty-card h3,
+.db-page .repayment-loan-head h3 {
+    font-weight: 900;
+    color: var(--kiosk-ink) !important;
+}
+
+.db-page .repayment-empty-card p,
+.db-page .repayment-loan-head p,
+.db-page .repayment-payment-hint {
+    color: var(--kiosk-ink-soft) !important;
+}
+
+.db-page .repayment-status-pill {
+    border-radius: 999px;
+    font-weight: 800;
+}
+
+.db-page .repayment-status-pill.pending {
+    background: var(--kiosk-chip-bg);
+    color: var(--kiosk-orange) !important;
+}
+
+.db-page .repayment-status-pill.paid {
+    background: var(--kiosk-success-bg);
+    color: var(--kiosk-success) !important;
+}
+
+.db-page .repayment-loan-metrics div {
+    border: 1px solid rgba(255, 255, 255, 0.8);
+    border-radius: 16px;
+    background: var(--kiosk-strip-bg);
+}
+
+.db-page .repayment-loan-metrics span,
+.db-page .repayment-footer-label,
+.db-page .repayment-payment-label {
+    font-weight: 700;
+    color: var(--kiosk-muted) !important;
+}
+
+.db-page .repayment-loan-metrics strong,
+.db-page .repayment-loan-footer strong {
+    font-weight: 900;
+    color: var(--kiosk-ink) !important;
+}
+
+.db-page .repayment-payment-box {
+    border: 1px solid var(--kiosk-line);
+    border-radius: 20px;
+    background: var(--kiosk-field-bg);
+}
+
+.db-page .repayment-alert {
+    border: 1px solid var(--kiosk-danger-line);
+    border-radius: 18px;
+    background: var(--kiosk-danger-bg);
+    font-weight: 700;
+    color: var(--kiosk-danger);
+}
+
+/* App.css styles .primary-btn with !important, so the themed pill needs it too */
+.db-page .primary-btn {
+    border: 0 !important;
+    border-radius: 999px;
+    background: var(--kiosk-btn-gradient) !important;
+    box-shadow: var(--kiosk-btn-shadow) !important;
+    font-weight: 900;
+    letter-spacing: 0.03em;
+    text-shadow: 0 1px 2px rgba(160, 70, 0, 0.35);
+    color: #ffffff !important;
+}
+
+.db-page .primary-btn:disabled {
+    background: #ead9b0 !important;
+    box-shadow: none !important;
+    text-shadow: none;
+    color: rgba(43, 26, 15, 0.55) !important;
+}
+
+/* ---------- Settings ---------- */
+
+.db-page .settings-hero {
+    border: 1px solid rgba(255, 255, 255, 0.7);
+    border-radius: 32px;
+    background:
+        radial-gradient(ellipse 60% 45% at 0% 0%, rgba(255, 250, 232, 0.95), transparent 70%),
+        var(--kiosk-wave-card) center bottom / 100% 200px no-repeat,
+        var(--kiosk-card-bg);
+    box-shadow: var(--kiosk-card-shadow);
+}
+
+.db-page .settings-hero-copy h2 {
+    font-weight: 900;
+    text-align: left;
+    color: var(--kiosk-ink) !important;
+}
+
+.db-page .settings-hero-copy p:last-child {
+    color: var(--kiosk-ink-soft) !important;
+}
+
+.db-page .settings-version-card {
+    border: 1px solid rgba(255, 255, 255, 0.8);
+    border-radius: 22px;
+    background: var(--kiosk-strip-bg);
+}
+
+.db-page .settings-version-card span,
+.db-page .settings-version-card small {
+    color: var(--kiosk-muted) !important;
+}
+
+.db-page .settings-version-card strong {
+    font-weight: 900;
+    color: var(--kiosk-orange) !important;
+}
+
+.db-page .settings-card {
+    border: 1px solid rgba(255, 255, 255, 0.7);
+    border-radius: 28px;
+    background: var(--kiosk-panel-bg);
+    box-shadow: var(--kiosk-panel-shadow);
+}
+
+.db-page .settings-row,
+.db-page .settings-service-item {
+    border: 1px solid rgba(255, 255, 255, 0.8);
+    border-radius: 18px;
+    background: var(--kiosk-strip-bg);
+}
+
+.db-page .settings-row strong,
+.db-page .settings-service-item strong {
+    font-weight: 800;
+    color: var(--kiosk-ink) !important;
+}
+
+.db-page .settings-row span,
+.db-page .settings-service-item span {
+    color: var(--kiosk-muted) !important;
+}
+
+.db-page .settings-row b {
+    font-weight: 900;
+    color: var(--kiosk-success) !important;
+}
+
+.db-page .settings-signout-text h3 {
+    font-weight: 900;
+    color: var(--kiosk-ink) !important;
+}
+
+.db-page .settings-signout-copy {
+    color: var(--kiosk-ink-soft) !important;
+}
+
+.db-page .settings-logout-btn {
+    border-radius: 999px;
+    font-weight: 900;
+}
+
+.db-page .settings-logout-btn-primary {
+    border: 0;
+    background: linear-gradient(180deg, #f87171, #dc2626);
+    box-shadow: inset 0 -4px 0 rgba(153, 27, 27, 0.35), 0 12px 24px rgba(220, 38, 38, 0.25);
+    color: #ffffff !important;
+}
+
+/* ---------- Popups ---------- */
+
+.db-page .popup-overlay {
+    background: rgba(67, 20, 7, 0.55);
+    backdrop-filter: blur(6px);
+}
+
+.db-page .popup-box {
+    border: 1px solid rgba(255, 255, 255, 0.8);
+    border-radius: 28px;
+    background:
+        radial-gradient(ellipse 80% 50% at 50% 0%, rgba(253, 234, 174, 0.9), transparent 70%),
+        var(--kiosk-panel-bg);
+    box-shadow: 0 30px 70px rgba(67, 20, 7, 0.35);
+}
+
+.db-page .popup-box h3 {
+    font-weight: 900;
+    color: var(--kiosk-ink) !important;
+}
+
+.db-page .popup-box p {
+    color: var(--kiosk-ink-soft) !important;
+}
+
+/* Congratulations popup */
+.db-page .congrats-modal {
+    border: 1px solid rgba(255, 255, 255, 0.8);
+    background:
+        radial-gradient(ellipse 80% 50% at 50% 0%, rgba(253, 234, 174, 0.9), transparent 70%),
+        var(--kiosk-wave-card) center bottom / 100% 180px no-repeat,
+        var(--kiosk-card-bg);
+}
+
+/* Offer box inside the popup (inline-styled in Dashboard.js) */
+.db-page .congrats-modal > div:not(.congrats-emoji) {
+    border: 2px dashed var(--kiosk-field-border) !important;
+    border-radius: 24px !important;
+    background: var(--kiosk-strip-bg) !important;
+}
+
+.db-page .congrats-modal > div:not(.congrats-emoji) span:first-child {
+    font-weight: 800;
+    color: var(--kiosk-muted) !important;
+}
+
+.db-page .congrats-amount {
+    font-weight: 900;
+    color: var(--kiosk-ink) !important;
+}
+
+/* Logout confirmation buttons (inline-styled in Dashboard.js): Cancel, then Logout.
+ * The other popups (congrats, support) are excluded so their buttons are untouched. */
+.db-page .popup-box:not(.congrats-modal):not(.support-modal-box) > div > button[type='button']:first-child {
+    border: 2px solid var(--kiosk-amber) !important;
+    border-radius: 999px !important;
+    background: var(--kiosk-field-bg) !important;
+    color: var(--kiosk-ink) !important;
+}
+
+.db-page .popup-box:not(.congrats-modal):not(.support-modal-box) > div > button[type='button']:last-child {
+    border-radius: 999px !important;
+    background: linear-gradient(180deg, #f87171, #dc2626) !important;
+    color: #ffffff !important;
+}
+
+/* Help & Support popup (embedded SupportRequestForm) */
+.db-page .support-modal-header h3 {
+    font-weight: 900;
+    color: var(--kiosk-ink) !important;
+}
+
+.db-page .support-modal-header p {
+    color: var(--kiosk-muted) !important;
+}
+
+/* Round close button (the global button rule would stretch it to full width) */
+.db-page .support-modal-close {
+    flex: none;
+    width: 48px;
+    height: 48px;
+    padding: 0;
+    border: 1px solid var(--kiosk-line);
+    border-radius: 50%;
+    background: var(--kiosk-field-bg);
+    font-size: 1.6rem;
+    line-height: 1;
+    color: var(--kiosk-ink) !important;
+}
+
+.db-page .support-modal-box input,
+.db-page .support-modal-box textarea {
+    border: 2px solid var(--kiosk-field-border);
+    border-radius: 18px;
+    background: var(--kiosk-field-bg);
+    color: var(--kiosk-ink) !important;
+}
+
+.db-page .support-modal-box input:focus,
+.db-page .support-modal-box textarea:focus {
+    border-color: var(--kiosk-amber);
+    box-shadow: var(--kiosk-focus-ring);
+}
+
+/* Extra .support-modal-box beats Dashboard.css's `.popup-box button[type="submit"]` */
+.db-page .support-modal-box .support-form-submit {
+    border: 0;
+    border-radius: 999px;
+    background: var(--kiosk-btn-gradient);
+    box-shadow: var(--kiosk-btn-shadow);
+    color: #ffffff !important;
+}
+
+.db-page .support-modal-box .support-form-cancel {
+    border: 2px solid var(--kiosk-amber);
+    border-radius: 999px;
+    background: var(--kiosk-field-bg);
+    color: var(--kiosk-ink) !important;
+}
+
+.db-page .support-toast {
+    border-radius: 999px;
+    background: var(--kiosk-ink);
+    color: #ffffff;
+}

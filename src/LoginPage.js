@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
 import './LoginPage.css';
+import './kioskTheme.css';
 import { Link, useNavigate } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
 import { clearUserSession, compactUserForStorage } from './authSession';
 import { pingKioskLogin } from './kioskPing';
 import { FullPageLoader, useRouteEntryLoader, withRouteLoaderState } from './navigationLoader';
+import FoxMascot from './FoxMascot';
 
 const preserveFirstProfilePic = (nextUser) => {
     const existingUser = JSON.parse(localStorage.getItem('user') || '{}');
@@ -479,7 +481,7 @@ const LoginPage = () => {
     };
 
     return (
-        <div className="login-page">
+        <div className="login-page kiosk-theme lg-page">
             {entryLoaderMessage && <FullPageLoader message={entryLoaderMessage} />}
             {/* Custom Popup Modal */}
             {popup.show && (
@@ -524,6 +526,13 @@ const LoginPage = () => {
                 </div>
             )}
 
+            {/* Decorative mascot that peeks in from the right edge, says its line
+                and ducks back out (CSS animation) */}
+            <div className="lg-peek" aria-hidden="true">
+                <span className="lg-peek-bubble">Loan in minutes!</span>
+                <FoxMascot className="lg-peek-fox" />
+            </div>
+
             {/* <div className="login-carousel-container">
                 <Carousel slides={slides} interval={3500} />
             </div> */}
@@ -534,10 +543,10 @@ const LoginPage = () => {
                     <h2>Get Started</h2>
                     <p className="subtitle">Check your loan limit instantly.</p>
 
-                    <form onSubmit={handleSubmit} autoComplete="off">
+                    <form className="lg-form" onSubmit={handleSubmit} autoComplete="off">
                         {/* Common Fields: Mobile Number */}
-                        <div className="form-group" style={{ marginTop: '20px' }}>
-                            <label htmlFor="mobile" style={{ marginBottom: '15px', color: '#000', fontSize: '1.45rem', fontWeight: 700 }}>Mobile Number <span className="required">*</span></label>
+                        <div className="form-group">
+                            <label htmlFor="mobile">Mobile Number <span className="required">*</span></label>
                             <div className="input-with-toggle">
                                 <input
                                     type={showSensitiveFields.mobile ? 'text' : 'password'}
@@ -600,70 +609,36 @@ const LoginPage = () => {
                             </div>
                         </div>
 
-                        <div className="form-group" style={{ marginTop: '-4px' }}>
-                            <label style={{ marginBottom: '15px', color: '#000', fontSize: '1.45rem', fontWeight: 700 }}>Consent <span className="required">*</span></label>
-                            <label htmlFor="consent" style={{ display: 'flex', alignItems: 'center', gap: '16px', color: '#000', fontSize: '1.35rem', cursor: 'pointer', lineHeight: 1.6 }}>
+                        <div className="form-group">
+                            <label className="lg-consent-title">Consent <span className="required">*</span></label>
+                            <label htmlFor="consent" className="lg-consent">
                                 <input
                                     type="checkbox"
                                     id="consent"
                                     name="consent"
+                                    className="lg-consent-input"
                                     checked={formData.consent}
                                     onChange={handleChange}
-                                    style={{ display: 'none' }}
                                 />
-                                <span
-                                    style={{
-                                        width: '32px',
-                                        height: '32px',
-                                        border: '2px solid #64748b',
-                                        borderRadius: '4px',
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                        background: formData.consent ? '#16a34a' : '#fff',
-                                        color: '#fff',
-                                        fontWeight: '800',
-                                        fontSize: '24px',
-                                        lineHeight: 1
-                                    }}
-                                >
+                                <span className={`lg-consent-box${formData.consent ? ' is-checked' : ''}`}>
                                     {formData.consent ? '✓' : ''}
                                 </span>
                                 I consent to data processing and credit assessment.
                             </label>
-                            <label htmlFor="consentTerms" style={{ display: 'flex', alignItems: 'flex-start', gap: '16px', color: '#000', fontSize: '1.35rem', cursor: 'pointer', lineHeight: 1.6, marginTop: '12px' }}>
+                            <label htmlFor="consentTerms" className="lg-consent lg-consent--terms">
                                 <input
                                     type="checkbox"
                                     id="consentTerms"
                                     name="consentTerms"
+                                    className="lg-consent-input"
                                     checked={formData.consentTerms}
                                     onChange={handleChange}
-                                    style={{ display: 'none' }}
                                 />
-                                <span
-                                    style={{
-                                        width: '32px',
-                                        height: '32px',
-                                        border: '2px solid #64748b',
-                                        borderRadius: '4px',
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                        background: formData.consentTerms ? '#16a34a' : '#fff',
-                                        color: '#fff',
-                                        fontWeight: '800',
-                                        fontSize: '24px',
-                                        lineHeight: 1,
-                                        marginTop: '2px',
-                                        flexShrink: 0
-                                    }}
-                                >
+                                <span className={`lg-consent-box${formData.consentTerms ? ' is-checked' : ''}`}>
                                     {formData.consentTerms ? '✓' : ''}
                                 </span>
                                 <span>
-                                    <span>
-                                        I agree to the <a href="/terms-and-conditions" className="consent-link" onClick={(e) => openLegalLink(e, '/terms-and-conditions', 'Terms & Conditions')}>Terms &amp; Conditions</a> and <a href="/privacy-policy" className="consent-link" onClick={(e) => openLegalLink(e, '/privacy-policy', 'Privacy Policy')}>Privacy Policy</a>.
-                                    </span>
+                                    I agree to the <a href="/terms-and-conditions" className="consent-link" onClick={(e) => openLegalLink(e, '/terms-and-conditions', 'Terms & Conditions')}>Terms &amp; Conditions</a> and <a href="/privacy-policy" className="consent-link" onClick={(e) => openLegalLink(e, '/privacy-policy', 'Privacy Policy')}>Privacy Policy</a>.
                                 </span>
                             </label>
                         </div>
@@ -744,7 +719,7 @@ const LoginPage = () => {
                             </div>
                         </div>
 
-                        <div style={{ marginTop: '20px', textAlign: 'center' }}>
+                        <div className="lg-back">
                             <Link to="/" className="back-link">← Back to Start</Link>
                         </div>
                     </form>

@@ -1,0 +1,71 @@
+/* Kiosk theme: shared palette, type and accents for customer-facing kiosk pages.
+ * Apply with the `kiosk-theme` class on a page's root element.
+ * NOTE: App.css forces `color: #000 !important` on all text elements, so pages
+ * using this theme declare their text colours with !important on purpose. */
+
+/* Must stay the first statement in this file */
+@import url('https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400;0,500;0,600;0,700;0,800;0,900;1,600&display=swap');
+
+.kiosk-theme {
+  --kiosk-font: 'Nunito', ui-rounded, 'SF Pro Rounded', 'Segoe UI', system-ui, -apple-system, Roboto, Arial, sans-serif;
+
+  --kiosk-ink: #2b1a0f;
+  --kiosk-ink-soft: #3f2d20;
+  --kiosk-orange: #f26b0f;
+  --kiosk-amber: #f7a21b;
+  --kiosk-btn-top: #fdbc33;
+  --kiosk-btn-bottom: #f7821c;
+  --kiosk-btn-edge: rgba(214, 98, 10, 0.45);
+
+  --kiosk-page-bg: #fbe6a2;
+  --kiosk-card-bg: #fdf0c9;
+  --kiosk-panel-bg: #fef5dc;
+  --kiosk-strip-bg: #fffaec;
+  --kiosk-line: rgba(214, 140, 40, 0.22);
+  --kiosk-shadow: rgba(180, 110, 20, 0.16);
+  --kiosk-chip-bg: #fdeaae;
+  --kiosk-muted: #8a6d4f;
+
+  /* Shared component recipes */
+  --kiosk-btn-gradient:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.25), rgba(255, 255, 255, 0) 50%),
+    linear-gradient(180deg, var(--kiosk-btn-top), var(--kiosk-btn-bottom));
+  --kiosk-btn-shadow:
+    inset 0 -4px 0 var(--kiosk-btn-edge),
+    0 12px 24px rgba(242, 107, 15, 0.3);
+  --kiosk-card-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.8),
+    0 24px 60px var(--kiosk-shadow);
+  --kiosk-panel-shadow: 0 10px 30px rgba(180, 110, 20, 0.08);
+  --kiosk-field-bg: #fffdf7;
+  --kiosk-field-border: rgba(214, 140, 40, 0.35);
+  --kiosk-focus-ring: 0 0 0 5px rgba(247, 162, 27, 0.18);
+
+  /* Status colours */
+  --kiosk-success: #15803d;
+  --kiosk-success-bg: #ecfdf3;
+  --kiosk-success-line: #86efac;
+  --kiosk-danger: #dc2626;
+  --kiosk-danger-bg: #fef2f2;
+  --kiosk-danger-line: #fecaca;
+
+  /* Wave accents: four stacked waves per surface, each a shade darker than the
+     one behind it (card → panel). Crest spacing and height vary per wave so the
+     layers read as uneven; the card peaks on the right, the panel on the left. */
+  --kiosk-wave-card: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 320' preserveAspectRatio='none'%3E%3Cpath fill='%23fbebba' d='M0 40C70 40 120 120 210 120S330 70 420 70S600 150 700 150S800 105 870 105S1060 130 1150 130S1350 0 1440 0V320H0Z'/%3E%3Cpath fill='%23f9e3a4' d='M0 110C90 110 150 175 260 175S360 140 450 140S560 200 650 200S860 150 940 150S1080 185 1180 185S1370 60 1440 60V320H0Z'/%3E%3Cpath fill='%23f7dc93' d='M0 170C60 170 110 230 190 230S330 205 400 205S620 255 740 255S880 215 980 215S1150 240 1240 240S1390 130 1440 130V320H0Z'/%3E%3Cpath fill='%23f5d47f' d='M0 230C90 230 160 290 270 290S420 260 500 260S640 300 760 300S930 270 1030 270S1170 295 1270 295S1400 200 1440 200V320H0Z'/%3E%3C/svg%3E");
+  /* Same colour as the last (darkest) fill in --kiosk-wave-card; keep in sync */
+  --kiosk-wave-card-base: #f5d47f;
+  --kiosk-wave-panel: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 320' preserveAspectRatio='none'%3E%3Cpath fill='%23fdf0cd' d='M0 0C90 0 150 125 250 125S380 85 470 85S590 150 690 150S860 95 960 95S1150 140 1250 140S1390 50 1440 50V320H0Z'/%3E%3Cpath fill='%23fcecc0' d='M0 70C70 70 130 180 230 180S350 150 440 150S620 205 720 205S880 160 990 160S1120 190 1210 190S1390 110 1440 110V320H0Z'/%3E%3Cpath fill='%23fbe7b3' d='M0 140C60 140 120 235 210 235S380 210 470 210S600 260 700 260S890 220 980 220S1170 245 1260 245S1400 170 1440 170V320H0Z'/%3E%3Cpath fill='%23fae1a4' d='M0 210C80 210 150 290 250 290S410 265 500 265S650 305 760 305S900 275 1000 275S1160 295 1260 295S1400 230 1440 230V320H0Z'/%3E%3C/svg%3E");
+
+  font-family: var(--kiosk-font);
+  -webkit-font-smoothing: antialiased;
+}
+
+.kiosk-theme button {
+  font-family: inherit;
+}
+
+.kiosk-theme ::placeholder {
+  color: var(--kiosk-muted) !important;
+  opacity: 1;
+}

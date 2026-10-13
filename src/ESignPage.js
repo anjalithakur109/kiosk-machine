@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getApiBaseUrl } from './apiBaseUrl';
 import './ESignPage.css';
+import KioskSelect from './KioskSelect';
+import './kioskTheme.css';
 
 const DEFAULT_SIGNATURE = {
     pageNo: '1',
@@ -160,7 +162,7 @@ function ESignPage() {
     };
 
     return (
-        <div className="esign-page">
+        <div className="kiosk-theme esign-page">
             {(signing || creatingCertificate) ? (
                 <div className="app-page-loader-overlay" aria-live="polite" aria-busy="true">
                     <div className="app-page-loader-card">
@@ -202,10 +204,10 @@ function ESignPage() {
                                 </label>
                                 <label className="esign-field">
                                     <span>Signature option</span>
-                                    <select name="signatureOptions" value={signForm.signatureOptions} onChange={updateSignForm}>
+                                    <KioskSelect name="signatureOptions" value={signForm.signatureOptions} onChange={updateSignForm}>
                                         <option value="docSignerClass3">docSignerClass3</option>
                                         <option value="docSignerClass2">docSignerClass2</option>
-                                    </select>
+                                    </KioskSelect>
                                 </label>
                             </div>
 
@@ -243,14 +245,14 @@ function ESignPage() {
                                 </label>
                                 <label className="esign-field">
                                     <span>Certificate type</span>
-                                    <select name="certificateType" value={signForm.certificateType} onChange={updateSignForm}>
+                                    <KioskSelect name="certificateType" value={signForm.certificateType} onChange={updateSignForm}>
                                         <option value="ORG">ORG</option>
                                         <option value="INDIVIDUAL">INDIVIDUAL</option>
-                                    </select>
+                                    </KioskSelect>
                                 </label>
                                 <label className="esign-field">
                                     <span>Position</span>
-                                    <select name="signaturePosition" value={signature.signaturePosition} onChange={updateSignature}>
+                                    <KioskSelect name="signaturePosition" value={signature.signaturePosition} onChange={updateSignature}>
                                         <option value="TOPLEFT">TOPLEFT</option>
                                         <option value="TOPCENTER">TOPCENTER</option>
                                         <option value="TOPRIGHT">TOPRIGHT</option>
@@ -261,7 +263,7 @@ function ESignPage() {
                                         <option value="BOTTOMCENTER">BOTTOMCENTER</option>
                                         <option value="BOTTOMRIGHT">BOTTOMRIGHT</option>
                                         <option value="CUSTOMIZE">CUSTOMIZE</option>
-                                    </select>
+                                    </KioskSelect>
                                 </label>
                             </div>
 
@@ -327,17 +329,17 @@ function ESignPage() {
                             <div className="esign-field-row">
                                 <label className="esign-field">
                                     <span>Certificate type</span>
-                                    <select name="certificateType" value={certificateForm.certificateType} onChange={updateCertificateForm}>
+                                    <KioskSelect name="certificateType" value={certificateForm.certificateType} onChange={updateCertificateForm}>
                                         <option value="ORG">ORG</option>
                                         <option value="INDIVIDUAL">INDIVIDUAL</option>
-                                    </select>
+                                    </KioskSelect>
                                 </label>
                                 <label className="esign-field">
                                     <span>Signature option</span>
-                                    <select name="signatureOptions" value={certificateForm.signatureOptions} onChange={updateCertificateForm}>
+                                    <KioskSelect name="signatureOptions" value={certificateForm.signatureOptions} onChange={updateCertificateForm}>
                                         <option value="docSignerClass3">docSignerClass3</option>
                                         <option value="docSignerClass2">docSignerClass2</option>
-                                    </select>
+                                    </KioskSelect>
                                 </label>
                             </div>
 

@@ -15,6 +15,14 @@ const preventPinchZoom = () => {
     }
   };
 
+  const blockMultiTouch = (event) => {
+    if (event.touches && event.touches.length > 1) {
+      event.preventDefault();
+    }
+  };
+
+  document.addEventListener('touchstart', blockMultiTouch, { passive: false });
+  document.addEventListener('touchmove', blockMultiTouch, { passive: false });
   document.addEventListener('gesturestart', blockGesture, { passive: false });
   document.addEventListener('gesturechange', blockGesture, { passive: false });
   document.addEventListener('gestureend', blockGesture, { passive: false });

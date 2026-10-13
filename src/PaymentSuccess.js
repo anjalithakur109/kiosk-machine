@@ -1,5 +1,7 @@
 import React from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import './kioskTheme.css';
+import './PaymentResult.css';
 
 function PaymentSuccess() {
     const [params] = useSearchParams();
@@ -8,17 +10,26 @@ function PaymentSuccess() {
     const status = params.get('status');
 
     return (
-        <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', background: '#f8fafc', padding: '24px' }}>
-            <div style={{ width: 'min(520px, 100%)', background: '#fff', borderRadius: '24px', padding: '32px', boxShadow: '0 18px 40px rgba(15,23,42,0.08)', textAlign: 'center' }}>
-                <div style={{ fontSize: '3rem', marginBottom: '12px' }}>✅</div>
-                <h1 style={{ margin: '0 0 8px', color: '#0f172a' }}>Payment successful</h1>
-                <p style={{ color: '#64748b', marginBottom: '20px' }}>Your repayment request has been received.</p>
-                <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '16px', textAlign: 'left' }}>
-                    <p><strong>Loan ID:</strong> {loanId || '--'}</p>
-                    <p><strong>Transaction ID:</strong> {txnid || '--'}</p>
-                    <p style={{ marginBottom: 0 }}><strong>Status:</strong> {status || 'SUCCESS'}</p>
-                </div>
-                <Link to="/dashboard" style={{ display: 'inline-block', marginTop: '20px', padding: '12px 20px', borderRadius: '12px', background: '#16a34a', color: '#fff', textDecoration: 'none', fontWeight: 700 }}>
+        <div className="kiosk-theme pay-page pay-page--success">
+            <div className="pay-card">
+                <div className="pay-icon" aria-hidden="true">✓</div>
+                <h1 className="pay-title">Payment successful</h1>
+                <p className="pay-subtitle">Your repayment request has been received.</p>
+                <dl className="pay-details">
+                    <div className="pay-detail">
+                        <dt>Loan ID</dt>
+                        <dd>{loanId || '--'}</dd>
+                    </div>
+                    <div className="pay-detail">
+                        <dt>Transaction ID</dt>
+                        <dd>{txnid || '--'}</dd>
+                    </div>
+                    <div className="pay-detail">
+                        <dt>Status</dt>
+                        <dd>{status || 'SUCCESS'}</dd>
+                    </div>
+                </dl>
+                <Link to="/dashboard" className="pay-btn">
                     Back to Dashboard
                 </Link>
             </div>

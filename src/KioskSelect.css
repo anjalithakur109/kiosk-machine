@@ -1,0 +1,112 @@
+/* Themed dropdown (KioskSelect.js). Uses kioskTheme.css tokens when inside
+ * `.kiosk-theme`, with fallbacks otherwise. Text colours use !important because
+ * App.css forces black text on span/li/button elements. */
+
+.kiosk-select {
+    position: relative;
+    width: 100%;
+}
+
+/* Reset the global button rule (full-width, big padding/font) for the trigger */
+.kiosk-select__trigger {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    margin: 0;
+    padding: 16px 14px;
+    border: 2px solid var(--kiosk-field-border, rgba(214, 140, 40, 0.35));
+    border-radius: 16px;
+    background: var(--kiosk-field-bg, #fffdf7);
+    box-shadow: inset 0 2px 4px rgba(180, 110, 20, 0.06);
+    font-family: inherit;
+    font-size: 1.1rem;
+    font-weight: 600;
+    letter-spacing: normal;
+    line-height: 1.2;
+    text-align: left;
+    text-transform: none;
+    cursor: pointer;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    color: var(--kiosk-ink, #2b1a0f) !important;
+}
+
+.kiosk-select__trigger:active {
+    transform: none;
+}
+
+.kiosk-select__trigger:focus-visible,
+.kiosk-select--open .kiosk-select__trigger {
+    outline: none;
+    border-color: var(--kiosk-amber, #f7a21b);
+    background: #ffffff;
+    box-shadow: var(--kiosk-focus-ring, 0 0 0 5px rgba(247, 162, 27, 0.18));
+}
+
+.kiosk-select__trigger:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.kiosk-select__value {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: inherit !important;
+}
+
+/* Small chevron that flips when open */
+.kiosk-select__chevron {
+    flex: none;
+    width: 10px;
+    height: 10px;
+    margin-top: -4px;
+    border-right: 2.5px solid var(--kiosk-orange, #f26b0f);
+    border-bottom: 2.5px solid var(--kiosk-orange, #f26b0f);
+    transform: rotate(45deg);
+    transition: transform 0.15s ease, margin 0.15s ease;
+}
+
+.kiosk-select--open .kiosk-select__chevron {
+    margin-top: 4px;
+    transform: rotate(-135deg);
+}
+
+/* Compact list below the field */
+.kiosk-select__list {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    right: 0;
+    z-index: 50;
+    max-height: 264px;
+    margin: 0;
+    padding: 6px;
+    overflow-y: auto;
+    list-style: none;
+    border: 1px solid var(--kiosk-line, rgba(214, 140, 40, 0.22));
+    border-radius: 16px;
+    background: #fffdf7;
+    box-shadow: 0 16px 32px rgba(120, 70, 10, 0.18);
+}
+
+.kiosk-select__option {
+    padding: 12px 12px;
+    border-radius: 10px;
+    font-size: 1.05rem;
+    font-weight: 600;
+    line-height: 1.2;
+    cursor: pointer;
+    color: var(--kiosk-ink, #2b1a0f) !important;
+}
+
+.kiosk-select__option.is-active {
+    background: var(--kiosk-chip-bg, #fdeaae);
+}
+
+.kiosk-select__option.is-selected {
+    font-weight: 900;
+    color: var(--kiosk-orange, #f26b0f) !important;
+}

@@ -1,0 +1,567 @@
+/* ==========================================================================
+ * Loan application theme (matches the landing, login and dashboard pages)
+ * Loaded after LoanApplication.css and LoginPage.css, and scoped to `.la-page`
+ * (the page root, which also carries `kiosk-theme` for the shared palette).
+ *
+ * Why !important appears here:
+ *  - App.css forces `color: #000 !important` on all text elements, so text
+ *    colours must be !important to apply.
+ *  - Several step panels are inline-styled in LoanApplication.js (step cards,
+ *    breakdown boxes); overriding their surface styles needs !important.
+ * ========================================================================== */
+
+/* ---------- Page and outer card ---------- */
+
+.la-page.loan-app-page {
+    padding: 32px;
+    background:
+        radial-gradient(ellipse at 15% 0%, rgba(255, 246, 214, 0.9), transparent 45%),
+        var(--kiosk-page-bg);
+}
+
+.la-page .loan-app-container {
+    max-width: 960px;
+    width: min(960px, calc(100vw - 64px));
+    min-height: calc(100vh - 64px);
+    max-height: calc(100vh - 64px);
+    padding: 44px 40px 40px;
+    border: 1px solid rgba(255, 255, 255, 0.7);
+    border-radius: 36px;
+    background:
+        radial-gradient(ellipse 60% 45% at 0% 0%, rgba(255, 250, 232, 0.95), transparent 70%),
+        var(--kiosk-wave-card) center top 120px / 100% 300px no-repeat,
+        linear-gradient(var(--kiosk-wave-card-base), var(--kiosk-wave-card-base)) center top 419px / 100% 100% no-repeat,
+        var(--kiosk-card-bg);
+    box-shadow: var(--kiosk-card-shadow);
+    font-family: var(--kiosk-font);
+}
+
+/* ---------- Header and journey tracker ---------- */
+
+.la-page .loan-app-header {
+    margin-bottom: 32px;
+}
+
+.la-page .loan-app-header h2 {
+    margin: 0 0 24px;
+    font-size: 3.4rem;
+    font-weight: 900;
+    line-height: 1.1;
+    letter-spacing: -0.02em;
+    color: var(--kiosk-ink) !important;
+}
+
+.la-page .journey-tracker-wrap {
+    margin-top: 0;
+    padding: 22px 22px 18px;
+    border: 1px solid rgba(255, 255, 255, 0.7);
+    border-radius: 26px;
+    background: var(--kiosk-panel-bg);
+    box-shadow: var(--kiosk-panel-shadow);
+}
+
+.la-page .journey-tracker-header {
+    margin-bottom: 16px;
+}
+
+.la-page .journey-tracker-header h3 {
+    font-size: 1.35rem;
+    font-weight: 900;
+    color: var(--kiosk-ink) !important;
+}
+
+.la-page .journey-tracker-header span {
+    padding: 6px 14px;
+    border: 1px solid rgba(255, 255, 255, 0.8);
+    background: var(--kiosk-chip-bg);
+    font-size: 1rem;
+    font-weight: 800;
+    color: var(--kiosk-ink) !important;
+}
+
+.la-page .journey-tracker-bar {
+    height: 10px;
+    margin-bottom: 18px;
+    background: #f5e3b5;
+}
+
+.la-page .journey-tracker-fill {
+    background: linear-gradient(90deg, var(--kiosk-btn-top), var(--kiosk-btn-bottom));
+}
+
+.la-page .journey-tracker-steps {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    gap: 6px;
+}
+
+.la-page .journey-tracker-dot {
+    width: 36px;
+    height: 36px;
+    margin-bottom: 8px;
+    border: 2px solid var(--kiosk-field-border);
+    background: var(--kiosk-field-bg);
+    font-size: 1rem;
+    font-weight: 900;
+    color: var(--kiosk-muted);
+}
+
+.la-page .journey-tracker-step.completed .journey-tracker-dot {
+    border-color: transparent;
+    background: linear-gradient(180deg, #4ade80, #16a34a);
+    color: #ffffff;
+}
+
+.la-page .journey-tracker-step.current .journey-tracker-dot {
+    border-color: transparent;
+    background: var(--kiosk-btn-gradient);
+    box-shadow: 0 6px 12px rgba(242, 107, 15, 0.3);
+    color: #ffffff;
+}
+
+.la-page .journey-tracker-step p {
+    font-size: 0.85rem;
+    font-weight: 700;
+    color: var(--kiosk-muted) !important;
+}
+
+.la-page .journey-tracker-step.current p {
+    font-weight: 900;
+    color: var(--kiosk-orange) !important;
+}
+
+/* ---------- Step 1: details ---------- */
+
+.la-page .fetching-state {
+    padding: 8px 0 0;
+}
+
+.la-page .user-details-grid {
+    gap: 18px;
+    margin-top: 8px;
+}
+
+.la-page .detail-card {
+    padding: 20px 22px;
+    border: 1px solid rgba(255, 255, 255, 0.8);
+    border-radius: 22px;
+    background: var(--kiosk-strip-bg);
+    box-shadow: var(--kiosk-panel-shadow);
+}
+
+.la-page .detail-card label {
+    margin-bottom: 6px;
+    font-size: 0.95rem;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--kiosk-muted) !important;
+}
+
+.la-page .detail-card strong {
+    font-size: 1.5rem;
+    font-weight: 900;
+    color: var(--kiosk-ink) !important;
+}
+
+/* Indicative breakdown box (inline-styled in LoanApplication.js) */
+.la-page .user-details-grid > div[style]:not(.detail-card) {
+    padding: 24px !important;
+    border: 1px solid rgba(255, 255, 255, 0.7) !important;
+    border-radius: 24px !important;
+    background: var(--kiosk-panel-bg) !important;
+    box-shadow: var(--kiosk-panel-shadow);
+    font-size: 1.1rem !important;
+}
+
+/* Back to Dashboard + Proceed span the details grid and share the row equally */
+.la-page .details-action-row {
+    grid-column: 1 / -1;
+    gap: 16px;
+    margin-top: 8px;
+}
+
+/* LoanApplication.css fixes these at 260px */
+.la-page .details-action-row > div,
+.la-page .details-action-row > .details-action-btn {
+    flex: 1 1 0;
+    width: auto;
+    max-width: none;
+}
+
+.la-page .details-action-row .dashboard-save-btn--full-width {
+    min-height: 0;
+    height: 100%;
+}
+
+/* ---------- Step cards (inline-styled surfaces in LoanApplication.js) ---------- */
+
+.la-page .summary-card,
+.la-page .aadhaar-hero,
+.la-page .disbursement-hero {
+    border: 1px solid rgba(255, 255, 255, 0.7) !important;
+    border-radius: 28px !important;
+    background:
+        var(--kiosk-wave-panel) center bottom / 100% 240px no-repeat,
+        var(--kiosk-panel-bg) !important;
+    box-shadow: var(--kiosk-panel-shadow);
+}
+
+.la-page .summary-card h3,
+.la-page .aadhaar-hero h3,
+.la-page .disbursement-hero h3,
+.la-page .penny-drop-section h3 {
+    font-size: 2rem !important;
+    font-weight: 900;
+    color: var(--kiosk-ink) !important;
+}
+
+/* ---------- Buttons ---------- */
+
+/* Primary: same pill as the landing page's Apply Now */
+.la-page .action-btn {
+    padding: 22px 26px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--kiosk-btn-gradient);
+    box-shadow: var(--kiosk-btn-shadow);
+    font-size: 1.3rem;
+    font-weight: 900;
+    letter-spacing: 0.03em;
+    text-shadow: 0 1px 2px rgba(160, 70, 0, 0.35);
+    color: #ffffff !important;
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.la-page .action-btn:active:not(:disabled) {
+    transform: scale(0.98);
+}
+
+.la-page .action-btn:disabled {
+    background: #ead9b0;
+    box-shadow: none;
+    text-shadow: none;
+    cursor: not-allowed;
+    color: rgba(43, 26, 15, 0.55) !important;
+}
+
+/* Secondary: outlined pill */
+.la-page .secondary-btn,
+.la-page .retake-btn {
+    padding: 20px 24px;
+    border: 2px solid var(--kiosk-amber);
+    border-radius: 999px;
+    background: var(--kiosk-field-bg);
+    box-shadow: none;
+    font-size: 1.15rem;
+    font-weight: 800;
+    color: var(--kiosk-ink) !important;
+}
+
+.la-page .secondary-btn:hover:not(:disabled),
+.la-page .dashboard-save-btn:hover:not(:disabled) {
+    border-color: var(--kiosk-amber);
+    background: #fff1cf;
+    color: var(--kiosk-ink) !important;
+}
+
+.la-page .secondary-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+/* ---------- Forms ---------- */
+
+.la-page .form-group label,
+.la-page .bank-form label {
+    font-size: 1.25rem;
+    font-weight: 800;
+    color: var(--kiosk-ink) !important;
+}
+
+.la-page .field-helper-text {
+    font-size: 1rem;
+    line-height: 1.45;
+    color: var(--kiosk-muted);
+}
+
+.la-page input:not([type='checkbox']):not([type='range']),
+.la-page textarea {
+    padding: 22px 24px;
+    border: 2px solid var(--kiosk-field-border);
+    border-radius: 20px;
+    background: var(--kiosk-field-bg);
+    font-size: 1.4rem;
+    font-weight: 600;
+    color: var(--kiosk-ink) !important;
+    box-shadow: inset 0 2px 4px rgba(180, 110, 20, 0.06);
+}
+
+.la-page input:not([type='checkbox']):not([type='range']):focus,
+.la-page textarea:focus {
+    outline: none;
+    border-color: var(--kiosk-amber);
+    background: #ffffff;
+    box-shadow: var(--kiosk-focus-ring);
+}
+
+.la-page .input-with-toggle input {
+    padding-right: 88px;
+}
+
+.la-page .visibility-toggle-btn {
+    color: var(--kiosk-amber) !important;
+}
+
+/* Range sliders: the filled track colour is set inline; the thumb is themed here.
+ * LoginPage.css's global input rule pads every input, which would thicken the track. */
+.la-page .loan-range {
+    height: 12px;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    box-shadow: none;
+}
+
+.la-page .loan-range::-webkit-slider-thumb {
+    border: 4px solid #ffffff;
+    background: var(--kiosk-btn-bottom);
+    box-shadow: 0 4px 10px rgba(242, 107, 15, 0.4);
+}
+
+.la-page .loan-range::-moz-range-thumb {
+    border: 4px solid #ffffff;
+    background: var(--kiosk-btn-bottom);
+    box-shadow: 0 4px 10px rgba(242, 107, 15, 0.4);
+}
+
+/* ---------- Step 2: salary account (account aggregator) ---------- */
+
+.la-page .moneyone-panel,
+.la-page .digilocker-panel,
+.la-page .email-verification-card {
+    border: 1px solid rgba(255, 255, 255, 0.8);
+    border-radius: 24px;
+    background: var(--kiosk-strip-bg);
+    box-shadow: var(--kiosk-panel-shadow);
+}
+
+.la-page .moneyone-panel__header h3,
+.la-page .digilocker-panel-header h4,
+.la-page .email-verification-card__header h4 {
+    font-size: 1.4rem;
+    font-weight: 900;
+    color: var(--kiosk-ink) !important;
+}
+
+.la-page .moneyone-panel__header p,
+.la-page .digilocker-panel-header p,
+.la-page .email-verification-card__hint {
+    color: var(--kiosk-muted) !important;
+}
+
+.la-page .moneyone-status-chip,
+.la-page .email-verification-chip {
+    border-radius: 999px;
+    font-weight: 800;
+}
+
+.la-page .moneyone-account-card {
+    border: 2px solid var(--kiosk-line);
+    border-radius: 20px;
+    background: var(--kiosk-field-bg);
+}
+
+.la-page .moneyone-account-card:hover,
+.la-page .moneyone-account-card.selected {
+    border-color: var(--kiosk-amber);
+    background: #ffffff;
+    box-shadow: var(--kiosk-focus-ring);
+}
+
+.la-page .moneyone-account-card__eyebrow {
+    font-weight: 800;
+    color: var(--kiosk-orange) !important;
+}
+
+.la-page .moneyone-account-card__title {
+    color: var(--kiosk-ink) !important;
+}
+
+.la-page .moneyone-account-card__meta,
+.la-page .moneyone-account-card__hint {
+    color: var(--kiosk-muted) !important;
+}
+
+.la-page .moneyone-selection-note {
+    border: 1px solid rgba(255, 255, 255, 0.8);
+    border-radius: 16px;
+    background: var(--kiosk-chip-bg);
+    font-weight: 700;
+    color: var(--kiosk-ink);
+}
+
+/* ---------- Step 5: Aadhaar ---------- */
+
+.la-page .digilocker-status-text {
+    font-weight: 800;
+    color: var(--kiosk-ink);
+}
+
+.la-page .digilocker-auto-note {
+    color: var(--kiosk-muted);
+}
+
+.la-page .digilocker-result-card {
+    border: 1px solid var(--kiosk-success-line);
+    border-radius: 20px;
+    background: var(--kiosk-success-bg);
+}
+
+.la-page .aadhaar-consent-card {
+    border: 1px solid var(--kiosk-line);
+    border-radius: 20px;
+    background: var(--kiosk-field-bg);
+}
+
+.la-page .aadhaar-consent-check {
+    border: 2px solid rgba(214, 140, 40, 0.55);
+    border-radius: 10px;
+    background: var(--kiosk-field-bg);
+}
+
+.la-page .aadhaar-consent-check--checked {
+    border-color: transparent;
+    background: var(--kiosk-btn-gradient);
+    color: #ffffff !important;
+}
+
+.la-page .aadhaar-consent-text {
+    font-weight: 600;
+    color: var(--kiosk-ink-soft) !important;
+}
+
+/* ---------- Step 6: sanction letter ---------- */
+
+.la-page .sanction-preview-inline,
+.la-page .sanction-preview-embed {
+    border: 1px solid rgba(255, 255, 255, 0.8);
+    border-radius: 22px;
+    background: var(--kiosk-strip-bg);
+}
+
+.la-page .sanction-preview-inline strong,
+.la-page .sanction-preview-embed-header strong {
+    color: var(--kiosk-ink) !important;
+}
+
+.la-page .sanction-preview-inline p,
+.la-page .sanction-preview-embed-header span {
+    color: var(--kiosk-muted) !important;
+}
+
+/* ---------- Step 7: penny drop ---------- */
+
+.la-page .spinner {
+    border-color: #f5e3b5;
+    border-top-color: var(--kiosk-btn-bottom);
+}
+
+.la-page .v-step {
+    border-radius: 999px;
+    background: var(--kiosk-strip-bg);
+    font-weight: 700;
+    color: var(--kiosk-muted);
+}
+
+.la-page .v-step.active {
+    background: var(--kiosk-chip-bg);
+    color: var(--kiosk-orange);
+}
+
+/* ---------- Camera (step 4) ---------- */
+
+.la-page .live-photo-container {
+    border: 4px solid #ffffff;
+    border-radius: 28px;
+    box-shadow: var(--kiosk-card-shadow);
+}
+
+/* ---------- Popups and modals ---------- */
+
+.la-page .popup-overlay,
+.la-page .moneyone-modal-overlay,
+.la-page .sanction-preview-overlay {
+    background: rgba(67, 20, 7, 0.55);
+    backdrop-filter: blur(6px);
+}
+
+.la-page .popup-box {
+    border: 1px solid rgba(255, 255, 255, 0.8);
+    border-radius: 28px;
+    background:
+        radial-gradient(ellipse 80% 50% at 50% 0%, rgba(253, 234, 174, 0.9), transparent 70%),
+        var(--kiosk-panel-bg);
+    box-shadow: 0 30px 70px rgba(67, 20, 7, 0.35);
+}
+
+.la-page .popup-box p {
+    font-size: 1.2rem;
+    color: var(--kiosk-ink) !important;
+}
+
+.la-page .popup-box button {
+    border-radius: 999px;
+    background: var(--kiosk-btn-gradient);
+    box-shadow: var(--kiosk-btn-shadow);
+    font-weight: 800;
+    color: #ffffff !important;
+}
+
+.la-page .moneyone-modal,
+.la-page .sanction-preview-window {
+    border: 1px solid rgba(255, 255, 255, 0.8);
+    border-radius: 28px;
+    background: var(--kiosk-panel-bg);
+}
+
+.la-page .moneyone-modal__header h3,
+.la-page .sanction-preview-header h3 {
+    font-weight: 900;
+    color: var(--kiosk-ink) !important;
+}
+
+.la-page .moneyone-modal__header p,
+.la-page .sanction-preview-header p {
+    color: var(--kiosk-muted) !important;
+}
+
+/* Round close buttons (the global button rule would stretch them to full width) */
+.la-page .moneyone-modal__close,
+.la-page .sanction-preview-close {
+    flex: none;
+    width: 48px;
+    height: 48px;
+    padding: 0;
+    border: 1px solid var(--kiosk-line);
+    border-radius: 50%;
+    background: var(--kiosk-field-bg);
+    font-size: 1.6rem;
+    line-height: 1;
+    color: var(--kiosk-ink) !important;
+}
+
+/* ---------- Step 9: disbursement success screen ---------- */
+
+/* Background is inline-styled (white) in LoanApplication.js */
+.la-page.la-success-screen {
+    background:
+        radial-gradient(ellipse at 15% 0%, rgba(255, 246, 214, 0.9), transparent 45%),
+        var(--kiosk-wave-card) center bottom / 100% 420px no-repeat,
+        var(--kiosk-page-bg) !important;
+    font-family: var(--kiosk-font);
+}
+
+.la-page.la-success-screen .congrats-title {
+    font-weight: 900;
+    color: var(--kiosk-ink) !important;
+}

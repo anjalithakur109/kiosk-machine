@@ -99,7 +99,9 @@ export function buildAuthHeaders(extraHeaders = {}) {
 export async function fetchUserDataWithAuth(mobile, options = {}) {
     const cacheKey = buildUserDataCacheKey(mobile, options);
     const cached = userDataResponseCache.get(cacheKey);
-    if (cached && (Date.now() - cached.cachedAt) < USER_DATA_CACHE_TTL_MS) {
+    // `fresh` is for callers waiting on a decision that changes server-side (AA offer polling):
+    // they must not be answered from a response cached seconds ago.
+    if (!options.fresh && cached && (Date.now() - cached.cachedAt) < USER_DATA_CACHE_TTL_MS) {
         return buildJsonResponse(cached.status, cached.body, cached.headers);
     }
 

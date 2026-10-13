@@ -3466,9 +3466,9 @@ function LoanApplication() {
             aadhaarVerification: details
         }));
     });
-    const refreshUserData = useEffectEvent(async ({ withLoading = false } = {}) => {
+    const refreshUserData = useEffectEvent(async ({ withLoading = false, fresh = false } = {}) => {
         const now = Date.now();
-        if (!withLoading && userDataRefreshAtRef.current && (now - userDataRefreshAtRef.current) < 5000) {
+        if (!withLoading && !fresh && userDataRefreshAtRef.current && (now - userDataRefreshAtRef.current) < 5000) {
             return fetchedData;
         }
         userDataRefreshAtRef.current = now;
@@ -3497,7 +3497,8 @@ function LoanApplication() {
 
             const r = await fetchUserDataWithAuth(mobile, {
                 salaryCompanyName: salaryCompanyNameHint,
-                salaryBracket: salaryBracketHint
+                salaryBracket: salaryBracketHint,
+                fresh
             });
             if (r.status === 401 || r.status === 403 || r.status === 404) {
                 clearLoanApplicationProgress(mobile).catch((_error) => { });
@@ -3593,7 +3594,7 @@ function LoanApplication() {
                     pan: d.user.pan_number || storedUser.pan_number || '--',
                     mobile: d.user.mobile_number || mobile,
                     dob: d.user.dob || '',
-                    cibil: (typeof d.user.cibil_score === 'number' ? d.user.cibil_score : '--'),
+                    cibil: (Number.isFinite(Number(d.user.cibil_score)) && Number(d.user.cibil_score) > 0 ? Number(d.user.cibil_score) : '--'),
                     panAddress: d.user.pan_address || '',
                     creditReport: d.user.credit_report || null,
                     aadhaarLast4: d.user.aadhaar_last4 || '',
@@ -5238,12 +5239,22 @@ function LoanApplication() {
             let refreshedOfferAmount = 0;
             let refreshedEligible = false;
 
+            // Every read goes to the server (no throttle, no client cache): this loop exists to see
+            // the decision change. It ends on the first final answer, approved or not; only a decision
+            // still waiting on AA data keeps it going, up to the deadline.
             while (Date.now() < refreshDeadline) {
-                latestData = await refreshUserData({ withLoading: false });
+                latestData = await refreshUserData({ withLoading: false, fresh: true });
                 refreshedOfferAmount = Number(latestData?.currentOffer?.offeredAmount || 0);
                 refreshedEligible = Boolean(latestData?.currentOffer?.isEligible && refreshedOfferAmount > 0);
 
                 if (refreshedEligible) {
+                    break;
+                }
+                const polledOffer = latestData?.currentOffer || null;
+                const polledRule = String(polledOffer?.ruleCode || '').trim().toUpperCase();
+                const polledStatus = String(polledOffer?.decisionStatus || '').trim().toUpperCase();
+                const decisionIsFinal = Boolean(polledOffer) && polledRule !== 'AA_PENDING' && polledStatus !== 'PENDING' && polledStatus !== '';
+                if (decisionIsFinal) {
                     break;
                 }
 
@@ -5253,7 +5264,7 @@ function LoanApplication() {
             }
 
             if (!refreshedEligible) {
-                latestData = await refreshUserData({ withLoading: false });
+                latestData = await refreshUserData({ withLoading: false, fresh: true });
                 refreshedOfferAmount = Number(latestData?.currentOffer?.offeredAmount || 0);
                 refreshedEligible = Boolean(latestData?.currentOffer?.isEligible && refreshedOfferAmount > 0);
             }

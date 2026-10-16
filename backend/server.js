@@ -8455,6 +8455,14 @@ function inferContentTypeFromUrl(fileUrl = '', fallback = 'image/png') {
     return fallback;
 }
 
+// Keeps the customer's selfie once a loan journey starts, so the customer page and the admin's
+// face match have a photo to work from. The temp upload is copied to a permanent key when S3 is
+// on; a stored URL that cannot be copied is kept as it is. Either way the URL lands on
+// users.profile_pic_url (first one wins) and, with an application, in documents.
+//
+// Until this change only a LOCAL temp file was promoted. Every production upload goes to S3
+// (temp/<mobile>/...), so the function returned early and no customer ever got a profile photo:
+// 0 of 574 users had one while 620 temp selfies sat in the bucket.
 async function promoteSelfieToPermanentStorage({ selfieUrl = '', mobile = '', userId = null, applicationId = null } = {}) {
     const normalizedSelfieUrl = String(selfieUrl || '').trim();
     if (!normalizedSelfieUrl) {
@@ -8462,47 +8470,53 @@ async function promoteSelfieToPermanentStorage({ selfieUrl = '', mobile = '', us
     }
 
     const internal = resolveInternalImageUrlParts(normalizedSelfieUrl);
-    if (!internal || internal.type !== 'local' || !s3Enabled || !s3) {
+    if (!internal) {
         return { finalUrl: normalizedSelfieUrl, promoted: false };
     }
 
-    const selfieBytes = await loadImageBufferFromStoredUrl(normalizedSelfieUrl);
-    const mobileSegment = sanitizeUploadPathSegment(mobile || 'anonymous', 'anonymous');
-    const sourceExtension = path.extname(internal.relativePath || '').toLowerCase() || '.png';
-    const promotedKey = path.posix.join(
-        'users',
-        mobileSegment,
-        'LIVE_PHOTO',
-        `${Date.now()}-matched-selfie${sourceExtension}`
-    );
-    const contentType = inferContentTypeFromUrl(internal.relativePath, 'image/png');
-    await s3.send(new PutObjectCommand({
-        Bucket: process.env.AWS_S3_BUCKET,
-        Key: promotedKey,
-        Body: selfieBytes,
-        ContentType: contentType
-    }));
+    const storedPath = internal.type === 's3' ? internal.key : internal.relativePath;
+    const isTempUpload = String(storedPath || '').startsWith('temp/');
+    let finalUrl = normalizedSelfieUrl;
+    let promoted = false;
 
-    const configuredBaseUrl = getConfiguredPublicBaseUrl();
-    const baseUrl = configuredBaseUrl || (process.env.VERCEL ? '' : `http://localhost:${port}`);
-    const promotedUrl = `${baseUrl}/api/view-image?key=${encodeURIComponent(promotedKey)}`;
+    if (isTempUpload && s3Enabled && s3) {
+        const selfieBytes = await loadImageBufferFromStoredUrl(normalizedSelfieUrl);
+        const mobileSegment = sanitizeUploadPathSegment(mobile || 'anonymous', 'anonymous');
+        const sourceExtension = path.extname(storedPath || '').toLowerCase() || '.png';
+        const promotedKey = path.posix.join(
+            'users',
+            mobileSegment,
+            'LIVE_PHOTO',
+            `${Date.now()}-matched-selfie${sourceExtension}`
+        );
+        await s3.send(new PutObjectCommand({
+            Bucket: process.env.AWS_S3_BUCKET,
+            Key: promotedKey,
+            Body: selfieBytes,
+            ContentType: inferContentTypeFromUrl(storedPath, 'image/png')
+        }));
+        const configuredBaseUrl = getConfiguredPublicBaseUrl();
+        const baseUrl = configuredBaseUrl || (process.env.VERCEL ? '' : `http://localhost:${port}`);
+        finalUrl = `${baseUrl}/api/view-image?key=${encodeURIComponent(promotedKey)}`;
+        promoted = true;
+    }
 
     if (userId) {
         const existingUser = await db.query('SELECT profile_pic_url FROM users WHERE id = ? LIMIT 1', [userId]);
         const hasProfilePic = Boolean(existingUser?.[0]?.profile_pic_url);
         if (!hasProfilePic) {
-            await db.execute('UPDATE users SET profile_pic_url = ? WHERE id = ?', [promotedUrl, userId]);
+            await db.execute('UPDATE users SET profile_pic_url = ? WHERE id = ?', [finalUrl, userId]);
         }
     }
-    
+
     if (applicationId) {
         await db.execute(
             'INSERT INTO documents (application_id, document_type, file_path) VALUES (?, ?, ?)',
-            [applicationId, 'LIVE_PHOTO', promotedUrl]
+            [applicationId, 'LIVE_PHOTO', finalUrl]
         );
     }
 
-    return { finalUrl: promotedUrl, promoted: true };
+    return { finalUrl, promoted };
 }
 
 async function findLatestEAadhaarVerification({ requestId = '', userId = null, mobile = '', email = '' } = {}) {

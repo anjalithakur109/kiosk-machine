@@ -740,11 +740,14 @@ const getExpectedAccountLast4Candidates = ({ selectedAccount = null, accounts = 
     return [...new Set(candidates)];
 };
 
+// Bank data (an AA pull or an uploaded statement) counts as current for this long; mirrors the
+// backend's AA_DATA_VALIDITY_DAYS default. The name is historical: it used to be one day.
+const AA_DATA_VALIDITY_MS = 30 * 24 * 60 * 60 * 1000;
 const isWithinLast24Hours = (value) => {
     if (!value) return false;
     const parsed = new Date(value);
     if (Number.isNaN(parsed.getTime())) return false;
-    return (Date.now() - parsed.getTime()) <= 24 * 60 * 60 * 1000;
+    return (Date.now() - parsed.getTime()) <= AA_DATA_VALIDITY_MS;
 };
 
 const AA_CRIF_LOADER_MESSAGE = 'Processing your eligibility...';
@@ -822,7 +825,7 @@ const formatElapsedAaTime = (seconds) => {
     return rem ? `${mins}m ${rem}s` : `${mins}m`;
 };
 
-const getAaStatusViewModel = ({ aaStatus, hasFreshAaProfile, moneyOneState, trackingElapsedSeconds = 0 }) => {
+const getAaStatusViewModel = ({ aaStatus, hasFreshAaProfile, moneyOneState, trackingElapsedSeconds = 0, verifiedByOffer = false }) => {
     const backendStatus = String(aaStatus?.status || '').trim().toUpperCase();
     const backendPhase = String(aaStatus?.phase || '').trim().toUpperCase();
     const hasLinkedAccountsWithConsent = moneyOneState.accounts.length > 0
@@ -830,9 +833,11 @@ const getAaStatusViewModel = ({ aaStatus, hasFreshAaProfile, moneyOneState, trac
     const hasVerifiedAaData = hasFreshAaProfile
         || Boolean(aaStatus?.hasFreshProfile)
         || Boolean(aaStatus?.hasPushData)
+        || Boolean(aaStatus?.hasStatementOnFile)
         || backendPhase === 'VERIFIED'
         || backendStatus === SIMPLE_AA_STATUS.VERIFIED
-        || hasLinkedAccountsWithConsent;
+        || hasLinkedAccountsWithConsent
+        || verifiedByOffer;
     const formattedElapsed = formatElapsedAaTime(trackingElapsedSeconds);
     const hasPendingAaState = moneyOneState.connecting
         || moneyOneState.consentWindowOpen
@@ -843,12 +848,13 @@ const getAaStatusViewModel = ({ aaStatus, hasFreshAaProfile, moneyOneState, trac
         || backendStatus === SIMPLE_AA_STATUS.PENDING;
 
     if (hasVerifiedAaData) {
+        const offerOnlyMessage = 'Your offer is already approved. Bank verification is on file.';
         return {
             tone: 'success',
             label: 'Verified',
-            helperMessage: String(aaStatus?.helperMessage || '').trim() || (hasFreshAaProfile
-                ? 'Today\'s CAMS bank data is already available. Bank AA is verified.'
-                : 'CAMS bank data is available. Bank AA is verified.')
+            helperMessage: (verifiedByOffer && !hasFreshAaProfile && !aaStatus?.hasFreshProfile && !aaStatus?.hasPushData && !aaStatus?.hasStatementOnFile)
+                ? offerOnlyMessage
+                : (String(aaStatus?.helperMessage || '').trim() || 'Bank data is on file. Bank AA is verified.')
         };
     }
 
@@ -905,6 +911,7 @@ const isAaVerified = ({ aaStatus, hasFreshAaProfile, moneyOneState }) => {
     return hasFreshAaProfile
         || Boolean(aaStatus?.hasFreshProfile)
         || Boolean(aaStatus?.hasPushData)
+        || Boolean(aaStatus?.hasStatementOnFile)
         || backendPhase === 'VERIFIED'
         || backendStatus === SIMPLE_AA_STATUS.VERIFIED;
 };
@@ -2359,7 +2366,9 @@ function LoanApplication() {
         hasFreshAaProfile,
         moneyOneState
     });
-    const hasVerifiedAaData = hasStrictAaVerified || hasRecoveredSalarySignal;
+    // An approved offer (engine or admin BRE pass) already stands on whatever bank data the
+    // backend had; the AA step must not demand a new consent from that customer.
+    const hasVerifiedAaData = hasStrictAaVerified || hasRecoveredSalarySignal || hasBackendApprovedOffer;
     const currentOfferDecisionStatus = String(fetchedData?.currentOffer?.decisionStatus || '').trim().toUpperCase();
     const currentOfferRuleCode = String(fetchedData?.currentOffer?.ruleCode || '').trim().toUpperCase();
     const isCurrentOfferPendingAa = currentOfferDecisionStatus === 'PENDING' || currentOfferRuleCode === 'AA_PENDING';
@@ -6714,7 +6723,7 @@ function LoanApplication() {
                             <div className="moneyone-panel">
                                 {(() => {
                                     const aaRestartActive = aaRestartRef.current.active;
-                                    const aaVerifiedToday = hasStrictAaVerified && !aaRestartActive;
+                                    const aaVerifiedToday = (hasStrictAaVerified || hasBackendApprovedOffer) && !aaRestartActive;
                                     const aaTrackingStartMs = moneyOneState.consentStartedAt
                                         ? new Date(moneyOneState.consentStartedAt).getTime()
                                         : 0;
@@ -6724,6 +6733,7 @@ function LoanApplication() {
                                     const aaStatusView = getAaStatusViewModel({
                                         aaStatus: aaRestartActive ? null : fetchedData?.aaStatus,
                                         hasFreshAaProfile: hasFreshAaProfile && !aaRestartActive,
+                                        verifiedByOffer: hasBackendApprovedOffer && !aaRestartActive,
                                         moneyOneState,
                                         trackingElapsedSeconds
                                     });

@@ -369,6 +369,32 @@ async function buildAaStatusPayload({
     queryWebhookDb
   })
 
+  // A processed statement is bank data on file even when no salary profile row was written for
+  // it: an admin's PDF upload lands in cams_processed_data_batches only, and the salary engine
+  // reads the batch directly. Without this the kiosk kept asking such customers for AA consent.
+  let latestProcessedBatch = null
+  try {
+    const batchMobile = String(mobile || user.mobile_number || '').replace(/\D/g, '').slice(-10)
+    const batchPan = String(user.pan_number || '').trim().toUpperCase()
+    const batchRows = await queryWebhookDb(
+      `SELECT id, created_at, source, total_transactions
+       FROM cams_processed_data_batches
+       WHERE (? <> '' AND (customer_id LIKE CONCAT(?, '@%') OR customer_id = ?))
+          OR (? <> '' AND UPPER(COALESCE(pan, '')) = ?)
+       ORDER BY created_at DESC, id DESC
+       LIMIT 1`,
+      [batchMobile, batchMobile, batchMobile, batchPan, batchPan]
+    )
+    latestProcessedBatch = batchRows?.[0] || null
+  } catch (error) {
+    console.error('AA processed batch lookup error:', error.message)
+  }
+  const hasStatementOnFile = Boolean(
+    latestProcessedBatch?.created_at
+    && isWithinLast24Hours(latestProcessedBatch.created_at)
+    && Number(latestProcessedBatch.total_transactions || 0) > 0
+  )
+
   const moneyoneSessionRows = await db.query(
     `SELECT consent_handle, consent_id, session_id, status, last_event_status, updated_at
      FROM moneyone_sessions
@@ -418,13 +444,13 @@ async function buildAaStatusPayload({
   let tone = 'idle'
   let helperMessage = 'Start CAMS bank verification to continue.'
 
-  if (simpleStatus === SIMPLE_AA_STATUS.VERIFIED || hasFreshProfile || hasPushData) {
+  if (simpleStatus === SIMPLE_AA_STATUS.VERIFIED || hasFreshProfile || hasPushData || hasStatementOnFile) {
     phase = 'VERIFIED'
     label = 'Verified'
     tone = 'success'
-    helperMessage = hasFreshProfile
-      ? 'Today\'s CAMS bank data is available. Bank AA is verified.'
-      : 'CAMS bank data is available. Bank AA is verified.'
+    helperMessage = hasStatementOnFile && !hasFreshProfile && !hasPushData
+      ? 'A bank statement is on file. Bank verification is complete.'
+      : 'Bank data is on file. Bank AA is verified.'
   } else if (sessionStatus === 'ACTIVE') {
     phase = fiAttempted ? 'DATA_PENDING' : 'CONSENT_ACTIVE'
     label = fiAttempted ? 'Data Pending' : 'Consent Active'
@@ -459,6 +485,8 @@ async function buildAaStatusPayload({
     consentHandle: effectiveMoneyoneSession?.consent_handle || effectiveMoneyoneSession?.session_id || null,
     hasFreshProfile, 
     hasPushData,
+    hasStatementOnFile,
+    statementBatchId: latestProcessedBatch?.id || null,
     fiAttempted,
     fiStatus: String(latestFiDataLog?.status || '').trim().toUpperCase() || null,
     fiAccountsDetected: Number(fiAnalysis?.accountsDetected || 0),
@@ -479,6 +507,8 @@ async function buildAaStatusPayload({
     consentHandle: effectiveMoneyoneSession?.consent_handle || effectiveMoneyoneSession?.session_id || null,
     hasFreshProfile,
     hasPushData,
+    hasStatementOnFile,
+    statementOnFileAt: latestProcessedBatch?.created_at || null,
     fiData: {
       attempted: fiAttempted,
       status: String(latestFiDataLog?.status || '').trim().toUpperCase() || null,
@@ -489,7 +519,7 @@ async function buildAaStatusPayload({
       rawMessage: fiResponse?.message || fiResponse?.statusMessage || null,
       updatedAt: latestFiDataLog?.created_at || null
     },
-    updatedAt: mappedCamsProfile?.createdAt || latestCamsPushDataRecord?.created_at || latestFiDataLog?.created_at || effectiveMoneyoneSession?.updated_at || null,
+    updatedAt: mappedCamsProfile?.createdAt || latestCamsPushDataRecord?.created_at || latestProcessedBatch?.created_at || latestFiDataLog?.created_at || effectiveMoneyoneSession?.updated_at || null,
     camsProfile: mappedCamsProfile,
     camsProfileRaw: latestCamsProfile
   }
@@ -1798,7 +1828,7 @@ function registerSupportRoutes(app, deps) {
         // actually been analyzed. Treating hasPushData as equivalent here raced
         // against Processed_Data arriving moments later and produced spurious
         // SALARY_NOT_FOUND declines for users who were in fact eligible.
-        const aaDataArrived = Boolean(aaStatusPayload?.hasFreshProfile || aaStatusPayload?.camsProfile)
+        const aaDataArrived = Boolean(aaStatusPayload?.hasFreshProfile || aaStatusPayload?.camsProfile || aaStatusPayload?.hasStatementOnFile)
         // One engine for every path: the declared employer / bracket and the customer's own name go
         // in as hints, and the engine decides from the full statement.
         let aaSignals = null

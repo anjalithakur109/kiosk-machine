@@ -57,12 +57,22 @@ function findNestedFirstStringValue(payload, predicate) {
   return walk(payload)
 }
 
-function isWithinLast24Hours(value) {
+// How long bank data (an AA pull, a pushed or uploaded statement) counts as current for the
+// kiosk's Account Aggregator step. Whether the salary inside it is recent enough is judged
+// separately by the salary engine (45 days). Used to be a single day, which sent approved
+// customers back through AA consent the morning after.
+const AA_DATA_VALIDITY_DAYS = Math.max(1, Number(process.env.AA_DATA_VALIDITY_DAYS || 30) || 30)
+const AA_DATA_VALIDITY_MS = AA_DATA_VALIDITY_DAYS * 24 * 60 * 60 * 1000
+
+function isWithinAaDataValidity(value) {
   if (!value) return false
   const parsed = new Date(value)
   if (Number.isNaN(parsed.getTime())) return false
-  return (Date.now() - parsed.getTime()) <= 24 * 60 * 60 * 1000
+  return (Date.now() - parsed.getTime()) <= AA_DATA_VALIDITY_MS
 }
+
+// Historical name kept for its callers; the window is AA_DATA_VALIDITY_DAYS, no longer a day.
+const isWithinLast24Hours = isWithinAaDataValidity
 
 function hasCamsPdfData(pushDataRecord = {}) {
   const pdfBase64 = normalizePdfBase64Value(pushDataRecord?.pdf_base64 || pushDataRecord?.pdfBase64)
@@ -654,6 +664,8 @@ async function validateAccountAgainstCamsProfile({
 
 module.exports = {
   isWithinLast24Hours,
+  isWithinAaDataValidity,
+  AA_DATA_VALIDITY_DAYS,
   getSimpleAaStatus,
   getLatestCamsSalaryProfile,
   getLatestCamsPushDataRecord,

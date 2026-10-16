@@ -192,55 +192,8 @@ const RULE_COPY = {
 };
 RULE_COPY.PR_INCOME_PATH = RULE_COPY.SP_004;
 RULE_COPY.NTC_INCOME_PATH = RULE_COPY.SP_004;
-// BRE v3 codes.
-RULE_COPY.INCOME_PROOF_REQUIRED = RULE_COPY.SP_004;
-RULE_COPY.AGE_OUT_OF_RANGE = RULE_COPY.AGE_ABOVE_LIMIT;
-RULE_COPY.THIN_SALARY_REVIEW = {
-    actions: BOTH_ACTIONS,
-    en: {
-        title: 'Our team is reviewing your application',
-        body: 'We found only one salary credit in the linked account, so a manual check is needed. To speed it up, upload your last 2 salary slips or link the account where your salary is credited every month.'
-    },
-    hi: {
-        title: 'हमारी टीम आपका आवेदन देख रही है',
-        body: 'लिंक किए खाते में सिर्फ एक सैलरी क्रेडिट मिली, इसलिए मैन्युअल जांच ज़रूरी है। जल्दी के लिए पिछले 2 महीने की सैलरी स्लिप अपलोड करें, या वह खाता लिंक करें जिसमें हर महीने सैलरी आती है।'
-    }
-};
-RULE_COPY.BUREAU_INCOME_REVIEW = {
-    actions: BOTH_ACTIONS,
-    en: {
-        title: 'Our team is reviewing your application',
-        body: 'Your income was estimated from your credit report, so a manual check is needed. To speed it up, upload your salary slip or link the account where your salary is credited.'
-    },
-    hi: {
-        title: 'हमारी टीम आपका आवेदन देख रही है',
-        body: 'आपकी आय क्रेडिट रिपोर्ट से अनुमानित की गई है, इसलिए मैन्युअल जांच ज़रूरी है। जल्दी के लिए सैलरी स्लिप अपलोड करें, या वह खाता लिंक करें जिसमें सैलरी आती है।'
-    }
-};
-RULE_COPY.PRIOR_LOAN_DPD_30 = {
-    actions: [],
-    en: {
-        title: 'A previous loan was paid very late',
-        body: 'One of your earlier loans with us ran more than 30 days past its due date in the last 6 months, so we cannot offer a new loan yet. You can apply again after 6 months of the closure.'
-    },
-    hi: {
-        title: 'पिछला लोन बहुत देर से चुकाया गया',
-        body: 'पिछले 6 महीनों में हमारे साथ आपका एक लोन तय तारीख से 30 दिन से ज़्यादा देर से चुका, इसलिए अभी नया लोन नहीं दे सकते। बंद होने के 6 महीने बाद दोबारा आवेदन करें।'
-    }
-};
 
 const STATUS_COPY = {
-    HOLD_INCOME_PROOF: {
-        actions: BOTH_ACTIONS,
-        en: {
-            title: 'We could not find your salary yet',
-            body: 'No regular salary credit was found in the linked account. Upload your salary slip or link the account where your salary is credited, and your offer will be checked again.'
-        },
-        hi: {
-            title: 'अभी आपकी सैलरी नहीं मिली',
-            body: 'लिंक किए खाते में नियमित सैलरी क्रेडिट नहीं मिली। सैलरी स्लिप अपलोड करें या वह खाता लिंक करें जिसमें सैलरी आती है, फिर आपका ऑफर दोबारा जांचा जाएगा।'
-        }
-    },
     MANUAL_REVIEW: {
         actions: [],
         en: {

@@ -483,21 +483,14 @@ async function getLatestCamsPushDataRecord({ mobileNumber, panNumber, queryWebho
       params.push(normalizedPan)
     }
 
-    // cams_push_data_records carries each PDF three times (pdf_base64, pdf_binary and inside
-    // raw_data_detail_json), ~190 MB across 300 rows, and `pan` has no index, so `SELECT *` here
-    // read every blob on every /api/user-data: 25 s measured in production even when nothing
-    // matched. Find the row on the narrow columns first, then load that one row by primary key.
-    const idRows = await queryWebhookDb(
-      `SELECT id
+    const rows = await queryWebhookDb(
+      `SELECT *
        FROM cams_push_data_records
        WHERE ${conditions.join(' OR ')}
        ORDER BY created_at DESC, id DESC
        LIMIT 1`,
       params
     )
-    const rows = idRows[0]?.id
-      ? await queryWebhookDb('SELECT * FROM cams_push_data_records WHERE id = ? LIMIT 1', [idRows[0].id])
-      : []
 
     if (rows[0]) return rows[0]
 

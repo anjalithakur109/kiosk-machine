@@ -3400,9 +3400,7 @@ function LoanApplication() {
         moneyOneFetchRetryDeadlineRef.current = 0;
     }, [isAaDecisionReady, aaWaiting.active, closePopup]);
     useEffect(() => {
-        // HOLD_INCOME_PROOF (BRE v3): no salary verified yet; shown like a decline with the
-        // upload / relink guidance so the customer knows what unblocks the offer.
-        const terminalRejectStatuses = new Set(['DECLINED', 'REJECTED', 'FAILED', 'NOT_ELIGIBLE', 'HOLD_INCOME_PROOF']);
+        const terminalRejectStatuses = new Set(['DECLINED', 'REJECTED', 'FAILED', 'NOT_ELIGIBLE']);
         const hasExplicitRejectedDecision = terminalRejectStatuses.has(currentOfferDecisionStatus);
         const shouldHandleRejectedDecision = step === 2
             && bankVerificationCompleted

@@ -240,6 +240,5 @@ function evaluateOfferFromCreditReport(creditReport, config = DEFAULT_OFFER_RULE
 
 module.exports = {
   DEFAULT_OFFER_RULE_CONFIG,
-  computeAgeYears,
   evaluateOfferFromCreditReport
 };

@@ -6,7 +6,7 @@
  * - expose the assembled user profile view used by the kiosk flow
  */
 
-const { ENGINE_VERSIONS, buildSalaryRejectionMessage } = require('../businessRules/eligibilityRuleEngine')
+const { buildSalaryRejectionMessage } = require('../businessRules/eligibilityRuleEngine')
 
 function parseJsonObjectSafely(value) {
   if (!value) return null
@@ -674,7 +674,6 @@ function registerSupportRoutes(app, deps) {
     buildCamsProcessedDataModel,
     buildCamsSalaryProfile,
     ACTIVE_BRE_ENGINE_VERSION,
-    getCustomerLoanHistorySignals,
     getLatestCamsPushDataRecord,
     getSimpleAaStatus,
     SIMPLE_AA_STATUS,
@@ -1860,22 +1859,11 @@ function registerSupportRoutes(app, deps) {
           ? aaSignals
           : { ...(aaSignals || {}), ...(offerDecisionSalarySignal || {}) }
         const crifSignals = deriveCrifUnderwritingSignals(breInput)
-        // The customer's own repayment history feeds the v3 exposure ladder and PRIOR_LOAN_DPD_30.
-        // A lookup failure leaves those fields null, which the schema treats as "first loan".
-        let loanHistorySignals = null
-        if (typeof getCustomerLoanHistorySignals === 'function') {
-          try {
-            loanHistorySignals = await getCustomerLoanHistorySignals({ db, userId: user.id || null, mobileNumber: mobile })
-          } catch (error) {
-            console.error('[BRE] loan history lookup failed:', error.message)
-          }
-        }
         const underwritingSnapshot = buildFinncubeUnderwritingSnapshot({
           creditReport: breInput,
           extra: {
             ...crifSignals,
             ...(resolvedAaSignals || {}),
-            ...(loanHistorySignals || {}),
             hasProvidedAaAccount: Boolean(latestCamsProfile)
           }
         })
@@ -1884,7 +1872,6 @@ function registerSupportRoutes(app, deps) {
         let effectiveUnderwritingSnapshot = underwritingSnapshot
         let brePassFeatureOverrides = {}
         let rawCurrentOfferDecision = null
-        let rawShadowDecision = null
         let activeEngineVersion = ACTIVE_BRE_ENGINE_VERSION
         let currentOfferDecision = {
           approved: false,
@@ -1936,40 +1923,7 @@ function registerSupportRoutes(app, deps) {
             aaUpdatedAt: aaStatusPayload?.updatedAt || null
           })
           if (aaDataArrived && aaIngestSettled) {
-            const salaryNotFoundDecision = buildAaSalaryNotFoundDecision({ sourceContext: 'user_data_current_offer', aaSignals: resolvedAaSignals })
-            rawCurrentOfferDecision = salaryNotFoundDecision
-            // BRE v3 does not stop at "salary not found": the engine either lends a small
-            // bureau-income ticket (CRIF_REPORT path) or returns HOLD_INCOME_PROOF so the
-            // customer is asked for a salary slip / another account instead of being declined.
-            if (ACTIVE_BRE_ENGINE_VERSION === ENGINE_VERSIONS.FINNCUBE_V3) {
-              try {
-                const evaluated = evaluateEligibilityDecision({
-                  creditReport: breInput,
-                  legacyConfig: breConfig || undefined,
-                  underwritingSnapshot: effectiveUnderwritingSnapshot,
-                  fallbackToLegacyOnInsufficientData: false
-                })
-                rawShadowDecision = evaluated.shadowDecision || null
-                const engineDecision = evaluated.decision || null
-                if (engineDecision?.approved) {
-                  rawCurrentOfferDecision = engineDecision
-                } else if (engineDecision) {
-                  rawCurrentOfferDecision = {
-                    ...engineDecision,
-                    salaryRejectionReason: salaryNotFoundDecision.salaryRejectionReason,
-                    salaryRejectionMessage: salaryNotFoundDecision.salaryRejectionMessage,
-                    aaNewestTransactionDate: salaryNotFoundDecision.aaNewestTransactionDate,
-                    decisionExplanationTitle: salaryNotFoundDecision.decisionExplanationTitle,
-                    decisionMethod: salaryNotFoundDecision.decisionMethod,
-                    decisionSignalSummary: salaryNotFoundDecision.decisionSignalSummary,
-                    reason: salaryNotFoundDecision.salaryRejectionMessage || engineDecision.reason,
-                    displayReason: salaryNotFoundDecision.salaryRejectionMessage || engineDecision.displayReason || engineDecision.reason
-                  }
-                }
-              } catch (error) {
-                console.error('Current offer evaluation error (no salary path):', error.message)
-              }
-            }
+            rawCurrentOfferDecision = buildAaSalaryNotFoundDecision({ sourceContext: 'user_data_current_offer', aaSignals: resolvedAaSignals })
           } else {
             if (aaDataArrived) {
               logAaEvent?.('AA_SALARY_NOT_FOUND_HELD', {
@@ -1991,7 +1945,6 @@ function registerSupportRoutes(app, deps) {
           try {
             ({
               decision: rawCurrentOfferDecision,
-              shadowDecision: rawShadowDecision,
               activeEngineVersion
             } = evaluateEligibilityDecision({
               creditReport: breInput,
@@ -2045,7 +1998,6 @@ function registerSupportRoutes(app, deps) {
               salaryDetectionMode: resolvedAaSignals?.salaryDetectionMode || null,
               underwritingSnapshot: effectiveUnderwritingSnapshot,
               decisionPayload: currentOfferDecision,
-              shadowDecisionPayload: rawShadowDecision || null,
               metadata: {
                 route: '/api/user-data',
                 inquiryRefNo: latestCreditReport?.inquiryRefNo || null,

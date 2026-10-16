@@ -15,10 +15,9 @@ const os = require('os');
 const nodemailer = require('nodemailer');
 const { loadEnv } = require('./loadEnv');
 const { DEFAULT_OFFER_RULE_CONFIG, evaluateOfferFromCreditReport } = require('./businessRules/offerRuleEngine');
-const { ENGINE_VERSIONS, DEFAULT_ACTIVE_ENGINE_VERSION, buildFinncubeUnderwritingSnapshot, buildSalaryRejectionMessage, evaluateEligibilityDecision, getFriendlyDecisionReason, normalizeEngineVersion } = require('./businessRules/eligibilityRuleEngine');
+const { ENGINE_VERSIONS, buildFinncubeUnderwritingSnapshot, buildSalaryRejectionMessage, evaluateEligibilityDecision, getFriendlyDecisionReason } = require('./businessRules/eligibilityRuleEngine');
 const { analyzeAaSalaryDetailed, MIN_SALARY_CREDIT_AMOUNT, MAX_SALARY_LOOKBACK_MONTHS, SALARY_RECENCY_DAYS } = require('./businessRules/salaryRuleEngine');
 const { getRecentCamsSalarySignal, deriveCrifUnderwritingSignals } = require('./services/underwritingSignals');
-const { getCustomerLoanHistorySignals } = require('./services/loanHistorySignals');
 const { fetchAndStoreCrifCreditReport: fetchAndStoreCrifCreditReportService } = require('./services/crifService');
 const { createAdminAccessTokenService } = require('./services/adminAccessTokenService');
 const { createUserAccessTokenService } = require('./services/userAccessTokenService');
@@ -43,9 +42,9 @@ const { registerVoucherRoutes } = require('./routes/voucherRoutes');
 const { registerWebhookRoutes } = require('./routes/webhookRoutes');
 const { registerPanBlacklistRoutes } = require('./routes/panBlacklistRoutes');
 
-// finncube_v3 by default (see businessRules/eligibilityRuleEngine.js); BRE_ENGINE_VERSION=finncube_v2
-// or legacy_v1 selects an older engine.
-const ACTIVE_BRE_ENGINE_VERSION = normalizeEngineVersion(process.env.BRE_ENGINE_VERSION || DEFAULT_ACTIVE_ENGINE_VERSION);
+const ACTIVE_BRE_ENGINE_VERSION = String(process.env.BRE_ENGINE_VERSION || ENGINE_VERSIONS.FINNCUBE_V2).trim().toUpperCase() === ENGINE_VERSIONS.LEGACY_V1
+    ? ENGINE_VERSIONS.LEGACY_V1
+    : ENGINE_VERSIONS.FINNCUBE_V2;
 const {
     logBankVerificationEvent,
     logBankVerificationDetails,
@@ -9648,7 +9647,7 @@ async function recomputeOfferDecisionFromAaWebhook(payload = {}) {
     }
 
     const userRows = await db.query(
-        `SELECT id, mobile_number, pan_number, full_name, dob
+        `SELECT id, mobile_number, pan_number, full_name
          FROM users
          WHERE mobile_number = ? OR UPPER(COALESCE(pan_number, '')) = ?
          ORDER BY id DESC
@@ -9686,10 +9685,9 @@ async function recomputeOfferDecisionFromAaWebhook(payload = {}) {
             bureauStatus: latestCreditReport?.bureau_status || parsedCreditSummary?.bureauStatus || null,
             inquiryRefNo: latestCreditReport?.inquiry_ref_no || parsedCreditSummary?.inquiryRefNo || null,
             applicantName: latestCreditReport?.applicant_name || parsedCreditSummary?.applicantName || null,
-            reportGeneratedAt: latestCreditReport?.report_generated_at || null,
-            dateOfBirth: user?.dob || null
+            reportGeneratedAt: latestCreditReport?.report_generated_at || null
         }
-        : { dateOfBirth: user?.dob || null };
+        : {};
 
     const latestCamsProfile = await getLatestCamsSalaryProfile({
         mobileNumber: resolvedMobile,
@@ -9741,20 +9739,11 @@ async function recomputeOfferDecisionFromAaWebhook(payload = {}) {
     }
 
     const crifSignals = deriveCrifUnderwritingSignals(breInput);
-    // The customer's own repayment history feeds the v3 exposure ladder and PRIOR_LOAN_DPD_30.
-    // A lookup failure leaves those fields null, which the schema treats as "first loan".
-    let loanHistorySignals = null;
-    try {
-        loanHistorySignals = await getCustomerLoanHistorySignals({ db, userId: user?.id || null, mobileNumber: resolvedMobile });
-    } catch (error) {
-        console.error('[BRE] loan history lookup failed:', error.message);
-    }
     const underwritingSnapshot = buildFinncubeUnderwritingSnapshot({
         creditReport: breInput,
         extra: {
             ...crifSignals,
             ...(aaSignals || {}),
-            ...(loanHistorySignals || {}),
             hasProvidedAaAccount: Boolean(latestCamsProfile)
         }
     });
@@ -12364,7 +12353,6 @@ registerSupportRoutes(app, {
     buildCamsProcessedDataModel,
     buildCamsSalaryProfile,
     ACTIVE_BRE_ENGINE_VERSION,
-    getCustomerLoanHistorySignals,
     getLatestCamsPushDataRecord,
     getSimpleAaStatus,
     SIMPLE_AA_STATUS,

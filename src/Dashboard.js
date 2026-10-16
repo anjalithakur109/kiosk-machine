@@ -1706,9 +1706,13 @@ function Dashboard() {
                                                 <span>View Profile</span>
                                             </button>
                                         </div>
-                                        <p style={{ marginTop: '12px', color: '#94a3b8', fontSize: '0.88rem' }}>
-                                            Final slider amount will be updated after AA verification and BRE evaluation.
-                                        </p>
+                                        {/* An approved offer is already final; telling that customer to wait for AA
+                                            verification reads as "go run the Account Aggregator again". */}
+                                        {!hasCurrentOffer && (
+                                            <p style={{ marginTop: '12px', color: '#94a3b8', fontSize: '0.88rem' }}>
+                                                Final slider amount will be updated after AA verification and BRE evaluation.
+                                            </p>
+                                        )}
                                     </div>
                                     <div className="hero-visual-wrap">
                                         <div className="hero-visual">₹</div>

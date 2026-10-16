@@ -273,6 +273,32 @@ function mapSalaryProfileToStoredFinduitItem(row = {}) {
   }
 }
 
+// general_webhook_logs holds ~400 MB of statement JSON in a few hundred AA rows, so
+// `payload LIKE '%term%'` reads the whole table and took 30 s per call in production. A customer
+// with no cams_salary_profiles row (manual statement upload, or no AA yet) hit two or three of
+// those on every /api/user-data, which is what left them staring at the kiosk's AA step: the
+// browser gave up before the approved offer ever arrived. aa_customer_id and aa_purpose are
+// indexed generated columns over the same payload, so match on those instead. PAN only exists
+// inside the payload; a PAN-only lookup (no mobile) still reads the purpose-filtered rows.
+function buildWebhookLogIdentityWhere({ mobileNumber = '', panNumber = '', purposes = [] } = {}) {
+  const clauses = []
+  const params = []
+  if (purposes.length) {
+    clauses.push(`aa_purpose IN (${purposes.map(() => '?').join(', ')})`)
+    params.push(...purposes)
+  }
+  if (mobileNumber) {
+    clauses.push('aa_customer_id LIKE ?')
+    params.push(`${mobileNumber}@%`)
+  } else if (panNumber) {
+    clauses.push("UPPER(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.pan'))) = ?")
+    params.push(panNumber)
+  } else {
+    return null
+  }
+  return { sql: clauses.join(' AND '), params }
+}
+
 async function getLatestCamsSalaryProfileFromWebhookLogs({
   mobileNumber,
   panNumber,
@@ -286,28 +312,20 @@ async function getLatestCamsSalaryProfileFromWebhookLogs({
   if (!normalizedMobile && !normalizedPan) return null
 
   try {
-    const conditions = []
-    const params = []
-    const identityClauses = []
-
-    if (normalizedMobile) {
-      identityClauses.push(normalizedMobile)
-    }
-    if (normalizedPan) {
-      identityClauses.push(normalizedPan)
-    }
-
-    if (!identityClauses.length) return null
-    conditions.push(`(${identityClauses.map(() => 'payload LIKE ?').join(' OR ')})`)
-    identityClauses.forEach((term) => params.push(`%${term}%`))
+    const identity = buildWebhookLogIdentityWhere({
+      mobileNumber: normalizedMobile,
+      panNumber: normalizedPan,
+      purposes: ['Processed_Data']
+    })
+    if (!identity) return null
 
     const rows = await queryWebhookDb(
       `SELECT id, source, payload, status, created_at
        FROM general_webhook_logs
-       WHERE ${conditions.join(' AND ')}
+       WHERE ${identity.sql}
        ORDER BY created_at DESC, id DESC
        LIMIT 5`,
-      params
+      identity.params
     )
 
     for (const row of rows) {
@@ -476,28 +494,20 @@ async function getLatestCamsPushDataRecord({ mobileNumber, panNumber, queryWebho
 
     if (rows[0]) return rows[0]
 
-    const fallbackConditions = []
-    const fallbackParams = []
-    const identityClauses = []
-
-    if (normalizedMobile) {
-      identityClauses.push(normalizedMobile)
-    }
-    if (normalizedPan) {
-      identityClauses.push(normalizedPan)
-    }
-
-    if (!identityClauses.length) return null
-    fallbackConditions.push(`(${identityClauses.map(() => 'payload LIKE ?').join(' OR ')})`)
-    identityClauses.forEach((term) => fallbackParams.push(`%${term}%`))
+    const identity = buildWebhookLogIdentityWhere({
+      mobileNumber: normalizedMobile,
+      panNumber: normalizedPan,
+      purposes: ['Push_Data', 'Processed_Data']
+    })
+    if (!identity) return null
 
     const webhookRows = await queryWebhookDb(
       `SELECT id, source, payload, created_at
        FROM general_webhook_logs
-       WHERE ${fallbackConditions.join(' AND ')}
+       WHERE ${identity.sql}
        ORDER BY created_at DESC, id DESC
        LIMIT 10`,
-      fallbackParams
+      identity.params
     )
 
     for (const row of webhookRows) {

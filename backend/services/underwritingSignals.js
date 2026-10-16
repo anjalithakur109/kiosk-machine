@@ -447,21 +447,21 @@ async function getRawProcessedDataSalarySignal({
     if (normalizedPan) searchTerms.push(normalizedPan)
     if (!searchTerms.length) return null
 
-    // Match the webhook's own customer id / PAN, not any payload that happens to contain the digits
-    // (another customer's narration can carry this mobile number).
-    const identityWhere = `(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.customerId')) LIKE ? OR (? <> '' AND UPPER(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.pan'))) = ?))`
-    const identityParams = [normalizedMobile ? `${normalizedMobile}@%` : '__none__@%', normalizedPan, normalizedPan]
+    // Match the webhook's own customer id, not any payload that happens to contain the digits
+    // (another customer's narration can carry this mobile number). aa_customer_id and aa_purpose
+    // are indexed generated columns over the payload; the old JSON_EXTRACT / payload LIKE
+    // predicates read every multi-megabyte statement row and took 30 s per query in production.
+    // PAN is only inside the payload, so it is used only when no mobile was given.
+    const identityWhere = normalizedMobile
+      ? 'aa_customer_id LIKE ?'
+      : "UPPER(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.pan'))) = ?"
+    const identityParams = [normalizedMobile ? `${normalizedMobile}@%` : normalizedPan]
     const sources = [
       {
         label: 'general_webhook_logs_processed',
         sql: `SELECT id, payload, event_type, created_at
               FROM general_webhook_logs
-              WHERE (
-                  event_type = 'Processed_Data'
-                  OR JSON_UNQUOTE(JSON_EXTRACT(payload, '$.purpose')) = 'Processed_Data'
-                  OR payload LIKE '%"purpose":"Processed_Data"%'
-                  OR payload LIKE '%"purpose": "Processed_Data"%'
-                )
+              WHERE (aa_purpose = 'Processed_Data' OR event_type = 'Processed_Data')
                 AND ${identityWhere}
               ORDER BY created_at DESC, id DESC
               LIMIT 5`
@@ -470,12 +470,7 @@ async function getRawProcessedDataSalarySignal({
         label: 'general_webhook_logs_push',
         sql: `SELECT id, payload, event_type, created_at
               FROM general_webhook_logs
-              WHERE (
-                  event_type = 'Push_Data'
-                  OR JSON_UNQUOTE(JSON_EXTRACT(payload, '$.purpose')) = 'Push_Data'
-                  OR payload LIKE '%"purpose":"Push_Data"%'
-                  OR payload LIKE '%"purpose": "Push_Data"%'
-                )
+              WHERE (aa_purpose = 'Push_Data' OR event_type = 'Push_Data')
                 AND ${identityWhere}
               ORDER BY created_at DESC, id DESC
               LIMIT 5`

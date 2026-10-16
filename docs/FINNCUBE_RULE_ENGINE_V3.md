@@ -29,7 +29,7 @@ Switching back is an env change plus restart; no deploy.
 | Area | v2 | v3 |
 |---|---|---|
 | Salary slip verified by admin | Declined in the >700 band (`SP_004`) | Valid source in every band and amount method |
-| No salary found | Declined (`SP_004` / `SALARY_NOT_FOUND`) | Bureau salary estimate ≥ ₹20k and CIBIL ≥ 600 → ₹15k-capped ticket on the CRIF path (flag `BUREAU_INCOME`); otherwise `HOLD_INCOME_PROOF` / `INCOME_PROOF_REQUIRED` with upload / relink guidance |
+| No salary found | Declined (`SP_004` / `SALARY_NOT_FOUND`) | `HOLD_INCOME_PROOF` / `INCOME_PROOF_REQUIRED` with upload / relink guidance; no loan without a verified salary. (The schema keeps a switched-off `bureauIncomeFallback` that would lend a ₹15k-capped ticket from the bureau salary estimate.) |
 | One salary credit in 3 months | Declined (`SP_005`) | 2+ monthly credits in the salary window count as verified; a true single credit gets a ₹15k-capped ticket when CIBIL ≥ 600, max DPD ≤ 20 and overdue ≤ ₹50k, else `THIN_SALARY_REVIEW` |
 | 6-month EMI bounce count missing (AA history < 6 months) | INSUFFICIENT_DATA | Rule skipped; new 3-month rule: > 1 returned transaction → manual review (`NTC_003`, `SB_006`, `PR_007C`, `SP_006`) |
 | Overdue in last 3 months | > ₹2.5 L declined | ₹2.5-5 L manual review (`SB_004B`, `PR_004B`); > ₹5 L declined |
@@ -58,7 +58,7 @@ tickets are additionally capped at ₹15k. The applied caps are listed in `check
 
 - `globalRules[]`: same shape as a mandatory rule, evaluated before band matching.
 - `globalPolicies.incomePolicy`: `minVerifiedSalary`, `missingSalaryBehavior`
-  (`DECLINE` | `HOLD_INCOME_PROOF`), `bureauIncomeFallback`, `thinSalary`. Absent → v2 behaviour.
+  (`DECLINE` | `HOLD_INCOME_PROOF`), `bureauIncomeFallback` (off), `thinSalary`. Absent → v2 behaviour.
 - `globalPolicies.exposureLadder`: `enabled`, `salaryRatio`, `stepMultiplier`.
 - `approvalPolicy.firstLoanCap` and `approvalPolicy.capRules[]` (a cap applies when its
   condition holds; `missingDataBehavior: SKIP_RULE` ignores it when the field is missing).

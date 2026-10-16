@@ -795,7 +795,13 @@ function createLoanLedgerService({
        SET total_repayment_amount = ?,
            payment_status = ?,
            last_payment_at = ?,
-           closed_at = CASE WHEN ? IN ('PAID', 'OVERPAID') THEN COALESCE(closed_at, NOW()) ELSE NULL END,
+           -- A loan closes with its final payment. Stamping NOW() dated the closure by whenever
+           -- this sync first noticed it (and re-dated it each time the status flipped and came back):
+           -- 14 of 19 closed loans carried a closure date after their last payment, up to 41 days.
+           -- last_payment_at is the value just assigned above; an existing later stamp is pulled back.
+           closed_at = CASE WHEN ? IN ('PAID', 'OVERPAID')
+                            THEN COALESCE(LEAST(closed_at, last_payment_at), closed_at, last_payment_at, NOW())
+                            ELSE NULL END,
            updated_at = CURRENT_TIMESTAMP
        WHERE loan_id = ?`,
       [

@@ -1,0 +1,85 @@
+# Finncube BRE v3 (active since 16 Oct 2026)
+
+v3 keeps the four score bands of v2 and changes what happens around them: no input gap is a dead
+end any more, ticket size follows repayment history, and the two cases admins overrode most
+(salary slips in the >700 band, short AA history) are handled by rules. v2 decisions are unchanged
+and still computed as the shadow engine.
+
+## Engine selection
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BRE_ENGINE_VERSION` | `finncube_v3` | Active engine: `finncube_v3`, `finncube_v2` or `legacy_v1` |
+| `BRE_SHADOW_ENGINE_VERSION` | `finncube_v2` | Evaluated alongside; stored in `offer_decision_audit_logs.shadow_decision_payload` |
+| `BRE_V2_FALLBACK_TO_LEGACY` | `true` | INSUFFICIENT_DATA from the active Finncube engine falls back to legacy (the live call sites pass `false`) |
+
+Switching back is an env change plus restart; no deploy.
+
+## Files
+
+- `backend/businessRules/finncubeRuleEngine.v3.json`: the schema.
+- `backend/businessRules/eligibilityRuleEngine.js`: `evaluateFinncubeSchema(snapshot, schema)`
+  behind `evaluateFinncubeV2` / `evaluateFinncubeV3`; `evaluateEligibilityDecision` picks the
+  schema from the engine version.
+- `backend/services/loanHistorySignals.js`: repayment history of the customer's earlier loans.
+- `backend/scripts/test-finncube-v3.js`: behaviour checks, `node scripts/test-finncube-v3.js`.
+
+## What v3 does differently
+
+| Area | v2 | v3 |
+|---|---|---|
+| Salary slip verified by admin | Declined in the >700 band (`SP_004`) | Valid source in every band and amount method |
+| No salary found | Declined (`SP_004` / `SALARY_NOT_FOUND`) | Bureau salary estimate ≥ ₹20k and CIBIL ≥ 600 → ₹15k-capped ticket on the CRIF path (flag `BUREAU_INCOME`); otherwise `HOLD_INCOME_PROOF` / `INCOME_PROOF_REQUIRED` with upload / relink guidance |
+| One salary credit in 3 months | Declined (`SP_005`) | 2+ monthly credits in the salary window count as verified; a true single credit gets a ₹15k-capped ticket when CIBIL ≥ 600, max DPD ≤ 20 and overdue ≤ ₹50k, else `THIN_SALARY_REVIEW` |
+| 6-month EMI bounce count missing (AA history < 6 months) | INSUFFICIENT_DATA | Rule skipped; new 3-month rule: > 1 returned transaction → manual review (`NTC_003`, `SB_006`, `PR_007C`, `SP_006`) |
+| Overdue in last 3 months | > ₹2.5 L declined | ₹2.5-5 L manual review (`SB_004B`, `PR_004B`); > ₹5 L declined |
+| Max DPD in last 3 months (600-700) | > 20 declined | 21-60 manual review (`PR_005B`); > 60 declined |
+| Borrowing < ₹50k in 24 months (600-700) | Declined (`PR_002`) | Ticket capped at ₹15k (`capRules`) |
+| Age | not checked | 21-58 inclusive (`AGE_OUT_OF_RANGE`), skipped when DOB unknown |
+| Own loan 30+ DPD in last 6 months | not checked | Declined (`PRIOR_LOAN_DPD_30`) |
+| Ticket size | 0.4× salary up to band max | Exposure ladder (below) |
+
+### Exposure ladder
+
+| Band | First loan cap | Band max |
+|---|---|---|
+| NTC / no score | ₹10k | ₹15k |
+| 510-599 | ₹15k | ₹20k |
+| 600-700 | ₹25k | ₹50k |
+| >700 | ₹40k | ₹80k |
+
+Amount = min(band amount, ladder cap, 30% of verified monthly salary), rounded down to ₹1k,
+minimum ₹10k. Each earlier loan closed within 3 days of its due date raises the ladder cap ×1.5
+(rounded down to ₹1k) up to the band max; late closures do not. Thin-salary and bureau-income
+tickets are additionally capped at ₹15k. The applied caps are listed in `checks.appliedCaps` and
+`reasons` (category `CAP`) of every approved decision.
+
+## Schema constructs added in v3
+
+- `globalRules[]`: same shape as a mandatory rule, evaluated before band matching.
+- `globalPolicies.incomePolicy`: `minVerifiedSalary`, `missingSalaryBehavior`
+  (`DECLINE` | `HOLD_INCOME_PROOF`), `bureauIncomeFallback`, `thinSalary`. Absent → v2 behaviour.
+- `globalPolicies.exposureLadder`: `enabled`, `salaryRatio`, `stepMultiplier`.
+- `approvalPolicy.firstLoanCap` and `approvalPolicy.capRules[]` (a cap applies when its
+  condition holds; `missingDataBehavior: SKIP_RULE` ignores it when the field is missing).
+- Operator `BETWEEN` with `value: [min, max]`.
+- Decision fields `flags[]` and `checks.exposure`; status `HOLD_INCOME_PROOF`.
+
+## Snapshot inputs added
+
+`applicantAge` (from the PAN / KYC date of birth), `priorLoansDisbursed`, `priorLoansClosedOnTime`,
+`priorLoansClosedLate`, `priorLoanDpd30PlusLast6Months`, `hasOpenLoan` (from `loan_journeys`;
+`repayment_date` is DD-MM-YYYY text, so the service parses it and falls back to
+`disbursed_at + tenure`).
+
+## Kiosk
+
+`HOLD_INCOME_PROOF` is shown like a decline with the salary-slip upload and "link another
+account" actions (`src/salaryGuidance.js`). Review codes carry the same actions so the customer
+can shorten the review.
+
+## Still open (admin panel, kiosk-backend)
+
+BRE_PASS reason code and ladder cap with a second approver above it; manual-review queue showing
+the suggested cap; weekly cohort report; retiring the legacy "BRE Rules" page, which edits the
+legacy engine only.

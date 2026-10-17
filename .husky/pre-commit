@@ -1,1 +1,9 @@
-git add . && echo "Staged all changes"
+# Stage modified tracked files only. Untracked files (drafts, scratch scripts, another
+# session's work in progress) are never swept into a commit; add them on purpose.
+git add -u && echo "Staged modified tracked files"
+
+# Rule-engine files staged? Run the quick BRE preflight so a broken schema or a dropped
+# safety rule cannot be committed.
+if git diff --cached --name-only | grep -qE '^backend/(businessRules/|services/underwritingSignals\.js|services/loanHistorySignals\.js|scripts/test-finncube|scripts/bre-preflight)'; then
+  (cd backend && node scripts/bre-preflight.js --quick) || { echo "BRE preflight failed; commit aborted"; exit 1; }
+fi

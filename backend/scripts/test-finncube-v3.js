@@ -190,5 +190,50 @@ const openPastDue = buildLoanHistorySignals([{ disbursed_at: '2026-08-01T18:30:0
 assert.equal(openPastDue.priorLoanDpd30PlusLast6Months, 1, 'open loan 46 days past due counts')
 assert.deepEqual(buildLoanHistorySignals([], now), { priorLoansDisbursed: 0, priorLoansClosedOnTime: 0, priorLoansClosedLate: 0, priorLoanDpd30PlusLast6Months: 0, hasOpenLoan: false })
 
+// Invariant: no band can approve past a hard bureau / history rule, and the exact value at each
+// threshold is on the right side. Catches a future schema edit that reintroduces the Abhishek
+// case (a band with no delinquency rule) or flips a comparison.
+const bandInputs = {
+  'NTC': { cibilScore: 0, ...aaSalary(70000) },
+  '510-599': { cibilScore: 540, ...aaSalary(80000) },
+  '600-700': { cibilScore: 650, ...aaSalary(90000) },
+  '>700': { cibilScore: 760, ...aaSalary(120000) }
+}
+const hardRules = [
+  { field: 'maxDpdLast3Months', bad: 61, edge: 60, code: 'DPD_3M_OVER_60' },
+  { field: 'worstDpdLast24Months', bad: 900, edge: 899, code: 'LOSS_BUCKET_24M' },
+  { field: 'writtenOffAccountsCount', bad: 2, edge: 1, code: 'WRITE_OFF_2_PLUS' },
+  { field: 'overdueAccountsCount', bad: 6, edge: 5, code: 'OVERDUE_ACCOUNTS_OVER_5' },
+  { field: 'priorLoanDpd30PlusLast6Months', bad: 1, edge: 0, code: 'PRIOR_LOAN_DPD_30' },
+  { field: 'applicantAge', bad: 59, edge: 58, code: 'AGE_OUT_OF_RANGE' },
+  { field: 'applicantAge', bad: 20, edge: 21, code: 'AGE_OUT_OF_RANGE' }
+]
+let invariantChecks = 0
+for (const [bandName, input] of Object.entries(bandInputs)) {
+  const baseline = v3({ ...clean, ...input })
+  assert.equal(baseline.decisionStatus, 'APPROVED', `${bandName}: clean baseline must approve`)
+  for (const rule of hardRules) {
+    const bad = v3({ ...clean, ...input, [rule.field]: rule.bad })
+    assert.equal(bad.decisionStatus, 'DECLINED', `${bandName}: ${rule.field}=${rule.bad} must decline`)
+    assert.equal(bad.ruleCode, rule.code, `${bandName}: ${rule.field}=${rule.bad} must decline under ${rule.code}`)
+    assert.equal(bad.amount, 0, `${bandName}: a declined decision never carries an amount`)
+    const edge = v3({ ...clean, ...input, [rule.field]: rule.edge })
+    assert.notEqual(edge.decisionStatus, 'DECLINED', `${bandName}: ${rule.field}=${rule.edge} is still allowed`)
+    invariantChecks += 2
+  }
+  // review tiers never approve either
+  for (const [field, value] of [['maxDpdLast3Months', 21], ['writtenOffAccountsCount', 1], ['worstDpdLast24Months', 91], ['overdueAccountsCount', 3], ['delinquentLoansLast12Months', 6], ['enquiriesLast6Months', 10], ['newAccountsLast6Months', 10]]) {
+    const review = v3({ ...clean, ...input, [field]: value })
+    assert.equal(review.decisionStatus, 'MANUAL_REVIEW', `${bandName}: ${field}=${value} must go to manual review`)
+    assert.equal(review.amount, 0, `${bandName}: review carries no amount`)
+    invariantChecks += 1
+  }
+  // the ladder cap and salary ratio hold in every band
+  const approved = v3({ ...clean, ...input })
+  assert.ok(approved.amount <= approved.checks.exposure.firstLoanCap, `${bandName}: first loan within the band cap`)
+  assert.ok(approved.amount <= Math.max(10000, Math.floor(input.monthlySalary * 0.3 / 1000) * 1000), `${bandName}: first loan within 30% of salary`)
+}
+results['invariants'] = `${invariantChecks} band x rule checks passed`
+
 console.log(JSON.stringify(results, null, 2))
 console.log('finncube v3: all checks passed')

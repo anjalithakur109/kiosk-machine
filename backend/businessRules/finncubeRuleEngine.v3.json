@@ -523,7 +523,8 @@
                 "MANUAL_SALARY_SLIP",
                 "CRIF_REPORT"
               ],
-              "missingDataBehavior": "SKIP_METHOD"
+              "missingDataBehavior": "SKIP_METHOD",
+              "description": "Salary-linked amount method applies only to a verified salary source (AA, admin-verified slip or CRIF)."
             }
           ]
         },
@@ -649,7 +650,8 @@
                 "CRIF_REPORT",
                 "MANUAL_SALARY_SLIP"
               ],
-              "missingDataBehavior": "SKIP_METHOD"
+              "missingDataBehavior": "SKIP_METHOD",
+              "description": "Salary-linked amount method applies only to a verified salary source (AA, admin-verified slip or CRIF)."
             }
           ]
         },

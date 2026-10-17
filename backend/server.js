@@ -15,7 +15,7 @@ const os = require('os');
 const nodemailer = require('nodemailer');
 const { loadEnv } = require('./loadEnv');
 const { DEFAULT_OFFER_RULE_CONFIG, evaluateOfferFromCreditReport } = require('./businessRules/offerRuleEngine');
-const { ENGINE_VERSIONS, DEFAULT_ACTIVE_ENGINE_VERSION, buildFinncubeUnderwritingSnapshot, buildSalaryRejectionMessage, evaluateEligibilityDecision, getFriendlyDecisionReason, normalizeEngineVersion } = require('./businessRules/eligibilityRuleEngine');
+const { ENGINE_VERSIONS, DEFAULT_ACTIVE_ENGINE_VERSION, DEFAULT_SHADOW_ENGINE_VERSION, buildFinncubeUnderwritingSnapshot, buildSalaryRejectionMessage, evaluateEligibilityDecision, getFriendlyDecisionReason, normalizeEngineVersion } = require('./businessRules/eligibilityRuleEngine');
 const { analyzeAaSalaryDetailed, MIN_SALARY_CREDIT_AMOUNT, MAX_SALARY_LOOKBACK_MONTHS, SALARY_RECENCY_DAYS } = require('./businessRules/salaryRuleEngine');
 const { getRecentCamsSalarySignal, deriveCrifUnderwritingSignals } = require('./services/underwritingSignals');
 const { getCustomerLoanHistorySignals } = require('./services/loanHistorySignals');
@@ -46,6 +46,7 @@ const { registerPanBlacklistRoutes } = require('./routes/panBlacklistRoutes');
 // finncube_v3 by default (see businessRules/eligibilityRuleEngine.js); BRE_ENGINE_VERSION=finncube_v2
 // or legacy_v1 selects an older engine.
 const ACTIVE_BRE_ENGINE_VERSION = normalizeEngineVersion(process.env.BRE_ENGINE_VERSION || DEFAULT_ACTIVE_ENGINE_VERSION);
+console.info(`[BRE] active engine ${ACTIVE_BRE_ENGINE_VERSION}, shadow ${process.env.BRE_SHADOW_ENGINE_VERSION || DEFAULT_SHADOW_ENGINE_VERSION || 'none'}`);
 const {
     logBankVerificationEvent,
     logBankVerificationDetails,

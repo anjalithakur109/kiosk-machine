@@ -103,6 +103,21 @@ summary via `deriveBureauHygieneSignals` in `services/underwritingSignals.js`).
 account" actions (`src/salaryGuidance.js`). Review codes carry the same actions so the customer
 can shorten the review.
 
+## Guard rails
+
+- `backend/scripts/bre-preflight.js` (`npm test` in `backend/`): validates both schemas (known
+  fields, operators, behaviours, duplicate codes, income path per band), asserts the v3 policy
+  that must never be dropped (the six hard global rules, hold on missing salary, bureau income
+  fallback off, exposure ladder on, a 3-month AA return rule per band), checks the engine
+  defaults the server boots with, and runs every BRE test script. Run it before each deploy.
+- `scripts/test-finncube-v3.js` carries an invariant matrix: every band × every hard rule must
+  decline at the first bad value and still pass at the threshold, review tiers never approve,
+  and the ladder / salary ratio hold in every band.
+- The pre-commit hook stages modified tracked files only (never untracked files) and runs the
+  quick preflight whenever rule-engine files are staged.
+- The server logs `[BRE] active engine ..., shadow ...` at boot; check it in the pm2 log after
+  a deploy.
+
 ## Still open (admin panel, kiosk-backend)
 
 BRE_PASS reason code and ladder cap with a second approver above it; manual-review queue showing

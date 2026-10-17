@@ -30,6 +30,11 @@ const MAX_PAY_GAP_DAYS = 45
 const AMOUNT_TOLERANCE = 0.25
 const MIN_EVENTS_STRONG = 2
 const MIN_EVENTS_WEAK = 3
+// Payroll sends one or two transfers a cycle, weekly wages four or five. A payer that lands more
+// than this many salary-sized credits inside one cycle is settling a business (a payment gateway
+// paying a merchant's collections out, "PAYSWITCH TECHNOLOGIES" eight times in a week), not paying
+// a salary, however regular the months look once the credits are added up.
+const MAX_CREDITS_PER_PAY_EVENT = 5
 const ROUND_TRIP_DAYS = 3
 const ROUND_TRIP_TOLERANCE = 0.1
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -193,6 +198,11 @@ const RAIL_WORDS = new Set([
 
 const MONTH_SUFFIX = /(jan|january|feb|february|mar|march|apr|april|may|jun|june|jul|july|aug|august|sep|sept|september|oct|october|nov|november|dec|december)\d{0,4}$/
 const PAY_DESCRIPTOR = /^(sal|salary|salaries|wages|payroll|stipend)(ary)?(payment|pay|pmt|credit|cr|for|of|month|monthly|the)*$/
+// "MAYSA", "AUGSAL", "FEBSALARY": the month glued to a pay word with no digits (Kotak IMPS
+// narrations), and a month written out on its own ("AUGUST", "SEPT"). Neither names a payer.
+// Three-letter months stay unless glued, because JAN and MAY are also people's names.
+const MONTH_PAY_CYCLE = /^(jan|january|feb|february|mar|march|apr|april|may|jun|june|jul|july|aug|august|sep|sept|september|oct|october|nov|november|dec|december)(sa|sal|sly|salary|pay|wages)$/
+const LONG_MONTH_NAME = /^(january|february|march|april|june|july|august|sept|september|october|november|december)$/
 
 // "SEP26", "SALJULY26", "SALARYPAYMENTFORAUG2026" describe the pay cycle, not the payer; they are
 // dropped so every month's credit lands in the same group. Person names are left alone ("kumar").
@@ -203,6 +213,7 @@ function normalizePayerToken(token = '') {
     normalized = normalized.replace(MONTH_SUFFIX, '')
   }
   if (!normalized || PAY_DESCRIPTOR.test(normalized)) return ''
+  if (MONTH_PAY_CYCLE.test(normalized) || LONG_MONTH_NAME.test(normalized)) return ''
   return normalized
 }
 
@@ -221,7 +232,8 @@ const LENDER_TERMS = [
 const LENDER_TERM_PATTERNS = LENDER_TERMS.map((term) => new RegExp(`\\b${term.replace(/\s+/g, '\\s+')}\\b`))
 
 const COMPANY_TERMS = [
-  'pvt ltd', 'private limited', 'private limite', 'limited', ' ltd', 'llp', 'opc', ' inc', 'corp', 'corporation',
+  // Narrations cut the legal form wherever the field ends: "PRIVATE LIMIT", "PRIVATE LI", "PVT LT".
+  'pvt ltd', 'pvt lt', 'private limited', 'private limite', 'private limit', 'private li', 'limited', ' ltd', 'llp', 'opc', ' inc', 'corp', 'corporation',
   'company', 'technologies', 'technology', 'tech', 'infotech', 'software', 'solutions', 'solution', 'services',
   'service', 'systems', 'system', 'industries', 'industry', 'enterprise', 'enterprises', 'consulting', 'consultants',
   'consultancy', 'labs', 'ventures', 'logistics', 'transport', 'fintech', 'payments', 'media', 'network', 'networks',
@@ -594,27 +606,57 @@ function regularPayEvents(run = []) {
 // Banks truncate and prefix company names differently from month to month ("FBPT LIVPURE SMART H"
 // one month, "LIVPURE SMART HOMES" the next). Company payers whose distinctive words nest inside
 // each other are one payer. Individuals keep exact keys, so two people sharing a surname stay apart.
+// Words that identify nothing on their own when looking for one company inside another's narration:
+// industry and legal-form words, and the pieces of bank names that ride along in NEFT/IMPS
+// narrations ("IDFC FIRST", "UNION BANK"): "SECURITIES FIRST" is not "EPIMONEY FIRST".
+const MERGE_NOISE_TOKENS = new Set([
+  ...WEAK_COMPANY_TOKENS, ...HINT_STOP_WORDS,
+  'online', 'limite', 'limit', 'payment', 'payments', 'transfer', 'account', 'credit', 'salary',
+  'first', 'federal', 'union', 'central', 'indian', 'small', 'mahindra', 'national', 'standard',
+  'chartered', 'baroda', 'maharashtra', 'karnataka', 'kashmir', 'mercantile', 'vysya', 'bandhan',
+  'canara', 'equitas', 'ujjivan', 'jammu', 'south', 'state', 'kotak', 'indusind', 'axis', 'icici', 'hdfc'
+])
+
 function mergeCompanyGroups(groups = [], companyTokens = []) {
   const distinctive = (key) => new Set(key.split(' ').filter((token) => token.length > 4))
-  const isCompanyGroup = (group) => group.credits.some((credit) => credit.companyLike)
-    || matchesDeclaredEmployer(group.credits.map((credit) => credit.combinedText).join(' | '), companyTokens)
+  const needlesOf = (key) => [...distinctive(key)].filter((token) => !MERGE_NOISE_TOKENS.has(token))
+  const compactTextOf = (group) => group.credits.map((credit) => stripNoise(credit.combinedText).replace(/ /g, '')).join('|')
+  const isEmployerGroup = (group) => matchesDeclaredEmployer(group.credits.map((credit) => credit.combinedText).join(' | '), companyTokens)
+  // A payer the bank or narration itself calls salary is an employer too, however little of its
+  // name survived the narration ("AIRIQ B2B" by IMPS, category SALARY).
+  const isCompanyGroup = (group) => group.credits.some((credit) => credit.companyLike || hasSalaryKeyword(credit.combinedText))
+    || isEmployerGroup(group)
   const merged = []
   for (const group of [...groups].sort((a, b) => b.credits.length - a.credits.length)) {
     const tokens = distinctive(group.key)
-    const target = isCompanyGroup(group) && tokens.size
+    const needles = needlesOf(group.key)
+    const text = compactTextOf(group)
+    const companyGroup = isCompanyGroup(group)
+    const employerGroup = companyGroup && isEmployerGroup(group)
+    const target = companyGroup
       ? merged.find((existing) => {
         if (!existing.companyGroup) return false
+        // Every credit the declared employer sent is one payer, however the bank spells it that month.
+        if (employerGroup && existing.employerGroup) return true
         const existingTokens = distinctive(existing.key)
-        if (!existingTokens.size) return false
-        const [small, large] = tokens.size <= existingTokens.size ? [tokens, existingTokens] : [existingTokens, tokens]
-        return [...small].every((token) => large.has(token))
+        if (tokens.size && existingTokens.size) {
+          const [small, large] = tokens.size <= existingTokens.size ? [tokens, existingTokens] : [existingTokens, tokens]
+          if ([...small].every((token) => large.has(token))) return true
+        }
+        // "AIR IQ ONLINE PRIVATE LIMITED" by NEFT one month, "AIRIQ B2B ONL" by IMPS the next: a
+        // distinctive word of one payer sits inside the other's narration once spaces are removed.
+        return existing.needles.some((needle) => text.includes(needle))
+          || needles.some((needle) => existing.text.includes(needle))
       })
       : null
     if (target) {
       target.credits.push(...group.credits)
+      target.text += `|${text}`
+      for (const needle of needles) if (!target.needles.includes(needle)) target.needles.push(needle)
+      target.employerGroup = target.employerGroup || employerGroup
       continue
     }
-    merged.push({ key: group.key, credits: [...group.credits], companyGroup: isCompanyGroup(group) })
+    merged.push({ key: group.key, credits: [...group.credits], companyGroup, employerGroup, needles, text })
   }
   return merged
 }
@@ -770,8 +812,10 @@ function analyzeAaSalaryDetailed(transactions = [], options = {}) {
     const recent = daysSinceLatest <= recencyDays
     const enoughEvents = run.length >= requiredEvents
     const runMedian = median(run.map((event) => event.amount))
+    const busiestEventCredits = Math.max(0, ...cadenceRun.map((event) => event.credits.length))
     let status = 'SALARY'
-    if (!enoughEvents) status = 'INSUFFICIENT_EVENTS'
+    if (busiestEventCredits > MAX_CREDITS_PER_PAY_EVENT) status = 'BUSINESS_RECEIPTS'
+    else if (!enoughEvents) status = 'INSUFFICIENT_EVENTS'
     else if (!recent) status = 'STALE'
     candidates.push({
       payer: group.key,
@@ -872,10 +916,12 @@ function analyzeAaSalaryDetailed(transactions = [], options = {}) {
     let rejectionReason = 'NO_SALARY_CREDIT_FOUND'
     if (dataCoverage.stale) rejectionReason = 'AA_DATA_STALE'
     else if (blockedReason) rejectionReason = blockedReason
+    else if (employerCandidate && employerCandidate.status === 'BUSINESS_RECEIPTS') rejectionReason = 'BUSINESS_RECEIPTS'
     else if (employerCandidate && employerCandidate.status !== 'SALARY') {
       rejectionReason = employerCandidate.daysSinceLatest > recencyDays ? 'SALARY_STALE' : 'INSUFFICIENT_SALARY_MONTHS'
     }
     else if (staleSalary) rejectionReason = 'SALARY_STALE'
+    else if (candidates.length && candidates.every((candidate) => candidate.status === 'BUSINESS_RECEIPTS')) rejectionReason = 'BUSINESS_RECEIPTS'
     else if (candidates.length) rejectionReason = 'INSUFFICIENT_SALARY_MONTHS'
     else if (!credits.length) rejectionReason = 'NO_LARGE_CREDITS'
     else if (exclusionCounts.UPI_RAIL === credits.length) rejectionReason = 'ONLY_UPI_CREDITS'

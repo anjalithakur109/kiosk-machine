@@ -383,3 +383,65 @@ test('a payer that recurs but is not the salary is marked as a candidate event',
   assert.equal(byId[3].evidenceLevel, 'NAMED_SOURCE')
   assert.equal(byId[3].candidateStatus, 'INSUFFICIENT_EVENTS')
 })
+
+// One employer, four spellings: NEFT with the registered name, IMPS with a truncated name and a
+// month+SA cycle marker, then a renamed NEFT sender. Kotak statements look exactly like this.
+const airNeft = (ts, amount) => txn(ts, amount, 'NEFT IN42618856964828 AIR IQ ONLINE PRIVATE LIMIT', 'AIR IQ', { classification: 'SALARY', instrument: 'NEFT/RTGS', txnMode: 'OTHERS' })
+const airImps = (ts, amount, cycle) => txn(ts, amount, `Recd:IMPS/615718569407/AIR IQ ONL/KKBK/X7477/${cycle}`, `AIR IQ ${cycle.toUpperCase()}`, { classification: 'SALARY', instrument: 'IMPS', txnMode: 'IMPS' })
+const airiqNeft = (ts, amount) => txn(ts, amount, 'NEFT IN42621950658106 AIRIQ B2B ONLINE PRIVATE LI', 'AIRIQ', { classification: 'SALARY', instrument: 'NEFT/RTGS', txnMode: 'OTHERS' })
+const airiqImps = (ts, amount, cycle) => txn(ts, amount, `Recd:IMPS/625020580122/AIRIQ B2B /KKBK/X7477/${cycle}`, `AIRIQ ${cycle}`, { classification: 'SALARY', instrument: 'IMPS', txnMode: 'IMPS' })
+const airIqStatement = [
+  airiqNeft('2026-10-07 09:00:00', 30394),
+  airiqImps('2026-09-07 09:00:00', 30000, 'AUGSA'),
+  airiqNeft('2026-08-07 09:00:00', 30000),
+  airNeft('2026-07-07 09:00:00', 30000),
+  airImps('2026-06-06 09:00:00', 30000, 'Maysa'),
+  airImps('2026-05-10 09:00:00', 30000, 'Aprsa')
+]
+
+test('month+SA cycle markers and respaced employer names group as one payer', () => {
+  const result = analyzeAaSalaryDetailed(airIqStatement, {
+    referenceDate: '2026-10-17T05:00:00Z', hintCompanyName: 'AIR INDIA', hintSalaryBracket: '25K_40K', customerName: 'Rohit Yadav'
+  })
+  assert.equal(result.rejectionReason, null)
+  assert.equal(result.salary.monthlySalary, 30000)
+  assert.equal(result.salary.salaryCreditCountLast3Months, 3)
+  assert.equal(result.candidates.length, 1)
+  assert.equal(_internal.extractPayerName({ narration: 'Recd:IMPS/615718569407/AIR IQ ONL/KKBK/X7477/Maysa', counterParty: 'AIR IQ MAYSA' }), 'air onl')
+  assert.equal(_internal.extractPayerName({ narration: 'SALARY AUGUST', counterParty: '' }), '')
+})
+
+test('the same statement is detected without any employer hint', () => {
+  const result = analyzeAaSalaryDetailed(airIqStatement, { referenceDate: '2026-10-17T05:00:00Z', customerName: 'Rohit Yadav' })
+  assert.equal(result.rejectionReason, null)
+  assert.equal(result.salary.monthlySalary, 30000)
+  assert.equal(result.candidates.length, 1)
+})
+
+test('two companies that share only generic words stay separate payers', () => {
+  const jupiter = (ts) => txn(ts, 42000, 'NEFT/N123456789/JUPITER ONLINE SERVICES PVT LTD', 'JUPITER ONLINE')
+  const saturn = (ts) => txn(ts, 18000, 'NEFT/N987654321/SATURN ONLINE SOLUTIONS PVT LTD', 'SATURN ONLINE')
+  const result = analyzeAaSalaryDetailed(
+    [jupiter('2026-10-01 09:00:00'), saturn('2026-09-20 09:00:00'), jupiter('2026-09-01 09:00:00'), saturn('2026-08-20 09:00:00'), jupiter('2026-08-01 09:00:00')],
+    { referenceDate: REF, customerName: 'Ravi Kumar' }
+  )
+  assert.equal(result.candidates.length, 2)
+  assert.equal(result.salary.monthlySalary, 42000)
+})
+
+test('a payment gateway settling a merchant many times a week is not a salary, weekly wages are', () => {
+  const settlement = (ts, amount) => txn(ts, amount, 'IMPS-612227071074-PAYSWITCH TECHNOLOGIES PRIVATE-RATN-XXXXXXXX0040-PAY', 'PAYSWITCH TECHNOLOGIES', { classification: 'MONEY TRANSFER', instrument: 'IMPS', txnMode: 'IMPS' })
+  const week = (day) => [1, 2, 2, 3, 4, 5, 7, 9].map((offset, index) => settlement(`2026-${day} 1${index}:00:00`.replace(day, day.replace('DD', String(offset).padStart(2, '0'))), 15000 + index * 7000))
+  const settlements = [...week('10-DD'), ...week('09-DD'), ...week('08-DD'), ...week('07-DD')]
+  const result = analyzeAaSalaryDetailed(settlements, { referenceDate: '2026-10-12T05:00:00Z', hintCompanyName: 'Brightsun infotech', hintSalaryBracket: '60K_80K', customerName: 'Ajay Kumar' })
+  assert.equal(result.salary, null)
+  assert.equal(result.rejectionReason, 'BUSINESS_RECEIPTS')
+  assert.equal(result.candidates[0].status, 'BUSINESS_RECEIPTS')
+
+  const wages = (ts) => txn(ts, 12000, 'NEFT/N123456789/SUNRISE SECURITY SERVICES PVT LTD/WAGES', 'SUNRISE SECURITY')
+  const weekly = ['10-03', '09-26', '09-19', '09-12', '09-05', '08-29', '08-22', '08-15', '08-08', '08-01', '07-25', '07-18'].map((d) => wages(`2026-${d} 09:00:00`))
+  const wageResult = analyzeAaSalaryDetailed(weekly, { referenceDate: '2026-10-08T05:00:00Z', customerName: 'Ravi Kumar' })
+  assert.equal(wageResult.rejectionReason, null)
+  assert.equal(wageResult.candidates[0].status, 'SALARY')
+  assert.ok(wageResult.salary.monthlySalary >= 24000)
+})

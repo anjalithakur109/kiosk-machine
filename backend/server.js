@@ -19,6 +19,7 @@ const { ENGINE_VERSIONS, DEFAULT_ACTIVE_ENGINE_VERSION, DEFAULT_SHADOW_ENGINE_VE
 const { analyzeAaSalaryDetailed, MIN_SALARY_CREDIT_AMOUNT, MAX_SALARY_LOOKBACK_MONTHS, SALARY_RECENCY_DAYS } = require('./businessRules/salaryRuleEngine');
 const { getRecentCamsSalarySignal, deriveCrifUnderwritingSignals } = require('./services/underwritingSignals');
 const { getCustomerLoanHistorySignals } = require('./services/loanHistorySignals');
+const { createFaceMatchService } = require('./services/faceMatchService');
 const { fetchAndStoreCrifCreditReport: fetchAndStoreCrifCreditReportService } = require('./services/crifService');
 const { createAdminAccessTokenService } = require('./services/adminAccessTokenService');
 const { createUserAccessTokenService } = require('./services/userAccessTokenService');
@@ -12086,8 +12087,32 @@ registerEligibilityRoutes(app, {
     insertOfferDecisionAuditLog
 });
 
+// Selfie-vs-Aadhaar matching shared by the kiosk endpoint, loan initiation (server-side safety
+// net) and the KYC retry job. FACE_MATCH_AUTO_CLEAR_THRESHOLD: similarity at which a held loan is
+// cleared without a reviewer (default 80; never below FACE_MATCH_SIMILARITY_THRESHOLD).
+const FACE_MATCH_AUTO_CLEAR_THRESHOLD = Math.min(99, Math.max(FACE_MATCH_SIMILARITY_THRESHOLD, Number(process.env.FACE_MATCH_AUTO_CLEAR_THRESHOLD || 80) || 80));
+const faceMatchService = createFaceMatchService({
+    db,
+    s3,
+    s3Enabled,
+    s3Bucket: process.env.AWS_S3_BUCKET || '',
+    findLatestEAadhaarVerification,
+    insertFaceMatchLog,
+    loadImageBufferFromStoredUrl,
+    resolveInternalImageUrlParts,
+    sanitizeUploadPathSegment,
+    normalizeMobileForComparison,
+    callAwsRekognitionCompareFaces,
+    promoteSelfieToPermanentStorage,
+    similarityThreshold: FACE_MATCH_SIMILARITY_THRESHOLD,
+    autoClearThreshold: FACE_MATCH_AUTO_CLEAR_THRESHOLD,
+    enabled: FACE_MATCH_ENABLED,
+    logger: console
+});
+
 registerLoanRoutes(app, {
     db,
+    faceMatchService,
     promoteSelfieToPermanentStorage,
     formatPayuAmount,
     buildPayuHash,
@@ -12412,11 +12437,13 @@ registerMediaRoutes(app, {
     sanitizeUploadPathSegment,
     normalizeMobileForComparison,
     callAwsRekognitionCompareFaces,
-    promoteSelfieToPermanentStorage
+    promoteSelfieToPermanentStorage,
+    faceMatchService
 });
 
 registerAdminRoutes(app, {
     db,
+    faceMatchService,
     processEnv: process.env,
     upsertPaymentTransaction,
     formatPayuAmount,
@@ -12474,6 +12501,13 @@ app.use((err, req, res, next) => {
 if (!process.env.VERCEL) {
 app.listen(port, () => {
         console.log(`Server running on port ${port}`);
+        // Clears KYC holds whose face match never ran once a selfie and an Aadhaar photo exist.
+        // FACE_MATCH_RETRY_ENABLED=false switches it off; FACE_MATCH_RETRY_INTERVAL_MINUTES tunes it.
+        if (String(process.env.FACE_MATCH_RETRY_ENABLED || 'true').trim().toLowerCase() !== 'false' && FACE_MATCH_ENABLED) {
+            faceMatchService.startRetryScheduler({
+                intervalMs: Math.max(1, Number(process.env.FACE_MATCH_RETRY_INTERVAL_MINUTES || 10) || 10) * 60 * 1000
+            });
+        }
         console.log(`[SYSTEM] daily file logging enabled at ${getLogFilePathForToday()}`);
         console.log(`[AA] dedicated logging enabled at ${getAaLogFilePathForToday()}`);
         console.log('[OTP] event logging enabled');

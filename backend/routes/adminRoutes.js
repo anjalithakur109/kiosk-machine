@@ -228,6 +228,7 @@ function mapBrePassRow(row = {}) {
 function registerAdminRoutes(app, deps) {
   const {
     db,
+    faceMatchService = null,
     processEnv,
     upsertPaymentTransaction,
     formatPayuAmount,
@@ -502,6 +503,28 @@ function registerAdminRoutes(app, deps) {
     } catch (error) {
       console.error('KYC review list error:', error.message)
       return res.status(500).json({ success: false, message: 'Unable to load KYC reviews' })
+    }
+  })
+
+  // Re-run the selfie-vs-Aadhaar comparison for every loan held as FACE_MATCH_NOT_CONFIRMED and
+  // clear the ones that match (the scheduler does the same every few minutes; this is the
+  // on-demand button). ?dryRun=1 reports what would change without writing.
+  app.post('/api/admin/kyc-face-match/retry', async (req, res) => {
+    if (!faceMatchService) return res.status(503).json({ success: false, message: 'Face match service is not available' })
+    if (String(req.adminAuth?.role || '').toUpperCase() === 'VIEW_ONLY') {
+      return res.status(403).json({ success: false, message: 'View-only admins cannot run KYC automation' })
+    }
+    const dryRun = ['1', 'true', 'yes'].includes(String(req.query?.dryRun || req.body?.dryRun || '').trim().toLowerCase())
+    const limit = Math.min(200, Math.max(1, Number(req.body?.limit || req.query?.limit || 50) || 50))
+    try {
+      const summary = await faceMatchService.retryHeldLoans({ limit, dryRun })
+      if (!dryRun && summary.cleared.length) {
+        await logAudit(req, req.adminAuth?.username, null, 'KYC_FACE_MATCH_AUTO_CLEAR', { cleared: summary.cleared, mismatched: summary.mismatched }, null, null)
+      }
+      return res.json({ success: true, dryRun, ...summary })
+    } catch (error) {
+      console.error('KYC face match retry error:', error.message)
+      return res.status(500).json({ success: false, message: 'Face match retry failed' })
     }
   })
 

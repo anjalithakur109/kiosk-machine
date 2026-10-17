@@ -18,6 +18,7 @@ const { createBankTransferService } = require('../services/bankTransferService')
 function registerLoanRoutes(app, deps) {
   const {
     db,
+    faceMatchService = null,
     promoteSelfieToPermanentStorage,
     formatPayuAmount,
     buildPayuHash,
@@ -2977,25 +2978,40 @@ function registerLoanRoutes(app, deps) {
         kycReviewReasons.push('DOB_NOT_AVAILABLE')
       }
 
-      // Any confirmed match for this Aadhaar verification counts. The old query wanted one in the last
-      // 60 minutes with the mobile stored in exactly the token's format, so a customer who matched and
-      // then took over an hour to finish, or whose mobile was saved with +91, was held although their
-      // face had matched. Mobile is compared on its last 10 digits and the window is 24 hours.
-      const faceMatchRows = await db.query(
-        `SELECT match_status
-         FROM face_match_logs
-         WHERE aadhaar_request_id = ?
-           AND RIGHT(REGEXP_REPLACE(COALESCE(mobile_number, ''), '[^0-9]', ''), 10) = RIGHT(?, 10)
-           AND created_at >= (NOW() - INTERVAL 24 HOUR)
-         ORDER BY id DESC
-         LIMIT 20`,
-        [String(eAadhaarRow.request_id || ''), normalizeMobileForComparison(req.userAccessToken?.mobile) || '']
-      )
-      const faceStatuses = faceMatchRows.map((row) => String(row.match_status || '').toUpperCase())
-      if (!faceStatuses.includes('MATCHED')) {
-        // MISMATCH: the selfie was compared and did not match. Otherwise the match never completed
-        // (not run, Aadhaar image missing, provider error) so identity is unconfirmed.
-        kycReviewReasons.push(faceStatuses.includes('MISMATCH') ? 'FACE_MISMATCH' : 'FACE_MATCH_NOT_CONFIRMED')
+      // Face match is the server's job, not the client's. A confirmed match for this Aadhaar in the
+      // last 24 hours (mobile compared on its last 10 digits) is reused; otherwise the comparison
+      // runs here with the selfie on this request, so a client build that never calls the
+      // face-match endpoint can no longer create a loan whose identity was never checked. Every
+      // outcome lands in face_match_logs. MISMATCH holds the loan as FACE_MISMATCH; a comparison
+      // that could not complete (no selfie, Aadhaar image missing, provider error) holds it as
+      // FACE_MATCH_NOT_CONFIRMED and the retry job picks it up once the images exist.
+      let faceMatchOutcome = null
+      if (faceMatchService) {
+        faceMatchOutcome = await faceMatchService.ensureFaceMatchForLoan({
+          userId: userIdentity?.id ?? userId,
+          mobile: normalizeMobileForComparison(req.userAccessToken?.mobile) || mobile,
+          email: persistedEmail || '',
+          aadhaarRequestId: String(eAadhaarRow.request_id || ''),
+          selfieUrl,
+          profilePicUrl: userIdentity?.profile_pic_url || ''
+        })
+        if (faceMatchOutcome.holdReason) kycReviewReasons.push(faceMatchOutcome.holdReason)
+        else console.info('[LOAN_INITIATE] Face match confirmed', { mobile, reused: faceMatchOutcome.reused, similarity: faceMatchOutcome.similarity })
+      } else {
+        const faceMatchRows = await db.query(
+          `SELECT match_status
+           FROM face_match_logs
+           WHERE aadhaar_request_id = ?
+             AND RIGHT(REGEXP_REPLACE(COALESCE(mobile_number, ''), '[^0-9]', ''), 10) = RIGHT(?, 10)
+             AND created_at >= (NOW() - INTERVAL 24 HOUR)
+           ORDER BY id DESC
+           LIMIT 20`,
+          [String(eAadhaarRow.request_id || ''), normalizeMobileForComparison(req.userAccessToken?.mobile) || '']
+        )
+        const faceStatuses = faceMatchRows.map((row) => String(row.match_status || '').toUpperCase())
+        if (!faceStatuses.includes('MATCHED')) {
+          kycReviewReasons.push(faceStatuses.includes('MISMATCH') ? 'FACE_MISMATCH' : 'FACE_MATCH_NOT_CONFIRMED')
+        }
       }
 
       const resolvedCustomerName = aadhaarBorrowerName
@@ -3189,9 +3205,17 @@ function registerLoanRoutes(app, deps) {
       } else {
         await db.execute(
           `UPDATE loan_journeys
-           SET kyc_review_status = ?, kyc_review_reason = ?, kyc_reviewed_by = NULL, kyc_reviewed_at = NULL
+           SET kyc_review_status = ?, kyc_review_reason = ?, kyc_reviewed_by = NULL, kyc_reviewed_at = NULL,
+               face_match_score = COALESCE(?, face_match_score),
+               face_verified_at = CASE WHEN ? THEN NOW() ELSE face_verified_at END
            WHERE loan_id = ?`,
-          [kycReviewReasons.length ? 'PENDING' : null, kycReviewReasons.join(',') || null, loanId]
+          [
+            kycReviewReasons.length ? 'PENDING' : null,
+            kycReviewReasons.join(',') || null,
+            Number.isFinite(Number(faceMatchOutcome?.similarity)) ? Number(faceMatchOutcome.similarity) : null,
+            faceMatchOutcome?.matched ? 1 : 0,
+            loanId
+          ]
         )
         if (kycReviewReasons.length) {
           console.warn('[LOAN_INITIATE] Loan held for KYC review', { loanId, reasons: kycReviewReasons })

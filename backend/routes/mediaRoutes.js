@@ -35,15 +35,11 @@ function registerMediaRoutes(app, deps) {
     buildStoredFileUrl,
     db,
     FACE_MATCH_ENABLED,
-    FACE_MATCH_SIMILARITY_THRESHOLD,
-    findLatestEAadhaarVerification,
     insertFaceMatchLog,
-    loadImageBufferFromStoredUrl,
     resolveInternalImageUrlParts,
     sanitizeUploadPathSegment,
     normalizeMobileForComparison,
-    callAwsRekognitionCompareFaces,
-    promoteSelfieToPermanentStorage
+    faceMatchService
   } = deps
 
   app.get('/api/view-image', async (req, res) => {
@@ -149,120 +145,43 @@ function registerMediaRoutes(app, deps) {
       return res.status(400).json({ success: false, matched: false, message: 'Please capture a fresh selfie and try again.' })
     }
 
-    try {
-      const candidateAadhaarRow = await findLatestEAadhaarVerification({ requestId: aadhaarRequestId, mobile })
-      const eAadhaarRow = candidateAadhaarRow
-        && normalizeMobileForComparison(candidateAadhaarRow.mobile_number) === normalizeMobileForComparison(mobile)
-        ? candidateAadhaarRow
-        : null
-      if (!eAadhaarRow) {
-        await insertFaceMatchLog({
-          userId,
-          mobile,
-          email,
-          aadhaarRequestId,
-          selfieImageUrl: selfieUrl,
-          matchStatus: 'AADHAAR_NOT_FOUND',
-          reason: 'Aadhaar verification record not found',
-          requestPayload
-        })
-        return res.status(404).json({ success: false, matched: false, message: 'Aadhaar image not found. Please complete Aadhaar verification again.' })
-      }
-
-      const aadhaarImageUrl = String(eAadhaarRow.aadhaar_jpeg_url || eAadhaarRow.photo_url || '').trim()
-      if (!aadhaarImageUrl) {
-        await insertFaceMatchLog({
-          userId,
-          mobile,
-          email,
-          aadhaarRequestId: eAadhaarRow.request_id || aadhaarRequestId,
-          selfieImageUrl: selfieUrl,
-          matchStatus: 'AADHAAR_IMAGE_MISSING',
-          reason: 'Aadhaar image URL is missing',
-          requestPayload
-        })
-        return res.status(404).json({ success: false, matched: false, message: 'Aadhaar image is not available for face match.' })
-      }
-
-      const [selfieBytes, aadhaarBytes] = await Promise.all([
-        loadImageBufferFromStoredUrl(selfieUrl),
-        loadImageBufferFromStoredUrl(aadhaarImageUrl)
-      ])
-      const responsePayload = await callAwsRekognitionCompareFaces({
-        sourceBytes: selfieBytes,
-        targetBytes: aadhaarBytes,
-        similarityThreshold: FACE_MATCH_SIMILARITY_THRESHOLD
-      })
-      const bestMatch = Array.isArray(responsePayload?.FaceMatches) && responsePayload.FaceMatches.length
-        ? responsePayload.FaceMatches[0]
-        : null
-      const similarity = bestMatch?.Similarity != null ? Number(bestMatch.Similarity) : 0
-      const matched = similarity >= FACE_MATCH_SIMILARITY_THRESHOLD
-      const message = matched
+    // The comparison itself (photo-aware Aadhaar lookup, Rekognition, selfie promotion, logging)
+    // lives in services/faceMatchService.js and is shared with loan initiation and the retry job.
+    const result = await faceMatchService.compareSelfieWithAadhaar({
+      userId,
+      mobile,
+      email,
+      aadhaarRequestId,
+      selfieUrl,
+      source: 'kiosk'
+    })
+    if (result.status === 'AADHAAR_NOT_FOUND') {
+      return res.status(404).json({ success: false, matched: false, message: 'Aadhaar image not found. Please complete Aadhaar verification again.' })
+    }
+    if (result.status === 'AADHAAR_IMAGE_MISSING') {
+      return res.status(404).json({ success: false, matched: false, message: 'Aadhaar image is not available for face match.' })
+    }
+    if (result.status === 'NOT_RUN') {
+      return res.status(400).json({ success: false, matched: false, message: 'Please capture a fresh selfie and try again.' })
+    }
+    if (result.status === 'ERROR') {
+      const clientStatus = result.statusCode >= 400 && result.statusCode < 500 ? 422 : 500
+      return res.status(clientStatus).json({ success: false, matched: false, message: `Face match failed: ${result.reason}` })
+    }
+    return res.status(result.matched ? 200 : 422).json({
+      success: result.matched,
+      matched: result.matched,
+      similarity: result.similarity,
+      threshold: result.threshold,
+      faceMatchLogId: result.logId || null,
+      aadhaarRequestId: result.aadhaarRequestId || aadhaarRequestId || null,
+      aadhaarImageUrl: result.aadhaarImageUrl || null,
+      selfieUrl: result.selfieUrl || selfieUrl,
+      promotedSelfieUrl: result.promotedSelfieUrl || null,
+      message: result.matched
         ? 'Face match successful'
         : 'Selfie does not match the Aadhaar photo. Please capture a clear selfie of the same person.'
-
-      const promotionResult = matched
-        ? await promoteSelfieToPermanentStorage({
-            selfieUrl,
-            mobile: mobile || eAadhaarRow.mobile_number || '',
-            userId
-          })
-        : { finalUrl: selfieUrl, promoted: false }
-
-      const insertResult = await insertFaceMatchLog({
-        userId,
-        mobile,
-        email,
-        aadhaarRequestId: eAadhaarRow.request_id || aadhaarRequestId,
-        aadhaarImageUrl,
-        selfieImageUrl: promotionResult.finalUrl || selfieUrl,
-        similarityScore: similarity,
-        thresholdScore: FACE_MATCH_SIMILARITY_THRESHOLD,
-        matchStatus: matched ? 'MATCHED' : 'MISMATCH',
-        reason: matched ? 'Face matched successfully' : 'Similarity below threshold',
-        requestPayload,
-        responsePayload
-      })
-
-      return res.status(matched ? 200 : 422).json({
-        success: matched,
-        matched,
-        similarity,
-        threshold: FACE_MATCH_SIMILARITY_THRESHOLD,
-        faceMatchLogId: insertResult?.insertId || null,
-        aadhaarRequestId: eAadhaarRow.request_id || aadhaarRequestId || null,
-        aadhaarImageUrl,
-        selfieUrl: promotionResult.finalUrl || selfieUrl,
-        promotedSelfieUrl: promotionResult.promoted ? promotionResult.finalUrl : null,
-        message
-      })
-    } catch (error) {
-      console.error('Face Match Error:', error.message, error.payload || null)
-      try {
-        await insertFaceMatchLog({
-          userId,
-          mobile,
-          email,
-          aadhaarRequestId,
-          selfieImageUrl: selfieUrl,
-          matchStatus: 'ERROR',
-          reason: error.message,
-          requestPayload,
-          responsePayload: error.payload || { message: error.message }
-        })
-      } catch (logError) {
-        console.error('Face Match Log Error:', logError.message)
-      }
-      const statusCode = Number(error.statusCode || 500)
-      const clientStatus = statusCode >= 400 && statusCode < 500 ? 422 : 500
-      return res.status(clientStatus).json({
-        success: false,
-        matched: false,
-        message: `Face match failed: ${error.message}`,
-        error: error.payload || null
-      })
-    }
+    })
   })
 
   // ---------------------------------------------------------------------------------------------

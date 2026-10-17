@@ -1,9 +1,16 @@
-const { evaluateOfferFromCreditReport } = require('./offerRuleEngine')
+const { evaluateOfferFromCreditReport, computeAgeYears } = require('./offerRuleEngine')
 const FINNCUBE_RULE_SCHEMA_V2 = require('./finncubeRuleEngine.v2.json')
+const FINNCUBE_RULE_SCHEMA_V3 = require('./finncubeRuleEngine.v3.json')
 
 const ENGINE_VERSIONS = Object.freeze({
   LEGACY_V1: 'legacy_v1',
-  FINNCUBE_V2: 'finncube_v2'
+  FINNCUBE_V2: 'finncube_v2',
+  FINNCUBE_V3: 'finncube_v3'
+})
+
+const FINNCUBE_SCHEMAS = Object.freeze({
+  [ENGINE_VERSIONS.FINNCUBE_V2]: FINNCUBE_RULE_SCHEMA_V2,
+  [ENGINE_VERSIONS.FINNCUBE_V3]: FINNCUBE_RULE_SCHEMA_V3
 })
 
 function envString(name, fallback) {
@@ -17,10 +24,13 @@ function envBoolean(name, fallback) {
   return String(value).trim().toLowerCase() === 'true'
 }
 
-const DEFAULT_ACTIVE_ENGINE_VERSION = envString('BRE_ENGINE_VERSION', ENGINE_VERSIONS.FINNCUBE_V2)
-const DEFAULT_SHADOW_ENGINE_VERSION = envString('BRE_SHADOW_ENGINE_VERSION', '')
+// v3 is the active engine since 2026-10-16; v2 keeps running as the shadow so the audit log
+// shows both decisions. BRE_ENGINE_VERSION=finncube_v2 switches back without a deploy.
+const DEFAULT_ACTIVE_ENGINE_VERSION = envString('BRE_ENGINE_VERSION', ENGINE_VERSIONS.FINNCUBE_V3)
+const DEFAULT_SHADOW_ENGINE_VERSION = envString('BRE_SHADOW_ENGINE_VERSION', ENGINE_VERSIONS.FINNCUBE_V2)
 const DEFAULT_FALLBACK_TO_LEGACY = envBoolean('BRE_V2_FALLBACK_TO_LEGACY', true)
 const MIN_VERIFIED_SALARY = 20000
+const HOLD_INCOME_PROOF_STATUS = 'HOLD_INCOME_PROOF'
 
 function getFriendlyDecisionReason(decision = {}) {
   const ruleCode = String(decision?.ruleCode || '').trim().toUpperCase()
@@ -52,6 +62,38 @@ function getFriendlyDecisionReason(decision = {}) {
 
   if (ruleCode === 'SP_004') {
     return 'We could not confirm the required income from the available AA or CRIF records for this offer band.'
+  }
+
+  if (ruleCode === 'SP_005') {
+    return 'Insufficient salary history. Minimum 2 months of continuous salary credits are required to establish job stability.'
+  }
+
+  if (ruleCode === 'INCOME_PROOF_REQUIRED' || decisionStatus === HOLD_INCOME_PROOF_STATUS) {
+    return 'We could not verify a salary from the bank data shared. Upload a salary slip or link the account where your salary is credited to continue.'
+  }
+
+  if (ruleCode === 'THIN_SALARY_REVIEW') {
+    return 'Only one salary credit was found in the linked account, so our team will review your application manually.'
+  }
+
+  if (ruleCode === 'BUREAU_INCOME_REVIEW') {
+    return 'Your income was estimated from the bureau report, so our team will review your application manually.'
+  }
+
+  if (ruleCode === 'AGE_OUT_OF_RANGE') {
+    return 'We are unable to continue because the applicant age is outside the allowed limit.'
+  }
+
+  if (ruleCode === 'PRIOR_LOAN_DPD_30') {
+    return 'A previous Finncube loan ran more than 30 days past due in the last 6 months, so a new loan cannot be offered yet.'
+  }
+
+  if (ruleCode === 'DPD_3M_OVER_60' || ruleCode === 'LOSS_BUCKET_24M' || ruleCode === 'WRITE_OFF_2_PLUS' || ruleCode === 'OVERDUE_ACCOUNTS_OVER_5') {
+    return 'Your bureau report shows serious repayment problems on existing loans (written-off, heavily overdue or long-delinquent accounts), so we cannot offer a loan right now.'
+  }
+
+  if (['DPD_3M_21_60', 'WRITE_OFF_ANY', 'WORST_DPD_24M_OVER_90', 'OVERDUE_ACCOUNTS_OVER_2', 'DELINQUENT_12M_OVER_5', 'ENQUIRIES_6M_10_PLUS', 'NEW_ACCOUNTS_6M_10_PLUS'].includes(ruleCode)) {
+    return 'Your bureau report shows recent repayment stress or heavy credit activity, so our team will review your application manually.'
   }
 
   if (decisionStatus === 'INSUFFICIENT_DATA') {
@@ -120,6 +162,13 @@ function compareValues(actual, operator, expected) {
     const actualValue = String(actual || '').trim().toUpperCase()
     const expectedValues = Array.isArray(expected) ? expected.map((item) => String(item || '').trim().toUpperCase()) : []
     return expectedValues.includes(actualValue)
+  }
+
+  if (operator === 'BETWEEN') {
+    const numericValue = toNumber(actual)
+    const bounds = Array.isArray(expected) ? expected.map(toNumber) : []
+    if (numericValue === null || bounds.length !== 2 || bounds.some((bound) => bound === null)) return false
+    return numericValue >= bounds[0] && numericValue <= bounds[1]
   }
 
   const numericActual = toNumber(actual)
@@ -447,111 +496,286 @@ function resolveApprovedAmount(segment, snapshot, schema) {
   }
 }
 
-function evaluateFinncubeV2(snapshot, schema = FINNCUBE_RULE_SCHEMA_V2) {
-  const monthlySalary = toNumber(snapshot?.monthlySalary ?? snapshot?.totalSalary)
-  if (monthlySalary === null) {
-    return {
-      engineVersion: ENGINE_VERSIONS.FINNCUBE_V2,
-      approved: false,
-      decisionStatus: 'DECLINED',
-      amount: 0,
-      offeredAmount: 0,
-      ruleCode: 'SP_004',
-      reason: getFriendlyDecisionReason({ ruleCode: 'SP_004' }),
-      segmentCode: null,
-      productCode: null,
-      pricing: {
-        interestType: 'PER_DAY',
-        interestPerDay: null,
-        processingFeePercent: null,
-        gstApplicable: Boolean(schema?.globalPolicies?.gstApplicableOnProcessingFee)
-      },
-      maxTenureDays: schema?.globalPolicies?.maxTenureDays || null,
-      reasons: [{
-        code: 'SP_004',
-        message: 'Salary could not be verified from the available AA or CRIF income records for this offer band.',
-        field: 'monthlySalary',
-        category: 'RULE_FAIL'
-      }],
-      checks: {
-        score: toNumber(snapshot.cibilScore),
-        matchedSegmentCode: null
-      }
+// Income gates that v2 hard-coded; v3 drives them from schema.globalPolicies.incomePolicy.
+// Defaults reproduce the v2 behaviour exactly (decline on missing salary, decline on a single
+// salary credit, no bureau income fallback).
+function resolveIncomePolicy(schema) {
+  const policy = schema?.globalPolicies?.incomePolicy || {}
+  const bureau = policy.bureauIncomeFallback || {}
+  const thin = policy.thinSalary || {}
+  return {
+    minVerifiedSalary: toNumber(policy.minVerifiedSalary) ?? MIN_VERIFIED_SALARY,
+    missingSalaryBehavior: String(policy.missingSalaryBehavior || 'DECLINE').trim().toUpperCase(),
+    bureauIncomeFallback: {
+      enabled: Boolean(bureau.enabled),
+      minEstimatedSalary: toNumber(bureau.minEstimatedSalary) ?? MIN_VERIFIED_SALARY,
+      minCibilScore: toNumber(bureau.minCibilScore) ?? 600,
+      cap: toNumber(bureau.cap)
+    },
+    thinSalary: {
+      enabled: Boolean(thin.enabled),
+      minCreditsLast3Months: toNumber(thin.minCreditsLast3Months) ?? 2,
+      verifiedIfMonthsWithCredit: toNumber(thin.verifiedIfMonthsWithCredit) ?? 2,
+      minCibilScore: toNumber(thin.minCibilScore) ?? 600,
+      maxDpdLast3Months: toNumber(thin.maxDpdLast3Months) ?? 20,
+      maxOverdueAmountLast3Months: toNumber(thin.maxOverdueAmountLast3Months) ?? 50000,
+      cap: toNumber(thin.cap)
+    }
+  }
+}
+
+function hasBureauLoanSignal(snapshot = {}) {
+  return Boolean(
+    snapshot.hasBureauLoanSignal
+    || snapshot.hasHomeLoan
+    || snapshot.hasCarLoan
+    || snapshot.hasOtherLoan
+    || (toNumber(snapshot.activeLoansCount) || 0) > 0
+    || toNumber(snapshot.totalBorrowingLast24Months) !== null
+    || toNumber(snapshot.recentPersonalLoanAmountLast3Months) !== null
+  )
+}
+
+function buildPricing(segment, schema) {
+  return {
+    interestType: 'PER_DAY',
+    interestPerDay: segment?.pricing?.interestPerDay ?? null,
+    processingFeePercent: segment?.pricing?.processingFeePercent ?? null,
+    gstApplicable: segment
+      ? Boolean(segment?.pricing?.gstApplicable)
+      : Boolean(schema?.globalPolicies?.gstApplicableOnProcessingFee)
+  }
+}
+
+function buildNonApprovedDecision({ engineVersion, schema, segment = null, decisionStatus, ruleCode, reason, reasons, flags = [], checks = {} }) {
+  return {
+    engineVersion,
+    approved: false,
+    decisionStatus,
+    amount: 0,
+    offeredAmount: 0,
+    ruleCode,
+    reason,
+    segmentCode: segment?.segmentCode || null,
+    productCode: segment?.productCode || null,
+    pricing: buildPricing(segment, schema),
+    maxTenureDays: segment?.approvalPolicy?.maxTenureDays || schema?.globalPolicies?.maxTenureDays || null,
+    reasons,
+    flags,
+    checks
+  }
+}
+
+// Ticket caps applied after the band has produced its own amount: schema capRules (for example
+// the 600-700 thin-file cap), the thin-salary / bureau-income caps, and the exposure ladder
+// (first-loan cap per band, salary ratio, step-up per loan closed on time). Returns the capped
+// amount plus the reasons that explain each cap for the audit log.
+function applyExposureCaps({ amount, segment, snapshot, schema, flags, incomePolicy }) {
+  const approvalPolicy = segment?.approvalPolicy || {}
+  const roundingNearest = schema?.globalPolicies?.roundingPolicy?.nearest || 1000
+  const minimumAmount = toNumber(approvalPolicy.minLoanAmount) ?? 0
+  const fallbackMissingDataBehavior = schema?.globalPolicies?.defaultMissingDataBehavior || 'INSUFFICIENT_DATA'
+  const reasons = []
+  const caps = []
+  let capped = Number(amount)
+
+  const applyCap = (code, cap, message) => {
+    const numericCap = toNumber(cap)
+    if (numericCap === null || numericCap <= 0) return
+    caps.push({ code, cap: numericCap })
+    if (capped > numericCap) {
+      capped = numericCap
+      reasons.push({ code, message, field: null, category: 'CAP' })
     }
   }
 
-  if (monthlySalary < MIN_VERIFIED_SALARY) {
-    return {
-      engineVersion: ENGINE_VERSIONS.FINNCUBE_V2,
-      approved: false,
+  for (const rule of Array.isArray(approvalPolicy.capRules) ? approvalPolicy.capRules : []) {
+    const evaluation = evaluateRule({ ...rule, missingDataBehavior: rule.missingDataBehavior || 'SKIP_RULE' }, snapshot, fallbackMissingDataBehavior)
+    // A cap rule "matches" when its condition holds (the opposite of a mandatory rule passing).
+    if (evaluation.outcome === 'PASS') {
+      applyCap(rule.code, rule.cap, rule.description || `Ticket capped by ${rule.code}`)
+    }
+  }
+
+  if (flags.includes('THIN_SALARY')) {
+    applyCap('THIN_SALARY_CAP', incomePolicy.thinSalary.cap, 'Single salary credit on file: ticket capped')
+  }
+  if (flags.includes('BUREAU_INCOME')) {
+    applyCap('BUREAU_INCOME_CAP', incomePolicy.bureauIncomeFallback.cap, 'Income estimated from bureau report: ticket capped')
+  }
+
+  const ladder = schema?.globalPolicies?.exposureLadder || {}
+  let exposure = null
+  if (ladder.enabled) {
+    const firstLoanCap = toNumber(approvalPolicy.firstLoanCap)
+    const bandMax = toNumber(approvalPolicy.maxLoanAmount)
+    const stepMultiplier = toNumber(ladder.stepMultiplier) ?? 1.5
+    const salaryRatio = toNumber(ladder.salaryRatio)
+    const stepUps = Math.max(0, Math.floor(toNumber(snapshot.priorLoansClosedOnTime) || 0))
+    let ladderCap = firstLoanCap
+    if (ladderCap !== null) {
+      for (let step = 0; step < stepUps; step += 1) {
+        ladderCap = roundDownToNearest(ladderCap * stepMultiplier, roundingNearest)
+        if (bandMax !== null && ladderCap >= bandMax) { ladderCap = bandMax; break }
+      }
+      if (bandMax !== null) ladderCap = Math.min(ladderCap, bandMax)
+      applyCap('EXPOSURE_LADDER', ladderCap, stepUps > 0
+        ? `Ticket capped by the exposure ladder after ${stepUps} loan(s) closed on time`
+        : 'First loan: ticket capped by the exposure ladder')
+    }
+    const salary = toNumber(snapshot.monthlySalary ?? snapshot.totalSalary)
+    let salaryCap = null
+    if (salaryRatio !== null && salary !== null && salary > 0) {
+      salaryCap = roundDownToNearest(salary * salaryRatio, roundingNearest)
+      applyCap('SALARY_RATIO_CAP', salaryCap, `Ticket capped at ${Math.round(salaryRatio * 100)}% of verified monthly salary`)
+    }
+    exposure = { firstLoanCap, stepUps, ladderCap, salaryCap, bandMax }
+  }
+
+  capped = roundDownToNearest(capped, roundingNearest)
+  if (minimumAmount > 0 && capped < minimumAmount) capped = minimumAmount
+
+  return { amount: capped, reasons, caps, exposure }
+}
+
+function evaluateFinncubeSchema(inputSnapshot, schema = FINNCUBE_RULE_SCHEMA_V2) {
+  const engineVersion = String(schema?.metadata?.engineVersion || ENGINE_VERSIONS.FINNCUBE_V2).trim() || ENGINE_VERSIONS.FINNCUBE_V2
+  // Work on a copy: the bureau income fallback fills salary fields the band rules then read.
+  const snapshot = { ...(inputSnapshot || {}) }
+  const incomePolicy = resolveIncomePolicy(schema)
+  const flags = []
+  const fallbackMissingDataBehavior = schema?.globalPolicies?.defaultMissingDataBehavior || 'INSUFFICIENT_DATA'
+  const scoreChecks = () => ({ score: toNumber(snapshot.cibilScore), matchedSegmentCode: null })
+
+  // Global rules (age, prior-loan delinquency) run before anything band-specific.
+  const globalEvaluations = (Array.isArray(schema?.globalRules) ? schema.globalRules : [])
+    .map((rule) => evaluateRule(rule, snapshot, fallbackMissingDataBehavior))
+  const globalHardFailures = globalEvaluations.filter((item) => !item.passed && item.outcome === 'DECLINE')
+  const globalReviewFailures = globalEvaluations.filter((item) => !item.passed && item.outcome === 'MANUAL_REVIEW')
+  const globalInsufficient = globalEvaluations.filter((item) => !item.passed && item.outcome !== 'DECLINE' && item.outcome !== 'MANUAL_REVIEW')
+  if (globalHardFailures.length || globalReviewFailures.length || globalInsufficient.length) {
+    const failures = globalHardFailures.length ? globalHardFailures : (globalReviewFailures.length ? globalReviewFailures : globalInsufficient)
+    const decisionStatus = globalHardFailures.length ? 'DECLINED' : (globalReviewFailures.length ? 'MANUAL_REVIEW' : 'INSUFFICIENT_DATA')
+    return buildNonApprovedDecision({
+      engineVersion,
+      schema,
+      decisionStatus,
+      ruleCode: failures[0].reason.code,
+      reason: getFriendlyDecisionReason({ ruleCode: failures[0].reason.code, decisionStatus }) || failures[0].reason.message,
+      reasons: failures.map((item) => item.reason),
+      flags,
+      checks: scoreChecks()
+    })
+  }
+
+  let monthlySalary = toNumber(snapshot?.monthlySalary ?? snapshot?.totalSalary)
+  if (monthlySalary === null) {
+    const bureau = incomePolicy.bureauIncomeFallback
+    const estimatedSalary = toNumber(snapshot.estimatedSalaryFromBureau)
+    const cibilScore = toNumber(snapshot.cibilScore)
+    if (
+      bureau.enabled
+      && estimatedSalary !== null
+      && estimatedSalary >= bureau.minEstimatedSalary
+      && cibilScore !== null
+      && cibilScore >= bureau.minCibilScore
+      && hasBureauLoanSignal(snapshot)
+    ) {
+      snapshot.monthlySalary = estimatedSalary
+      snapshot.totalSalary = estimatedSalary
+      snapshot.salarySource = 'CRIF_REPORT'
+      snapshot.salaryDetectionMode = snapshot.salaryDetectionMode || 'BUREAU_SALARY_ESTIMATE'
+      Object.assign(snapshot, deriveIncomeValidationStatus(snapshot))
+      monthlySalary = estimatedSalary
+      flags.push('BUREAU_INCOME')
+    } else if (incomePolicy.missingSalaryBehavior === HOLD_INCOME_PROOF_STATUS) {
+      return buildNonApprovedDecision({
+        engineVersion,
+        schema,
+        decisionStatus: HOLD_INCOME_PROOF_STATUS,
+        ruleCode: 'INCOME_PROOF_REQUIRED',
+        reason: getFriendlyDecisionReason({ ruleCode: 'INCOME_PROOF_REQUIRED' }),
+        reasons: [{
+          code: 'INCOME_PROOF_REQUIRED',
+          message: 'No salary credit was verified from AA data and no bureau income estimate qualifies; the customer can upload a salary slip or link another account.',
+          field: 'monthlySalary',
+          category: 'HOLD'
+        }],
+        flags,
+        checks: scoreChecks()
+      })
+    } else {
+      return buildNonApprovedDecision({
+        engineVersion,
+        schema,
+        decisionStatus: 'DECLINED',
+        ruleCode: 'SP_004',
+        reason: getFriendlyDecisionReason({ ruleCode: 'SP_004' }),
+        reasons: [{
+          code: 'SP_004',
+          message: 'Salary could not be verified from the available AA or CRIF income records for this offer band.',
+          field: 'monthlySalary',
+          category: 'RULE_FAIL'
+        }],
+        flags,
+        checks: scoreChecks()
+      })
+    }
+  }
+
+  if (monthlySalary < incomePolicy.minVerifiedSalary) {
+    return buildNonApprovedDecision({
+      engineVersion,
+      schema,
       decisionStatus: 'DECLINED',
-      amount: 0,
-      offeredAmount: 0,
       ruleCode: 'SP_001',
       reason: getFriendlyDecisionReason({ ruleCode: 'SP_001' }),
-      segmentCode: null,
-      productCode: null,
-      pricing: {
-        interestType: 'PER_DAY',
-        interestPerDay: null,
-        processingFeePercent: null,
-        gstApplicable: Boolean(schema?.globalPolicies?.gstApplicableOnProcessingFee)
-      },
-      maxTenureDays: schema?.globalPolicies?.maxTenureDays || null,
       reasons: [{
         code: 'SP_001',
         message: 'We could not approve this offer band because the verified income did not meet the minimum salary requirement.',
         field: 'monthlySalary',
         category: 'RULE_FAIL'
       }],
-      checks: {
-        score: toNumber(snapshot.cibilScore),
-        matchedSegmentCode: null,
-        monthlySalary
-      }
-    }
+      flags,
+      checks: { ...scoreChecks(), monthlySalary }
+    })
   }
 
   const salaryCreditCount = toNumber(snapshot.salaryCreditCountLast3Months)
-  if (snapshot.salarySource === 'ACCOUNT_AGGREGATOR' && salaryCreditCount !== null && salaryCreditCount < 2) {
-    return {
-      engineVersion: ENGINE_VERSIONS.FINNCUBE_V2,
-      approved: false,
-      decisionStatus: 'DECLINED',
-      amount: 0,
-      offeredAmount: 0,
-      ruleCode: 'SP_005',
-      reason: 'Insufficient salary history. Minimum 2 months of continuous salary credits are required to establish job stability.',
-      segmentCode: null,
-      productCode: null,
-      pricing: {
-        interestType: 'PER_DAY',
-        interestPerDay: null,
-        processingFeePercent: null,
-        gstApplicable: Boolean(schema?.globalPolicies?.gstApplicableOnProcessingFee)
-      },
-      maxTenureDays: schema?.globalPolicies?.maxTenureDays || null,
-      reasons: [{
-        code: 'SP_005',
-        message: 'Insufficient salary history. Minimum 2 months of continuous salary credits are required to establish job stability.',
-        field: 'salaryCreditCountLast3Months',
-        category: 'RULE_FAIL'
-      }],
-      checks: {
-        score: toNumber(snapshot.cibilScore),
-        matchedSegmentCode: null,
-        monthlySalary,
-        salaryCreditCountLast3Months: salaryCreditCount
-      }
+  if (snapshot.salarySource === 'ACCOUNT_AGGREGATOR' && salaryCreditCount !== null && salaryCreditCount < incomePolicy.thinSalary.minCreditsLast3Months) {
+    const monthsWithCredit = toNumber(snapshot.salaryMonthsWithCredit)
+    if (!incomePolicy.thinSalary.enabled) {
+      const message = 'Insufficient salary history. Minimum 2 months of continuous salary credits are required to establish job stability.'
+      return buildNonApprovedDecision({
+        engineVersion,
+        schema,
+        decisionStatus: 'DECLINED',
+        ruleCode: 'SP_005',
+        reason: message,
+        reasons: [{
+          code: 'SP_005',
+          message,
+          field: 'salaryCreditCountLast3Months',
+          category: 'RULE_FAIL'
+        }],
+        flags,
+        checks: { ...scoreChecks(), monthlySalary, salaryCreditCountLast3Months: salaryCreditCount }
+      })
+    }
+    // The salary engine looks back 6 months; two or more monthly credits in that window are
+    // verified income even when only one of them falls inside the last 3 months.
+    if (monthsWithCredit !== null && monthsWithCredit >= incomePolicy.thinSalary.verifiedIfMonthsWithCredit) {
+      flags.push('SALARY_WINDOW_VERIFIED')
+    } else {
+      flags.push('THIN_SALARY')
     }
   }
 
   const matchedSegment = findMatchedSegment(schema, snapshot)
-  const fallbackMissingDataBehavior = schema?.globalPolicies?.defaultMissingDataBehavior || 'INSUFFICIENT_DATA'
 
   if (!matchedSegment) {
     return {
-      engineVersion: ENGINE_VERSIONS.FINNCUBE_V2,
+      engineVersion,
       approved: false,
       decisionStatus: 'DECLINED',
       amount: 0,
@@ -573,6 +797,7 @@ function evaluateFinncubeV2(snapshot, schema = FINNCUBE_RULE_SCHEMA_V2) {
         field: 'cibilScore',
         category: 'RULE_FAIL'
       }],
+      flags,
       checks: {
         score: toNumber(snapshot.cibilScore),
         matchedSegmentCode: null
@@ -587,7 +812,7 @@ function evaluateFinncubeV2(snapshot, schema = FINNCUBE_RULE_SCHEMA_V2) {
 
   if (hardFailures.length) {
     return {
-      engineVersion: ENGINE_VERSIONS.FINNCUBE_V2,
+      engineVersion,
       approved: false,
       decisionStatus: 'DECLINED',
       amount: 0,
@@ -604,6 +829,7 @@ function evaluateFinncubeV2(snapshot, schema = FINNCUBE_RULE_SCHEMA_V2) {
       },
       maxTenureDays: matchedSegment?.approvalPolicy?.maxTenureDays || schema?.globalPolicies?.maxTenureDays || null,
       reasons: hardFailures.map((item) => item.reason),
+      flags,
       checks: {
         score: toNumber(snapshot.cibilScore),
         matchedSegmentCode: matchedSegment.segmentCode
@@ -613,7 +839,7 @@ function evaluateFinncubeV2(snapshot, schema = FINNCUBE_RULE_SCHEMA_V2) {
 
   if (manualReviewFailures.length) {
     return {
-      engineVersion: ENGINE_VERSIONS.FINNCUBE_V2,
+      engineVersion,
       approved: false,
       decisionStatus: 'MANUAL_REVIEW',
       amount: 0,
@@ -630,6 +856,7 @@ function evaluateFinncubeV2(snapshot, schema = FINNCUBE_RULE_SCHEMA_V2) {
       },
       maxTenureDays: matchedSegment?.approvalPolicy?.maxTenureDays || schema?.globalPolicies?.maxTenureDays || null,
       reasons: manualReviewFailures.map((item) => item.reason),
+      flags,
       checks: {
         score: toNumber(snapshot.cibilScore),
         matchedSegmentCode: matchedSegment.segmentCode
@@ -639,7 +866,7 @@ function evaluateFinncubeV2(snapshot, schema = FINNCUBE_RULE_SCHEMA_V2) {
 
   if (insufficientDataFailures.length) {
     return {
-      engineVersion: ENGINE_VERSIONS.FINNCUBE_V2,
+      engineVersion,
       approved: false,
       decisionStatus: 'INSUFFICIENT_DATA',
       amount: 0,
@@ -656,6 +883,7 @@ function evaluateFinncubeV2(snapshot, schema = FINNCUBE_RULE_SCHEMA_V2) {
       },
       maxTenureDays: matchedSegment?.approvalPolicy?.maxTenureDays || schema?.globalPolicies?.maxTenureDays || null,
       reasons: insufficientDataFailures.map((item) => item.reason),
+      flags,
       checks: {
         score: toNumber(snapshot.cibilScore),
         matchedSegmentCode: matchedSegment.segmentCode
@@ -676,7 +904,7 @@ function evaluateFinncubeV2(snapshot, schema = FINNCUBE_RULE_SCHEMA_V2) {
       ? 'INSUFFICIENT_DATA'
       : 'DECLINED'
     return {
-      engineVersion: ENGINE_VERSIONS.FINNCUBE_V2,
+      engineVersion,
       approved: false,
       decisionStatus: status,
       amount: 0,
@@ -693,6 +921,7 @@ function evaluateFinncubeV2(snapshot, schema = FINNCUBE_RULE_SCHEMA_V2) {
       },
       maxTenureDays: matchedSegment?.approvalPolicy?.maxTenureDays || schema?.globalPolicies?.maxTenureDays || null,
       reasons: allReasons,
+      flags,
       checks: {
         score: toNumber(snapshot.cibilScore),
         matchedSegmentCode: matchedSegment.segmentCode,
@@ -701,39 +930,78 @@ function evaluateFinncubeV2(snapshot, schema = FINNCUBE_RULE_SCHEMA_V2) {
     }
   }
 
+  // Thin-salary and bureau-income tickets only go out automatically to a clean bureau profile
+  // with a score; everyone else in those two situations is reviewed by a person.
+  if (flags.includes('THIN_SALARY') || flags.includes('BUREAU_INCOME')) {
+    const thin = incomePolicy.thinSalary
+    const cibilScore = toNumber(snapshot.cibilScore)
+    const maxDpd = toNumber(snapshot.maxDpdLast3Months) ?? 0
+    const overdue = toNumber(snapshot.overdueAmountLast3Months) ?? 0
+    const cleanBureau = cibilScore !== null && cibilScore >= thin.minCibilScore && maxDpd <= thin.maxDpdLast3Months && overdue <= thin.maxOverdueAmountLast3Months
+    if (!cleanBureau) {
+      const reviewCode = flags.includes('THIN_SALARY') ? 'THIN_SALARY_REVIEW' : 'BUREAU_INCOME_REVIEW'
+      return buildNonApprovedDecision({
+        engineVersion,
+        schema,
+        segment: matchedSegment,
+        decisionStatus: 'MANUAL_REVIEW',
+        ruleCode: reviewCode,
+        reason: getFriendlyDecisionReason({ ruleCode: reviewCode }),
+        reasons: [{
+          code: reviewCode,
+          message: `${flags.includes('THIN_SALARY') ? 'Single salary credit' : 'Bureau-estimated income'} with score ${cibilScore ?? 'n/a'}, max DPD ${maxDpd}, overdue ${overdue}: manual review required`,
+          field: flags.includes('THIN_SALARY') ? 'salaryCreditCountLast3Months' : 'estimatedSalaryFromBureau',
+          category: 'MANUAL_REVIEW'
+        }],
+        flags,
+        checks: { score: cibilScore, matchedSegmentCode: matchedSegment.segmentCode, amountCalculation: amountResolution.calculation || null }
+      })
+    }
+  }
+
+  const exposureResult = applyExposureCaps({ amount: Number(amountResolution.amount), segment: matchedSegment, snapshot, schema, flags, incomePolicy })
+  const finalAmount = Number(exposureResult.amount)
+
   const priceConfigured = matchedSegment?.pricing?.interestPerDay != null && matchedSegment?.pricing?.processingFeePercent != null
   const approvalReasons = [{
     code: matchedSegment.segmentCode,
     message: `${matchedSegment.segmentName} approved`,
     field: null,
     category: 'MATCH'
-  }].concat(Array.isArray(amountResolution.reasons) ? amountResolution.reasons : [])
+  }].concat(Array.isArray(amountResolution.reasons) ? amountResolution.reasons : []).concat(exposureResult.reasons)
 
   return {
-    engineVersion: ENGINE_VERSIONS.FINNCUBE_V2,
+    engineVersion,
     approved: true,
     decisionStatus: 'APPROVED',
-    amount: Number(amountResolution.amount),
-    offeredAmount: Number(amountResolution.amount),
+    amount: finalAmount,
+    offeredAmount: finalAmount,
     ruleCode: matchedSegment.segmentCode,
     reason: `${matchedSegment.segmentName} approved`,
     segmentCode: matchedSegment.segmentCode,
     productCode: matchedSegment.productCode || null,
-    pricing: {
-      interestType: 'PER_DAY',
-      interestPerDay: matchedSegment?.pricing?.interestPerDay ?? null,
-      processingFeePercent: matchedSegment?.pricing?.processingFeePercent ?? null,
-      gstApplicable: Boolean(matchedSegment?.pricing?.gstApplicable)
-    },
+    pricing: buildPricing(matchedSegment, schema),
     maxTenureDays: matchedSegment?.approvalPolicy?.maxTenureDays || schema?.globalPolicies?.maxTenureDays || null,
     reasons: approvalReasons,
+    flags,
     checks: {
       score: toNumber(snapshot.cibilScore),
       matchedSegmentCode: matchedSegment.segmentCode,
       amountCalculation: amountResolution.calculation || null,
+      bandAmount: Number(amountResolution.amount),
+      appliedCaps: exposureResult.caps,
+      exposure: exposureResult.exposure,
       pricingConfigured: priceConfigured
     }
   }
+}
+
+function evaluateFinncubeV2(snapshot, schema = FINNCUBE_RULE_SCHEMA_V2) {
+  return evaluateFinncubeSchema(snapshot, schema)
+}
+
+function evaluateFinncubeV3(snapshot, schema = FINNCUBE_RULE_SCHEMA_V3) {
+  return evaluateFinncubeSchema(snapshot, schema)
 }
 
 function mapLegacyDecisionToContract(legacyDecision) {
@@ -767,9 +1035,14 @@ function mapLegacyDecisionToContract(legacyDecision) {
 }
 
 function normalizeEngineVersion(value) {
-  const normalized = String(value || '').trim()
+  const normalized = String(value || '').trim().toLowerCase()
+  if (normalized === ENGINE_VERSIONS.FINNCUBE_V3) return ENGINE_VERSIONS.FINNCUBE_V3
   if (normalized === ENGINE_VERSIONS.FINNCUBE_V2) return ENGINE_VERSIONS.FINNCUBE_V2
   return ENGINE_VERSIONS.LEGACY_V1
+}
+
+function isFinncubeEngineVersion(value) {
+  return Boolean(FINNCUBE_SCHEMAS[value])
 }
 
 function getScoreEvaluationStatus(score) {
@@ -967,7 +1240,24 @@ function buildFinncubeUnderwritingSnapshot({ creditReport = {}, reqBody = {}, ex
     hasCarLoan: Boolean(reqBody.hasCarLoan ?? extra.hasCarLoan),
     hasOtherLoan: Boolean(reqBody.hasOtherLoan ?? extra.hasOtherLoan),
     detectedLoanTypes: Array.isArray(reqBody.detectedLoanTypes) ? reqBody.detectedLoanTypes : (Array.isArray(extra.detectedLoanTypes) ? extra.detectedLoanTypes : []),
-    hasBureauLoanSignal: Boolean(reqBody.hasBureauLoanSignal ?? extra.hasBureauLoanSignal)
+    hasBureauLoanSignal: Boolean(reqBody.hasBureauLoanSignal ?? extra.hasBureauLoanSignal),
+    // v3 inputs: age (global rule AGE_OUT_OF_RANGE) and the customer's own repayment history
+    // (exposure ladder, PRIOR_LOAN_DPD_30). Missing values skip those rules.
+    applicantAge: toNumber(reqBody.applicantAge ?? extra.applicantAge)
+      ?? computeAgeYears(reqBody.dateOfBirth ?? extra.dateOfBirth ?? creditReport?.dateOfBirth ?? creditReport?.dob),
+    priorLoansDisbursed: toNumber(reqBody.priorLoansDisbursed ?? extra.priorLoansDisbursed),
+    priorLoansClosedOnTime: toNumber(reqBody.priorLoansClosedOnTime ?? extra.priorLoansClosedOnTime),
+    priorLoansClosedLate: toNumber(reqBody.priorLoansClosedLate ?? extra.priorLoansClosedLate),
+    priorLoanDpd30PlusLast6Months: toNumber(reqBody.priorLoanDpd30PlusLast6Months ?? extra.priorLoanDpd30PlusLast6Months),
+    hasOpenLoan: typeof (reqBody.hasOpenLoan ?? extra.hasOpenLoan) === 'undefined' ? null : Boolean(reqBody.hasOpenLoan ?? extra.hasOpenLoan),
+    // Bureau-file hygiene (v3 global rules): write-offs, worst DPD bucket in 2 years, accounts
+    // overdue right now, delinquencies, enquiries and new accounts. From CRIF summary attributes.
+    writtenOffAccountsCount: toNumber(reqBody.writtenOffAccountsCount ?? extra.writtenOffAccountsCount),
+    worstDpdLast24Months: toNumber(reqBody.worstDpdLast24Months ?? extra.worstDpdLast24Months),
+    overdueAccountsCount: toNumber(reqBody.overdueAccountsCount ?? extra.overdueAccountsCount),
+    delinquentLoansLast12Months: toNumber(reqBody.delinquentLoansLast12Months ?? extra.delinquentLoansLast12Months),
+    enquiriesLast6Months: toNumber(reqBody.enquiriesLast6Months ?? extra.enquiriesLast6Months),
+    newAccountsLast6Months: toNumber(reqBody.newAccountsLast6Months ?? extra.newAccountsLast6Months)
   }
 
   const effectiveSnapshot = baseSnapshot
@@ -993,33 +1283,33 @@ function evaluateEligibilityDecision({
   const legacyDecision = mapLegacyDecisionToContract(evaluateOfferFromCreditReport(creditReport, legacyConfig))
 
   let decision = legacyDecision
-  if (normalizedActiveEngine === ENGINE_VERSIONS.FINNCUBE_V2) {
-    const v2Decision = evaluateFinncubeV2(underwritingSnapshot, FINNCUBE_RULE_SCHEMA_V2)
-    if (v2Decision.decisionStatus === 'INSUFFICIENT_DATA' && fallbackToLegacyOnInsufficientData) {
+  if (isFinncubeEngineVersion(normalizedActiveEngine)) {
+    const finncubeDecision = evaluateFinncubeSchema(underwritingSnapshot, FINNCUBE_SCHEMAS[normalizedActiveEngine])
+    if (finncubeDecision.decisionStatus === 'INSUFFICIENT_DATA' && fallbackToLegacyOnInsufficientData) {
       decision = attachDisplayReason({
         ...legacyDecision,
         fallback: {
-          fromEngineVersion: ENGINE_VERSIONS.FINNCUBE_V2,
-          reason: 'Insufficient data for active Finncube v2 evaluation',
-          reasons: v2Decision.reasons || []
+          fromEngineVersion: normalizedActiveEngine,
+          reason: `Insufficient data for active ${normalizedActiveEngine} evaluation`,
+          reasons: finncubeDecision.reasons || []
         },
         reasons: legacyDecision.reasons.concat([{
           code: 'FALLBACK_TO_LEGACY',
-          message: 'Fell back to legacy rule engine because Finncube v2 lacked required inputs',
+          message: `Fell back to legacy rule engine because ${normalizedActiveEngine} lacked required inputs`,
           field: null,
           category: 'FALLBACK'
         }])
       })
     } else {
-      decision = attachDisplayReason(v2Decision)
+      decision = attachDisplayReason(finncubeDecision)
     }
   }
 
   let shadowDecision = null
   if (normalizedShadowEngine && normalizedShadowEngine !== normalizedActiveEngine) {
     shadowDecision = attachDisplayReason(
-      normalizedShadowEngine === ENGINE_VERSIONS.FINNCUBE_V2
-        ? evaluateFinncubeV2(underwritingSnapshot, FINNCUBE_RULE_SCHEMA_V2)
+      isFinncubeEngineVersion(normalizedShadowEngine)
+        ? evaluateFinncubeSchema(underwritingSnapshot, FINNCUBE_SCHEMAS[normalizedShadowEngine])
         : legacyDecision
     )
   }
@@ -1034,11 +1324,20 @@ function evaluateEligibilityDecision({
 
 module.exports = {
   ENGINE_VERSIONS,
+  DEFAULT_ACTIVE_ENGINE_VERSION,
+  DEFAULT_SHADOW_ENGINE_VERSION,
   FINNCUBE_RULE_SCHEMA_V2,
+  FINNCUBE_RULE_SCHEMA_V3,
+  FINNCUBE_SCHEMAS,
+  HOLD_INCOME_PROOF_STATUS,
   buildFinncubeUnderwritingSnapshot,
   buildSalaryRejectionMessage,
   deriveIncomeValidationStatus,
   evaluateEligibilityDecision,
+  evaluateFinncubeSchema,
   evaluateFinncubeV2,
-  getFriendlyDecisionReason
+  evaluateFinncubeV3,
+  getFriendlyDecisionReason,
+  isFinncubeEngineVersion,
+  normalizeEngineVersion
 }

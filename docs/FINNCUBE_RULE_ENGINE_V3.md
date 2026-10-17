@@ -33,11 +33,34 @@ Switching back is an env change plus restart; no deploy.
 | One salary credit in 3 months | Declined (`SP_005`) | 2+ monthly credits in the salary window count as verified; a true single credit gets a ₹15k-capped ticket when CIBIL ≥ 600, max DPD ≤ 20 and overdue ≤ ₹50k, else `THIN_SALARY_REVIEW` |
 | 6-month EMI bounce count missing (AA history < 6 months) | INSUFFICIENT_DATA | Rule skipped; new 3-month rule: > 1 returned transaction → manual review (`NTC_003`, `SB_006`, `PR_007C`, `SP_006`) |
 | Overdue in last 3 months | > ₹2.5 L declined | ₹2.5-5 L manual review (`SB_004B`, `PR_004B`); > ₹5 L declined |
-| Max DPD in last 3 months (600-700) | > 20 declined | 21-60 manual review (`PR_005B`); > 60 declined |
+| Max DPD in last 3 months | > 20 declined, 600-700 band only | Every band: 21-60 manual review (`DPD_3M_21_60`); > 60 declined (`DPD_3M_OVER_60`) |
+| Bureau file hygiene (write-offs, loss bucket, overdue accounts, delinquencies, enquiries, new accounts) | not checked (the 510-599, NTC and >700 bands had no delinquency rules at all) | Global rules below, every band |
 | Borrowing < ₹50k in 24 months (600-700) | Declined (`PR_002`) | Ticket capped at ₹15k (`capRules`) |
 | Age | not checked | 21-58 inclusive (`AGE_OUT_OF_RANGE`), skipped when DOB unknown |
 | Own loan 30+ DPD in last 6 months | not checked | Declined (`PRIOR_LOAN_DPD_30`) |
 | Ticket size | 0.4× salary up to band max | Exposure ladder (below) |
+
+### Bureau-file hygiene (global rules, 17 Oct 2026)
+
+Added after a CIBIL 510 customer with DPD 900, 9 written-off accounts and 10 overdue accounts
+was auto-approved for ₹20,000: the 510-599 band (and NTC, >700) had no delinquency rule. The
+counters come from CRIF's `PERFORM-ATTRIBUTES` / `PRIMARY-ACCOUNTS-SUMMARY` (present on 397 of
+400 recent reports), the same numbers the admin CRIF Analysis tab shows. A missing counter skips
+the rule; it is never read as zero.
+
+| Rule | Field | Decline | Manual review |
+|---|---|---|---|
+| `DPD_3M_OVER_60` / `DPD_3M_21_60` | `maxDpdLast3Months` (live accounts) | > 60 | 21-60 |
+| `WRITE_OFF_2_PLUS` / `WRITE_OFF_ANY` | `writtenOffAccountsCount` (ALL-TYPES-TRADES-WRITTEN-OFF) | ≥ 2 | 1 |
+| `LOSS_BUCKET_24M` / `WORST_DPD_24M_OVER_90` | `worstDpdLast24Months` (worst DPD bucket, 2 years; 900/999 = loss) | ≥ 900 | > 90 |
+| `OVERDUE_ACCOUNTS_OVER_5` / `OVERDUE_ACCOUNTS_OVER_2` | `overdueAccountsCount` (OVERDUE-ACCOUNTS) | > 5 | > 2 |
+| `DELINQUENT_12M_OVER_5` | `delinquentLoansLast12Months` | | > 5 |
+| `ENQUIRIES_6M_10_PLUS` | `enquiriesLast6Months` | | ≥ 10 |
+| `NEW_ACCOUNTS_6M_10_PLUS` | `newAccountsLast6Months` | | ≥ 10 |
+
+Expected volume on recent applicants (400 reports, 45 days): write-offs ≥ 2 on 19%, loss bucket
+in 2 years on 25%, > 5 overdue accounts on 22%; 1 write-off on 15%, ≥ 10 enquiries on 30%,
+≥ 10 new accounts on 39%. Many overlap. Thresholds live in the schema's `globalRules`.
 
 ### Exposure ladder
 
@@ -70,7 +93,9 @@ tickets are additionally capped at ₹15k. The applied caps are listed in `check
 `applicantAge` (from the PAN / KYC date of birth), `priorLoansDisbursed`, `priorLoansClosedOnTime`,
 `priorLoansClosedLate`, `priorLoanDpd30PlusLast6Months`, `hasOpenLoan` (from `loan_journeys`;
 `repayment_date` is DD-MM-YYYY text, so the service parses it and falls back to
-`disbursed_at + tenure`).
+`disbursed_at + tenure`); `writtenOffAccountsCount`, `worstDpdLast24Months`, `overdueAccountsCount`,
+`delinquentLoansLast12Months`, `enquiriesLast6Months`, `newAccountsLast6Months` (from the CRIF
+summary via `deriveBureauHygieneSignals` in `services/underwritingSignals.js`).
 
 ## Kiosk
 

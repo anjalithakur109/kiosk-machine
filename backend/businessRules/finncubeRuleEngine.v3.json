@@ -2,9 +2,9 @@
   "metadata": {
     "documentTitle": "Finncube Banking Rule Engine v3 - exposure ladder, hold states, short AA history",
     "engineVersion": "finncube_v3",
-    "schemaVersion": "2026-10-16",
+    "schemaVersion": "2026-10-17",
     "currency": "INR",
-    "strategy": "Four score bands, every missing input maps to SKIP, HOLD or REVIEW instead of a dead end; ticket size grows with repayment history",
+    "strategy": "Four score bands; bureau-file hygiene (DPD, write-offs, overdue accounts, enquiries) is checked for every band before the band rules; every missing input maps to SKIP, HOLD or REVIEW instead of a dead end; ticket size grows with repayment history",
     "basedOn": "finncube_v2 schema 2026-10-04; changes listed in docs/FINNCUBE_RULE_ENGINE_V3_PROPOSAL.md"
   },
   "globalPolicies": {
@@ -49,7 +49,10 @@
       "code": "AGE_OUT_OF_RANGE",
       "field": "applicantAge",
       "operator": "BETWEEN",
-      "value": [21, 58],
+      "value": [
+        21,
+        58
+      ],
       "missingDataBehavior": "SKIP_RULE",
       "description": "Applicant must be between 21 and 58 years old."
     },
@@ -60,6 +63,101 @@
       "value": 0,
       "missingDataBehavior": "SKIP_RULE",
       "description": "No Finncube loan 30+ days past due in the last 6 months."
+    },
+    {
+      "code": "DPD_3M_OVER_60",
+      "field": "maxDpdLast3Months",
+      "operator": "<=",
+      "value": 60,
+      "missingDataBehavior": "SKIP_RULE",
+      "description": "Maximum DPD on live accounts in the last 3 months must be 60 or less."
+    },
+    {
+      "code": "LOSS_BUCKET_24M",
+      "field": "worstDpdLast24Months",
+      "operator": "<",
+      "value": 900,
+      "missingDataBehavior": "SKIP_RULE",
+      "description": "No written-off / loss bucket (CRIF code 900+) on any account in the last 2 years."
+    },
+    {
+      "code": "WRITE_OFF_2_PLUS",
+      "field": "writtenOffAccountsCount",
+      "operator": "<=",
+      "value": 1,
+      "missingDataBehavior": "SKIP_RULE",
+      "description": "At most one written-off account on the bureau file."
+    },
+    {
+      "code": "OVERDUE_ACCOUNTS_OVER_5",
+      "field": "overdueAccountsCount",
+      "operator": "<=",
+      "value": 5,
+      "missingDataBehavior": "SKIP_RULE",
+      "description": "At most 5 accounts carrying overdue amounts right now."
+    },
+    {
+      "code": "DPD_3M_21_60",
+      "field": "maxDpdLast3Months",
+      "operator": "<=",
+      "value": 20,
+      "missingDataBehavior": "SKIP_RULE",
+      "failureBehavior": "MANUAL_REVIEW",
+      "description": "DPD between 21 and 60 in the last 3 months requires manual underwriting review."
+    },
+    {
+      "code": "WRITE_OFF_ANY",
+      "field": "writtenOffAccountsCount",
+      "operator": "==",
+      "value": 0,
+      "missingDataBehavior": "SKIP_RULE",
+      "failureBehavior": "MANUAL_REVIEW",
+      "description": "One written-off account on the bureau file requires manual underwriting review."
+    },
+    {
+      "code": "WORST_DPD_24M_OVER_90",
+      "field": "worstDpdLast24Months",
+      "operator": "<=",
+      "value": 90,
+      "missingDataBehavior": "SKIP_RULE",
+      "failureBehavior": "MANUAL_REVIEW",
+      "description": "A DPD bucket above 90 on any account in the last 2 years requires manual underwriting review."
+    },
+    {
+      "code": "OVERDUE_ACCOUNTS_OVER_2",
+      "field": "overdueAccountsCount",
+      "operator": "<=",
+      "value": 2,
+      "missingDataBehavior": "SKIP_RULE",
+      "failureBehavior": "MANUAL_REVIEW",
+      "description": "More than 2 accounts overdue right now require manual underwriting review."
+    },
+    {
+      "code": "DELINQUENT_12M_OVER_5",
+      "field": "delinquentLoansLast12Months",
+      "operator": "<=",
+      "value": 5,
+      "missingDataBehavior": "SKIP_RULE",
+      "failureBehavior": "MANUAL_REVIEW",
+      "description": "More than 5 loans delinquent in the last 12 months require manual underwriting review."
+    },
+    {
+      "code": "ENQUIRIES_6M_10_PLUS",
+      "field": "enquiriesLast6Months",
+      "operator": "<=",
+      "value": 9,
+      "missingDataBehavior": "SKIP_RULE",
+      "failureBehavior": "MANUAL_REVIEW",
+      "description": "10 or more credit enquiries in 6 months require manual underwriting review."
+    },
+    {
+      "code": "NEW_ACCOUNTS_6M_10_PLUS",
+      "field": "newAccountsLast6Months",
+      "operator": "<=",
+      "value": 9,
+      "missingDataBehavior": "SKIP_RULE",
+      "failureBehavior": "MANUAL_REVIEW",
+      "description": "10 or more new accounts opened in 6 months require manual underwriting review."
     }
   ],
   "inputContract": {
@@ -93,7 +191,13 @@
       "priorLoansClosedOnTime",
       "priorLoansClosedLate",
       "priorLoanDpd30PlusLast6Months",
-      "hasOpenLoan"
+      "hasOpenLoan",
+      "writtenOffAccountsCount",
+      "worstDpdLast24Months",
+      "overdueAccountsCount",
+      "delinquentLoansLast12Months",
+      "enquiriesLast6Months",
+      "newAccountsLast6Months"
     ]
   },
   "responseSchema": {
@@ -103,7 +207,9 @@
     "productCode": "string|null",
     "loanAmount": "number|null",
     "maxTenureDays": "number|null",
-    "flags": ["string"],
+    "flags": [
+      "string"
+    ],
     "pricing": {
       "interestType": "PER_DAY",
       "interestPerDay": "number|null",
@@ -345,23 +451,6 @@
           "missingDataBehavior": "INSUFFICIENT_DATA",
           "failureBehavior": "MANUAL_REVIEW",
           "description": "Overdue between INR 2,50,000 and 5,00,000 in last 3 months requires manual underwriting review."
-        },
-        {
-          "code": "PR_005",
-          "field": "maxDpdLast3Months",
-          "operator": "<=",
-          "value": 60,
-          "missingDataBehavior": "INSUFFICIENT_DATA",
-          "description": "Maximum DPD in last 3 months must be 60 or less."
-        },
-        {
-          "code": "PR_005B",
-          "field": "maxDpdLast3Months",
-          "operator": "<=",
-          "value": 20,
-          "missingDataBehavior": "INSUFFICIENT_DATA",
-          "failureBehavior": "MANUAL_REVIEW",
-          "description": "DPD between 21 and 60 in last 3 months requires manual underwriting review."
         },
         {
           "code": "PR_006A",

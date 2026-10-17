@@ -931,8 +931,79 @@ function deriveOverdueAmountLast3MonthsFromTradelines(creditReport = {}, normali
   return null
 }
 
+// CRIF's PERFORM-ATTRIBUTES block as a plain map, numbers parsed ("1,21,375" -> 121375).
+function getPerformAttributeMap(creditReport = {}) {
+  const items = Array.isArray(creditReport?.accountSummary?.['PERFORM-ATTRIBUTES'])
+    ? creditReport.accountSummary['PERFORM-ATTRIBUTES']
+    : []
+  const map = {}
+  for (const item of items) {
+    const key = String(item?.['ATTR-NAME'] || '').trim().toUpperCase()
+    if (key) map[key] = item?.['ATTR-VALUE']
+  }
+  return map
+}
+
+const WRITE_OFF_STATUS_KEYWORDS = ['written off', 'written-off', 'write off', 'write-off', 'post write off', 'post-written off', 'loss']
+
+// Bureau-file hygiene counters the v3 global rules read. Each comes from the CRIF summary
+// attributes the admin panel already shows (so the BRE sees the same numbers an underwriter
+// sees) with a tradeline-based fallback; null when the report carries neither, which the
+// rules treat as "skip", never as clean.
+function deriveBureauHygieneSignals(creditReport = {}, normalizedTradelines = []) {
+  const attrs = getPerformAttributeMap(creditReport)
+  const primarySummary = creditReport?.accountSummary?.['PRIMARY-ACCOUNTS-SUMMARY'] || {}
+  const hasTradelines = normalizedTradelines.length > 0
+  const liveTradelines = normalizedTradelines.filter((tradeline) => !tradeline?.isClosed)
+
+  const writtenOffFromAttr = toNumber(attrs['ALL-TYPES-TRADES-WRITTEN-OFF'])
+  const writtenOffFromTradelines = normalizedTradelines.filter((tradeline) => hasStatusKeyword(tradeline?.accountStatus, WRITE_OFF_STATUS_KEYWORDS)).length
+  const writtenOffAccountsCount = writtenOffFromAttr !== null
+    ? writtenOffFromAttr
+    : (hasTradelines ? writtenOffFromTradelines : null)
+
+  // CRIF codes a written-off / loss bucket as 900 or 999 in the worst-DPD attributes.
+  const worstDpdCandidates = [
+    toNumber(attrs['TOTAL-UNSECURED-WORST-DPD-BUCKET-IN-LAST-2-YEARS']),
+    toNumber(attrs['TOTAL-SECURED-WORST-DPD-BUCKET-IN-LAST-2-YEARS']),
+    toNumber(attrs['TOTAL-CC-WORST-DPD-BUCKET-IN-LAST-2-YEARS'])
+  ].filter((value) => value !== null)
+  const worstDpdLast24Months = worstDpdCandidates.length ? Math.max(...worstDpdCandidates) : null
+
+  const overdueFromSummary = toNumber(primarySummary?.['OVERDUE-ACCOUNTS'])
+  const overdueFromAttrs = [
+    toNumber(attrs['TOTAL-UNSECURED-OVER-DUE-ACCOUNTS']),
+    toNumber(attrs['TOTAL-SECURED-OVER-DUE-ACCOUNTS']),
+    toNumber(attrs['TOTAL-CC-OVER-DUE-ACCOUNTS'])
+  ].filter((value) => value !== null)
+  const overdueAccountsCount = overdueFromSummary !== null
+    ? overdueFromSummary
+    : (overdueFromAttrs.length
+      ? overdueFromAttrs.reduce((sum, value) => sum + value, 0)
+      : (hasTradelines ? liveTradelines.filter((tradeline) => (toNumber(tradeline?.overdueAmount) || 0) > 0).length : null))
+
+  const delinquentLoansLast12Months = toNumber(attrs['NUMBER-OF-LOANS-DELINQUENT-IN-LAST-12-MONTHS'])
+  const enquiriesLast6Months = toNumber(attrs['INQUIRIES-IN-LAST-SIX-MONTHS'])
+  const newAccountsFromAttr = toNumber(attrs['NEW-ACCOUNTS-IN-LAST-SIX-MONTHS'])
+  const newAccountsLast6Months = newAccountsFromAttr !== null
+    ? newAccountsFromAttr
+    : (hasTradelines
+      ? normalizedTradelines.filter((tradeline) => isWithinMonths(parseFlexibleDate(tradeline?.disbursedDate), 6)).length
+      : null)
+
+  return {
+    writtenOffAccountsCount,
+    worstDpdLast24Months,
+    overdueAccountsCount,
+    delinquentLoansLast12Months,
+    enquiriesLast6Months,
+    newAccountsLast6Months
+  }
+}
+
 function deriveCrifUnderwritingSignals(creditReport = {}) {
   const normalizedTradelines = Array.isArray(creditReport?.normalizedTradelines) ? creditReport.normalizedTradelines : []
+  const bureauHygiene = deriveBureauHygieneSignals(creditReport, normalizedTradelines)
   const activeLoansCount = Number.isFinite(Number(creditReport?.activeLoansCount))
     ? Number(creditReport.activeLoansCount)
     : normalizedTradelines.filter((tradeline) => !tradeline?.isClosed).length
@@ -1027,11 +1098,13 @@ function deriveCrifUnderwritingSignals(creditReport = {}) {
     detectedLoanTypes: Array.isArray(creditReport?.detectedLoanTypes) ? creditReport.detectedLoanTypes : [],
     hasBureauLoanSignal,
     maxDpdLast3Months,
-    netSurplusIncomeEstimateAmount: activeLoanBasedAmount
+    netSurplusIncomeEstimateAmount: activeLoanBasedAmount,
+    ...bureauHygiene
   }
 }
 
 module.exports = {
+  deriveBureauHygieneSignals,
   getRecentCamsSalarySignal,
   deriveCrifUnderwritingSignals,
   deriveAaEmiBounceSignals: buildAaBounceSignals

@@ -9,6 +9,7 @@ const {
   normalizeEngineVersion
 } = require('../businessRules/eligibilityRuleEngine')
 const { buildLoanHistorySignals, resolveDueDate } = require('../services/loanHistorySignals')
+const { deriveBureauHygieneSignals, deriveCrifUnderwritingSignals } = require('../services/underwritingSignals')
 
 const clean = {
   settlementLast3Months: 0,
@@ -75,7 +76,7 @@ check('prior loan 30+ DPD declined', v3({ ...clean, cibilScore: 780, ...aaSalary
 // I2: thin salary
 check('single credit, clean 650 → capped', v3({ ...clean, cibilScore: 650, ...aaSalary(90000, { salaryCreditCountLast3Months: 1, salaryMonthsWithCredit: 1 }) }), { status: 'APPROVED', amount: 15000, flags: ['THIN_SALARY'] })
 check('single credit, score 540 → review', v3({ ...clean, cibilScore: 540, ...aaSalary(90000, { salaryCreditCountLast3Months: 1, salaryMonthsWithCredit: 1 }) }), { status: 'MANUAL_REVIEW', ruleCode: 'THIN_SALARY_REVIEW' })
-check('single credit, DPD 40 → review', v3({ ...clean, cibilScore: 650, maxDpdLast3Months: 40, ...aaSalary(90000, { salaryCreditCountLast3Months: 1, salaryMonthsWithCredit: 1 }) }), { status: 'MANUAL_REVIEW' })
+check('single credit, DPD 40 → review', v3({ ...clean, cibilScore: 650, maxDpdLast3Months: 40, ...aaSalary(90000, { salaryCreditCountLast3Months: 1, salaryMonthsWithCredit: 1 }) }), { status: 'MANUAL_REVIEW', ruleCode: 'DPD_3M_21_60' })
 check('1 credit in 3m but 4 months in window → verified', v3({ ...clean, cibilScore: 540, ...aaSalary(60000, { salaryCreditCountLast3Months: 1, salaryMonthsWithCredit: 4 }) }), { status: 'APPROVED', amount: 15000, flags: ['SALARY_WINDOW_VERIFIED'] })
 assert.equal(evaluateFinncubeV2(snap({ ...clean, cibilScore: 650, ...aaSalary(90000, { salaryCreditCountLast3Months: 1 }) })).ruleCode, 'SP_005', 'v2 still declines a single credit')
 
@@ -96,8 +97,57 @@ check('salary below 20k still declined', v3({ ...clean, cibilScore: 720, ...aaSa
 // B1 / B2 / B3: bureau tiers and thin file
 check('overdue 3L → review', v3({ ...clean, cibilScore: 540, overdueAmountLast3Months: 300000, ...aaSalary(80000) }), { status: 'MANUAL_REVIEW', ruleCode: 'SB_004B' })
 check('overdue 6L → decline', v3({ ...clean, cibilScore: 540, overdueAmountLast3Months: 600000, ...aaSalary(80000) }), { status: 'DECLINED', ruleCode: 'SB_004' })
-check('DPD 30 → review', v3({ ...clean, cibilScore: 650, maxDpdLast3Months: 30, ...aaSalary(60000) }), { status: 'MANUAL_REVIEW', ruleCode: 'PR_005B' })
-check('DPD 90 → decline', v3({ ...clean, cibilScore: 650, maxDpdLast3Months: 90, ...aaSalary(60000) }), { status: 'DECLINED', ruleCode: 'PR_005' })
+check('DPD 30 → review (any band)', v3({ ...clean, cibilScore: 650, maxDpdLast3Months: 30, ...aaSalary(60000) }), { status: 'MANUAL_REVIEW', ruleCode: 'DPD_3M_21_60' })
+check('DPD 90 → decline (any band)', v3({ ...clean, cibilScore: 650, maxDpdLast3Months: 90, ...aaSalary(60000) }), { status: 'DECLINED', ruleCode: 'DPD_3M_OVER_60' })
+check('DPD 900 in 510-599 → decline', v3({ ...clean, cibilScore: 510, maxDpdLast3Months: 900, ...aaSalary(58000) }), { status: 'DECLINED', ruleCode: 'DPD_3M_OVER_60' })
+check('DPD 900 in NTC → decline', v3({ ...clean, cibilScore: 0, maxDpdLast3Months: 900, ...aaSalary(58000) }), { status: 'DECLINED', ruleCode: 'DPD_3M_OVER_60' })
+assert.equal(evaluateFinncubeV2(snap({ ...clean, cibilScore: 510, maxDpdLast3Months: 900, ...aaSalary(58000), aaEmiBounceCountLast6Months: 0 })).decisionStatus, 'APPROVED', 'v2 had no DPD rule in the 510-599 band (the Abhishek case)')
+
+// Bureau-file hygiene (global, every band)
+check('2 write-offs → decline', v3({ ...clean, cibilScore: 720, writtenOffAccountsCount: 2, ...aaSalary(80000) }), { status: 'DECLINED', ruleCode: 'WRITE_OFF_2_PLUS' })
+check('1 write-off → review', v3({ ...clean, cibilScore: 720, writtenOffAccountsCount: 1, ...aaSalary(80000) }), { status: 'MANUAL_REVIEW', ruleCode: 'WRITE_OFF_ANY' })
+check('loss bucket 900 in 2y → decline', v3({ ...clean, cibilScore: 650, worstDpdLast24Months: 999, ...aaSalary(80000) }), { status: 'DECLINED', ruleCode: 'LOSS_BUCKET_24M' })
+check('worst DPD 120 in 2y → review', v3({ ...clean, cibilScore: 650, worstDpdLast24Months: 120, ...aaSalary(80000) }), { status: 'MANUAL_REVIEW', ruleCode: 'WORST_DPD_24M_OVER_90' })
+check('worst DPD 60 in 2y → fine', v3({ ...clean, cibilScore: 650, worstDpdLast24Months: 60, ...aaSalary(80000) }), { status: 'APPROVED' })
+check('6 overdue accounts → decline', v3({ ...clean, cibilScore: 650, overdueAccountsCount: 6, ...aaSalary(80000) }), { status: 'DECLINED', ruleCode: 'OVERDUE_ACCOUNTS_OVER_5' })
+check('3 overdue accounts → review', v3({ ...clean, cibilScore: 650, overdueAccountsCount: 3, ...aaSalary(80000) }), { status: 'MANUAL_REVIEW', ruleCode: 'OVERDUE_ACCOUNTS_OVER_2' })
+check('12 enquiries → review', v3({ ...clean, cibilScore: 760, enquiriesLast6Months: 12, ...aaSalary(80000) }), { status: 'MANUAL_REVIEW', ruleCode: 'ENQUIRIES_6M_10_PLUS' })
+check('12 new accounts → review', v3({ ...clean, cibilScore: 760, newAccountsLast6Months: 12, ...aaSalary(80000) }), { status: 'MANUAL_REVIEW', ruleCode: 'NEW_ACCOUNTS_6M_10_PLUS' })
+check('7 delinquent loans 12m → review', v3({ ...clean, cibilScore: 760, delinquentLoansLast12Months: 7, ...aaSalary(80000) }), { status: 'MANUAL_REVIEW', ruleCode: 'DELINQUENT_12M_OVER_5' })
+check('hygiene fields missing → skipped', v3({ ...clean, cibilScore: 760, ...aaSalary(80000) }), { status: 'APPROVED' })
+
+// Signals from a CRIF summary block (the Abhishek report shape)
+const crifReport = {
+  creditScore: 510,
+  accountSummary: {
+    'PRIMARY-ACCOUNTS-SUMMARY': { 'ACTIVE-ACCOUNTS': '26', 'OVERDUE-ACCOUNTS': '10', 'NUMBER-OF-ACCOUNTS': '112', 'TOTAL-AMT-OVERDUE': '67702.00' },
+    'PERFORM-ATTRIBUTES': [
+      { 'ATTR-NAME': 'ALL-TYPES-TRADES-WRITTEN-OFF', 'ATTR-VALUE': '9' },
+      { 'ATTR-NAME': 'NUMBER-OF-LOANS-DELINQUENT-IN-LAST-12-MONTHS', 'ATTR-VALUE': '43' },
+      { 'ATTR-NAME': 'INQUIRIES-IN-LAST-SIX-MONTHS', 'ATTR-VALUE': '20' },
+      { 'ATTR-NAME': 'NEW-ACCOUNTS-IN-LAST-SIX-MONTHS', 'ATTR-VALUE': '30' },
+      { 'ATTR-NAME': 'TOTAL-UNSECURED-WORST-DPD-BUCKET-IN-LAST-2-YEARS', 'ATTR-VALUE': '999' },
+      { 'ATTR-NAME': 'TOTAL-SECURED-WORST-DPD-BUCKET-IN-LAST-2-YEARS', 'ATTR-VALUE': '900' },
+      { 'ATTR-NAME': 'TOTAL-UNSECURED-OUTSTANDING', 'ATTR-VALUE': '5,23,349' }
+    ]
+  },
+  normalizedTradelines: [
+    { amount: 24000, isClosed: false, typeText: 'personal loan', accountStatus: 'active', disbursedDate: '2026-09-30', overdueAmount: 5000, currentBalance: 24000, maxDpdLast3Months: 900, dpdSource: 'HISTORY:COMBINED-PAYMENT-HISTORY' }
+  ]
+}
+const hygiene = deriveBureauHygieneSignals(crifReport, crifReport.normalizedTradelines)
+assert.deepEqual(hygiene, { writtenOffAccountsCount: 9, worstDpdLast24Months: 999, overdueAccountsCount: 10, delinquentLoansLast12Months: 43, enquiriesLast6Months: 20, newAccountsLast6Months: 30 })
+assert.deepEqual(deriveBureauHygieneSignals({}, []), { writtenOffAccountsCount: null, worstDpdLast24Months: null, overdueAccountsCount: null, delinquentLoansLast12Months: null, enquiriesLast6Months: null, newAccountsLast6Months: null }, 'no report → every counter null, never zero')
+const fallbackOnly = deriveBureauHygieneSignals({}, [
+  { isClosed: false, accountStatus: 'active', overdueAmount: 100, disbursedDate: '2026-09-01' },
+  { isClosed: true, accountStatus: 'written off', overdueAmount: 0, disbursedDate: '2024-01-01' }
+])
+assert.equal(fallbackOnly.writtenOffAccountsCount, 1); assert.equal(fallbackOnly.overdueAccountsCount, 1); assert.equal(fallbackOnly.newAccountsLast6Months, 1)
+const crifSignals = deriveCrifUnderwritingSignals(crifReport)
+assert.equal(crifSignals.writtenOffAccountsCount, 9, 'deriveCrifUnderwritingSignals carries the hygiene counters')
+const abhishekLike = buildFinncubeUnderwritingSnapshot({ creditReport: crifReport, extra: { ...crifSignals, ...aaSalary(57975), aaBounceCountLast1Month: 0, aaBounceCountLast3Months: 0 } })
+check('Abhishek-shaped report → decline', evaluateFinncubeV3(abhishekLike), { status: 'DECLINED', ruleCode: 'DPD_3M_OVER_60' })
+assert.ok(evaluateFinncubeV3(abhishekLike).reasons.map((r) => r.code).includes('WRITE_OFF_2_PLUS'), 'all failed hard rules are listed')
 check('thin file 600-700 → capped 15k', v3({ ...clean, cibilScore: 650, totalBorrowingLast24Months: 20000, ...aaSalary(120000) }), { status: 'APPROVED', amount: 15000 })
 assert.equal(evaluateFinncubeV2(snap({ ...clean, cibilScore: 650, totalBorrowingLast24Months: 20000, ...aaSalary(120000), aaEmiBounceCountLast6Months: 0 })).ruleCode, 'PR_002', 'v2 still declines a thin file')
 

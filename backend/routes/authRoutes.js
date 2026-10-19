@@ -1,4 +1,5 @@
 const dns = require('dns')
+const { getPanBlacklistStatus } = require('../services/panBlacklistService')
 
 /**
  * Auth and OTP routes.
@@ -523,8 +524,31 @@ function registerAuthRoutes(app, deps) {
     }
   }
 
+  // Returns true (and sends the response) when the PAN is actively blacklisted.
+  // Fails closed: if the lookup errors, login is refused rather than let through.
   async function rejectIfPanBlacklisted(panNumber, res) {
-    return false
+    const pan = normalizePan(panNumber)
+    if (!pan) return false
+    try {
+      const status = await getPanBlacklistStatus(db, pan)
+      if (!status.isBlacklisted) return false
+    } catch (error) {
+      console.error('[auth][pan-blacklist] lookup failed; rejecting login', { error: error.message })
+      // 500, not 503: the login page treats 503 as "PAN lookup down" and shows the PAN fallback.
+      res.status(500).json({
+        success: false,
+        message: 'We could not complete your login right now. Please try again in a few minutes.',
+        error: 'PAN_BLACKLIST_CHECK_FAILED'
+      })
+      return true
+    }
+    console.warn('[auth][pan-blacklist] blocked login for blacklisted PAN', { panNumber: pan })
+    res.status(403).json({
+      success: false,
+      message: 'Sorry, we are unable to offer our services to you at this time. This decision follows our internal policy and cannot be changed from here. If you already have a loan with us, please contact Finncube support for help with your repayment.',
+      error: 'PAN_BLACKLISTED'
+    })
+    return true
   }
 
   app.post('/api/signup', async (req, res) => {
@@ -1012,6 +1036,9 @@ function registerAuthRoutes(app, deps) {
         error: 'PAN_REQUIRED'
       })
     }
+
+    if (await rejectIfPanBlacklisted(providedPanNumber, res)) return
+    if (mobileUser?.pan_number && await rejectIfPanBlacklisted(mobileUser.pan_number, res)) return
 
     const storedVerification = await getSavedPanVerification(
       providedPanNumber,

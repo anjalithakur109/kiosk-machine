@@ -103,6 +103,10 @@ const namesMatchWithJoinedWords = (leftWords, rightWords) => {
 const namesMatch = (left, right) => {
   const leftWords = identityNameWords(left)
   const rightWords = identityNameWords(right)
+  const joinedWordsMatch = () => (
+    namesMatchWithJoinedWords(leftWords, rightWords)
+    || namesMatchWithJoinedWords(rawIdentityNameWords(left), rawIdentityNameWords(right))
+  )
   if (!leftWords.length || !rightWords.length) return false
   if (leftWords.join('') === rightWords.join('')) return true
   const [shorter, longer] = leftWords.length <= rightWords.length ? [leftWords, rightWords] : [rightWords, leftWords]
@@ -119,12 +123,12 @@ const namesMatch = (left, right) => {
       ))
     }
     if (index < 0) {
-      return namesMatchWithJoinedWords(rawIdentityNameWords(left), rawIdentityNameWords(right))
+      return joinedWordsMatch()
     }
     pool.splice(index, 1)
   }
   if (fullWordMatches >= Math.min(2, shorter.length)) return true
-  return namesMatchWithJoinedWords(rawIdentityNameWords(left), rawIdentityNameWords(right))
+  return joinedWordsMatch()
 }
 
 module.exports = { namesMatch, identityNameWords }

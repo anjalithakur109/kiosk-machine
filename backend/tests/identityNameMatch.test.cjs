@@ -13,6 +13,13 @@ test('matches exact words joined by a provider', () => {
   assert.equal(namesMatch('RAVI KUMAR', 'RAVIKUMAR'), true)
 })
 
+test('matches reordered bank names with joined words, extra spaces and honorifics', () => {
+  assert.equal(
+    namesMatch('KIRAN KUMAR AVHAD', 'MR. AVHAD  KIRANKUMAR'),
+    true
+  )
+})
+
 test('does not treat a materially different name as a joined-name match', () => {
   assert.equal(
     namesMatch('SRI HARSHA JONNALAGADDA', 'JONNALAGADDA SRIKIRAN'),

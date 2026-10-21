@@ -64,6 +64,19 @@ function registerBankVerificationRoutes(app, deps) {
     }
   }
 
+  // The provider returns the authenticated account-holder name inside
+  // bankTransfer, but the exact key differs across response versions. Do not
+  // fall back to a client-supplied name: that would weaken the KYC control.
+  function getProviderAccountHolderName(result = {}) {
+    const bankTransfer = result?.bankTransfer || {}
+    return String(
+      bankTransfer.beneName
+      || bankTransfer.accountHolderName
+      || bankTransfer.accountName
+      || ''
+    ).trim()
+  }
+
   async function findRecentSuccessfulPennyDrop({ userId = null, mobileNumber = '', panNumber = '' } = {}) {
     const conditions = [`penny_drop_status IN ('VALID', 'SUCCESS')`, `created_at >= DATE_SUB(NOW(), INTERVAL ${PENNY_DROP_COOLDOWN_DAYS} DAY)`]
     const params = []
@@ -422,7 +435,7 @@ function registerBankVerificationRoutes(app, deps) {
       const result = data?.result || {}
       const isActive = String(result.active || '').toLowerCase() === 'yes'
       const reason = result.reason || 'Verification completed'
-      const accountHolderName = String(result?.bankTransfer?.beneName || '').trim()
+      const accountHolderName = getProviderAccountHolderName(result)
       logBankVerificationDetails('hybrid_verification_response', {
         endpoint: SIGNZY_BANK_VERIFICATION_URL,
         statusCode: response.status,
@@ -835,7 +848,7 @@ function registerBankVerificationRoutes(app, deps) {
       const pennyDropResult = pennyDropData?.result || {}
       const pennyDropResponseFields = buildPennyDropResponseFields(pennyDropResult)
       const pennyDropAccountActive = String(pennyDropResult.active || '').toLowerCase() === 'yes'
-      const pennyDropHolderName = String(pennyDropResult?.bankTransfer?.beneName || '').trim()
+      const pennyDropHolderName = getProviderAccountHolderName(pennyDropResult)
       const pennyDropNameMatched = Boolean(pennyDropHolderName) && isPanNameMatchingAccountHolder(beneficiaryName, pennyDropHolderName)
       const pennyDropActive = pennyDropAccountActive && pennyDropNameMatched
       const finalMessage = pennyDropActive

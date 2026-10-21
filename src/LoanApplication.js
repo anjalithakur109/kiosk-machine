@@ -6178,7 +6178,15 @@ function LoanApplication() {
     };
 
     const formatINR = (amt) => `₹${Number(amt).toLocaleString('en-IN')}`;
-    const minimumSelectableAmount = Math.min(DEFAULT_LOAN_PRINCIPAL_AMOUNT, approvedLimitAmount || requestedAmount);
+    const amountSliderStep = 500;
+    const sliderLimitAmount = approvedLimitAmount || requestedAmount;
+    // Anchor the slider grid to the approved limit so the limit itself is always selectable.
+    // With a bare minimum (e.g. 10) the 500-step grid stopped at limit - 490.
+    const minimumSelectableAmount = (() => {
+        const floorAmount = Math.min(DEFAULT_LOAN_PRINCIPAL_AMOUNT, sliderLimitAmount);
+        const steps = Math.floor((sliderLimitAmount - floorAmount) / amountSliderStep);
+        return sliderLimitAmount - steps * amountSliderStep;
+    })();
     const computeCharges = (amount) => {
         let processingFee = amount * processingFeeRate;
         // Apply the processing-fee discount earned from the spin wheel (5/10/15/20%)
@@ -7068,7 +7076,7 @@ function LoanApplication() {
                                     type="range"
                                     min={minimumSelectableAmount}
                                     max={approvedLimitAmount}
-                                    step="500"
+                                    step={amountSliderStep}
                                     value={selectedAmount}
                                     onChange={(e) => setSelectedAmount(Number(e.target.value))}
                                     className="loan-range amount-range"

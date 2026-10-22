@@ -5,7 +5,8 @@
  * initial on either side may stand for a word starting with that letter), and at least two full
  * words match unless the shorter name is a single word. Word order, case, punctuation, spacing
  * ("RAVIKUMAR" vs "RAVI KUMAR") and honorifics (MR, SMT, ...) are ignored. A joined name is
- * also recognised after reordering ("SRI HARSHA JONNALAGADDA" / "JONNALAGADDA SRIHARSHA").
+ * also recognised after reordering ("SRI HARSHA JONNALAGADDA" / "JONNALAGADDA SRIHARSHA"), and the
+ * other words of such a name get the same spelling tolerance described below.
  *
  * A word also counts as matched when it is one character away from a word of the other name (a
  * letter missing, added, changed, or two adjacent letters swapped) and both words have at least
@@ -84,7 +85,10 @@ const namesMatchWithJoinedWords = (leftWords, rightWords) => {
     const leftWord = left[0]
 
     for (let index = 0; index < right.length; index += 1) {
-      if (leftWord === right[index] && matchRemaining(left.slice(1), removeIndexes(right, [index]), usedJoinedGroup)) return true
+      // The same one-letter spelling tolerance as the main matcher: a bank that both splits one
+      // word and misspells another ("SAIKUMAR RAMCHANDRA" / "SAI KUMAR RAMACHANDRA") is still the same person.
+      const sameWord = leftWord === right[index] || isSpellingVariant(leftWord, right[index])
+      if (sameWord && matchRemaining(left.slice(1), removeIndexes(right, [index]), usedJoinedGroup)) return true
     }
     for (const indexes of joinedWordGroups(leftWord, right)) {
       if (matchRemaining(left.slice(1), removeIndexes(right, indexes), true)) return true

@@ -26,3 +26,14 @@ test('does not treat a materially different name as a joined-name match', () => 
     false
   )
 })
+
+test('matches a reordered name whose joined word comes with a one-letter spelling difference elsewhere', () => {
+  assert.equal(
+    namesMatch('SAIKUMAR RAMCHANDRA REDDY', 'REDDY SAI KUMAR RAMACHANDRA'),
+    true
+  )
+})
+
+test('keeps short words exact inside the joined-name fallback', () => {
+  assert.equal(namesMatch('RAHULDEV SHARMA', 'SHARMA RAHIL DEV'), false)
+})

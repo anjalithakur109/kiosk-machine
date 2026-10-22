@@ -82,3 +82,21 @@ test('apply-loan reuses the pending application without consulting collection ca
   assert.doesNotMatch(evidenceQueries[0], /collection_cases/)
   assert.equal(executed.some((call) => /UPDATE loan_applications/.test(call.sql)), true)
 })
+
+// The reuse SELECT and the disburse guards live inside large route closures, so these pin the
+// behaviour in the source: a customer returns to the journey they already signed, and a retired
+// duplicate can never pay out.
+const routeSource = require('node:fs').readFileSync(require('node:path').join(__dirname, '../routes/loanRoutes.js'), 'utf8')
+
+test('reuse prefers the signed, most advanced journey and skips retired ones', () => {
+  const reuse = routeSource.slice(routeSource.indexOf('const findReusableLeadJourney'), routeSource.indexOf("app.get('/api/repayments'"))
+  assert.match(reuse, /COALESCE\(lj\.last_error_code, ''\) <> 'SUPERSEDED'/)
+  assert.match(reuse, /ORDER BY \(lj\.borrower_signature_signed_at IS NOT NULL\) DESC,\s+FIELD\(lj\.stage[^)]*\) DESC,\s+lj\.created_at DESC/)
+})
+
+test('disburse refuses a retired loan and a second loan while one is running', () => {
+  const disburse = routeSource.slice(routeSource.indexOf("code: 'LOAN_SUPERSEDED'") - 400, routeSource.indexOf("code: 'ACTIVE_LOAN_EXISTS'") + 200)
+  assert.match(disburse, /last_error_code \|\| ''\)\.trim\(\)\.toUpperCase\(\) === 'SUPERSEDED'/)
+  assert.match(disburse, /findActiveLoan\(\{ userId/)
+  assert.match(disburse, /runningLoan\.loan_id \|\| ''\) !== String\(loanId\)/)
+})

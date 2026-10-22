@@ -2197,6 +2197,7 @@ function registerLoanRoutes(app, deps) {
          AND lj.stage IN ('EMAIL_AADHAAR_VERIFIED', 'SUMMARY_CONFIRMED', 'DISBURSEMENT_READY')
          AND lj.disbursed_at IS NULL
          AND lj.closed_at IS NULL
+         AND COALESCE(lj.last_error_code, '') <> 'SUPERSEDED'
          AND UPPER(COALESCE(lj.payment_status, '')) NOT IN ('PAID', 'OVERPAID', 'CLOSED')
          AND NOT EXISTS (
            SELECT 1
@@ -2211,7 +2212,11 @@ function registerLoanRoutes(app, deps) {
            WHERE la.loan_id = lj.loan_id
              AND UPPER(COALESCE(la.application_status, '')) = 'DISBURSED'
          )
-       ORDER BY lj.created_at DESC, lj.id DESC
+       -- The journey furthest along wins (signed, then later stage), the newest only breaks ties, so
+       -- a customer returns to the loan they already signed instead of a fresher, emptier one.
+       ORDER BY (lj.borrower_signature_signed_at IS NOT NULL) DESC,
+                FIELD(lj.stage, 'EMAIL_AADHAAR_VERIFIED', 'SUMMARY_CONFIRMED', 'DISBURSEMENT_READY') DESC,
+                lj.created_at DESC, lj.id DESC
        LIMIT 1`,
       params
     )
@@ -4336,7 +4341,8 @@ function registerLoanRoutes(app, deps) {
 
       const loanRows = await db.query(
         `SELECT loan_id, user_id, mobile_number, email, customer_name, stage, disbursed_at,
-                sanctioned_amount, final_disbursement, account_last4, ifsc_code, kyc_review_status
+                sanctioned_amount, final_disbursement, account_last4, ifsc_code, kyc_review_status,
+                last_error_code
          FROM loan_journeys
          WHERE loan_id = ?
          LIMIT 1`,
@@ -4368,6 +4374,23 @@ function registerLoanRoutes(app, deps) {
         return res.status(409).json({
           success: false,
           message: 'Loan is not ready for disbursement yet. Complete the journey first.'
+        })
+      }
+      // A duplicate journey that was retired in favour of another loan must never pay out, and a
+      // customer with a loan already running must not get a second one through a stale loan ID.
+      if (String(loan.last_error_code || '').trim().toUpperCase() === 'SUPERSEDED') {
+        return res.status(409).json({
+          success: false,
+          code: 'LOAN_SUPERSEDED',
+          message: 'This loan was replaced by another application. Please reload and continue with your current loan.'
+        })
+      }
+      const runningLoan = await findActiveLoan({ userId: Number.isFinite(Number(loan.user_id)) ? Number(loan.user_id) : null })
+      if (runningLoan && String(runningLoan.loan_id || '') !== String(loanId)) {
+        return res.status(409).json({
+          success: false,
+          code: 'ACTIVE_LOAN_EXISTS',
+          message: 'You already have a running loan. Please clear your current loan first before taking a new one.'
         })
       }
       const kycReviewStatus = String(loan.kyc_review_status || '').trim().toUpperCase()

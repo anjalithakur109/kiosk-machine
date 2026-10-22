@@ -2119,6 +2119,8 @@ function registerLoanRoutes(app, deps) {
     }
   }
 
+  // Same rule as findReusableLeadJourney: only the loan's own records say whether money went out.
+  // A collection case is not evidence (see the note above that helper).
   const hasDisbursalEvidenceForLoan = async (loanId) => {
     const normalizedLoanId = String(loanId || '').trim()
     if (!normalizedLoanId) return false
@@ -2142,28 +2144,28 @@ function registerLoanRoutes(app, deps) {
          ) AS has_application_disbursed,
          EXISTS(
            SELECT 1
-           FROM collection_cases cc
-           WHERE cc.loan_id = ?
-             AND UPPER(COALESCE(cc.status, '')) IN ('DISBURSED', 'OPEN', 'ACTIVE', 'RESOLVED', 'CLOSED')
-         ) AS has_collection_case,
-         EXISTS(
-           SELECT 1
            FROM loan_ledger_entries lle
            WHERE lle.loan_id = ?
              AND UPPER(COALESCE(lle.entry_type, '')) = 'DISBURSAL'
              AND UPPER(COALESCE(lle.status, '')) = 'SUCCESS'
          ) AS has_ledger_disbursal`,
-      [normalizedLoanId, normalizedLoanId, normalizedLoanId, normalizedLoanId]
+      [normalizedLoanId, normalizedLoanId, normalizedLoanId]
     )
     const evidence = rows[0] || {}
     return [
       Number(evidence.has_journey_disbursed || 0) > 0,
       Number(evidence.has_application_disbursed || 0) > 0,
-      Number(evidence.has_collection_case || 0) > 0,
       Number(evidence.has_ledger_disbursal || 0) > 0
     ].some(Boolean)
   }
 
+  // A customer keeps one loan ID from the moment it is created until that loan is closed: the
+  // pending journey is reused on every return visit, and a fresh ID is minted only once the previous
+  // loan is disbursed and paid off (or rejected). Whether a loan went live is read from the loan's own
+  // records (journey stage / disbursed_at, a successful DISBURSAL ledger entry, a DISBURSED
+  // application). A collection_cases row is deliberately not treated as proof: cases get opened on
+  // never-disbursed journeys (an older backend copy did that to 15 pending loans on 22 Oct 2026), and
+  // every login then produced a new loan ID for the same customer.
   const findReusableLeadJourney = async ({ userId = null, mobile = '', panNumber = '' } = {}) => {
     const conditions = []
     const params = []
@@ -2193,6 +2195,7 @@ function registerLoanRoutes(app, deps) {
        FROM loan_journeys lj
        WHERE (${conditions.join(' OR ')})
          AND lj.stage IN ('EMAIL_AADHAAR_VERIFIED', 'SUMMARY_CONFIRMED', 'DISBURSEMENT_READY')
+         AND lj.disbursed_at IS NULL
          AND lj.closed_at IS NULL
          AND UPPER(COALESCE(lj.payment_status, '')) NOT IN ('PAID', 'OVERPAID', 'CLOSED')
          AND NOT EXISTS (
@@ -2204,9 +2207,9 @@ function registerLoanRoutes(app, deps) {
          )
          AND NOT EXISTS (
            SELECT 1
-           FROM collection_cases cc
-           WHERE cc.loan_id = lj.loan_id
-             AND UPPER(COALESCE(cc.status, '')) IN ('DISBURSED', 'OPEN', 'ACTIVE', 'RESOLVED', 'CLOSED')
+           FROM loan_applications la
+           WHERE la.loan_id = lj.loan_id
+             AND UPPER(COALESCE(la.application_status, '')) = 'DISBURSED'
          )
        ORDER BY lj.created_at DESC, lj.id DESC
        LIMIT 1`,

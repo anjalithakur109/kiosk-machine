@@ -696,6 +696,30 @@ function createLoanLedgerService({
     }
   }
 
+  // Nothing is owed on a loan that was never disbursed and never paid, so a collection case on it is
+  // a stray. It is parked the way a pre-disbursal case with a snapshot already is (WAITING_ON_CUSTOMER,
+  // LEAD bucket, nothing outstanding) rather than deleted, and a reviewer's terminal status is kept.
+  // The 15-minute sweep covers every loan that has a case, so a stray is parked within one pass.
+  const parkStrayCollectionCase = async (loanId) => {
+    const result = await db.execute(
+      `UPDATE collection_cases
+       SET status = 'WAITING_ON_CUSTOMER',
+           bucket_code = 'LEAD',
+           days_past_due = 0,
+           total_outstanding = 0,
+           principal_outstanding = 0,
+           interest_outstanding = 0,
+           charges_outstanding = 0,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE loan_id = ?
+         AND UPPER(COALESCE(status, '')) NOT IN ('WAITING_ON_CUSTOMER', 'DISCOUNT', 'CLOSED', 'RESOLVED', 'WAIVED', 'SETTLEMENT', 'SETTLED', 'WRITEOFF', 'WRITE_OFF')`,
+      [loanId]
+    )
+    if (Number(result?.affectedRows || 0) > 0) {
+      console.warn('[loan-ledger] parked a collection case on a loan that was never disbursed', { loanId })
+    }
+  }
+
   const syncLoanOperationalState = async (loanId) => {
     const normalizedLoanId = String(loanId || '').trim()
     if (!normalizedLoanId) return null
@@ -710,6 +734,7 @@ function createLoanLedgerService({
               lj.payment_status AS existing_payment_status,
               lj.last_payment_at AS existing_last_payment_at,
               lj.closed_at AS existing_closed_at,
+              la.application_status,
               la.interest_rate
        FROM loan_journeys lj
        LEFT JOIN loan_applications la ON la.loan_id = lj.loan_id
@@ -782,10 +807,14 @@ function createLoanLedgerService({
       || disbursalMetadata.finalDisbursement
     )
     const hasSuccessfulDisbursal = disbursalAmountFromLedger > 0
+    // Money left the company only if the loan's own records say so. A collection snapshot or case
+    // is not proof: cases get opened on pending journeys (an older backend copy did that to 15
+    // never-disbursed loans on 22 Oct 2026), and counting them here turned those leads into
+    // "disbursed" loans with an outstanding balance. Same rule as the customer-app's loan ID reuse.
     const isDisbursedLoan = loanStage === 'DISBURSED'
       || Boolean(loan.disbursed_at)
       || hasSuccessfulDisbursal
-      || Boolean(ledgerSnapshot?.latestCollection)
+      || String(loan.application_status || '').trim().toUpperCase() === 'DISBURSED'
     const shouldMaintainCollectionCase = Boolean(ledgerSnapshot?.latestCollection)
       || isDisbursedLoan
       || totalPaid > 0
@@ -1033,6 +1062,8 @@ function createLoanLedgerService({
           ]
         )
       }
+    } else {
+      await parkStrayCollectionCase(normalizedLoanId)
     }
 
     await rebuildPaymentAllocationsForLoan(normalizedLoanId)

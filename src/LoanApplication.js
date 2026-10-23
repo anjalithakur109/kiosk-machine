@@ -1585,6 +1585,7 @@ function LoanApplication() {
         });
     }, [savedBankSuggestion]);
     const [bankVerificationCompleted, setBankVerificationCompleted] = useState(false);
+    const [bankReviewPending, setBankReviewPending] = useState({ isPending: false, message: '', accountHolderName: '', panHolderName: '' });
     const [moneyOneConfig] = useState(DEFAULT_MONEYONE_CONFIG);
     const [moneyOneState, setMoneyOneState] = useState(DEFAULT_MONEYONE_STATE);
     const [isProgressHydrated, setIsProgressHydrated] = useState(false);
@@ -5228,9 +5229,22 @@ function LoanApplication() {
             });
             const data = await response.json();
             if (!response.ok || !data.success) {
+                if (data.requiresCrmApproval || data.reviewStatus === 'PENDING') {
+                    setBankReviewPending({
+                        isPending: true,
+                        message: data.message || "Your bank account verification is under review by our admin team.",
+                        accountHolderName: data.accountHolderName || '',
+                        panHolderName: data.panHolderName || ''
+                    });
+                    showPopup(data.message || "Bank account is pending CRM approval.", "info");
+                    return;
+                }
+                setBankReviewPending({ isPending: false, message: '', accountHolderName: '', panHolderName: '' });
                 showPopup(data.message || "Bank account verification failed. Please check account number and IFSC.", "error");
                 return;
             }
+
+            setBankReviewPending({ isPending: false, message: '', accountHolderName: '', panHolderName: '' });
 
             setSavedBankSuggestion({
                 accountNumber,
@@ -6938,6 +6952,7 @@ function LoanApplication() {
                                             setBankDetailsError('');
                                             setAccountNumberError('');
                                             setBankVerificationCompleted(false);
+                                            setBankReviewPending({ isPending: false, message: '', accountHolderName: '', panHolderName: '' });
                                             setBankDetails({ ...bankDetails, accountNumber: e.target.value.replace(/\D/g, '').slice(0, 20) });
                                         }}
                                         onFocus={() => {
@@ -6978,6 +6993,7 @@ function LoanApplication() {
                                             setBankDetailsError('');
                                             setIfscCodeError('');
                                             setBankVerificationCompleted(false);
+                                            setBankReviewPending({ isPending: false, message: '', accountHolderName: '', panHolderName: '' });
                                             setBankDetails({ ...bankDetails, ifscCode: e.target.value.toUpperCase().slice(0, 11) });
                                         }}
                                         onFocus={() => {
@@ -7009,6 +7025,32 @@ function LoanApplication() {
                             {bankDetailsError && (
                                 <div className="bank-validation-error">
                                     {bankDetailsError}
+                                </div>
+                            )}
+                            {bankReviewPending?.isPending && (
+                                <div style={{
+                                    marginBottom: '16px',
+                                    padding: '16px',
+                                    borderRadius: '12px',
+                                    background: '#fffbeb',
+                                    border: '1.5px solid #f59e0b',
+                                    color: '#92400e'
+                                }}>
+                                    <div style={{ fontWeight: '700', fontSize: '1rem', marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                        <span>⏳</span> Bank Account Under CRM Review
+                                    </div>
+                                    <div style={{ fontSize: '0.9rem', lineHeight: 1.5, marginBottom: '10px' }}>
+                                        {bankReviewPending.message || "Aapka bank account name verification ke liye submit ho gaya hai. CRM team se approval milte hi aap aage proceed kar payenge."}
+                                    </div>
+                                    {bankReviewPending.accountHolderName && bankReviewPending.panHolderName && (
+                                        <div style={{ fontSize: '0.84rem', color: '#b45309', marginBottom: '10px', background: '#fef3c7', padding: '8px 10px', borderRadius: '8px' }}>
+                                            <div><strong>Name on Bank:</strong> {bankReviewPending.accountHolderName}</div>
+                                            <div><strong>Name on PAN:</strong> {bankReviewPending.panHolderName}</div>
+                                        </div>
+                                    )}
+                                    <div style={{ fontSize: '0.82rem', color: '#78350f', fontWeight: '500' }}>
+                                        Please wait for CRM approval. Click below to check status.
+                                    </div>
                                 </div>
                             )}
                             <div className="form-group" style={{ marginTop: '-4px' }}>
@@ -7045,7 +7087,9 @@ function LoanApplication() {
                             </div>
                             <div className="details-action-row">
                                 <button type="button" className="secondary-btn" onClick={() => setStep(1)} style={{ flex: 0.35 }}>Back</button>
-                                <button type="submit" className="action-btn" style={{ flex: 1, marginTop: 0 }} disabled={!isAaDecisionReady || loading}>Verify Account & Continue →</button>
+                                <button type="submit" className="action-btn" style={{ flex: 1, marginTop: 0 }} disabled={!isAaDecisionReady || loading}>
+                                    {bankReviewPending?.isPending ? (loading ? 'Checking Approval...' : 'Check Approval Status 🔄') : 'Verify Account & Continue →'}
+                                </button>
                             </div>
                             <div style={{ marginTop: '12px', display: 'flex', justifyContent: 'flex-start' }}>
                                 <button type="button" className="secondary-btn dashboard-save-btn" onClick={handleBackToDashboard} style={{ color: '#000' }} disabled={isSavingProgress}>

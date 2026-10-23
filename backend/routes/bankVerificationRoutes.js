@@ -317,6 +317,66 @@ function registerBankVerificationRoutes(app, deps) {
       return res.status(400).json({ success: false, message: 'Valid 11-character IFSC code is required' })
     }
 
+    let existingApproval = null
+    try {
+      const approvalRows = await db.query(
+        `SELECT id, match_status, pan_holder_name, account_holder_name, reviewed_by, review_reason
+         FROM bank_account_approvals
+         WHERE (mobile_number = ? OR user_id = ?)
+           AND account_number = ?
+         ORDER BY id DESC LIMIT 1`,
+        [beneficiaryMobile, tokenUser?.id || null, beneficiaryAccount]
+      )
+      existingApproval = approvalRows[0] || null
+    } catch (approvalQueryError) {
+      console.error('[BANK_VERIFICATION] Existing approval query error:', approvalQueryError.message)
+    }
+
+    if (existingApproval?.match_status === 'APPROVED') {
+      const approvedMessage = 'Bank account verified and approved by admin in CRM.'
+      logBankVerificationEvent('verified_by_admin', {
+        mobile: beneficiaryMobile,
+        accountNumber: beneficiaryAccount,
+        ifscCode: beneficiaryIFSC,
+        reason: approvedMessage
+      })
+      await insertBankVerificationLog(req, {
+        mobileNumber: beneficiaryMobile,
+        beneficiaryName: resolvedBeneficiaryName,
+        accountLast4: beneficiaryAccount.slice(-4) || null,
+        ifscCode: beneficiaryIFSC || null,
+        requestPayload,
+        responsePayload: { approvedByAdmin: true, existingApproval },
+        verificationStatus: 'SUCCESS',
+        reason: approvedMessage,
+        providerReferenceId: null
+      })
+      return res.json({
+        success: true,
+        message: approvedMessage,
+        approvedByAdmin: true,
+        verification: { active: 'yes', reason: 'Admin Approved', approvedBy: existingApproval.reviewed_by }
+      })
+    }
+
+    if (existingApproval?.match_status === 'PENDING') {
+      return res.status(200).json({
+        success: false,
+        requiresCrmApproval: true,
+        reviewStatus: 'PENDING',
+        message: 'Your bank account verification is currently under review by our admin team.',
+        panHolderName: existingApproval.pan_holder_name || resolvedBeneficiaryName,
+        accountHolderName: existingApproval.account_holder_name || ''
+      })
+    }
+
+    if (existingApproval?.match_status === 'REJECTED') {
+      return res.status(400).json({
+        success: false,
+        message: 'Bank account verification was rejected by admin in CRM. Please use another salaried account.'
+      })
+    }
+
     const camsAccountValidation = await validateAccountAgainstCamsProfile({
       accountNumber: beneficiaryAccount,
       ifscCode: beneficiaryIFSC,
@@ -481,15 +541,46 @@ function registerBankVerificationRoutes(app, deps) {
       }
 
       if (!isPanNameMatchingAccountHolder(resolvedBeneficiaryName, accountHolderName)) {
-        const mismatchMessage = "PAN holder's name is not matching with the account holder name."
+        try {
+          await db.execute(
+            `INSERT INTO bank_account_approvals
+             (user_id, mobile_number, pan_number, account_number, account_last4, ifsc_code, pan_holder_name, account_holder_name, match_status, review_reason, notes)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', 'NAME_MISMATCH', ?)
+             ON DUPLICATE KEY UPDATE
+               user_id = COALESCE(VALUES(user_id), user_id),
+               pan_number = COALESCE(VALUES(pan_number), pan_number),
+               ifsc_code = VALUES(ifsc_code),
+               pan_holder_name = VALUES(pan_holder_name),
+               account_holder_name = VALUES(account_holder_name),
+               match_status = 'PENDING',
+               review_reason = 'NAME_MISMATCH',
+               notes = VALUES(notes),
+               updated_at = CURRENT_TIMESTAMP`,
+            [
+              tokenUser?.id || null,
+              beneficiaryMobile,
+              panNumber || null,
+              beneficiaryAccount,
+              beneficiaryAccount.slice(-4),
+              beneficiaryIFSC,
+              resolvedBeneficiaryName,
+              accountHolderName,
+              `Penny drop active. Name on PAN: ${resolvedBeneficiaryName}, Name on Bank: ${accountHolderName}`
+            ]
+          )
+        } catch (approvalInsertErr) {
+          console.error('[BANK_VERIFICATION] Failed to insert bank_account_approvals:', approvalInsertErr.message)
+        }
+
+        const mismatchMessage = `PAN holder name (${resolvedBeneficiaryName}) does not match account holder name (${accountHolderName}). Bank verification has been held for CRM review.`
         logBankVerificationDetails('pan_name_match_failure', {
           panHolderName: resolvedBeneficiaryName,
           requestedName: beneficiaryName || null,
           kycPanHolderName: kycPanHolderName || null,
           accountHolderName,
-          matchRule: 'all_words_min_two'
+          matchRule: 'held_for_crm_review'
         })
-        logBankVerificationEvent('failed', {
+        logBankVerificationEvent('under_review', {
           mobile: beneficiaryMobile,
           accountNumber: beneficiaryAccount,
           ifscCode: beneficiaryIFSC,
@@ -503,16 +594,47 @@ function registerBankVerificationRoutes(app, deps) {
           ifscCode: beneficiaryIFSC || null,
           requestPayload,
           responsePayload: data,
-          verificationStatus: 'FAILED',
+          verificationStatus: 'UNDER_REVIEW',
           reason: mismatchMessage,
           providerReferenceId: result.signzyReferenceId || null
         })
-        return res.status(400).json({
+        return res.status(200).json({
           success: false,
+          requiresCrmApproval: true,
+          reviewStatus: 'PENDING',
           message: mismatchMessage,
+          panHolderName: resolvedBeneficiaryName,
+          accountHolderName,
           verification: result
         })
       }
+
+      try {
+        await db.execute(
+          `INSERT INTO bank_account_approvals
+           (user_id, mobile_number, pan_number, account_number, account_last4, ifsc_code, pan_holder_name, account_holder_name, match_status, review_reason)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'APPROVED', 'AUTO_MATCH')
+           ON DUPLICATE KEY UPDATE
+             user_id = COALESCE(VALUES(user_id), user_id),
+             pan_number = COALESCE(VALUES(pan_number), pan_number),
+             ifsc_code = VALUES(ifsc_code),
+             pan_holder_name = VALUES(pan_holder_name),
+             account_holder_name = VALUES(account_holder_name),
+             match_status = 'APPROVED',
+             review_reason = 'AUTO_MATCH',
+             updated_at = CURRENT_TIMESTAMP`,
+          [
+            tokenUser?.id || null,
+            beneficiaryMobile,
+            panNumber || null,
+            beneficiaryAccount,
+            beneficiaryAccount.slice(-4),
+            beneficiaryIFSC,
+            resolvedBeneficiaryName,
+            accountHolderName
+          ]
+        )
+      } catch (_e) {}
 
       const finalMessage = 'Bank account verified successfully.'
 
@@ -849,7 +971,19 @@ function registerBankVerificationRoutes(app, deps) {
       const pennyDropResponseFields = buildPennyDropResponseFields(pennyDropResult)
       const pennyDropAccountActive = String(pennyDropResult.active || '').toLowerCase() === 'yes'
       const pennyDropHolderName = getProviderAccountHolderName(pennyDropResult)
-      const pennyDropNameMatched = Boolean(pennyDropHolderName) && isPanNameMatchingAccountHolder(beneficiaryName, pennyDropHolderName)
+      let isBankAccountApprovedByAdmin = false
+      try {
+        const approvalCheck = await db.query(
+          `SELECT match_status FROM bank_account_approvals
+           WHERE (mobile_number = ? OR user_id = ?) AND account_number = ?
+           ORDER BY id DESC LIMIT 1`,
+          [beneficiaryMobile, userId || null, beneficiaryAccount]
+        )
+        isBankAccountApprovedByAdmin = approvalCheck[0]?.match_status === 'APPROVED'
+      } catch (_e) {}
+      const pennyDropNameMatched = Boolean(pennyDropHolderName) && (
+        isPanNameMatchingAccountHolder(beneficiaryName, pennyDropHolderName) || isBankAccountApprovedByAdmin
+      )
       const pennyDropActive = pennyDropAccountActive && pennyDropNameMatched
       const finalMessage = pennyDropActive
         ? 'Penny drop completed successfully.'

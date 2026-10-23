@@ -570,6 +570,92 @@ function registerAdminRoutes(app, deps) {
     }
   })
 
+  // Bank verification name mismatch reviews held for admin clearance.
+  app.get('/api/admin/bank-reviews', async (req, res) => {
+    const status = String(req.query?.status || 'PENDING').trim().toUpperCase()
+    try {
+      const where = status === 'ALL' ? '1=1' : 'b.match_status = ?'
+      const params = status === 'ALL' ? [] : [status]
+      const rows = await db.query(
+        `SELECT b.id, b.user_id, b.mobile_number, b.pan_number, b.account_number, b.account_last4,
+                b.ifsc_code, b.pan_holder_name, b.account_holder_name, b.match_status, b.review_reason,
+                b.reviewed_by, b.reviewed_at, b.notes, b.created_at, b.updated_at,
+                u.full_name AS user_full_name
+         FROM bank_account_approvals b
+         LEFT JOIN users u ON u.id = b.user_id
+         WHERE ${where}
+         ORDER BY b.created_at DESC
+         LIMIT 200`,
+        params
+      )
+      return res.json({ success: true, reviews: rows })
+    } catch (error) {
+      console.error('Bank review list error:', error.message)
+      return res.status(500).json({ success: false, message: 'Unable to load bank reviews' })
+    }
+  })
+
+  app.post('/api/admin/bank-reviews/:id/decision', async (req, res) => {
+    const reviewId = Number(req.params.id)
+    const decision = String(req.body?.decision || '').trim().toUpperCase()
+    const note = String(req.body?.note || '').trim().slice(0, 500)
+    const reviewer = req.adminAuth?.username || 'admin'
+    if (String(req.adminAuth?.role || '').toUpperCase() === 'VIEW_ONLY') {
+      return res.status(403).json({ success: false, message: 'View-only admins cannot decide bank reviews' })
+    }
+    if (!['APPROVED', 'REJECTED'].includes(decision)) {
+      return res.status(400).json({ success: false, message: 'decision must be APPROVED or REJECTED' })
+    }
+    try {
+      const rows = await db.query(
+        'SELECT * FROM bank_account_approvals WHERE id = ? LIMIT 1',
+        [reviewId]
+      )
+      const before = rows[0] || null
+      if (!before) return res.status(404).json({ success: false, message: 'Bank review not found' })
+
+      await db.execute(
+        `UPDATE bank_account_approvals
+         SET match_status = ?, reviewed_by = ?, reviewed_at = NOW(), notes = ?
+         WHERE id = ?`,
+        [decision, reviewer, note || before.notes, reviewId]
+      )
+      await logAudit(req, reviewer, null, `BANK_REVIEW_${decision}`, { reviewId, note, mobile: before.mobile_number, accountLast4: before.account_last4 }, before, {
+        id: reviewId,
+        match_status: decision,
+        reviewed_by: reviewer
+      })
+      return res.json({ success: true, id: reviewId, matchStatus: decision })
+    } catch (error) {
+      console.error('Bank review decision error:', error.message)
+      return res.status(500).json({ success: false, message: 'Unable to save bank review decision' })
+    }
+  })
+
+  app.post('/api/admin/client/:id/approve-bank', async (req, res) => {
+    const clientId = Number(req.params.id)
+    const reviewer = req.adminAuth?.username || 'admin'
+    const note = String(req.body?.note || 'Approved via CRM Client Details').trim()
+    if (String(req.adminAuth?.role || '').toUpperCase() === 'VIEW_ONLY') {
+      return res.status(403).json({ success: false, message: 'View-only admins cannot approve bank accounts' })
+    }
+    try {
+      const users = await db.query('SELECT id, mobile_number FROM users WHERE id = ? LIMIT 1', [clientId])
+      if (!users.length) return res.status(404).json({ success: false, message: 'Client not found' })
+      const mobile = users[0].mobile_number
+      await db.execute(
+        `UPDATE bank_account_approvals
+         SET match_status = 'APPROVED', reviewed_by = ?, reviewed_at = NOW(), notes = ?
+         WHERE (user_id = ? OR mobile_number = ?) AND match_status = 'PENDING'`,
+        [reviewer, note, clientId, mobile]
+      )
+      await logAudit(req, reviewer, null, 'CLIENT_BANK_APPROVE', { clientId, mobile, note }, null, { status: 'APPROVED' })
+      return res.json({ success: true, message: 'Bank account approved successfully for client' })
+    } catch (error) {
+      return res.status(500).json({ success: false, message: error.message })
+    }
+  })
+
   app.post('/api/admin/approval/request', async (req, res) => {
     const { action, targetAdminId, requestedBy, secondApprover } = req.body
     if (!action || !requestedBy || !secondApprover) {
@@ -1302,6 +1388,15 @@ function registerAdminRoutes(app, deps) {
          LIMIT 20`,
         [clientId]
       )
+      const bankApprovals = await db.query(
+        `SELECT id, account_number, account_last4, ifsc_code, pan_holder_name, account_holder_name, match_status, review_reason, reviewed_by, reviewed_at, created_at, notes
+         FROM bank_account_approvals
+         WHERE user_id = ? OR mobile_number = ?
+         ORDER BY id DESC
+         LIMIT 10`,
+        [clientId, user.mobile_number || '']
+      ).catch(() => [])
+
       res.json({
         success: true,
         details: {
@@ -1309,7 +1404,8 @@ function registerAdminRoutes(app, deps) {
           pan: panDetails[0] || null,
           applications: normalizedApplications.current,
           application_history: normalizedApplications.history,
-          documents: docs
+          documents: docs,
+          bank_approvals: bankApprovals
         }
       })
     } catch (err) {

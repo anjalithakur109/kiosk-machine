@@ -656,6 +656,134 @@ function registerAdminRoutes(app, deps) {
     }
   })
 
+  app.post('/api/admin/client/:id/approve-identity', async (req, res) => {
+    const clientId = Number(req.params.id)
+    const reviewer = req.adminAuth?.username || 'admin'
+    const note = String(req.body?.note || 'Approved PAN-Aadhaar name mismatch via CRM').trim()
+    const decision = String(req.body?.decision || 'APPROVED').toUpperCase()
+    if (String(req.adminAuth?.role || '').toUpperCase() === 'VIEW_ONLY') {
+      return res.status(403).json({ success: false, message: 'View-only admins cannot approve identity mismatch' })
+    }
+    if (!['APPROVED', 'REJECTED'].includes(decision)) {
+      return res.status(400).json({ success: false, message: 'Decision must be APPROVED or REJECTED' })
+    }
+    try {
+      const users = await db.query('SELECT id, full_name, mobile_number, pan_number FROM users WHERE id = ? LIMIT 1', [clientId])
+      if (!users.length) return res.status(404).json({ success: false, message: 'Client not found' })
+      const mobile = users[0].mobile_number
+      const normalizedMobile = String(mobile || '').replace(/\D/g, '').slice(-10)
+
+      const panRows = await db.query(
+        `SELECT fullname, pan FROM pan_details
+         WHERE user_id = ? OR mobile_number = ? OR (RIGHT(REGEXP_REPLACE(mobile_number, '[^0-9]', ''), 10) = ?)
+         ORDER BY id DESC LIMIT 1`,
+        [clientId, mobile, normalizedMobile]
+      )
+      const aadhaarRows = await db.query(
+        `SELECT name FROM e_aadhaar_verifications
+         WHERE user_id = ? OR mobile_number = ? OR (RIGHT(REGEXP_REPLACE(mobile_number, '[^0-9]', ''), 10) = ?)
+         ORDER BY id DESC LIMIT 1`,
+        [clientId, mobile, normalizedMobile]
+      )
+
+      const panName = panRows[0]?.fullname || users[0].full_name || ''
+      const panNumber = panRows[0]?.pan || users[0].pan_number || ''
+      const aadhaarName = aadhaarRows[0]?.name || ''
+
+      const existing = await db.query(
+        `SELECT * FROM identity_approvals
+         WHERE user_id = ? OR mobile_number = ? OR (RIGHT(REGEXP_REPLACE(mobile_number, '[^0-9]', ''), 10) = ?)
+         ORDER BY id DESC LIMIT 1`,
+        [clientId, mobile, normalizedMobile]
+      )
+
+      if (existing && existing.length > 0) {
+        await db.execute(
+          `UPDATE identity_approvals
+           SET match_status = ?, reviewed_by = ?, reviewed_at = NOW(), notes = ?,
+               pan_holder_name = COALESCE(NULLIF(?, ''), pan_holder_name),
+               aadhaar_name = COALESCE(NULLIF(?, ''), aadhaar_name)
+           WHERE id = ?`,
+          [decision, reviewer, note, panName, aadhaarName, existing[0].id]
+        )
+      } else {
+        await db.execute(
+          `INSERT INTO identity_approvals
+           (user_id, mobile_number, pan_number, pan_holder_name, aadhaar_name, match_status, review_reason, reviewed_by, reviewed_at, notes)
+           VALUES (?, ?, ?, ?, ?, ?, 'NAME_MISMATCH', ?, NOW(), ?)`,
+          [clientId, mobile, panNumber, panName, aadhaarName, decision, reviewer, note]
+        )
+      }
+
+      const updatedRows = await db.query(
+        `SELECT * FROM identity_approvals
+         WHERE user_id = ? OR mobile_number = ? OR (RIGHT(REGEXP_REPLACE(mobile_number, '[^0-9]', ''), 10) = ?)
+         ORDER BY id DESC`,
+        [clientId, mobile, normalizedMobile]
+      )
+
+      await logAudit(req, reviewer, null, 'CLIENT_IDENTITY_APPROVE', { clientId, mobile, decision, note }, null, { status: decision })
+      return res.json({
+        success: true,
+        message: `Identity ${decision.toLowerCase()} successfully for client`,
+        identityApprovals: updatedRows
+      })
+    } catch (error) {
+      console.error('[approve-identity] error:', error)
+      return res.status(500).json({ success: false, message: error.message })
+    }
+  })
+
+  app.get('/api/admin/client/:id/identity-approvals', async (req, res) => {
+    const clientId = Number(req.params.id)
+    try {
+      const users = await db.query('SELECT mobile_number FROM users WHERE id = ? LIMIT 1', [clientId])
+      const mobile = users[0]?.mobile_number || ''
+      const normalizedMobile = String(mobile || '').replace(/\D/g, '').slice(-10)
+      const rows = await db.query(
+        `SELECT * FROM identity_approvals
+         WHERE user_id = ? OR mobile_number = ? OR (RIGHT(REGEXP_REPLACE(mobile_number, '[^0-9]', ''), 10) = ?)
+         ORDER BY id DESC`,
+        [clientId, mobile, normalizedMobile]
+      )
+      return res.json({ success: true, identityApprovals: rows })
+    } catch (error) {
+      return res.status(500).json({ success: false, message: error.message })
+    }
+  })
+
+  app.get('/api/identity-approval-status', async (req, res) => {
+    const mobile = String(req.query?.mobile || '').trim()
+    const userId = Number(req.query?.userId || 0)
+    const normalizedMobile = String(mobile || '').replace(/\D/g, '').slice(-10)
+
+    if (!normalizedMobile && (!userId || userId <= 0)) {
+      return res.status(400).json({ success: false, message: 'mobile or userId is required' })
+    }
+
+    try {
+      const rows = await db.query(
+        `SELECT * FROM identity_approvals
+         WHERE (user_id = ? AND ? > 0)
+            OR mobile_number = ?
+            OR (RIGHT(REGEXP_REPLACE(mobile_number, '[^0-9]', ''), 10) = ? AND ? != '')
+         ORDER BY id DESC LIMIT 1`,
+        [userId, userId, mobile, normalizedMobile, normalizedMobile]
+      )
+
+      const latest = rows[0] || null
+      const isApproved = latest?.match_status === 'APPROVED'
+
+      return res.json({
+        success: true,
+        isApproved,
+        approval: latest
+      })
+    } catch (error) {
+      return res.status(500).json({ success: false, message: error.message })
+    }
+  })
+
   app.post('/api/admin/approval/request', async (req, res) => {
     const { action, targetAdminId, requestedBy, secondApprover } = req.body
     if (!action || !requestedBy || !secondApprover) {
@@ -1397,6 +1525,15 @@ function registerAdminRoutes(app, deps) {
         [clientId, user.mobile_number || '']
       ).catch(() => [])
 
+      const identityApprovals = await db.query(
+        `SELECT id, pan_number, pan_holder_name, aadhaar_name, match_status, review_reason, reviewed_by, reviewed_at, created_at, notes
+         FROM identity_approvals
+         WHERE user_id = ? OR mobile_number = ?
+         ORDER BY id DESC
+         LIMIT 10`,
+        [clientId, user.mobile_number || '']
+      ).catch(() => [])
+
       res.json({
         success: true,
         details: {
@@ -1405,7 +1542,8 @@ function registerAdminRoutes(app, deps) {
           applications: normalizedApplications.current,
           application_history: normalizedApplications.history,
           documents: docs,
-          bank_approvals: bankApprovals
+          bank_approvals: bankApprovals,
+          identity_approvals: identityApprovals
         }
       })
     } catch (err) {

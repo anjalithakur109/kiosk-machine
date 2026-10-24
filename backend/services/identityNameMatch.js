@@ -113,9 +113,14 @@ const namesMatch = (left, right) => {
   )
   if (!leftWords.length || !rightWords.length) return false
   if (leftWords.join('') === rightWords.join('')) return true
-  const [shorter, longer] = leftWords.length <= rightWords.length ? [leftWords, rightWords] : [rightWords, leftWords]
+  const leftFullCount = leftWords.filter((w) => w.length > 1).length
+  const rightFullCount = rightWords.filter((w) => w.length > 1).length
+  const isLeftShorter = leftWords.length < rightWords.length
+    || (leftWords.length === rightWords.length && leftFullCount <= rightFullCount)
+  const [shorter, longer] = isLeftShorter ? [leftWords, rightWords] : [rightWords, leftWords]
   const pool = [...longer]
   let fullWordMatches = 0
+  let initialMatches = 0
   for (const word of shorter) {
     let index = pool.indexOf(word)
     if (index < 0) index = pool.findIndex((candidate) => isSpellingVariant(word, candidate))
@@ -125,6 +130,7 @@ const namesMatch = (left, right) => {
       index = pool.findIndex((candidate) => (
         word.length === 1 ? candidate.startsWith(word) : (candidate.length === 1 && word.startsWith(candidate))
       ))
+      if (index >= 0) initialMatches += 1
     }
     if (index < 0) {
       return joinedWordsMatch()
@@ -132,6 +138,7 @@ const namesMatch = (left, right) => {
     pool.splice(index, 1)
   }
   if (fullWordMatches >= Math.min(2, shorter.length)) return true
+  if (fullWordMatches >= 1 && (fullWordMatches + initialMatches) === shorter.length) return true
   return joinedWordsMatch()
 }
 

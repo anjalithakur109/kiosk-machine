@@ -2930,11 +2930,30 @@ function registerLoanRoutes(app, deps) {
         })
       }
       if (!namesMatch(aadhaarBorrowerName, expectedBorrowerName)) {
-        console.warn('[LOAN_INITIATE] Aadhaar/PAN name mismatch', { userId: userIdentity?.id, aadhaarBorrowerName, expectedBorrowerName })
-        return res.status(409).json({
-          success: false,
-          message: 'Verified Aadhaar details do not match this account holder. Please use the correct Aadhaar for this account.'
-        })
+        let isIdentityApproved = false
+        try {
+          const targetMobile = userIdentity?.mobile_number || mobile
+          const normalizedTargetMobile = normalizeMobileForComparison(targetMobile)
+          const approvalRows = await db.query(
+            `SELECT match_status FROM identity_approvals
+             WHERE (user_id = ? OR mobile_number = ? OR (RIGHT(REGEXP_REPLACE(mobile_number, '[^0-9]', ''), 10) = ?))
+               AND match_status = 'APPROVED'
+             ORDER BY id DESC LIMIT 1`,
+            [userIdentity?.id ?? userId, targetMobile, normalizedTargetMobile]
+          )
+          isIdentityApproved = approvalRows[0]?.match_status === 'APPROVED'
+        } catch (approvalErr) {
+          console.error('[LOAN_INITIATE] Error checking identity approval:', approvalErr.message)
+        }
+
+        if (!isIdentityApproved) {
+          console.warn('[LOAN_INITIATE] Aadhaar/PAN name mismatch', { userId: userIdentity?.id, aadhaarBorrowerName, expectedBorrowerName })
+          return res.status(409).json({
+            success: false,
+            message: 'Verified Aadhaar details do not match this account holder. Please use the correct Aadhaar for this account.'
+          })
+        }
+        console.log('[LOAN_INITIATE] Aadhaar/PAN name mismatch permitted via CRM identity approval', { userId: userIdentity?.id, aadhaarBorrowerName, expectedBorrowerName })
       }
       const aadhaarIdentity = await checkAadhaarIdentity(db, {
         userId: userIdentity?.id ?? userId,

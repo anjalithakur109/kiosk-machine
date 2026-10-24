@@ -5826,13 +5826,52 @@ function LoanApplication() {
             return;
         }
 
-        if (
-            expectedBorrowerName &&
-            verifiedAadhaarName &&
-            normalizeIdentityName(expectedBorrowerName) !== normalizeIdentityName(verifiedAadhaarName)
-        ) {
-            showPopup("Verified Aadhaar name does not match this account holder. Please use the correct Aadhaar for this account.", "error");
-            return;
+        if (expectedBorrowerName && verifiedAadhaarName) {
+            const isNameMatching = (a, b) => {
+                if (!a || !b) return false;
+                if (normalizeIdentityName(a) === normalizeIdentityName(b)) return true;
+                const tokenize = (v) => String(v || '').toUpperCase().replace(/[^A-Z\s]/g, ' ').split(/\s+/).filter(Boolean);
+                const aTokens = tokenize(a);
+                const bTokens = tokenize(b);
+                if (!aTokens.length || !bTokens.length) return false;
+                const aFull = aTokens.filter(t => t.length > 1).length;
+                const bFull = bTokens.filter(t => t.length > 1).length;
+                const [shorter, longer] = (aTokens.length < bTokens.length || (aTokens.length === bTokens.length && aFull <= bFull)) ? [aTokens, bTokens] : [bTokens, aTokens];
+                const pool = [...longer];
+                let fullMatches = 0;
+                let initialMatches = 0;
+                for (const word of shorter) {
+                    let idx = pool.indexOf(word);
+                    if (idx >= 0) {
+                        fullMatches += 1;
+                    } else {
+                        idx = pool.findIndex(cand => word.length === 1 ? cand.startsWith(word) : (cand.length === 1 && word.startsWith(cand)));
+                        if (idx >= 0) initialMatches += 1;
+                    }
+                    if (idx < 0) return false;
+                    pool.splice(idx, 1);
+                }
+                return (fullMatches >= Math.min(2, shorter.length)) || (fullMatches >= 1 && (fullMatches + initialMatches) === shorter.length);
+            };
+
+            if (!isNameMatching(expectedBorrowerName, verifiedAadhaarName)) {
+                let isIdentityApproved = false;
+                try {
+                    const apiBase = getApiBaseUrl();
+                    const checkMobile = storedUser.mobile_number || storedUser.mobile || storedUserSnapshotMobile || fetchedData?.mobile || '';
+                    const checkUserId = storedUser.id || '';
+                    const checkRes = await fetch(`${apiBase}/api/identity-approval-status?mobile=${encodeURIComponent(checkMobile)}&userId=${encodeURIComponent(checkUserId)}`);
+                    const checkData = await checkRes.json();
+                    isIdentityApproved = Boolean(checkData?.success && checkData?.isApproved);
+                } catch (err) {
+                    console.warn('Failed to check identity approval status:', err);
+                }
+
+                if (!isIdentityApproved) {
+                    showPopup("Verified Aadhaar name does not match this account holder. If approved by CRM, please try again or contact support.", "error");
+                    return;
+                }
+            }
         }
         setStep(5);
     };

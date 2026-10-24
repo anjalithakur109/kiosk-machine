@@ -37,3 +37,9 @@ test('matches a reordered name whose joined word comes with a one-letter spellin
 test('keeps short words exact inside the joined-name fallback', () => {
   assert.equal(namesMatch('RAHULDEV SHARMA', 'SHARMA RAHIL DEV'), false)
 })
+
+test('matches full name against name with initials on either document', () => {
+  assert.equal(namesMatch('PRAYAGARAJ KARIMBIL RAJAN', 'PRAYAGARAJ. K. R'), true)
+  assert.equal(namesMatch('PRAYAGARAJ. K. R', 'PRAYAGARAJ KARIMBIL RAJAN'), true)
+})
+

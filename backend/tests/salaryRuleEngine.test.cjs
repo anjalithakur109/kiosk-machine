@@ -138,6 +138,34 @@ test('a bonus month does not break the run and the figure is the median', () => 
   assert.equal(salary.monthlySalary, 40000)
 })
 
+test('fuzzy declared-employer matching keeps month-boundary salary credits separate and excludes a partial latest month', () => {
+  const experion = (ts, amount, suffix = 'SALARY') => txn(
+    ts,
+    amount,
+    `FT- 50200027819717 - EXPERION TECHNOLOGIES INDIA PVT LTD- ${suffix}`,
+    `EXPERION TECHNOLOGIES ${suffix}`,
+    { classification: 'SALARY', purpose: 'SALARY' }
+  )
+  const salary = analyzeAaSalaryTransactions([
+    experion('2026-10-16 10:00:00', 70800, ''),
+    experion('2026-09-30 10:00:00', 118360, 'SALARY SEPT 2026'),
+    experion('2026-08-31 10:00:00', 142987, 'SALARY AUGUST 2026'),
+    experion('2026-07-31 10:00:00', 119123, 'SALARY JULY 2026'),
+    experion('2026-06-30 10:00:00', 124647, 'SALARY JUNE 2026'),
+    experion('2026-05-31 10:00:00', 100484, 'SALARY MAY 2026')
+  ], {
+    referenceDate: '2026-10-24T00:00:00Z',
+    hintCompanyName: 'Experion Private Limited',
+    hintSalaryBracket: 'ABOVE_80K'
+  })
+
+  assert.equal(salary.salaryDetectionMode, 'AA_5M_EMPLOYER_MATCH')
+  assert.equal(salary.monthlySalary, 119123)
+  assert.equal(salary.matchedMonthCount, 5)
+  assert.equal(salary.latestSalaryAmount, 118360)
+  assert.match(salary.latestSalaryNarration, /SALARY SEPT 2026/)
+})
+
 test('a month far below the others ends the run', () => {
   const salary = analyzeAaSalaryTransactions(
     [neftEmployer('2026-10-03 10:00:00', 40000), neftEmployer('2026-09-03 10:00:00', 40000), neftEmployer('2026-08-03 10:00:00', 12000)],

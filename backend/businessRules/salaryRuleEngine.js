@@ -25,7 +25,9 @@ const MIN_SALARY_CREDIT_AMOUNT = 10000
 const MAX_SALARY_LOOKBACK_MONTHS = 6
 const SALARY_RECENCY_DAYS = 45
 const PAY_EVENT_MERGE_DAYS = 18
-const MIN_PAY_GAP_DAYS = 19
+// Payroll dates can shift at a month boundary (for example, 30 Sep followed by 16 Oct).
+// These are still separate monthly salary events, so accept the documented 15-day lower bound.
+const MIN_PAY_GAP_DAYS = 15
 const MAX_PAY_GAP_DAYS = 45
 const AMOUNT_TOLERANCE = 0.25
 const MIN_EVENTS_STRONG = 2
@@ -563,14 +565,21 @@ function classifyCredit(txn, context) {
 // ---------------------------------------------------------------------------------------------
 
 // Credits from one payer inside one pay cycle are one pay event (salary paid in two parts, weekly
-// wages, an arrear beside the regular credit). The cycle is anchored on the newest credit and takes
-// everything within PAY_EVENT_MERGE_DAYS before it.
+// wages, an arrear beside the regular credit). Do not merge across calendar months merely because
+// the dates are close: a normal month-end salary followed by an early/partial next-month credit
+// must remain two events for recurrence analysis.
 function buildPayEvents(credits = []) {
   const sorted = [...credits].sort((a, b) => b.transactionDate.getTime() - a.transactionDate.getTime())
   const events = []
   for (const credit of sorted) {
     const current = events[events.length - 1]
-    if (current && daysBetween(current.date, credit.transactionDate) <= PAY_EVENT_MERGE_DAYS) {
+    const gapDays = current ? daysBetween(current.date, credit.transactionDate) : null
+    const sameCalendarMonth = getUtcMonthKey(current?.date) === getUtcMonthKey(credit.transactionDate)
+    // Weekly wages can straddle a month end, so retain the short-gap merge in that case. A gap
+    // which is long enough to be a separate monthly event (15+ days) must not be collapsed just
+    // because it crosses the date boundary.
+    const crossesMonthWithinSamePayCycle = gapDays != null && gapDays < MIN_PAY_GAP_DAYS
+    if (current && (sameCalendarMonth || crossesMonthWithinSamePayCycle) && gapDays <= PAY_EVENT_MERGE_DAYS) {
       current.amount = Number((current.amount + credit.amount).toFixed(2))
       current.firstDate = credit.transactionDate
       current.credits.push(credit)

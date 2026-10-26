@@ -2063,17 +2063,24 @@ function registerLoanRoutes(app, deps) {
     const conditions = []
     const params = []
 
-    if (Number.isFinite(userId)) {
+    if (Number.isFinite(userId) && Number(userId) > 0) {
       conditions.push('lj.user_id = ?')
-      params.push(userId)
+      params.push(Number(userId))
     }
-    if (mobile) {
+    const cleanMobile = String(mobile || '').replace(/\D/g, '')
+    const mobile10 = cleanMobile.slice(-10)
+    if (mobile10 && mobile10.length === 10) {
+      conditions.push('(lj.mobile_number = ? OR RIGHT(REGEXP_REPLACE(lj.mobile_number, "[^0-9]", ""), 10) = ?)')
+      params.push(mobile10, mobile10)
+    } else if (mobile) {
       conditions.push('lj.mobile_number = ?')
       params.push(mobile)
     }
-    if (panNumber) {
-      conditions.push('lj.pan_number = ?')
-      params.push(panNumber)
+
+    const cleanPan = String(panNumber || '').trim().toUpperCase()
+    if (cleanPan) {
+      conditions.push('(lj.pan_number = ? OR UPPER(TRIM(lj.pan_number)) = ?)')
+      params.push(cleanPan, cleanPan)
     }
 
     if (!conditions.length) return null
@@ -2170,17 +2177,24 @@ function registerLoanRoutes(app, deps) {
     const conditions = []
     const params = []
 
-    if (Number.isFinite(userId)) {
+    if (Number.isFinite(userId) && Number(userId) > 0) {
       conditions.push('lj.user_id = ?')
-      params.push(userId)
+      params.push(Number(userId))
     }
-    if (mobile) {
+    const cleanMobile = String(mobile || '').replace(/\D/g, '')
+    const mobile10 = cleanMobile.slice(-10)
+    if (mobile10 && mobile10.length === 10) {
+      conditions.push('(lj.mobile_number = ? OR RIGHT(REGEXP_REPLACE(lj.mobile_number, "[^0-9]", ""), 10) = ?)')
+      params.push(mobile10, mobile10)
+    } else if (mobile) {
       conditions.push('lj.mobile_number = ?')
       params.push(mobile)
     }
-    if (panNumber) {
-      conditions.push('lj.pan_number = ?')
-      params.push(panNumber)
+
+    const cleanPan = String(panNumber || '').trim().toUpperCase()
+    if (cleanPan) {
+      conditions.push('(lj.pan_number = ? OR UPPER(TRIM(lj.pan_number)) = ?)')
+      params.push(cleanPan, cleanPan)
     }
 
     if (!conditions.length) return null
@@ -2194,7 +2208,7 @@ function registerLoanRoutes(app, deps) {
               lj.repayment_date, lj.bank_name, lj.account_last4, lj.ifsc_code, lj.sanction_letter_html
        FROM loan_journeys lj
        WHERE (${conditions.join(' OR ')})
-         AND lj.stage IN ('EMAIL_AADHAAR_VERIFIED', 'SUMMARY_CONFIRMED', 'DISBURSEMENT_READY')
+         AND UPPER(COALESCE(lj.stage, '')) <> 'DISBURSED'
          AND lj.disbursed_at IS NULL
          AND lj.closed_at IS NULL
          AND COALESCE(lj.last_error_code, '') <> 'SUPERSEDED'
@@ -2202,7 +2216,7 @@ function registerLoanRoutes(app, deps) {
          AND NOT EXISTS (
            SELECT 1
            FROM loan_ledger_entries lle
-           WHERE lle.loan_id = lj.loan_id
+           WHERE (lle.loan_id = lj.loan_id OR lle.reference_id = lj.loan_id)
              AND UPPER(COALESCE(lle.entry_type, '')) = 'DISBURSAL'
              AND UPPER(COALESCE(lle.status, '')) = 'SUCCESS'
          )
@@ -2215,7 +2229,7 @@ function registerLoanRoutes(app, deps) {
        -- The journey furthest along wins (signed, then later stage), the newest only breaks ties, so
        -- a customer returns to the loan they already signed instead of a fresher, emptier one.
        ORDER BY (lj.borrower_signature_signed_at IS NOT NULL) DESC,
-                FIELD(lj.stage, 'EMAIL_AADHAAR_VERIFIED', 'SUMMARY_CONFIRMED', 'DISBURSEMENT_READY') DESC,
+                FIELD(lj.stage, 'EMAIL_AADHAAR_VERIFIED', 'APPLICATION_CLEARED', 'SUMMARY_CONFIRMED', 'DISBURSEMENT_READY') DESC,
                 lj.created_at DESC, lj.id DESC
        LIMIT 1`,
       params
@@ -2787,10 +2801,16 @@ function registerLoanRoutes(app, deps) {
         })
       }
 
+      const effectiveUserId = Number.isFinite(userId) && Number(userId) > 0
+        ? Number(userId)
+        : (Number.isFinite(Number(userIdentity?.id)) ? Number(userIdentity.id) : null)
+      const effectiveMobile = mobile || userIdentity?.mobile_number || ''
+      const effectivePan = panNumber || userIdentity?.pan_number || ''
+
       const activeLoan = await findActiveLoan({
-        userId,
-        mobile,
-        panNumber
+        userId: effectiveUserId,
+        mobile: effectiveMobile,
+        panNumber: effectivePan
       })
       if (activeLoan) {
         return res.status(409).json({
@@ -2808,9 +2828,9 @@ function registerLoanRoutes(app, deps) {
       }
 
       const reusableJourney = await findReusableLeadJourney({
-        userId,
-        mobile,
-        panNumber
+        userId: effectiveUserId,
+        mobile: effectiveMobile,
+        panNumber: effectivePan
       })
       const loanId = reusableJourney?.loan_id || createLoanReferenceId()
 
@@ -3325,7 +3345,7 @@ function registerLoanRoutes(app, deps) {
         message: 'Loan ID created',
         loan: {
           loanId,
-          stage: 'EMAIL_AADHAAR_VERIFIED',
+          stage: reusableJourney?.stage || 'EMAIL_AADHAAR_VERIFIED',
           customerName: resolvedCustomerName,
           customerAddress: resolvedCustomerAddress,
           dateOfBirth: resolvedDateOfBirth,

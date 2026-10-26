@@ -100,3 +100,16 @@ test('disburse refuses a retired loan and a second loan while one is running', (
   assert.match(disburse, /findActiveLoan\(\{ userId/)
   assert.match(disburse, /runningLoan\.loan_id \|\| ''\) !== String\(loanId\)/)
 })
+
+test('reuse allows any undisbursed loan journey and excludes disbursed loans', () => {
+  const reuse = routeSource.slice(routeSource.indexOf('const findReusableLeadJourney'), routeSource.indexOf("app.get('/api/repayments'"))
+  assert.match(reuse, /UPPER\(COALESCE\(lj\.stage, ''\)\) <> 'DISBURSED'/)
+  assert.match(reuse, /lj\.disbursed_at IS NULL/)
+  assert.match(reuse, /lle\.loan_id = lj\.loan_id OR lle\.reference_id = lj\.loan_id/)
+})
+
+test('initiate passes resolved user identity into loan reuse and active loan check', () => {
+  const initiateSource = routeSource.slice(routeSource.indexOf("app.post('/api/loan-journey/initiate'"), routeSource.indexOf("loanId = reusableJourney?.loan_id || createLoanReferenceId()"))
+  assert.match(initiateSource, /findActiveLoan\(\{\s*userId: effectiveUserId,\s*mobile: effectiveMobile,\s*panNumber: effectivePan\s*\}\)/)
+  assert.match(initiateSource, /findReusableLeadJourney\(\{\s*userId: effectiveUserId,\s*mobile: effectiveMobile,\s*panNumber: effectivePan\s*\}\)/)
+})

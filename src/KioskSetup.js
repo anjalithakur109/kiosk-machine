@@ -49,12 +49,17 @@ const KioskSetup = () => {
                 localStorage.setItem('admin_role', data.role);
                 localStorage.setItem('admin_user', data.username);
 
-                // Trigger OTP send
-                await fetch(`${baseUrl}/api/send-otp`, {
+                // Trigger OTP send only after the admin credentials are valid.
+                const otpResponse = await fetch(`${baseUrl}/api/send-otp`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ mobile: data.mobile, purpose: 'login' })
                 });
+                const otpData = await otpResponse.json();
+                if (!otpResponse.ok || !otpData.success) {
+                    setError(otpData.message || 'Unable to send OTP. Please try again.');
+                    return;
+                }
                 setStep(2);
             } else {
                 setError(data.message || 'Login failed');
@@ -66,12 +71,33 @@ const KioskSetup = () => {
         }
     };
 
-    const handleVerifyOtp = (e) => {
+    const handleVerifyOtp = async (e) => {
         e.preventDefault();
-        if (setupData.otp.length === 4) {
-            setStep(3);
-        } else {
+        const otp = String(setupData.otp || '').trim();
+        if (!/^\d{4}$/.test(otp)) {
             setError('Please enter a valid 4-digit OTP');
+            return;
+        }
+
+        setLoading(true);
+        setError('');
+        try {
+            const baseUrl = getApiBaseUrl();
+            const response = await fetch(`${baseUrl}/api/verify-otp`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ mobile: setupData.mobile, otp, purpose: 'kiosk_setup' })
+            });
+            const data = await response.json();
+            if (!response.ok || !data.success) {
+                setError(data.message || 'OTP verification failed. Please try again.');
+                return;
+            }
+            setStep(3);
+        } catch (err) {
+            setError('Unable to verify OTP. Please check your connection and try again.');
+        } finally {
+            setLoading(false);
         }
     };
 
@@ -181,7 +207,7 @@ const KioskSetup = () => {
                                     className="setup-input"
                                     name="otp"
                                     value={setupData.otp}
-                                    onChange={handleInputChange}
+                                    onChange={(e) => setSetupData((prev) => ({ ...prev, otp: e.target.value.replace(/\D/g, '').slice(0, 4) }))}
                                     placeholder="1234"
                                     maxLength="4"
                                     style={{ textAlign: 'center', letterSpacing: '10px', fontSize: '2rem' }}

@@ -631,6 +631,67 @@ function registerAuthRoutes(app, deps) {
     }
   })
 
+  // Verifies a mobile OTP for flows that do not require the full customer-login
+  // journey (for example, the protected kiosk setup flow). Customer login keeps
+  // using /api/login because it additionally verifies PAN and creates a session.
+  app.post('/api/verify-otp', async (req, res) => {
+    const mobile = String(req.body?.mobile || '').trim()
+    const otp = String(req.body?.otp || '').trim()
+    const ip = getClientIp(req) || 'unknown'
+
+    if (!/^[6-9]\d{9}$/.test(mobile) || !/^\d{4}$/.test(otp)) {
+      return res.status(400).json({ success: false, message: 'A valid mobile number and 4-digit OTP are required.' })
+    }
+
+    const verifyOtpRateKey = `verify-otp:${ip}:${mobile}`
+    const verifyOtpRate = hitRateLimit(
+      verifyOtpRateKey,
+      getConfiguredRateLimitNumber('loginAttemptMax'),
+      getConfiguredRateLimitNumber('loginAttemptWindowMs')
+    )
+    if (verifyOtpRate.blocked) {
+      return res.status(429).json({ success: false, message: `Too many verification attempts. Retry in ${verifyOtpRate.retryAfterSec}s.` })
+    }
+
+    const verifyOtpLockKey = `verify-otp-lock:${ip}:${mobile}`
+    const verifyOtpLock = getLockState(verifyOtpLockKey)
+    if (verifyOtpLock.locked) {
+      return res.status(429).json({ success: false, message: `OTP verification temporarily locked. Retry in ${verifyOtpLock.retryAfterSec}s.` })
+    }
+
+    try {
+      const otpHasUsageCount = await hasOtpUsageCountColumn()
+      const sqlSearch = otpHasUsageCount
+        ? `SELECT id FROM otps WHERE mobile_number = ? AND otp_code = ? AND usage_count < 2 AND expires_at > NOW() ORDER BY created_at DESC LIMIT 1`
+        : `SELECT id FROM otps WHERE mobile_number = ? AND otp_code = ? AND is_used = FALSE AND expires_at > NOW() ORDER BY created_at DESC LIMIT 1`
+      const rows = await db.query(sqlSearch, [mobile, otp])
+
+      if (!rows.length) {
+        noteAuthFailure(
+          verifyOtpLockKey,
+          getConfiguredRateLimitNumber('authLockMaxFailures'),
+          getConfiguredRateLimitNumber('authLockWindowMs')
+        )
+        const lock = getLockState(verifyOtpLockKey)
+        if (lock.locked) {
+          return res.status(429).json({ success: false, message: `OTP verification temporarily locked. Retry in ${lock.retryAfterSec}s.` })
+        }
+        return res.status(401).json({ success: false, message: 'Invalid or expired OTP.' })
+      }
+
+      // This endpoint is a complete verification step, so consume the OTP and
+      // prevent it from being reused by another flow.
+      await db.execute('UPDATE otps SET is_used = TRUE WHERE id = ?', [rows[0].id])
+      clearAuthFailures(verifyOtpLockKey)
+      logOtpEvent('sms', 'verified', { mobile, ip, purpose: req.body?.purpose || 'unknown' })
+      return res.json({ success: true, message: 'OTP verified successfully.' })
+    } catch (error) {
+      console.error('OTP Verify Error:', error.message)
+      logOtpEvent('sms', 'verification_failed', { mobile, ip, reason: 'database_error' })
+      return res.status(500).json({ success: false, message: 'OTP verification failed. Please try again.' })
+    }
+  })
+
   app.post('/api/trouble-login', async (req, res) => {
     const email = String(req.body?.email || '').trim()
     const contactNo = String(req.body?.contactNo || '').trim()

@@ -2954,12 +2954,15 @@ function registerLoanRoutes(app, deps) {
         try {
           const targetMobile = userIdentity?.mobile_number || mobile
           const normalizedTargetMobile = normalizeMobileForComparison(targetMobile)
+          const targetUserId = Number(userIdentity?.id ?? userId ?? 0)
           const approvalRows = await db.query(
             `SELECT match_status FROM identity_approvals
-             WHERE (user_id = ? OR mobile_number = ? OR (RIGHT(REGEXP_REPLACE(mobile_number, '[^0-9]', ''), 10) = ?))
+             WHERE ((user_id = ? AND ? > 0)
+                OR mobile_number = ?
+                OR (RIGHT(REGEXP_REPLACE(mobile_number, '[^0-9]', ''), 10) = ? AND ? != ''))
                AND match_status = 'APPROVED'
              ORDER BY id DESC LIMIT 1`,
-            [userIdentity?.id ?? userId, targetMobile, normalizedTargetMobile]
+            [targetUserId, targetUserId, targetMobile, normalizedTargetMobile, normalizedTargetMobile]
           )
           isIdentityApproved = approvalRows[0]?.match_status === 'APPROVED'
         } catch (approvalErr) {

@@ -656,6 +656,34 @@ function registerAdminRoutes(app, deps) {
     }
   })
 
+  const ensureIdentityApprovalsTable = async () => {
+    try {
+      await db.execute(`
+        CREATE TABLE IF NOT EXISTS identity_approvals (
+          id INT AUTO_INCREMENT PRIMARY KEY,
+          user_id INT NULL,
+          mobile_number VARCHAR(20) NULL,
+          pan_number VARCHAR(20) NULL,
+          pan_holder_name VARCHAR(255) NULL,
+          aadhaar_name VARCHAR(255) NULL,
+          match_status VARCHAR(32) NOT NULL DEFAULT 'PENDING',
+          review_reason VARCHAR(64) NULL DEFAULT 'NAME_MISMATCH',
+          reviewed_by VARCHAR(128) NULL,
+          reviewed_at DATETIME NULL,
+          notes TEXT NULL,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          INDEX idx_identity_approvals_user (user_id),
+          INDEX idx_identity_approvals_mobile (mobile_number),
+          INDEX idx_identity_approvals_status (match_status)
+        )
+      `)
+    } catch (err) {
+      console.warn('[identity_approvals] ensure table error:', err.message)
+    }
+  }
+  ensureIdentityApprovalsTable().catch(() => {})
+
   app.post('/api/admin/client/:id/approve-identity', async (req, res) => {
     const clientId = Number(req.params.id)
     const reviewer = req.adminAuth?.username || 'admin'
@@ -668,6 +696,7 @@ function registerAdminRoutes(app, deps) {
       return res.status(400).json({ success: false, message: 'Decision must be APPROVED or REJECTED' })
     }
     try {
+      await ensureIdentityApprovalsTable()
       const users = await db.query('SELECT id, full_name, mobile_number, pan_number FROM users WHERE id = ? LIMIT 1', [clientId])
       if (!users.length) return res.status(404).json({ success: false, message: 'Client not found' })
       const mobile = users[0].mobile_number
@@ -737,6 +766,7 @@ function registerAdminRoutes(app, deps) {
   app.get('/api/admin/client/:id/identity-approvals', async (req, res) => {
     const clientId = Number(req.params.id)
     try {
+      await ensureIdentityApprovalsTable()
       const users = await db.query('SELECT mobile_number FROM users WHERE id = ? LIMIT 1', [clientId])
       const mobile = users[0]?.mobile_number || ''
       const normalizedMobile = String(mobile || '').replace(/\D/g, '').slice(-10)
@@ -753,33 +783,69 @@ function registerAdminRoutes(app, deps) {
   })
 
   app.get('/api/identity-approval-status', async (req, res) => {
-    const mobile = String(req.query?.mobile || '').trim()
-    const userId = Number(req.query?.userId || 0)
-    const normalizedMobile = String(mobile || '').replace(/\D/g, '').slice(-10)
+    const rawMobile = String(req.query?.mobile || '').trim()
+    let userId = Number(req.query?.userId || 0)
+    const normalizedMobile = String(rawMobile || '').replace(/\D/g, '').slice(-10)
 
     if (!normalizedMobile && (!userId || userId <= 0)) {
       return res.status(400).json({ success: false, message: 'mobile or userId is required' })
     }
 
     try {
-      const rows = await db.query(
+      await ensureIdentityApprovalsTable()
+
+      // Resolve user details if one is missing to maximize match reliability
+      if ((!userId || userId <= 0) && normalizedMobile) {
+        try {
+          const userRows = await db.query(
+            `SELECT id, mobile_number FROM users
+             WHERE mobile_number = ? OR (RIGHT(REGEXP_REPLACE(mobile_number, '[^0-9]', ''), 10) = ?)
+             LIMIT 1`,
+            [rawMobile, normalizedMobile]
+          )
+          if (userRows.length > 0 && userRows[0]?.id) {
+            userId = Number(userRows[0].id)
+          }
+        } catch (_uErr) {}
+      }
+
+      // Check if there is ANY approved record for this user / mobile
+      const approvedRows = await db.query(
+        `SELECT * FROM identity_approvals
+         WHERE ((user_id = ? AND ? > 0)
+            OR mobile_number = ?
+            OR (RIGHT(REGEXP_REPLACE(mobile_number, '[^0-9]', ''), 10) = ? AND ? != ''))
+           AND match_status = 'APPROVED'
+         ORDER BY id DESC LIMIT 1`,
+        [userId, userId, rawMobile, normalizedMobile, normalizedMobile]
+      )
+
+      if (approvedRows && approvedRows.length > 0) {
+        return res.json({
+          success: true,
+          isApproved: true,
+          approval: approvedRows[0]
+        })
+      }
+
+      // If no approved record, fetch the latest record to report status (PENDING / REJECTED)
+      const latestRows = await db.query(
         `SELECT * FROM identity_approvals
          WHERE (user_id = ? AND ? > 0)
             OR mobile_number = ?
             OR (RIGHT(REGEXP_REPLACE(mobile_number, '[^0-9]', ''), 10) = ? AND ? != '')
          ORDER BY id DESC LIMIT 1`,
-        [userId, userId, mobile, normalizedMobile, normalizedMobile]
+        [userId, userId, rawMobile, normalizedMobile, normalizedMobile]
       )
 
-      const latest = rows[0] || null
-      const isApproved = latest?.match_status === 'APPROVED'
-
+      const latest = latestRows[0] || null
       return res.json({
         success: true,
-        isApproved,
+        isApproved: false,
         approval: latest
       })
     } catch (error) {
+      console.error('[identity-approval-status] error:', error)
       return res.status(500).json({ success: false, message: error.message })
     }
   })

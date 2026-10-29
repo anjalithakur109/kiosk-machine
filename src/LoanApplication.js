@@ -1639,6 +1639,7 @@ function LoanApplication() {
     }, [savedBankSuggestion]);
     const [bankVerificationCompleted, setBankVerificationCompleted] = useState(false);
     const [bankReviewPending, setBankReviewPending] = useState({ isPending: false, message: '', accountHolderName: '', panHolderName: '' });
+    const [identityReviewPending, setIdentityReviewPending] = useState({ isPending: false, aadhaarName: '', expectedName: '' });
     const [moneyOneConfig] = useState(DEFAULT_MONEYONE_CONFIG);
     const [moneyOneState, setMoneyOneState] = useState(DEFAULT_MONEYONE_STATE);
     const [isProgressHydrated, setIsProgressHydrated] = useState(false);
@@ -5888,6 +5889,36 @@ function LoanApplication() {
                 const aTokens = tokenize(a);
                 const bTokens = tokenize(b);
                 if (!aTokens.length || !bTokens.length) return false;
+                if (aTokens.join('') === bTokens.join('')) return true;
+
+                const isSpellingVariant = (w1, w2) => {
+                    if (w1 === w2) return true;
+                    if (Math.abs(w1.length - w2.length) > 1) return false;
+                    if (w1.length === w2.length) {
+                        let diffs = 0;
+                        for (let i = 0; i < w1.length; i++) {
+                            if (w1[i] !== w2[i]) diffs++;
+                            if (diffs > 1) return false;
+                        }
+                        return diffs === 1;
+                    }
+                    const [s, l] = w1.length < w2.length ? [w1, w2] : [w2, w1];
+                    let si = 0;
+                    let li = 0;
+                    let diffs = 0;
+                    while (si < s.length && li < l.length) {
+                        if (s[si] === l[li]) {
+                            si++;
+                            li++;
+                        } else {
+                            diffs++;
+                            li++;
+                            if (diffs > 1) return false;
+                        }
+                    }
+                    return true;
+                };
+
                 const aFull = aTokens.filter(t => t.length > 1).length;
                 const bFull = bTokens.filter(t => t.length > 1).length;
                 const [shorter, longer] = (aTokens.length < bTokens.length || (aTokens.length === bTokens.length && aFull <= bFull)) ? [aTokens, bTokens] : [bTokens, aTokens];
@@ -5896,6 +5927,7 @@ function LoanApplication() {
                 let initialMatches = 0;
                 for (const word of shorter) {
                     let idx = pool.indexOf(word);
+                    if (idx < 0) idx = pool.findIndex(cand => isSpellingVariant(word, cand));
                     if (idx >= 0) {
                         fullMatches += 1;
                     } else {
@@ -5912,8 +5944,8 @@ function LoanApplication() {
                 let isIdentityApproved = false;
                 try {
                     const apiBase = getApiBaseUrl();
-                    const checkMobile = storedUser.mobile_number || storedUser.mobile || storedUserSnapshotMobile || fetchedData?.mobile || '';
-                    const checkUserId = storedUser.id || '';
+                    const checkMobile = storedUser.mobile_number || storedUser.mobile || storedUserSnapshotMobile || fetchedData?.mobile || fetchedData?.mobile_number || '';
+                    const checkUserId = storedUser.id || fetchedData?.id || fetchedData?.userId || fetchedData?.user?.id || '';
                     const checkRes = await fetch(`${apiBase}/api/identity-approval-status?mobile=${encodeURIComponent(checkMobile)}&userId=${encodeURIComponent(checkUserId)}`);
                     const checkData = await checkRes.json();
                     isIdentityApproved = Boolean(checkData?.success && checkData?.isApproved);
@@ -5922,11 +5954,17 @@ function LoanApplication() {
                 }
 
                 if (!isIdentityApproved) {
+                    setIdentityReviewPending({
+                        isPending: true,
+                        aadhaarName: verifiedAadhaarName,
+                        expectedName: expectedBorrowerName
+                    });
                     showPopup("Verified Aadhaar name does not match this account holder. If approved by CRM, please try again or contact support.", "error");
                     return;
                 }
             }
         }
+        setIdentityReviewPending({ isPending: false, aadhaarName: '', expectedName: '' });
         setStep(5);
     };
 
@@ -7626,13 +7664,33 @@ function LoanApplication() {
                                     </label>
                                 </div>
 
+                                {identityReviewPending.isPending && (
+                                    <div style={{ background: '#fffbeb', border: '1px solid #fde68a', borderRadius: '14px', padding: '16px', marginTop: '16px', color: '#92400e' }}>
+                                        <div style={{ fontWeight: '700', marginBottom: '6px', fontSize: '1rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                            <span>⏳</span> Aadhaar Name Under CRM Review
+                                        </div>
+                                        <div style={{ fontSize: '0.9rem', marginBottom: '8px', lineHeight: '1.4' }}>
+                                            Aadhaar name <strong>{identityReviewPending.aadhaarName}</strong> aur PAN name <strong>{identityReviewPending.expectedName}</strong> match nahi hue hain.
+                                        </div>
+                                        <div style={{ fontSize: '0.85rem', color: '#b45309' }}>
+                                            CRM team se approve hone ke baad neeche <strong>Check Approval Status 🔄</strong> dabayein.
+                                        </div>
+                                    </div>
+                                )}
+
                                 <button
                                     type="submit"
                                     className="action-btn"
                                     style={{ width: '100%', padding: '18px', fontSize: '1.1rem', marginTop: '20px' }}
                                     disabled={loading || isCheckingEmailActive}
                                 >
-                                    {isCheckingEmailActive ? 'Verifying Active Email...' : loading ? 'Verifying Details...' : 'Continue to Selfie KYC →'}
+                                    {isCheckingEmailActive
+                                        ? 'Verifying Active Email...'
+                                        : loading
+                                            ? 'Verifying Details...'
+                                            : identityReviewPending.isPending
+                                                ? 'Check Approval Status 🔄'
+                                                : 'Continue to Selfie KYC →'}
                                 </button>
                                 {renderDashboardSaveButton()}
                             </form>

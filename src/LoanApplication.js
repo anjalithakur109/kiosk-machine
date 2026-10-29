@@ -139,6 +139,47 @@ const MIN_LOAN_TENURE_DAYS = 7;
 const MAX_LOAN_TENURE_DAYS = 45;
 const DEMO_AADHAAR_VERIFICATION_ID = 'DEMO-AADHAAR-VERIFIED';
 
+const getCustomerVerifiedEmailKey = (mobile) => {
+    const clean = String(mobile || '').replace(/\D/g, '').slice(-10);
+    return clean ? `kiosk_verified_email_${clean}` : '';
+};
+
+const getCustomerVerifiedEmail = (mobile) => {
+    const key = getCustomerVerifiedEmailKey(mobile);
+    if (!key) return null;
+    try {
+        const raw = localStorage.getItem(key);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.verified && parsed.email) {
+            return String(parsed.email).trim().toLowerCase();
+        }
+    } catch (_e) {}
+    return null;
+};
+
+const saveCustomerVerifiedEmail = (mobile, email, loanId = '') => {
+    const key = getCustomerVerifiedEmailKey(mobile);
+    if (!key || !email) return;
+    try {
+        localStorage.setItem(key, JSON.stringify({
+            email: String(email).trim().toLowerCase(),
+            verified: true,
+            loanId: String(loanId || '').trim(),
+            verifiedAt: new Date().toISOString()
+        }));
+    } catch (_e) {}
+};
+
+const clearCustomerVerifiedEmail = (mobile) => {
+    const key = getCustomerVerifiedEmailKey(mobile);
+    if (key) {
+        try {
+            localStorage.removeItem(key);
+        } catch (_e) {}
+    }
+};
+
 const clampLoanTenureDays = (value, baseDate = new Date()) => {
     const numeric = Number(value);
     const rawClamped = (!Number.isFinite(numeric) || numeric <= 0)
@@ -2189,7 +2230,26 @@ function LoanApplication() {
     });
     const [showSanctionPreview, setShowSanctionPreview] = useState(false);
     const [isSavingProgress, setIsSavingProgress] = useState(false);
-    const [officialEmailDraft, setOfficialEmailDraft] = useState('');
+
+    const getInitialEmailState = () => {
+        try {
+            const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+            const cleanMobile = String(storedUser.mobile_number || storedUser.mobile || '').replace(/\D/g, '').slice(-10);
+            if (cleanMobile) {
+                const savedEmail = getCustomerVerifiedEmail(cleanMobile);
+                if (savedEmail) {
+                    return { verified: true, email: savedEmail };
+                }
+            }
+            if (storedUser.isEmailVerified && storedUser.email) {
+                return { verified: true, email: String(storedUser.email).trim().toLowerCase() };
+            }
+        } catch (_e) {}
+        return { verified: false, email: '' };
+    };
+
+    const initialEmailState = getInitialEmailState();
+    const [officialEmailDraft, setOfficialEmailDraft] = useState(initialEmailState.email || '');
     const [isEmailEditing, setIsEmailEditing] = useState(false);
 
     const getEmailValidationMessage = (value) => {
@@ -2233,8 +2293,8 @@ function LoanApplication() {
     const [isCheckingEmailActive, setIsCheckingEmailActive] = useState(false);
     const [emailOtpSent, setEmailOtpSent] = useState(false);
     const [emailOtp, setEmailOtp] = useState('');
-    const [isEmailVerified, setIsEmailVerified] = useState(false);
-    const [verifiedEmailAddress, setVerifiedEmailAddress] = useState('');
+    const [isEmailVerified, setIsEmailVerified] = useState(initialEmailState.verified);
+    const [verifiedEmailAddress, setVerifiedEmailAddress] = useState(initialEmailState.email || '');
     const [isSendingEmailOtp, setIsSendingEmailOtp] = useState(false);
     const [isVerifyingEmailOtp, setIsVerifyingEmailOtp] = useState(false);
     const [emailOtpCountdown, setEmailOtpCountdown] = useState(0);
@@ -2296,10 +2356,19 @@ function LoanApplication() {
         setIsVerifyingEmailOtp(true);
         try {
             const baseUrl = getApiBaseUrl();
+            const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+            const cleanMobile = String(storedUser.mobile_number || storedUser.mobile || fetchedData?.mobile || '').replace(/\D/g, '').slice(-10);
+            const userDbId = storedUser.id || fetchedData?.id || fetchedData?.userId || fetchedData?.user?.id || null;
+
             const res = await fetch(`${baseUrl}/api/verify-email-otp`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ email, otp })
+                body: JSON.stringify({
+                    email,
+                    otp,
+                    mobile: cleanMobile,
+                    userId: userDbId
+                })
             });
             const data = await res.json().catch(() => ({}));
             if (res.ok && data.success) {
@@ -2309,6 +2378,15 @@ function LoanApplication() {
                     ...prev,
                     officialEmail: email
                 }));
+                if (cleanMobile) {
+                    saveCustomerVerifiedEmail(cleanMobile, email, loanJourney?.loanId);
+                }
+                try {
+                    const localUser = JSON.parse(localStorage.getItem('user') || '{}');
+                    localUser.email = email;
+                    localUser.isEmailVerified = true;
+                    localStorage.setItem('user', JSON.stringify(localUser));
+                } catch (_e) {}
                 showPopup("Email verified successfully!", "success");
             } else {
                 showPopup(data.message || "Invalid or expired OTP. Please try again.", "error");
@@ -2361,8 +2439,18 @@ function LoanApplication() {
 
     useEffect(() => {
         if (isEmailEditing) return;
-        setOfficialEmailDraft(String(verificationData.officialEmail || ''));
-    }, [verificationData.officialEmail, isEmailEditing]);
+        const nextEmail = String(verificationData.officialEmail || '').trim().toLowerCase();
+        if (nextEmail) {
+            setOfficialEmailDraft(nextEmail);
+            const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+            const cleanMobile = String(storedUser.mobile_number || storedUser.mobile || fetchedData?.mobile || '').replace(/\D/g, '').slice(-10);
+            const savedEmail = getCustomerVerifiedEmail(cleanMobile);
+            if (savedEmail && savedEmail.toLowerCase() === nextEmail.toLowerCase()) {
+                setIsEmailVerified(true);
+                setVerifiedEmailAddress(nextEmail);
+            }
+        }
+    }, [verificationData.officialEmail, isEmailEditing, fetchedData?.mobile]);
 
     // UI states for sensitive fields
     const [showSensitiveFields, setShowSensitiveFields] = useState({
@@ -3721,11 +3809,34 @@ function LoanApplication() {
                         details: demoAadhaarVerification
                     }
                     : normalizedAadhaarState);
-                setVerificationData((prev) => ({
-                    ...prev,
-                        officialEmail: prev.officialEmail || d.user.email || storedUser.email || '',
+                const cleanCustomerMobile = String(mobile || d.user.mobile_number || storedUser.mobile_number || '').replace(/\D/g, '').slice(-10);
+                const savedVerifiedEmail = getCustomerVerifiedEmail(cleanCustomerMobile);
+                const serverEmail = String(d.user.email || storedUser.email || '').trim().toLowerCase();
+                const resolvedVerifiedEmail = (savedVerifiedEmail && isValidEmail(savedVerifiedEmail))
+                    ? savedVerifiedEmail
+                    : ((d.user.email_verified || storedUser.isEmailVerified) && serverEmail && isValidEmail(serverEmail))
+                        ? serverEmail
+                        : '';
+
+                if (resolvedVerifiedEmail) {
+                    setIsEmailVerified(true);
+                    setVerifiedEmailAddress(resolvedVerifiedEmail);
+                    setOfficialEmailDraft(resolvedVerifiedEmail);
+                    setVerificationData((prev) => ({
+                        ...prev,
+                        officialEmail: resolvedVerifiedEmail,
                         aadhaarRequestId: prev.aadhaarRequestId || savedAadhaar?.requestId || (isDemoUserPayload ? DEMO_AADHAAR_VERIFICATION_ID : '')
                     }));
+                    if (cleanCustomerMobile && !savedVerifiedEmail) {
+                        saveCustomerVerifiedEmail(cleanCustomerMobile, resolvedVerifiedEmail, latestLoanJourneyId);
+                    }
+                } else {
+                    setVerificationData((prev) => ({
+                        ...prev,
+                        officialEmail: prev.officialEmail || serverEmail || '',
+                        aadhaarRequestId: prev.aadhaarRequestId || savedAadhaar?.requestId || (isDemoUserPayload ? DEMO_AADHAAR_VERIFICATION_ID : '')
+                    }));
+                }
                 const nextCurrentOfferAmount = Number(
                     nextCurrentOffer?.offeredAmount
                     || nextCurrentOffer?.amount
@@ -3814,6 +3925,13 @@ function LoanApplication() {
                     return;
                 }
                 const shouldForceFreshStart = forceFreshStartRef.current;
+                if (shouldForceFreshStart) {
+                    if (cleanCustomerMobile) {
+                        clearCustomerVerifiedEmail(cleanCustomerMobile);
+                    }
+                    setIsEmailVerified(false);
+                    setVerifiedEmailAddress('');
+                }
                 if (hasPendingLoanJourney && shouldForceFreshStart) {
                     forceFreshStartRef.current = false;
                     setStep(1);
@@ -5865,9 +5983,18 @@ function LoanApplication() {
         }
 
         if (officialEmail) {
-            if (!isEmailVerified || verifiedEmailAddress !== officialEmail) {
+            const cleanMobile = String(storedUser.mobile_number || storedUser.mobile || fetchedData?.mobile || '').replace(/\D/g, '').slice(-10);
+            const savedEmail = getCustomerVerifiedEmail(cleanMobile);
+            const isVerifiedMatch = isEmailVerified && verifiedEmailAddress.toLowerCase() === officialEmail.toLowerCase();
+            const isSavedMatch = savedEmail && savedEmail.toLowerCase() === officialEmail.toLowerCase();
+
+            if (!isVerifiedMatch && !isSavedMatch) {
                 showPopup("Please verify your email address using OTP before continuing.", "error");
                 return;
+            }
+            if (!isEmailVerified && isSavedMatch) {
+                setIsEmailVerified(true);
+                setVerifiedEmailAddress(officialEmail);
             }
         }
 
@@ -7525,6 +7652,11 @@ function LoanApplication() {
                                                             setVerifiedEmailAddress('');
                                                             setEmailOtpSent(false);
                                                             setEmailOtp('');
+                                                            const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+                                                            const cleanMobile = String(storedUser.mobile_number || storedUser.mobile || fetchedData?.mobile || '').replace(/\D/g, '').slice(-10);
+                                                            if (cleanMobile) {
+                                                                clearCustomerVerifiedEmail(cleanMobile);
+                                                            }
                                                         }}
                                                     >
                                                         Change

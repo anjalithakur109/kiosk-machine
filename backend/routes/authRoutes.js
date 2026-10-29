@@ -773,6 +773,9 @@ function registerAuthRoutes(app, deps) {
   app.post('/api/verify-email-otp', async (req, res) => {
     const email = String(req.body?.email || '').trim().toLowerCase()
     const otp = String(req.body?.otp || '').trim()
+    const rawMobile = String(req.body?.mobile || req.userAccessToken?.mobile || '').trim()
+    const normalizedMobile = rawMobile.replace(/\D/g, '').slice(-10)
+    const userId = Number(req.body?.userId || req.userAccessToken?.userId || 0)
     if (!EMAIL_REGEX.test(email) || !otp) {
       return res.status(400).json({ success: false, message: 'Email and OTP are required' })
     }
@@ -812,6 +815,30 @@ function registerAuthRoutes(app, deps) {
       }
       await db.execute('UPDATE email_otps SET is_used = TRUE WHERE id = ?', [rows[0].id])
       clearAuthFailures(verifyEmailLockKey)
+
+      // Persist verified email in users table and active loan journey
+      try {
+        if (userId > 0) {
+          await db.execute('UPDATE users SET email = ? WHERE id = ?', [email, userId])
+        } else if (normalizedMobile) {
+          await db.execute(
+            `UPDATE users SET email = ?
+             WHERE mobile_number = ? OR (RIGHT(REGEXP_REPLACE(mobile_number, '[^0-9]', ''), 10) = ?)`,
+            [email, rawMobile, normalizedMobile]
+          )
+        }
+        if (normalizedMobile) {
+          await db.execute(
+            `UPDATE loan_journeys SET email = ?
+             WHERE (mobile_number = ? OR (RIGHT(REGEXP_REPLACE(mobile_number, '[^0-9]', ''), 10) = ?))
+               AND stage != 'DISBURSED'`,
+            [email, rawMobile, normalizedMobile]
+          )
+        }
+      } catch (_saveErr) {
+        console.warn('[verify-email-otp] Error updating email in users/loan_journeys:', _saveErr.message)
+      }
+
       return res.json({ success: true, message: 'Email verified successfully' })
     } catch (error) {
       console.error('Email OTP Verify Error:', error.message)

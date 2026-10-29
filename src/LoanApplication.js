@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useEffectEvent } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo, useEffectEvent } from 'react';
 import './LoanApplication.css';
 import './LoginPage.css';
 import './kioskTheme.css';
@@ -139,10 +139,12 @@ const MIN_LOAN_TENURE_DAYS = 7;
 const MAX_LOAN_TENURE_DAYS = 45;
 const DEMO_AADHAAR_VERIFICATION_ID = 'DEMO-AADHAAR-VERIFIED';
 
-const clampLoanTenureDays = (value) => {
+const clampLoanTenureDays = (value, baseDate = new Date()) => {
     const numeric = Number(value);
-    if (!Number.isFinite(numeric) || numeric <= 0) return MAX_LOAN_TENURE_DAYS;
-    return Math.min(MAX_LOAN_TENURE_DAYS, Math.max(MIN_LOAN_TENURE_DAYS, Math.round(numeric)));
+    const rawClamped = (!Number.isFinite(numeric) || numeric <= 0)
+        ? MAX_LOAN_TENURE_DAYS
+        : Math.min(MAX_LOAN_TENURE_DAYS, Math.max(MIN_LOAN_TENURE_DAYS, Math.round(numeric)));
+    return resolveNonSundayTenure(rawClamped, { baseDate, minDays: MIN_LOAN_TENURE_DAYS, maxDays: MAX_LOAN_TENURE_DAYS });
 };
 
 const normalizeIdentityName = (value) => String(value || '')
@@ -161,6 +163,9 @@ const getNextSalaryCycleDueDate = (baseDate = new Date(), salaryCycleDueDay = SA
         ? new Date(anchor.getFullYear(), anchor.getMonth() + 1, sanitizedDueDay)
         : new Date(anchor.getFullYear(), anchor.getMonth() + 2, sanitizedDueDay);
     dueDate.setHours(0, 0, 0, 0);
+    if (dueDate.getDay() === 0) {
+        dueDate.setDate(dueDate.getDate() + 1);
+    }
     return dueDate;
 };
 
@@ -177,6 +182,52 @@ const getDateAfterDays = (baseDate = new Date(), days = 0) => {
     anchor.setHours(0, 0, 0, 0);
     anchor.setDate(anchor.getDate() + Math.max(0, Math.round(Number(days || 0))));
     return anchor;
+};
+
+const isDateSunday = (baseDate = new Date(), days = 0) => {
+    const target = getDateAfterDays(baseDate, days);
+    return target.getDay() === 0;
+};
+
+const resolveNonSundayTenure = (
+    targetTenure,
+    {
+        baseDate = new Date(),
+        minDays = MIN_LOAN_TENURE_DAYS,
+        maxDays = MAX_LOAN_TENURE_DAYS,
+        preferredDirection = 0
+    } = {}
+) => {
+    let tenure = Math.max(minDays, Math.min(maxDays, Math.round(Number(targetTenure) || minDays)));
+    if (!isDateSunday(baseDate, tenure)) {
+        return tenure;
+    }
+
+    if (preferredDirection > 0) {
+        if (tenure + 1 <= maxDays && !isDateSunday(baseDate, tenure + 1)) return tenure + 1;
+        if (tenure - 1 >= minDays && !isDateSunday(baseDate, tenure - 1)) return tenure - 1;
+    } else if (preferredDirection < 0) {
+        if (tenure - 1 >= minDays && !isDateSunday(baseDate, tenure - 1)) return tenure - 1;
+        if (tenure + 1 <= maxDays && !isDateSunday(baseDate, tenure + 1)) return tenure + 1;
+    } else {
+        if (tenure + 1 <= maxDays && !isDateSunday(baseDate, tenure + 1)) return tenure + 1;
+        if (tenure - 1 >= minDays && !isDateSunday(baseDate, tenure - 1)) return tenure - 1;
+    }
+
+    return tenure;
+};
+
+const formatDisplayDateWithDay = (date, isHindi = false) => {
+    if (!date) return '';
+    const d = new Date(date);
+    if (isNaN(d.getTime())) return '';
+    const dateStr = d.toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric'
+    });
+    const weekday = d.toLocaleDateString(isHindi ? 'hi-IN' : 'en-IN', { weekday: 'long' });
+    return `${dateStr} (${weekday})`;
 };
 
 const normalizeRate = (value, fallback, { treatZeroAsMissing = false } = {}) => {
@@ -519,11 +570,13 @@ const patchSanctionLetterHtmlAmounts = (html, {
 const formatSanctionDateText = (value) => {
     const parsed = value ? new Date(value) : new Date();
     if (Number.isNaN(parsed.getTime())) return String(value || '--');
-    return parsed.toLocaleDateString('en-GB', {
+    const dateStr = parsed.toLocaleDateString('en-GB', {
         day: '2-digit',
         month: 'short',
         year: 'numeric'
     });
+    const weekday = parsed.toLocaleDateString('en-GB', { weekday: 'long' });
+    return `${dateStr} (${weekday})`;
 };
 
 const buildSanctionLetterPreviewHtml = ({
@@ -1641,32 +1694,26 @@ function LoanApplication() {
         ''
     ).trim();
 
-    const calculationAnchorDate = new Date();
+    const calculationAnchorDate = useMemo(() => {
+        const d = new Date();
+        d.setHours(0, 0, 0, 0);
+        return d;
+    }, []);
     const loanDate = new Date(calculationAnchorDate);
     loanDate.setHours(0, 0, 0, 0);
     const salaryCreditDay = Number(fetchedData?.currentOffer?.salaryCreditDayOfMonth) || SALARY_CYCLE_DUE_DAY;
     const maxRepaymentDate = getNextSalaryCycleDueDate(calculationAnchorDate, salaryCreditDay);
     const maxRepaymentTenureDays = Math.max(MIN_LOAN_TENURE_DAYS, getDaysUntilDate(calculationAnchorDate, maxRepaymentDate));
-    const selectedTenureDays = Math.max(
-        MIN_LOAN_TENURE_DAYS,
-        Math.min(maxRepaymentTenureDays, clampLoanTenureDays(selectedTenure))
-    );
+    const selectedTenureDays = resolveNonSundayTenure(selectedTenure, {
+        baseDate: calculationAnchorDate,
+        minDays: MIN_LOAN_TENURE_DAYS,
+        maxDays: maxRepaymentTenureDays,
+        preferredDirection: 0
+    });
     const selectedRepaymentDate = getDateAfterDays(calculationAnchorDate, selectedTenureDays);
-    const loanDateLabel = loanDate.toLocaleDateString('en-IN', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric'
-    });
-    const maxRepaymentDateLabel = maxRepaymentDate.toLocaleDateString('en-IN', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric'
-    });
-    const selectedRepaymentDateLabel = selectedRepaymentDate.toLocaleDateString('en-IN', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric'
-    });
+    const loanDateLabel = formatDisplayDateWithDay(loanDate, isHindi);
+    const maxRepaymentDateLabel = formatDisplayDateWithDay(maxRepaymentDate, isHindi);
+    const selectedRepaymentDateLabel = formatDisplayDateWithDay(selectedRepaymentDate, isHindi);
     const resolvedDisbursalProductCode = String(
         fetchedData?.currentOffer?.productCode ||
         fetchedData?.currentOffer?.product ||
@@ -1861,20 +1908,27 @@ function LoanApplication() {
 
     useEffect(() => {
         setSelectedTenure((prev) => {
-            const clamped = clampLoanTenureDays(prev);
+            const clamped = resolveNonSundayTenure(prev, {
+                baseDate: calculationAnchorDate,
+                minDays: MIN_LOAN_TENURE_DAYS,
+                maxDays: MAX_LOAN_TENURE_DAYS,
+                preferredDirection: 0
+            });
             return clamped === prev ? prev : clamped;
         });
-    }, [selectedTenure]);
+    }, [selectedTenure, calculationAnchorDate]);
 
     useEffect(() => {
         setSelectedTenure((prev) => {
-            const nextValue = Math.max(
-                MIN_LOAN_TENURE_DAYS,
-                Math.min(maxRepaymentTenureDays, clampLoanTenureDays(prev))
-            );
+            const nextValue = resolveNonSundayTenure(prev, {
+                baseDate: calculationAnchorDate,
+                minDays: MIN_LOAN_TENURE_DAYS,
+                maxDays: maxRepaymentTenureDays,
+                preferredDirection: 0
+            });
             return nextValue === prev ? prev : nextValue;
         });
-    }, [maxRepaymentTenureDays]);
+    }, [maxRepaymentTenureDays, calculationAnchorDate]);
 
     useEffect(() => {
         if (!runtimeFeatureConfigReady) {
@@ -7174,8 +7228,8 @@ function LoanApplication() {
                             </div>
                             <div className="form-group">
                                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', color: '#1e293b', fontWeight: '700' }}>
-                                    <label style={{ marginBottom: 0 }}>Loan Tenure</label>
-                                    <span>{selectedTenureDays} Days</span>
+                                    <label style={{ marginBottom: 0 }}>{isHindi ? 'लोन अवधि' : 'Loan Tenure'}</label>
+                                    <span>{selectedTenureDays} {isHindi ? 'दिन' : 'Days'}</span>
                                 </div>
                                 <input
                                     type="range"
@@ -7184,7 +7238,14 @@ function LoanApplication() {
                                     step="1"
                                     value={selectedTenureDays}
                                     onChange={(e) => {
-                                        const nextTenure = Math.max(MIN_LOAN_TENURE_DAYS, clampLoanTenureDays(e.target.value));
+                                        const rawVal = Number(e.target.value);
+                                        const direction = rawVal > selectedTenureDays ? 1 : (rawVal < selectedTenureDays ? -1 : 0);
+                                        const nextTenure = resolveNonSundayTenure(rawVal, {
+                                            baseDate: calculationAnchorDate,
+                                            minDays: MIN_LOAN_TENURE_DAYS,
+                                            maxDays: maxRepaymentTenureDays,
+                                            preferredDirection: direction
+                                        });
                                         setSelectedTenure(nextTenure);
                                     }}
                                     className="loan-range tenure-range"
@@ -7192,13 +7253,24 @@ function LoanApplication() {
                                         background: `linear-gradient(to right, #ea580c 0%, #ea580c ${((selectedTenureDays - MIN_LOAN_TENURE_DAYS) / Math.max(maxRepaymentTenureDays - MIN_LOAN_TENURE_DAYS, 1)) * 100}%, #e2e8f0 ${((selectedTenureDays - MIN_LOAN_TENURE_DAYS) / Math.max(maxRepaymentTenureDays - MIN_LOAN_TENURE_DAYS, 1)) * 100}%, #e2e8f0 100%)`
                                     }}
                                 />
-                                <div style={{ display: 'flex', justifyContent: 'space-between', color: '#64748b', fontSize: '0.9rem' }}>
-                                    <span>Loan date: {loanDateLabel}</span>
-                                    <span>Selected repayment date: {selectedRepaymentDateLabel}</span>
-                                    <span>Latest repayment date: {maxRepaymentDateLabel}</span>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', color: '#64748b', fontSize: '0.88rem', marginTop: '8px', lineHeight: 1.4 }}>
+                                    <div style={{ textAlign: 'left' }}>
+                                        <div style={{ fontSize: '0.8rem', color: '#94a3b8' }}>{isHindi ? 'लोन तिथि' : 'Loan date:'}</div>
+                                        <div style={{ fontWeight: 600, color: '#334155' }}>{loanDateLabel}</div>
+                                    </div>
+                                    <div style={{ textAlign: 'center' }}>
+                                        <div style={{ fontSize: '0.8rem', color: '#ea580c', fontWeight: 600 }}>{isHindi ? 'चयनित पुनर्भुगतान तिथि' : 'Selected repayment date:'}</div>
+                                        <div style={{ fontWeight: 700, color: '#ea580c' }}>{selectedRepaymentDateLabel}</div>
+                                    </div>
+                                    <div style={{ textAlign: 'right' }}>
+                                        <div style={{ fontSize: '0.8rem', color: '#94a3b8' }}>{isHindi ? 'अंतिम पुनर्भुगतान तिथि' : 'Latest repayment date:'}</div>
+                                        <div style={{ fontWeight: 600, color: '#334155' }}>{maxRepaymentDateLabel}</div>
+                                    </div>
                                 </div>
                                 <div style={{ marginTop: '8px', color: '#9a3412', fontSize: '0.85rem', lineHeight: 1.5 }}>
-                                    If repayment is made after the due date, an additional 1% per day penalty applies until the actual payment date.
+                                    {isHindi
+                                        ? 'यदि भुगतान देय तिथि के बाद किया जाता है, तो देय तिथि के बाद भुगतान की वास्तविक तिथि तक अतिरिक्त 1% प्रति दिन पेनल्टी लागू होगी। (रविवार देय तिथि के लिए मान्य नहीं है)'
+                                        : 'If repayment is made after the due date, an additional 1% per day penalty applies until the actual payment date. (Sundays are excluded for repayment)'}
                                 </div>
                             </div>
                             {(() => {

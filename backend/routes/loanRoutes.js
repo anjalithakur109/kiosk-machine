@@ -2714,8 +2714,10 @@ function registerLoanRoutes(app, deps) {
     }
     const tenureDays = selectedTenureDays
     const bankName = String(req.body?.bankName || 'Pawansut Holding Limited').trim()
-    const interestPerDay = req.body?.interestPerDay != null ? Number(req.body.interestPerDay) : null
-    const processingFeePercent = req.body?.processingFeePercent != null ? Number(req.body.processingFeePercent) : null
+    const rawInterestPerDay = req.body?.interestPerDay != null ? Number(req.body.interestPerDay) : null
+    const interestPerDay = Number.isFinite(rawInterestPerDay) && rawInterestPerDay > 0 ? rawInterestPerDay : null
+    const rawProcessingFeePercent = req.body?.processingFeePercent != null ? Number(req.body.processingFeePercent) : null
+    const processingFeePercent = Number.isFinite(rawProcessingFeePercent) && rawProcessingFeePercent > 0 ? rawProcessingFeePercent : null
     const spinDiscountPercent = Number(req.body?.spinDiscountPercent) || 0
     const gstApplicable = req.body?.gstApplicable !== false
     const ifscCode = String(req.body?.ifscCode || '').trim().toUpperCase()

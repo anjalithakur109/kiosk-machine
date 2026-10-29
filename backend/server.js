@@ -4654,8 +4654,11 @@ const formatPercentFromNumber = (value, fractionDigits = 2) => `${toFiniteNumber
 })}%`;
 
 const normalizeProcessingFeeRate = (value) => {
+    if (value == null || value === '') {
+        return PROCESSING_FEE_RATE;
+    }
     const numeric = Number(value);
-    if (!Number.isFinite(numeric) || numeric < 0) {
+    if (!Number.isFinite(numeric) || numeric <= 0) {
         return PROCESSING_FEE_RATE;
     }
     return numeric >= 1 ? numeric / 100 : numeric;
@@ -8996,6 +8999,23 @@ function applyBrePassDecisionOverridePayload(decision = {}, brePassRow = null) {
 
     if (payload.decisionStatus != null) {
         merged.decisionStatus = String(payload.decisionStatus);
+    }
+
+    const overridePf = payload.processingFeePercent ?? payload.processingFee ?? brePassRow?.metadata?.processingFee;
+    const overrideInterest = payload.interestPerDay ?? payload.interestRatePerDay ?? brePassRow?.metadata?.interestRatePerDay;
+    if (overridePf != null || overrideInterest != null) {
+        const rawPfNum = Number(overridePf);
+        const resolvedPfPercent = Number.isFinite(rawPfNum) && rawPfNum > 0 ? (rawPfNum <= 1 ? rawPfNum * 100 : rawPfNum) : null;
+        const rawInterestNum = Number(overrideInterest);
+        const resolvedInterestPerDay = Number.isFinite(rawInterestNum) && rawInterestNum > 0 ? (rawInterestNum >= 1 ? rawInterestNum / 100 : rawInterestNum) : null;
+
+        merged.pricing = {
+            ...(merged.pricing || {}),
+            interestType: 'PER_DAY',
+            gstApplicable: merged.pricing?.gstApplicable !== false,
+            processingFeePercent: resolvedPfPercent ?? merged.pricing?.processingFeePercent ?? null,
+            interestPerDay: resolvedInterestPerDay ?? merged.pricing?.interestPerDay ?? null
+        };
     }
 
     return {

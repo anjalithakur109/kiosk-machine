@@ -272,6 +272,7 @@ const formatDisplayDateWithDay = (date, isHindi = false) => {
 };
 
 const normalizeRate = (value, fallback, { treatZeroAsMissing = false } = {}) => {
+    if (value == null || value === '') return fallback;
     const numeric = Number(value);
     if (!Number.isFinite(numeric) || numeric < 0) return fallback;
     if (treatZeroAsMissing && numeric === 0) return fallback;
@@ -1706,15 +1707,20 @@ function LoanApplication() {
             : approvedLimitAmount)
         : DEFAULT_LOAN_PRINCIPAL_AMOUNT;
     const currentOfferPricing = fetchedData?.currentOffer?.pricing || null;
-    const interestPerDayRate = normalizeRate(currentOfferPricing?.interestPerDay, DAILY_INTEREST_RATE, {
-        treatZeroAsMissing: true
-    });
+    const interestPerDayRate = normalizeRate(
+        currentOfferPricing?.interestPerDay ?? fetchedData?.currentOffer?.interestRatePerDay ?? fetchedData?.currentOffer?.interestPerDay,
+        DAILY_INTEREST_RATE,
+        { treatZeroAsMissing: true }
+    );
+    const rawPfPercent = currentOfferPricing?.processingFeePercent
+        ?? fetchedData?.currentOffer?.processingFeePercent
+        ?? fetchedData?.currentOffer?.processingFee
+        ?? fetchedData?.currentOffer?.processing_fee
+        ?? null;
     const processingFeeRate = normalizeRate(
-        currentOfferPricing?.processingFeePercent != null
-            ? Number(currentOfferPricing.processingFeePercent) / 100
-            : null,
+        rawPfPercent != null ? Number(rawPfPercent) / 100 : null,
         PROCESSING_FEE_RATE,
-        { treatZeroAsMissing: false }
+        { treatZeroAsMissing: true }
     );
     const gstApplicableOnProcessingFee = currentOfferPricing?.gstApplicable !== false;
     const processingFeePercentLabel = `${Number((processingFeeRate * 100).toFixed(2))}%`;
@@ -6513,12 +6519,14 @@ function LoanApplication() {
     const storedProcessingFee = toPositiveNumber(loanJourney?.processingFee ?? loanJourney?.processing_fee);
     const storedGstAmount = toPositiveNumber(loanJourney?.gstAmount ?? loanJourney?.gst_amount);
     const storedFinalDisbursement = toPositiveNumber(loanJourney?.finalDisbursement ?? loanJourney?.final_disbursement);
-    const loanJourneyHasFees = loanJourney?.processingFee != null || loanJourney?.processing_fee != null;
-    const processingFee = loanJourneyHasFees ? storedProcessingFee : (breakdown?.processingFee ?? 0);
-    const gstAmount = loanJourneyHasFees ? (storedGstAmount || 0) : (breakdown?.gst ?? 0);
+    const loanJourneyHasFees = storedProcessingFee != null && storedProcessingFee > 0;
+    const fallbackPf = breakdown?.processingFee ?? Math.round(sanctionedAmount * processingFeeRate);
+    const processingFee = loanJourneyHasFees ? storedProcessingFee : fallbackPf;
+    const fallbackGst = breakdown?.gst ?? Math.round(processingFee * 0.18);
+    const gstAmount = loanJourneyHasFees ? (storedGstAmount || Math.round(storedProcessingFee * 0.18)) : fallbackGst;
     const finalDisbursement = loanJourneyHasFees
-        ? (storedFinalDisbursement || Math.max(0, sanctionedAmount - storedProcessingFee - storedGstAmount))
-        : (breakdown?.finalDisbursement ?? 0);
+        ? (storedFinalDisbursement || Math.max(0, sanctionedAmount - storedProcessingFee - gstAmount))
+        : (breakdown?.finalDisbursement ?? Math.max(0, sanctionedAmount - processingFee - gstAmount));
     const savedSanctionLetterHtml = String(
         fetchedData?.latestSanctionLetter?.html
         || loanJourney?.sanctionLetterHtml

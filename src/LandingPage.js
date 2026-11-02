@@ -56,7 +56,7 @@ const TRANSLATIONS = {
     slides: [
       { image: process.env.PUBLIC_URL + '/nbfc1.png' },
       { image: slide3, text: 'No CIBIL Required \n Apply now' },
-      { image: process.env.PUBLIC_URL + '/image3_corporate_final.png', text: 'Zero Paperwork for Salaried Employees \n Apply now' },
+      // { image: process.env.PUBLIC_URL + '/image3_corporate_final.png', text: 'Zero Paperwork for Salaried Employees \n Apply now' },
       { image: process.env.PUBLIC_URL + '/diwalitheme.png', text: 'Brighten your celebrations with simple, quick, and trusted disbursals this Diwali.\n Apply now' },
       { image: process.env.PUBLIC_URL + '/depressed1.png', text: 'Expenses More Than Salary? Get a Top-up instantly! \n Apply now' },
       { image: slide1, text: 'Upgrade Your Lifestyle Today \n Apply now' },

@@ -275,6 +275,7 @@ function mapCamsProfileResponse(profile, isWithinLast24Hours) {
     salaryAmount: profile.salary_amount == null ? null : Number(profile.salary_amount),
     latestSalaryAmount: profile.latest_salary_amount == null ? null : Number(profile.latest_salary_amount),
     latestSalaryDate: profile.latest_salary_date || null,
+    salaryCreditDayOfMonth: profile.latest_salary_date && !isNaN(new Date(profile.latest_salary_date).getTime()) ? new Date(profile.latest_salary_date).getDate() : null,
     latestSalaryNarration: profile.latest_salary_narration || null,
     salaryCreditCount: Number(profile.salary_credit_count || 0),
     createdAt: profile.created_at || null,
@@ -2110,7 +2111,9 @@ function registerSupportRoutes(app, deps) {
               aaNewestTransactionDate: resolvedAaSignals?.aaDataCoverage?.newestTransaction || null,
               fallbackFromAaToCrif: Boolean(currentOfferDecision?.fallbackFromAaToCrif),
               pricing: currentOfferDecision?.pricing || null,
-              maxTenureDays: currentOfferDecision?.maxTenureDays || null
+              tenureDays: currentOfferDecision?.tenureDays || null,
+              maxTenureDays: currentOfferDecision?.maxTenureDays || currentOfferDecision?.tenureDays || null,
+              crmTenureOverride: Boolean(currentOfferDecision?.crmTenureOverride || (currentOfferDecision?.brePassApplied && currentOfferDecision?.tenureDays))
             },
             marketing_limit: currentOfferDecision?.approved
               ? currentOfferedAmount

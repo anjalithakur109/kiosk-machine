@@ -401,6 +401,7 @@ function buildAaCompositeSignal(transactions = [], fallbackProfile = null, hint 
       latestSalaryAmount: toNumber(fallbackProfile.latest_salary_amount ?? fallbackProfile.latestSalaryAmount),
       latestSalaryDate: fallbackProfile.latest_salary_date || fallbackProfile.latestSalaryDate || null,
       latestSalaryNarration: fallbackProfile.latest_salary_narration || fallbackProfile.latestSalaryNarration || null,
+      meanSalaryCreditDayOfMonth: fallbackLatestDate ? fallbackLatestDate.getDate() : null,
       confidence: 'LOW',
       ...reviewContext,
       ...supplementalSignals,

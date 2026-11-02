@@ -180,12 +180,13 @@ const clearCustomerVerifiedEmail = (mobile) => {
     }
 };
 
-const clampLoanTenureDays = (value, baseDate = new Date()) => {
+const clampLoanTenureDays = (value, baseDate = new Date(), maxLimit = MAX_LOAN_TENURE_DAYS) => {
+    const maxBound = Math.max(MIN_LOAN_TENURE_DAYS, Number(maxLimit) || MAX_LOAN_TENURE_DAYS);
     const numeric = Number(value);
     const rawClamped = (!Number.isFinite(numeric) || numeric <= 0)
-        ? MAX_LOAN_TENURE_DAYS
-        : Math.min(MAX_LOAN_TENURE_DAYS, Math.max(MIN_LOAN_TENURE_DAYS, Math.round(numeric)));
-    return resolveNonSundayTenure(rawClamped, { baseDate, minDays: MIN_LOAN_TENURE_DAYS, maxDays: MAX_LOAN_TENURE_DAYS });
+        ? maxBound
+        : Math.min(maxBound, Math.max(MIN_LOAN_TENURE_DAYS, Math.round(numeric)));
+    return resolveNonSundayTenure(rawClamped, { baseDate, minDays: MIN_LOAN_TENURE_DAYS, maxDays: maxBound, preferredDirection: -1 });
 };
 
 const normalizeIdentityName = (value) => String(value || '')
@@ -199,10 +200,14 @@ const MAX_REPAYMENT_CUTOFF_DAY = 20;
 const getNextSalaryCycleDueDate = (baseDate = new Date(), salaryCycleDueDay = SALARY_CYCLE_DUE_DAY) => {
     const anchor = new Date(baseDate);
     anchor.setHours(0, 0, 0, 0);
-    const sanitizedDueDay = Math.min(28, Math.max(1, Math.round(Number(salaryCycleDueDay || SALARY_CYCLE_DUE_DAY))));
-    const dueDate = anchor.getDate() <= MAX_REPAYMENT_CUTOFF_DAY
-        ? new Date(anchor.getFullYear(), anchor.getMonth() + 1, sanitizedDueDay)
-        : new Date(anchor.getFullYear(), anchor.getMonth() + 2, sanitizedDueDay);
+    const rawDueDay = Math.max(1, Math.min(31, Math.round(Number(salaryCycleDueDay || SALARY_CYCLE_DUE_DAY))));
+    const targetMonthOffset = anchor.getDate() <= MAX_REPAYMENT_CUTOFF_DAY ? 1 : 2;
+    const targetYear = anchor.getFullYear();
+    const targetMonth = anchor.getMonth() + targetMonthOffset;
+    const maxDaysInTargetMonth = new Date(targetYear, targetMonth + 1, 0).getDate();
+    const sanitizedDueDay = Math.min(rawDueDay, maxDaysInTargetMonth);
+
+    const dueDate = new Date(targetYear, targetMonth, sanitizedDueDay);
     dueDate.setHours(0, 0, 0, 0);
     if (dueDate.getDay() === 0) {
         dueDate.setDate(dueDate.getDate() + 1);
@@ -1749,9 +1754,59 @@ function LoanApplication() {
     }, []);
     const loanDate = new Date(calculationAnchorDate);
     loanDate.setHours(0, 0, 0, 0);
-    const salaryCreditDay = Number(fetchedData?.currentOffer?.salaryCreditDayOfMonth) || SALARY_CYCLE_DUE_DAY;
-    const maxRepaymentDate = getNextSalaryCycleDueDate(calculationAnchorDate, salaryCreditDay);
-    const maxRepaymentTenureDays = Math.max(MIN_LOAN_TENURE_DAYS, getDaysUntilDate(calculationAnchorDate, maxRepaymentDate));
+    const rawCrmTenure = fetchedData?.currentOffer?.tenureDays
+        ?? (fetchedData?.currentOffer?.crmTenureOverride ? fetchedData?.currentOffer?.maxTenureDays : null)
+        ?? (fetchedData?.currentOffer?.brePassApplied && fetchedData?.currentOffer?.maxTenureDays && Number(fetchedData.currentOffer.maxTenureDays) !== MAX_LOAN_TENURE_DAYS ? fetchedData.currentOffer.maxTenureDays : null)
+        ?? selectedOffer?.tenureDays
+        ?? null;
+    const parsedCrmTenure = Number(rawCrmTenure);
+    const crmTenureDays = Number.isFinite(parsedCrmTenure) && parsedCrmTenure > 0
+        ? Math.round(parsedCrmTenure)
+        : null;
+    const hasCustomCrmTenure = crmTenureDays !== null && crmTenureDays > 0;
+
+    const detectedAaSalaryCreditDay = (() => {
+        const offerSalaryDay = Number(fetchedData?.currentOffer?.salaryCreditDayOfMonth);
+        if (Number.isFinite(offerSalaryDay) && offerSalaryDay >= 1 && offerSalaryDay <= 31) {
+            return Math.round(offerSalaryDay);
+        }
+        const camsSalaryDay = Number(fetchedData?.camsProfile?.salaryCreditDayOfMonth);
+        if (Number.isFinite(camsSalaryDay) && camsSalaryDay >= 1 && camsSalaryDay <= 31) {
+            return Math.round(camsSalaryDay);
+        }
+        const camsLatestDate = fetchedData?.camsProfile?.latestSalaryDate;
+        if (camsLatestDate) {
+            const d = new Date(camsLatestDate);
+            if (!isNaN(d.getTime())) {
+                const day = d.getDate();
+                if (day >= 1 && day <= 31) return day;
+            }
+        }
+        const hasAaSalaryAmount = Number(fetchedData?.currentOffer?.salaryAmount || fetchedData?.camsProfile?.salaryAmount || 0) > 0;
+        if (hasAaSalaryAmount) {
+            return SALARY_CYCLE_DUE_DAY;
+        }
+        return null;
+    })();
+
+    let maxAllowedTenureDays;
+    if (hasCustomCrmTenure) {
+        maxAllowedTenureDays = Math.max(MIN_LOAN_TENURE_DAYS, crmTenureDays);
+    } else if (detectedAaSalaryCreditDay !== null) {
+        const salaryDueDate = getNextSalaryCycleDueDate(calculationAnchorDate, detectedAaSalaryCreditDay);
+        const daysToSalary = Math.max(MIN_LOAN_TENURE_DAYS, getDaysUntilDate(calculationAnchorDate, salaryDueDate));
+        maxAllowedTenureDays = daysToSalary;
+    } else {
+        maxAllowedTenureDays = MAX_LOAN_TENURE_DAYS;
+    }
+
+    const maxRepaymentTenureDays = resolveNonSundayTenure(maxAllowedTenureDays, {
+        baseDate: calculationAnchorDate,
+        minDays: MIN_LOAN_TENURE_DAYS,
+        maxDays: maxAllowedTenureDays,
+        preferredDirection: -1
+    });
+    const maxRepaymentDate = getDateAfterDays(calculationAnchorDate, maxRepaymentTenureDays);
     const selectedTenureDays = resolveNonSundayTenure(selectedTenure, {
         baseDate: calculationAnchorDate,
         minDays: MIN_LOAN_TENURE_DAYS,
@@ -1956,23 +2011,13 @@ function LoanApplication() {
 
     useEffect(() => {
         setSelectedTenure((prev) => {
-            const clamped = resolveNonSundayTenure(prev, {
-                baseDate: calculationAnchorDate,
-                minDays: MIN_LOAN_TENURE_DAYS,
-                maxDays: MAX_LOAN_TENURE_DAYS,
-                preferredDirection: 0
-            });
-            return clamped === prev ? prev : clamped;
-        });
-    }, [selectedTenure, calculationAnchorDate]);
-
-    useEffect(() => {
-        setSelectedTenure((prev) => {
-            const nextValue = resolveNonSundayTenure(prev, {
+            const current = Number(prev) || maxRepaymentTenureDays;
+            const bounded = Math.min(maxRepaymentTenureDays, Math.max(MIN_LOAN_TENURE_DAYS, current));
+            const nextValue = resolveNonSundayTenure(bounded, {
                 baseDate: calculationAnchorDate,
                 minDays: MIN_LOAN_TENURE_DAYS,
                 maxDays: maxRepaymentTenureDays,
-                preferredDirection: 0
+                preferredDirection: -1
             });
             return nextValue === prev ? prev : nextValue;
         });

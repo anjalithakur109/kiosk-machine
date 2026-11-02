@@ -9018,6 +9018,16 @@ function applyBrePassDecisionOverridePayload(decision = {}, brePassRow = null) {
         };
     }
 
+    const overrideTenure = payload.tenureDays ?? payload.maxTenureDays ?? payload.tenure ?? brePassRow?.metadata?.tenureDays ?? brePassRow?.metadata?.maxTenureDays ?? brePassRow?.metadata?.tenure;
+    if (overrideTenure != null) {
+        const rawTenureNum = Number(overrideTenure);
+        if (Number.isFinite(rawTenureNum) && rawTenureNum > 0) {
+            merged.tenureDays = Math.round(rawTenureNum);
+            merged.maxTenureDays = Math.round(rawTenureNum);
+            merged.crmTenureOverride = true;
+        }
+    }
+
     return {
         ...merged,
         brePassDecisionOverrideApplied: true

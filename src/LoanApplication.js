@@ -2664,18 +2664,27 @@ function LoanApplication() {
             show: true,
             message: getDisplayMessage(message),
             type,
-            dismissible: type === 'loading' ? false : options.dismissible !== false
+            dismissible: type === 'loading' ? false : options.dismissible !== false,
+            onClose: typeof options.onClose === 'function' ? options.onClose : null
         });
     };
     const isBlockingFetchPopup = useCallback((popupState) => {
         const currentMessage = String(popupState?.message || '').trim().toLowerCase();
         return currentMessage.includes('we are fetching your data please wait for a while');
     }, []);
-    const closePopup = useCallback((force = false) => setPopup((p) => (
-        force || (p.dismissible && !isBlockingFetchPopup(p))
-            ? { ...p, show: false, dismissible: true }
-            : p
-    )), [isBlockingFetchPopup]);
+    const closePopup = useCallback((force = false) => setPopup((p) => {
+        if (force || (p.dismissible && !isBlockingFetchPopup(p))) {
+            if (typeof p.onClose === 'function') {
+                try {
+                    p.onClose();
+                } catch (_err) {
+                    console.error('Popup onClose error:', _err);
+                }
+            }
+            return { ...p, show: false, dismissible: true, onClose: null };
+        }
+        return p;
+    }), [isBlockingFetchPopup]);
     useEffect(() => {
         if (step !== 2 && popup.show && popup.type === 'loading') {
             closePopup(true);
@@ -6124,8 +6133,9 @@ function LoanApplication() {
                 } catch (_error) {
                 }
             }
-            showPopup('Demo loan marked as disbursed successfully.', 'success');
-            setStep(9);
+            showPopup('We have accepted your disbursal request. Your loan will be disbursed within the next 30 minutes.', 'success', {
+                onClose: () => setStep(9)
+            });
             return;
         }
         if (disbursalAmount <= 0) {
@@ -6208,8 +6218,9 @@ function LoanApplication() {
                 }
             }
             clearPersistedLoanApplicationState();
-            showPopup('Loan marked as disbursed successfully.', 'success');
-            setStep(9);
+            showPopup('We have accepted your disbursal request. Your loan will be disbursed within the next 30 minutes.', 'success', {
+                onClose: () => setStep(9)
+            });
         } catch (error) {
             console.error('Disbursement failed:', error);
             showPopup('Unable to complete disbursement right now. Please try again.', 'error');
@@ -6608,6 +6619,26 @@ function LoanApplication() {
                                 }}
                             />
                         ))}
+                    </div>
+                )}
+
+                {popup.show && (
+                    <div
+                        className="popup-overlay"
+                        style={{ zIndex: 12070, pointerEvents: 'auto' }}
+                        onClick={closePopup}
+                    >
+                        <div
+                            className={`popup-box ${popup.type}`}
+                            style={{ zIndex: 12071, pointerEvents: 'auto', position: 'relative' }}
+                            onClick={(event) => event.stopPropagation()}
+                        >
+                            <div className="popup-icon">
+                                {popup.type === 'success' ? '✓' : popup.type === 'error' ? '✕' : '!'}
+                            </div>
+                            <p>{popup.message}</p>
+                            {popup.dismissible ? <button type="button" onClick={closePopup}>OK</button> : null}
+                        </div>
                     </div>
                 )}
 

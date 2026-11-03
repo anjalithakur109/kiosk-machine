@@ -5792,11 +5792,18 @@ function LoanApplication() {
             fetchedData?.creditReport?.applicant_name ||
             'Customer'
         ).trim();
+        const existingJourneyLoanId = String(
+            loanJourney?.loanId ||
+            fetchedData?.latestLoanJourney?.loanId ||
+            resumeLoanJourneyId ||
+            ''
+        ).trim();
         const spinFeeDiscountPercent = getSpinFeeDiscountPercent();
         const journeyResponse = await fetch(`${baseUrl}/api/loan-journey/initiate`, {
             method: 'POST',
             headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify({
+                loanId: existingJourneyLoanId || undefined,
                 userId: storedUser.id || null,
                 mobile: storedUser.mobile_number || fetchedData?.mobile || '',
                 email,
@@ -5840,7 +5847,7 @@ function LoanApplication() {
 
     const handleSelfieSubmit = async () => {
 
-        if (!livePhoto) return;
+        if (!livePhoto || loading) return;
         if (isDemoDisbursalUser) {
             setSelfieRecaptureBanner('');
             setVerificationData((prev) => ({

@@ -1514,7 +1514,14 @@ function registerSupportRoutes(app, deps) {
                     selected_tenure_days, tenure_days, sanction_letter_sent_at, created_at, updated_at
              FROM loan_journeys
              WHERE (user_id = ? OR mobile_number = ?)
-             ORDER BY created_at DESC, id DESC
+             ORDER BY (
+               UPPER(COALESCE(stage, '')) <> 'DISBURSED'
+               AND disbursed_at IS NULL
+               AND closed_at IS NULL
+               AND UPPER(COALESCE(payment_status, '')) NOT IN ('PAID', 'OVERPAID', 'CLOSED')
+             ) DESC,
+             (borrower_signature_signed_at IS NOT NULL) DESC,
+             created_at DESC, id DESC
              LIMIT 1`,
             [user.id, mobile]
           ),
@@ -1526,7 +1533,13 @@ function registerSupportRoutes(app, deps) {
              FROM loan_journeys
              WHERE (user_id = ? OR mobile_number = ?)
                AND (UPPER(COALESCE(stage, '')) = 'DISBURSED' OR (sanction_letter_html IS NOT NULL AND TRIM(sanction_letter_html) <> ''))
-             ORDER BY created_at DESC, id DESC
+             ORDER BY (
+               UPPER(COALESCE(stage, '')) <> 'DISBURSED'
+               AND disbursed_at IS NULL
+               AND closed_at IS NULL
+               AND UPPER(COALESCE(payment_status, '')) NOT IN ('PAID', 'OVERPAID', 'CLOSED')
+             ) DESC,
+             created_at DESC, id DESC
              LIMIT 10`,
             [user.id, mobile]
           ),

@@ -2173,7 +2173,44 @@ function registerLoanRoutes(app, deps) {
   // application). A collection_cases row is deliberately not treated as proof: cases get opened on
   // never-disbursed journeys (an older backend copy did that to 15 pending loans on 22 Oct 2026), and
   // every login then produced a new loan ID for the same customer.
-  const findReusableLeadJourney = async ({ userId = null, mobile = '', panNumber = '' } = {}) => {
+  const findReusableLeadJourney = async ({ userId = null, mobile = '', panNumber = '', loanId = '' } = {}) => {
+    const normalizedLoanId = String(loanId || '').trim()
+    if (normalizedLoanId) {
+      const specificRows = await db.query(
+        `SELECT lj.loan_id, lj.stage, lj.payment_status, lj.closed_at,
+                lj.customer_name, lj.customer_address, lj.date_of_birth, lj.email,
+                lj.mobile_number, lj.pan_number, lj.aadhaar_request_id, lj.aadhaar_last4,
+                lj.sanctioned_amount, lj.processing_fee, lj.gst_amount, lj.final_disbursement,
+                lj.tenure_days, lj.total_interest_charge, lj.total_repayment_amount,
+                lj.repayment_date, lj.bank_name, lj.account_last4, lj.ifsc_code, lj.sanction_letter_html
+         FROM loan_journeys lj
+         WHERE lj.loan_id = ?
+           AND UPPER(COALESCE(lj.stage, '')) <> 'DISBURSED'
+           AND lj.disbursed_at IS NULL
+           AND lj.closed_at IS NULL
+           AND COALESCE(lj.last_error_code, '') <> 'SUPERSEDED'
+           AND UPPER(COALESCE(lj.payment_status, '')) NOT IN ('PAID', 'OVERPAID', 'CLOSED')
+           AND NOT EXISTS (
+             SELECT 1
+             FROM loan_ledger_entries lle
+             WHERE (lle.loan_id = lj.loan_id OR lle.reference_id = lj.loan_id)
+               AND UPPER(COALESCE(lle.entry_type, '')) = 'DISBURSAL'
+               AND UPPER(COALESCE(lle.status, '')) = 'SUCCESS'
+           )
+           AND NOT EXISTS (
+             SELECT 1
+             FROM loan_applications la
+             WHERE la.loan_id = lj.loan_id
+               AND UPPER(COALESCE(la.application_status, '')) = 'DISBURSED'
+           )
+         LIMIT 1`,
+        [normalizedLoanId]
+      )
+      if (specificRows[0]?.loan_id) {
+        return specificRows[0]
+      }
+    }
+
     const conditions = []
     const params = []
 
@@ -2702,6 +2739,7 @@ function registerLoanRoutes(app, deps) {
     const userId = req.body?.userId ? Number(req.body.userId) : null
     const mobile = String(req.body?.mobile || '').trim()
     const requestEmail = String(req.body?.email || '').trim().toLowerCase()
+    const requestedLoanId = String(req.body?.loanId || req.body?.loan_id || '').trim()
     const selfieUrl = String(req.body?.selfieUrl || '').trim()
     const panNumber = normalizePan(req.body?.panNumber || '')
     const initiatedAtKioskId = await resolveKioskId(req.body?.kioskId || null).catch(() => null)
@@ -2832,7 +2870,8 @@ function registerLoanRoutes(app, deps) {
       const reusableJourney = await findReusableLeadJourney({
         userId: effectiveUserId,
         mobile: effectiveMobile,
-        panNumber: effectivePan
+        panNumber: effectivePan,
+        loanId: requestedLoanId
       })
       const loanId = reusableJourney?.loan_id || createLoanReferenceId()
 

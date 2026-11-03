@@ -111,5 +111,13 @@ test('reuse allows any undisbursed loan journey and excludes disbursed loans', (
 test('initiate passes resolved user identity into loan reuse and active loan check', () => {
   const initiateSource = routeSource.slice(routeSource.indexOf("app.post('/api/loan-journey/initiate'"), routeSource.indexOf("loanId = reusableJourney?.loan_id || createLoanReferenceId()"))
   assert.match(initiateSource, /findActiveLoan\(\{\s*userId: effectiveUserId,\s*mobile: effectiveMobile,\s*panNumber: effectivePan\s*\}\)/)
-  assert.match(initiateSource, /findReusableLeadJourney\(\{\s*userId: effectiveUserId,\s*mobile: effectiveMobile,\s*panNumber: effectivePan\s*\}\)/)
+  assert.match(initiateSource, /findReusableLeadJourney\(\{\s*userId: effectiveUserId,\s*mobile: effectiveMobile,\s*panNumber: effectivePan/)
+  assert.match(initiateSource, /loanId:\s*requestedLoanId/)
+})
+
+test('findReusableLeadJourney supports matching specific undisbursed loanId', () => {
+  const reuse = routeSource.slice(routeSource.indexOf('const findReusableLeadJourney'), routeSource.indexOf("app.get('/api/repayments'"))
+  assert.match(reuse, /normalizedLoanId = String\(loanId \|\| ''\)\.trim\(\)/)
+  assert.match(reuse, /WHERE lj\.loan_id = \?/)
+  assert.match(reuse, /UPPER\(COALESCE\(lj\.stage, ''\)\) <> 'DISBURSED'/)
 })

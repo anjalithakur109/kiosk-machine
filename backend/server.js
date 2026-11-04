@@ -38,7 +38,7 @@ const { registerEsignRoutes } = require('./routes/esignRoutes');
 const { registerMoneyoneRoutes } = require('./routes/moneyoneRoutes');
 const { registerAuthRoutes } = require('./routes/authRoutes');
 const { registerAdminRoutes } = require('./routes/adminRoutes');
-const { registerSupportRoutes } = require('./routes/supportRoutes');
+const { registerSupportRoutes, buildAaSalaryNotFoundDecision } = require('./routes/supportRoutes');
 const { registerMediaRoutes } = require('./routes/mediaRoutes');
 const { registerVoucherRoutes } = require('./routes/voucherRoutes');
 const { registerWebhookRoutes } = require('./routes/webhookRoutes');
@@ -9759,18 +9759,12 @@ async function recomputeOfferDecisionFromAaWebhook(payload = {}) {
         ? { ...(liveAaSignals || {}), ...manualSalarySignal }
         : liveAaSignals;
     const aaSalaryAmount = Number(aaSignals?.monthlySalary || aaSignals?.totalSalary || 0);
-    if (!(aaSalaryAmount > 0)) {
-        // Say why, so the admin's "Re-run BRE" shows the cause instead of a bare code.
-        const salaryRejectionReason = aaSignals?.salaryRejectionReason || null;
-        return {
-            success: false,
-            reason: 'aa_salary_not_ready',
-            salaryRejectionReason,
-            salaryRejectionMessage: buildSalaryRejectionMessage(salaryRejectionReason, aaSignals?.aaDataCoverage || null),
-            aaDataCoverage: aaSignals?.aaDataCoverage || null,
-            message: `Salary not detected${salaryRejectionReason ? ` (${salaryRejectionReason})` : ''}: ${buildSalaryRejectionMessage(salaryRejectionReason, aaSignals?.aaDataCoverage || null) || 'no verified salary credits in the linked account.'}`
-        };
-    }
+    // No salary is still an answer. This used to return here WITHOUT writing a decision, so a
+    // decline recorded before the AA data landed ("No bank transactions were received", written
+    // 2s before a 3,403-transaction batch arrived) stayed as the customer's current decision
+    // forever. The no-salary decision is now recorded below, once the snapshot is built, so the
+    // latest row always reflects the data that is actually on file.
+    const salaryMissing = !(aaSalaryAmount > 0);
 
     const crifSignals = deriveCrifUnderwritingSignals(breInput);
     // The customer's own repayment history feeds the v3 exposure ladder and PRIOR_LOAN_DPD_30.
@@ -9802,6 +9796,99 @@ async function recomputeOfferDecisionFromAaWebhook(payload = {}) {
         underwritingSnapshot: effectiveUnderwritingSnapshot,
         appliedOverrides: brePassFeatureOverrides
     } = applyBrePassToUnderwritingSnapshot(underwritingSnapshot, brePassRow);
+
+    if (salaryMissing) {
+        // Same decision the customer app records when it loads with AA data but no salary
+        // (supportRoutes.js): the salary-not-found reason, overlaid on what BRE v3 decides from the
+        // bureau (small CRIF ticket, or HOLD_INCOME_PROOF) instead of a flat decline.
+        const salaryRejectionReason = aaSignals?.salaryRejectionReason || null;
+        const salaryRejectionMessage = buildSalaryRejectionMessage(salaryRejectionReason, aaSignals?.aaDataCoverage || null);
+        const failure = {
+            success: false,
+            reason: 'aa_salary_not_ready',
+            salaryRejectionReason,
+            salaryRejectionMessage,
+            aaDataCoverage: aaSignals?.aaDataCoverage || null,
+            message: `Salary not detected${salaryRejectionReason ? ` (${salaryRejectionReason})` : ''}: ${salaryRejectionMessage || 'no verified salary credits in the linked account.'}`
+        };
+        try {
+            const salaryNotFoundDecision = buildAaSalaryNotFoundDecision({ sourceContext, aaSignals });
+            let rawDecision = salaryNotFoundDecision;
+            let rawShadow = null;
+            let engineVersionUsed = ACTIVE_BRE_ENGINE_VERSION;
+            if (ACTIVE_BRE_ENGINE_VERSION === ENGINE_VERSIONS.FINNCUBE_V3) {
+                const evaluated = evaluateEligibilityDecision({
+                    creditReport: breInput,
+                    legacyConfig: breConfig || undefined,
+                    underwritingSnapshot: effectiveUnderwritingSnapshot,
+                    fallbackToLegacyOnInsufficientData: false
+                });
+                rawShadow = evaluated.shadowDecision || null;
+                engineVersionUsed = evaluated.activeEngineVersion || engineVersionUsed;
+                const engineDecision = evaluated.decision || null;
+                if (engineDecision?.approved) {
+                    rawDecision = engineDecision;
+                } else if (engineDecision) {
+                    rawDecision = {
+                        ...engineDecision,
+                        salaryRejectionReason: salaryNotFoundDecision.salaryRejectionReason,
+                        salaryRejectionMessage: salaryNotFoundDecision.salaryRejectionMessage,
+                        aaNewestTransactionDate: salaryNotFoundDecision.aaNewestTransactionDate,
+                        decisionExplanationTitle: salaryNotFoundDecision.decisionExplanationTitle,
+                        decisionMethod: salaryNotFoundDecision.decisionMethod,
+                        decisionSignalSummary: salaryNotFoundDecision.decisionSignalSummary,
+                        reason: salaryNotFoundDecision.salaryRejectionMessage || engineDecision.reason,
+                        displayReason: salaryNotFoundDecision.salaryRejectionMessage || engineDecision.displayReason || engineDecision.reason
+                    };
+                }
+            }
+            const noSalaryDecision = normalizeFinalOfferDecision(applyBrePassToDecision(rawDecision, brePassRow), {
+                underwritingSnapshot: effectiveUnderwritingSnapshot,
+                creditScore: latestCreditReport?.credit_score ?? null,
+                salaryAmount: null,
+                salarySource: null,
+                salaryDetectionMode: null
+            });
+            await insertOfferDecisionAuditLog({
+                userId: user?.id || null,
+                mobileNumber: resolvedMobile,
+                panNumber: resolvedPan || null,
+                sourceContext,
+                engineVersion: noSalaryDecision?.engineVersion || engineVersionUsed || null,
+                approved: Boolean(noSalaryDecision?.approved),
+                offeredAmount: Number(noSalaryDecision?.offeredAmount || noSalaryDecision?.amount || 0),
+                decisionStatus: noSalaryDecision?.decisionStatus || null,
+                ruleCode: noSalaryDecision?.ruleCode || null,
+                reason: noSalaryDecision?.reason || null,
+                segmentCode: noSalaryDecision?.segment || noSalaryDecision?.segmentCode || null,
+                productCode: noSalaryDecision?.product || noSalaryDecision?.productCode || null,
+                creditScore: latestCreditReport?.credit_score ?? null,
+                salaryAmount: null,
+                salarySource: null,
+                salaryDetectionMode: null,
+                underwritingSnapshot: effectiveUnderwritingSnapshot,
+                decisionPayload: noSalaryDecision,
+                shadowDecisionPayload: rawShadow,
+                metadata: {
+                    trigger: 'AA_PROCESSED_DATA_WEBHOOK_NO_SALARY',
+                    customerId: payload.customerId || null,
+                    consentId: payload.consentId || null,
+                    batchId: payload.batchId || null,
+                    salaryRejectionReason,
+                    activeEngineVersion: engineVersionUsed || null
+                }
+            });
+            return {
+                ...failure,
+                decisionRecorded: true,
+                decisionStatus: noSalaryDecision?.decisionStatus || null,
+                ruleCode: noSalaryDecision?.ruleCode || null
+            };
+        } catch (error) {
+            console.error('[BRE] could not record no-salary decision:', error.message);
+            return { ...failure, decisionRecorded: false };
+        }
+    }
 
     const { decision, shadowDecision, activeEngineVersion } = evaluateEligibilityDecision({
         creditReport: breInput,

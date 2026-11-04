@@ -2290,5 +2290,8 @@ function registerSupportRoutes(app, deps) {
 }
 
 module.exports = {
-  registerSupportRoutes
+  registerSupportRoutes,
+  // Shared with the AA webhook recompute in server.js so both paths record the same
+  // "AA data arrived, no salary" decision.
+  buildAaSalaryNotFoundDecision
 }

@@ -567,7 +567,12 @@ function classifyCredit(txn, context) {
   // own accounts ("Sent via Jupiter/Ankit Chou"), not income. The one exception is a same-bank bulk
   // payout marked as salary ("BLKIFT/Sal-Bank-sep-26/<employee name>"): employers address those to
   // the employee, and a customer cannot send themselves a bulk transfer.
-  const bulkSalaryPayout = txn.rail === 'INTERNAL' && hasSalaryKeyword(text)
+  // The same holds for an interbank NEFT/RTGS whose own narration says salary ("NEFT CR-ICIC0000104-
+  // SALARY OCT-AKSHAY BALIYAN"): the beneficiary field carries the employee's name and the employer's
+  // name often does not survive at all. Such a credit is attributed to an anonymous "salary via neft"
+  // payer here and folded into the employer's group by mergeCompanyGroups when the amounts agree.
+  const bankPaidSalary = (txn.rail === 'NEFT' || txn.rail === 'RTGS') && hasSalaryKeyword(txn.narration)
+  const bulkSalaryPayout = (txn.rail === 'INTERNAL' || bankPaidSalary) && hasSalaryKeyword(text)
   if (ownNameInText && !companyLike && !employerMatch && !bulkSalaryPayout && payerTokens.length <= 1) {
     return { exclusion: 'SELF_TRANSFER' }
   }
@@ -695,7 +700,30 @@ function mergeCompanyGroups(groups = [], companyTokens = []) {
     }
     merged.push({ key: group.key, credits: [...group.credits], companyGroup, employerGroup, needles, text })
   }
-  return merged
+  return foldAnonymousSalaryGroups(merged)
+}
+
+// "salary via neft" is a credit whose narration says salary but whose payer name was lost. It has no
+// words to match the employer's group on, so it is attributed by amount instead: when exactly one
+// named company payer pays within ANONYMOUS_SALARY_AMOUNT_TOLERANCE of it, they are the same payroll.
+// Left unfolded, one real salary splits across two payer keys and neither shows a monthly cadence.
+const ANONYMOUS_SALARY_AMOUNT_TOLERANCE = 0.1
+function foldAnonymousSalaryGroups(groups = []) {
+  const isAnonymous = (group) => /^salary via [a-z]+$/.test(group.key)
+  const named = groups.filter((group) => !isAnonymous(group) && group.companyGroup)
+  const result = []
+  for (const group of groups) {
+    if (!isAnonymous(group)) { result.push(group); continue }
+    const groupMedian = median(group.credits.map((credit) => credit.amount))
+    const matches = named.filter((candidate) => {
+      const candidateMedian = median(candidate.credits.map((credit) => credit.amount))
+      return groupMedian > 0 && Math.abs(candidateMedian - groupMedian) <= groupMedian * ANONYMOUS_SALARY_AMOUNT_TOLERANCE
+    })
+    if (matches.length !== 1) { result.push(group); continue }
+    matches[0].credits.push(...group.credits)
+    matches[0].text += `|${group.text}`
+  }
+  return result
 }
 
 function circularDayMean(days = []) {

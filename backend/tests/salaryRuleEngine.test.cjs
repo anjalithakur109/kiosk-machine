@@ -522,3 +522,26 @@ test('a LOAN-tagged credit from a lender is never salary, even when the lender s
   )
   assert.equal(result.salary, null)
 })
+
+test('salary NEFTs that carry only the employee name still join the employer\'s months', () => {
+  // Some months the bank keeps the employer name ("ACME TECHNOLOGIES INDIA PRIVATE LIMITED"), others
+  // only "SALARY SEP-<employee>". The nameless ones are not self-transfers and must not break the run.
+  const credits = [
+    txn('2026-10-30T18:30:00Z', 66765, 'NEFT CR-ICIC0000104-SALARY OCT-RAVI KUMAR-IN22630411303159 SALARY', 'SALARY RAVI KUMAR ACME TECHNOLOG'),
+    txn('2026-10-02T18:30:00Z', 66765, 'NEFT CR-ICIC0000104-SALARY SEPTEMBER-RAVI KUMAR-IN22627632762160', 'SALARY RAVI KUMAR'),
+    txn('2026-09-01T18:30:00Z', 67965, 'NEFT CR-ICIC0SF0002-ACME TECHNOLOGIES INDIA PRIVATE LIMITED-RAVI', 'ACME TECHNOLOGIES RAVIKUMAR'),
+    txn('2026-07-30T18:30:00Z', 67965, 'NEFT CR-ICIC0000104-SALARY JULY-RAVI KUMAR-IN22621223284524', 'SALARY RAVI KUMAR')
+  ]
+  const result = analyzeAaSalaryDetailed(credits, { customerName: 'RAVI KUMAR', referenceDate: '2026-11-04T00:00:00Z' })
+  assert.ok(result.salary, `expected salary, got ${result.rejectionReason}`)
+  assert.ok(result.salary.monthlySalary >= 66000 && result.salary.monthlySalary <= 68000)
+})
+
+test('a salary-worded NEFT is not folded into an unrelated payer of a different size', () => {
+  const credits = [
+    txn('2026-10-30T18:30:00Z', 66765, 'NEFT CR-ICIC0000104-SALARY OCT-RAVI KUMAR-IN2263041', 'SALARY RAVI KUMAR'),
+    txn('2026-09-01T18:30:00Z', 15000, 'NEFT CR-HDFC0000001-BETA SERVICES PRIVATE LIMITED-RAVI', 'BETA SERVICES PRIVATE LIMITED')
+  ]
+  const result = analyzeAaSalaryDetailed(credits, { customerName: 'RAVI KUMAR', referenceDate: '2026-11-04T00:00:00Z' })
+  assert.equal(result.salary, null)
+})

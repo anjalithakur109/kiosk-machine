@@ -378,10 +378,22 @@ function matchesCustomerName(text = '', customerTokens = []) {
   return hits.length >= 2
 }
 
+// Brand names are matched on word boundaries. A bare substring test flagged ordinary words as
+// lenders ("SALARY PAYMENT" contains "payme", "SIMPLE" contains "simpl", "NIRAV" contains "nira"),
+// which turned real salary credits into LENDER_CREDIT. Only multi-word brands also get the
+// space-stripped comparison, so "EARLYSALARY" still matches "early salary".
 function matchesLender(text = '') {
   const normalized = stripNoise(text)
+  const padded = ` ${normalized} `
   const compact = normalized.replace(/\s+/g, '')
-  return LENDER_BRANDS.some((brand) => normalized.includes(brand.trim()) || compact.includes(brand.replace(/\s+/g, '')))
+  return LENDER_BRANDS.some((rawBrand) => {
+    const brand = rawBrand.trim()
+    // Short brands must be a whole word; longer ones may carry a suffix ("KREDITBEEFINSERV").
+    const startsWord = padded.includes(` ${brand}`)
+    if (brand.length <= 6 && !brand.includes(' ')) return padded.includes(` ${brand} `)
+    if (startsWord) return true
+    return brand.includes(' ') && compact.includes(brand.replace(/\s+/g, ''))
+  })
 }
 
 function hasSalaryKeyword(text = '') {
@@ -516,20 +528,36 @@ function classifyCredit(txn, context) {
   // The aggregator's own LOAN / BNPL classification is final — a declared employer whose name
   // happens to match a lender's ("Rajdhani Tubes" vs "RAJDHANI FINLEASE", category LOAN) does not
   // turn a disbursal into pay.
-  if (/\b(bnpl|loan|liability|pennydrop|penny drop|verification)\b/.test(classificationText)) {
+  if (/\b(pennydrop|penny drop|verification)\b/.test(classificationText)) {
     return { exclusion: 'LENDER_CREDIT' }
+  }
+  // The aggregator's LOAN / BNPL / LIABILITY tag is a guess made from the payer's name and is often
+  // wrong for real salary. It stays final unless the credit itself says it is pay: a salary keyword
+  // or the declared employer, with no lender brand, lender word or loan wording anywhere in it. A
+  // lender that happens to share the employer's name ("RAJDHANI FINLEASE") still fails that test.
+  let filterText = normalizedText
+  if (/\b(bnpl|loan|liability)\b/.test(classificationText)) {
+    // Judge the narration and payer only: the classification text itself contains "loan".
+    const payerText = stripNoise(`${txn.narration} ${txn.counterParty}`)
+    const looksLikeLoan = matchesLender(payerText)
+      || LENDER_TERM_PATTERNS.some((pattern) => pattern.test(payerText))
+      || /\b(loan|disburs\w*|emi|bnpl|pay ?later|credit ?line|advance ?salary|salary ?advance|penny ?drop|verification|flexsalary|earlysalary)\b/.test(payerText)
+    const markedAsPay = (employerMatch || hasSalaryKeyword(payerText)) && !looksLikeLoan
+    if (!markedAsPay) return { exclusion: 'LENDER_CREDIT' }
+    // The tag that brought us here must not exclude the credit again through the keyword filters.
+    filterText = payerText
   }
   // Beyond that, a payer that is the declared employer is trusted over keyword heuristics ("XYZ Home
   // Loans Pvt Ltd" can pay a salary); everything else goes through the lender and non-salary filters.
   if (!employerMatch) {
     if (matchesLender(text)) return { exclusion: 'LENDER_CREDIT' }
-    if (NON_SALARY_PATTERNS.some((pattern) => pattern.test(normalizedText))) return { exclusion: 'NON_SALARY_KEYWORD' }
+    if (NON_SALARY_PATTERNS.some((pattern) => pattern.test(filterText))) return { exclusion: 'NON_SALARY_KEYWORD' }
   }
 
   let payerName = extractPayerName(txn, customerTokens)
   const ownNameInText = matchesCustomerName(text, customerTokens)
   const knownEmployer = KNOWN_SALARY_EMPLOYER_PATTERNS.some((pattern) => normalizedText.includes(pattern))
-  if (!employerMatch && !knownEmployer && !hasSalaryKeyword(text) && LENDER_TERM_PATTERNS.some((pattern) => pattern.test(normalizedText))) {
+  if (!employerMatch && !knownEmployer && !hasSalaryKeyword(text) && LENDER_TERM_PATTERNS.some((pattern) => pattern.test(filterText))) {
     return { exclusion: 'LENDER_CREDIT' }
   }
   const companyLike = looksLikeCompanySource(payerName) || looksLikeCompanySource(text)

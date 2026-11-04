@@ -473,3 +473,52 @@ test('a payment gateway settling a merchant many times a week is not a salary, w
   assert.equal(wageResult.candidates[0].status, 'SALARY')
   assert.ok(wageResult.salary.monthlySalary >= 24000)
 })
+
+test('lender brand matching uses word boundaries, not substrings', () => {
+  const { matchesLender } = _internal
+  // Ordinary words that merely contain a short lender brand are not lenders.
+  assert.equal(matchesLender('NEFT-ACME CORP-SALARY PAYMENT FOR OCT'), false)
+  assert.equal(matchesLender('NEFT SIMPLE SOLUTIONS PVT LTD'), false)
+  assert.equal(matchesLender('IMPS NIRAV KUMAR'), false)
+  // Real lenders, including spacing/suffix variants, still match.
+  assert.equal(matchesLender('NEFT-KREDITBEE FINSERV'), true)
+  assert.equal(matchesLender('IMPS EARLYSALARY'), true)
+  assert.equal(matchesLender('NEFT PAYME INDIA'), true)
+  assert.equal(matchesLender('IMPS MONEYVIEW LIMITED'), true)
+})
+
+test('salary the aggregator mislabels as LOAN is still salary when the declared employer or a salary keyword says so', () => {
+  const loanTag = { classification: 'LOAN', purpose: 'LIABILITY' }
+  const byEmployer = analyzeAaSalaryDetailed(
+    [
+      txn('2026-10-05 10:00:00', 37320, 'NEFT/IDFB6220M8696486/FINTECH CLOUD PRIVATE LIMITE', 'FINTECH CLOUD', loanTag),
+      txn('2026-09-05 10:00:00', 37320, 'NEFT/IDFB6220M8696487/FINTECH CLOUD PRIVATE LIMITE', 'FINTECH CLOUD', loanTag)
+    ],
+    { referenceDate: REF, hintCompanyName: 'Fintech Cloud', customerName: 'Ravi Kumar' }
+  )
+  assert.equal(byEmployer.rejectionReason, null)
+  assert.equal(byEmployer.salary.monthlySalary, 37320)
+
+  const byKeyword = analyzeAaSalaryDetailed(
+    [
+      txn('2026-10-05 10:00:00', 41000, 'NEFT/ACME WORKS LLP/SALARY OCT', 'ACME WORKS LLP', loanTag),
+      txn('2026-09-05 10:00:00', 41000, 'NEFT/ACME WORKS LLP/SALARY SEP', 'ACME WORKS LLP', loanTag)
+    ],
+    { referenceDate: REF, customerName: 'Ravi Kumar' }
+  )
+  assert.equal(byKeyword.rejectionReason, null)
+})
+
+test('a LOAN-tagged credit from a lender is never salary, even when the lender shares the declared employer name', () => {
+  const loanTag = { classification: 'LOAN', purpose: 'LIABILITY' }
+  const result = analyzeAaSalaryDetailed(
+    [
+      txn('2026-10-05 10:00:00', 30000, 'NEFT/RAJDHANI FINLEASE PRIVATE LIMITED', 'RAJDHANI FINLEASE', loanTag),
+      txn('2026-09-05 10:00:00', 30000, 'NEFT/RAJDHANI FINLEASE PRIVATE LIMITED', 'RAJDHANI FINLEASE', loanTag),
+      txn('2026-08-05 10:00:00', 30000, 'IMPS/KREDITBEE SALARY ADVANCE', 'KREDITBEE', loanTag),
+      txn('2026-07-05 10:00:00', 30000, 'IMPS/KREDITBEE SALARY ADVANCE', 'KREDITBEE', loanTag)
+    ],
+    { referenceDate: REF, hintCompanyName: 'Rajdhani Tubes Pvt Ltd', customerName: 'Ravi Kumar' }
+  )
+  assert.equal(result.salary, null)
+})

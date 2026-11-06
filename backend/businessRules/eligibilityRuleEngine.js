@@ -642,6 +642,14 @@ function evaluateFinncubeSchema(inputSnapshot, schema = FINNCUBE_RULE_SCHEMA_V2)
   const engineVersion = String(schema?.metadata?.engineVersion || ENGINE_VERSIONS.FINNCUBE_V2).trim() || ENGINE_VERSIONS.FINNCUBE_V2
   // Work on a copy: the bureau income fallback fills salary fields the band rules then read.
   const snapshot = { ...(inputSnapshot || {}) }
+  // A real bureau score only: no-hit / new-to-credit applicants arrive as null or 0 and must not trip
+  // score-floor rules, which are written against this field so they SKIP for them.
+  const bureauScore = toNumber(snapshot.cibilScore)
+  snapshot.scoredCibilScore = bureauScore !== null && bureauScore > 0 ? bureauScore : null
+  // The live-loan ceiling is for scored borrowers. A no-score applicant is routed to the new-to-credit
+  // band by design, so the tradeline count never blocks them.
+  const activeLoans = toNumber(snapshot.activeLoansCount)
+  snapshot.scoredActiveLoansCount = snapshot.scoredCibilScore !== null ? activeLoans : null
   const incomePolicy = resolveIncomePolicy(schema)
   const flags = []
   const fallbackMissingDataBehavior = schema?.globalPolicies?.defaultMissingDataBehavior || 'INSUFFICIENT_DATA'
@@ -651,8 +659,18 @@ function evaluateFinncubeSchema(inputSnapshot, schema = FINNCUBE_RULE_SCHEMA_V2)
   const globalEvaluations = (Array.isArray(schema?.globalRules) ? schema.globalRules : [])
     .map((rule) => evaluateRule(rule, snapshot, fallbackMissingDataBehavior))
   const globalHardFailures = globalEvaluations.filter((item) => !item.passed && item.outcome === 'DECLINE')
-  const globalReviewFailures = globalEvaluations.filter((item) => !item.passed && item.outcome === 'MANUAL_REVIEW')
+  const allGlobalReviewFailures = globalEvaluations.filter((item) => !item.passed && item.outcome === 'MANUAL_REVIEW')
   const globalInsufficient = globalEvaluations.filter((item) => !item.passed && item.outcome !== 'DECLINE' && item.outcome !== 'MANUAL_REVIEW')
+  // reviewHandling.mode AUTO_CAP: nothing goes to a person. A rule that would have asked for manual
+  // review instead lets the loan through at a fixed small ticket (first loan only); hard declines
+  // keep declining. Schemas without the policy (v2) behave exactly as before.
+  const reviewHandling = schema?.globalPolicies?.reviewHandling || null
+  const autoReviewCap = reviewHandling?.mode === 'AUTO_CAP' && toNumber(reviewHandling.cap) > 0
+  const autoReviewReasons = []
+  const globalReviewFailures = autoReviewCap ? [] : allGlobalReviewFailures
+  if (autoReviewCap && !globalHardFailures.length) {
+    autoReviewReasons.push(...allGlobalReviewFailures.map((item) => item.reason))
+  }
   if (globalHardFailures.length || globalReviewFailures.length || globalInsufficient.length) {
     const failures = globalHardFailures.length ? globalHardFailures : (globalReviewFailures.length ? globalReviewFailures : globalInsufficient)
     const decisionStatus = globalHardFailures.length ? 'DECLINED' : (globalReviewFailures.length ? 'MANUAL_REVIEW' : 'INSUFFICIENT_DATA')
@@ -837,7 +855,11 @@ function evaluateFinncubeSchema(inputSnapshot, schema = FINNCUBE_RULE_SCHEMA_V2)
     }
   }
 
-  if (manualReviewFailures.length) {
+  if (autoReviewCap && manualReviewFailures.length) {
+    autoReviewReasons.push(...manualReviewFailures.map((item) => item.reason))
+  }
+
+  if (manualReviewFailures.length && !autoReviewCap) {
     return {
       engineVersion,
       approved: false,
@@ -938,7 +960,14 @@ function evaluateFinncubeSchema(inputSnapshot, schema = FINNCUBE_RULE_SCHEMA_V2)
     const maxDpd = toNumber(snapshot.maxDpdLast3Months) ?? 0
     const overdue = toNumber(snapshot.overdueAmountLast3Months) ?? 0
     const cleanBureau = cibilScore !== null && cibilScore >= thin.minCibilScore && maxDpd <= thin.maxDpdLast3Months && overdue <= thin.maxOverdueAmountLast3Months
-    if (!cleanBureau) {
+    if (!cleanBureau && autoReviewCap) {
+      autoReviewReasons.push({
+        code: flags.includes('THIN_SALARY') ? 'THIN_SALARY_REVIEW' : 'BUREAU_INCOME_REVIEW',
+        message: `${flags.includes('THIN_SALARY') ? 'Single salary credit' : 'Bureau-estimated income'} without a clean bureau profile: ticket capped instead of manual review.`,
+        field: flags.includes('THIN_SALARY') ? 'salaryCreditCountLast3Months' : 'estimatedSalaryFromBureau',
+        category: 'CAP'
+      })
+    } else if (!cleanBureau) {
       const reviewCode = flags.includes('THIN_SALARY') ? 'THIN_SALARY_REVIEW' : 'BUREAU_INCOME_REVIEW'
       return buildNonApprovedDecision({
         engineVersion,
@@ -960,7 +989,22 @@ function evaluateFinncubeSchema(inputSnapshot, schema = FINNCUBE_RULE_SCHEMA_V2)
   }
 
   const exposureResult = applyExposureCaps({ amount: Number(amountResolution.amount), segment: matchedSegment, snapshot, schema, flags, incomePolicy })
-  const finalAmount = Number(exposureResult.amount)
+  let finalAmount = Number(exposureResult.amount)
+  // Auto-cap replaces manual review for a first loan. A customer who already closed a loan on time
+  // has repayment proof, so the exposure ladder (not this cap) sets their ticket.
+  const reviewCapApplies = autoReviewCap && autoReviewReasons.length > 0 && !(Number(snapshot.priorLoansClosedOnTime) > 0)
+  if (reviewCapApplies) {
+    const reviewCap = toNumber(reviewHandling.cap)
+    if (finalAmount > reviewCap) finalAmount = reviewCap
+    flags.push('AUTO_REVIEW_CAP')
+    exposureResult.caps.push({ code: 'AUTO_REVIEW_CAP', cap: reviewCap })
+    exposureResult.reasons.push({
+      code: 'AUTO_REVIEW_CAP',
+      message: `Would have gone to manual review (${autoReviewReasons.map((item) => item.code).join(', ')}); approved automatically at the capped ticket instead.`,
+      field: null,
+      category: 'CAP'
+    })
+  }
 
   const priceConfigured = matchedSegment?.pricing?.interestPerDay != null && matchedSegment?.pricing?.processingFeePercent != null
   const approvalReasons = [{

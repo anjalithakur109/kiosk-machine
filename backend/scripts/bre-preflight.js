@@ -32,7 +32,7 @@ const SNAPSHOT_FIELDS = new Set([
   'netSurplusIncomeEstimateAmount',
   'priorLoansDisbursed', 'priorLoansClosedOnTime', 'priorLoansClosedLate', 'priorLoanDpd30PlusLast6Months', 'hasOpenLoan',
   'writtenOffAccountsCount', 'worstDpdLast24Months', 'overdueAccountsCount', 'delinquentLoansLast12Months',
-  'enquiriesLast6Months', 'newAccountsLast6Months'
+  'enquiriesLast6Months', 'newAccountsLast6Months', 'scoredCibilScore', 'scoredActiveLoansCount'
 ])
 
 function checkRule(rule, where, { requireDescription = true } = {}) {

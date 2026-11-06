@@ -16,6 +16,11 @@
     },
     "defaultMissingDataBehavior": "INSUFFICIENT_DATA",
     "maxTenureDays": 45,
+    "reviewHandling": {
+      "mode": "AUTO_CAP",
+      "cap": 10000,
+      "description": "No manual review. A rule that would send the applicant to manual review approves a first loan automatically at this capped ticket instead; hard declines are unchanged. After a loan closed on time the exposure ladder sets the ticket."
+    },
     "incomePolicy": {
       "minVerifiedSalary": 20000,
       "missingSalaryBehavior": "HOLD_INCOME_PROOF",
@@ -95,6 +100,39 @@
       "value": 5,
       "missingDataBehavior": "SKIP_RULE",
       "description": "At most 5 accounts carrying overdue amounts right now."
+    },
+    {
+      "code": "OVERDUE_AMOUNT_OVER_5L",
+      "field": "overdueAmountLast3Months",
+      "operator": "<=",
+      "value": 500000,
+      "missingDataBehavior": "SKIP_RULE",
+      "description": "Total overdue amount across the bureau file in the last 3 months above INR 5,00,000 declines in every band."
+    },
+    {
+      "code": "CIBIL_BELOW_610",
+      "field": "scoredCibilScore",
+      "operator": ">=",
+      "value": 610,
+      "missingDataBehavior": "SKIP_RULE",
+      "description": "An applicant who has a bureau score must score at least 610. No-score / new-to-credit applicants are not affected."
+    },
+    {
+      "code": "ACTIVE_LOANS_OVER_50",
+      "field": "scoredActiveLoansCount",
+      "operator": "<=",
+      "value": 50,
+      "missingDataBehavior": "SKIP_RULE",
+      "description": "More than 50 live loans on the bureau file declines applicants who have a bureau score. No-score / new-to-credit applicants are not affected."
+    },
+    {
+      "code": "OVERDUE_AMOUNT_OVER_1L",
+      "field": "overdueAmountLast3Months",
+      "operator": "<=",
+      "value": 100000,
+      "missingDataBehavior": "SKIP_RULE",
+      "failureBehavior": "MANUAL_REVIEW",
+      "description": "Overdue amount above INR 1,00,000 in the last 3 months is not declined: the first loan is approved automatically at the capped ticket (INR 10,000)."
     },
     {
       "code": "DPD_3M_21_60",
@@ -305,7 +343,7 @@
         "salaryField": "monthlySalary",
         "multiplier": 0.4,
         "minLoanAmount": 10000,
-        "firstLoanCap": 15000,
+        "firstLoanCap": 10000,
         "maxLoanAmount": 20000,
         "maxTenureDays": 45
       },
@@ -354,15 +392,6 @@
           "description": "No overdue above INR 5,00,000 in last 3 months."
         },
         {
-          "code": "SB_004B",
-          "field": "overdueAmountLast3Months",
-          "operator": "<=",
-          "value": 250000,
-          "missingDataBehavior": "INSUFFICIENT_DATA",
-          "failureBehavior": "MANUAL_REVIEW",
-          "description": "Overdue between INR 2,50,000 and 5,00,000 in last 3 months requires manual underwriting review."
-        },
-        {
           "code": "SB_005",
           "field": "aaEmiBounceCountLast6Months",
           "operator": "<=",
@@ -400,7 +429,7 @@
         "type": "MULTI_METHOD_DYNAMIC",
         "selection": "PREFER_SALARY_ELIGIBLE_AMOUNT",
         "minLoanAmount": 10000,
-        "firstLoanCap": 25000,
+        "firstLoanCap": 10000,
         "maxLoanAmount": 50000,
         "maxTenureDays": 45,
         "capRules": [
@@ -442,15 +471,6 @@
           "value": 500000,
           "missingDataBehavior": "INSUFFICIENT_DATA",
           "description": "No overdue above INR 5,00,000 in last 3 months."
-        },
-        {
-          "code": "PR_004B",
-          "field": "overdueAmountLast3Months",
-          "operator": "<=",
-          "value": 250000,
-          "missingDataBehavior": "INSUFFICIENT_DATA",
-          "failureBehavior": "MANUAL_REVIEW",
-          "description": "Overdue between INR 2,50,000 and 5,00,000 in last 3 months requires manual underwriting review."
         },
         {
           "code": "PR_006A",
@@ -568,7 +588,7 @@
         "type": "MULTI_METHOD_DYNAMIC",
         "selection": "PREFER_SALARY_ELIGIBLE_AMOUNT",
         "minLoanAmount": 10000,
-        "firstLoanCap": 40000,
+        "firstLoanCap": 10000,
         "maxLoanAmount": 80000,
         "maxTenureDays": 45
       },

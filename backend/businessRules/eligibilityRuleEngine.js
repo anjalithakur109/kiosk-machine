@@ -566,11 +566,71 @@ function buildNonApprovedDecision({ engineVersion, schema, segment = null, decis
   }
 }
 
+// Overdue on the bureau file lowers the salary ratio of the exposure ladder. Each tier is
+// { code, ratio, description, conditions: [{ field, operator, value }] } and matches when ANY of its
+// conditions holds on the snapshot (a missing field never matches). The lowest matching ratio wins;
+// null when nothing matches, so a clean file keeps the base ratio.
+function resolveOverdueSalaryRatioTier(tiers, snapshot) {
+  let best = null
+  for (const tier of Array.isArray(tiers) ? tiers : []) {
+    const ratio = toNumber(tier?.ratio)
+    if (ratio === null || ratio <= 0) continue
+    const matched = (Array.isArray(tier.conditions) ? tier.conditions : []).some((condition) => {
+      const actual = getFieldValue(snapshot, condition.field)
+      return !isMissing(actual) && compareValues(actual, condition.operator, condition.value)
+    })
+    if (matched && (best === null || ratio < best.ratio)) {
+      best = { code: tier.code || 'OVERDUE_SALARY_RATIO', ratio, description: tier.description || 'overdue on the bureau file' }
+    }
+  }
+  return best
+}
+
+// Payday ladder: a customer who has repaid many small, short loans cleanly earns exposure-ladder steps even
+// though none of those loans were ours. It only ever raises the ladder cap of a band that already approved:
+// a hard decline never reaches it. SHADOW (the default) reports what it would do and changes nothing; LIVE
+// applies the steps. Every blocker is named so the thresholds can be tuned from the audit log.
+function evaluatePaydayLadder(policy, snapshot) {
+  if (!policy || !policy.enabled) return null
+  const mode = String(policy.mode || 'SHADOW').toUpperCase() === 'LIVE' ? 'LIVE' : 'SHADOW'
+  const minCleanRepaid = toNumber(policy.minCleanRepaid) ?? 10
+  const minCleanRate = toNumber(policy.minCleanRate) ?? 0.95
+  const loansPerStep = Math.max(1, toNumber(policy.loansPerStep) ?? 5)
+  const maxSteps = Math.max(0, toNumber(policy.maxSteps) ?? 2)
+  const maxActiveSmallLoans = toNumber(policy.maxActiveSmallLoans)
+
+  const cleanRepaid = toNumber(snapshot.paydayCleanRepaidCount)
+  const cleanRate = toNumber(snapshot.paydayCleanRate)
+  const activeSmallLoans = toNumber(snapshot.activeSmallLoansCount)
+  const blockedBy = []
+  if (cleanRepaid === null) {
+    blockedBy.push('NO_PAYDAY_HISTORY_DATA')
+  } else {
+    if (cleanRepaid < minCleanRepaid) blockedBy.push('TOO_FEW_CLEAN_PAYDAY_LOANS')
+    if (cleanRate === null || cleanRate < minCleanRate) blockedBy.push('PAYDAY_CLEAN_RATE_LOW')
+    if ((toNumber(snapshot.paydayRecentLateCount) || 0) > 0) blockedBy.push('RECENT_PAYDAY_LATE')
+    if (maxActiveSmallLoans !== null && activeSmallLoans !== null && activeSmallLoans > maxActiveSmallLoans) blockedBy.push('TOO_MANY_ACTIVE_SMALL_LOANS')
+    if ((toNumber(snapshot.overdueAmountLast3Months) || 0) > 0 || (toNumber(snapshot.overdueAccountsCount) || 0) > 0) blockedBy.push('OVERDUE_ON_FILE')
+  }
+  const eligible = blockedBy.length === 0
+  return {
+    mode,
+    eligible,
+    steps: eligible ? Math.min(maxSteps, Math.floor(cleanRepaid / loansPerStep)) : 0,
+    blockedBy,
+    cleanRepaid,
+    cleanRate,
+    activeSmallLoans,
+    // Relaxed bureau salary estimate (no 45-day gap needed). Reported only; never used in a decision.
+    estimatedSalaryRelaxed: toNumber(snapshot.paydayEstimatedSalaryRelaxed)
+  }
+}
+
 // Ticket caps applied after the band has produced its own amount: schema capRules (for example
 // the 600-700 thin-file cap), the thin-salary / bureau-income caps, and the exposure ladder
 // (first-loan cap per band, salary ratio, step-up per loan closed on time). Returns the capped
 // amount plus the reasons that explain each cap for the audit log.
-function applyExposureCaps({ amount, segment, snapshot, schema, flags, incomePolicy }) {
+function applyExposureCaps({ amount, segment, snapshot, schema, flags, incomePolicy, paydayShadowPass = false }) {
   const approvalPolicy = segment?.approvalPolicy || {}
   const roundingNearest = schema?.globalPolicies?.roundingPolicy?.nearest || 1000
   const minimumAmount = toNumber(approvalPolicy.minLoanAmount) ?? 0
@@ -607,11 +667,25 @@ function applyExposureCaps({ amount, segment, snapshot, schema, flags, incomePol
   const ladder = schema?.globalPolicies?.exposureLadder || {}
   let exposure = null
   if (ladder.enabled) {
-    const firstLoanCap = toNumber(approvalPolicy.firstLoanCap)
+    const salary = toNumber(snapshot.monthlySalary ?? snapshot.totalSalary)
+    // Overdue on the bureau file lowers the salary ratio (never raises it): the lowest matching tier wins.
+    const overdueTier = resolveOverdueSalaryRatioTier(ladder.overdueSalaryRatios, snapshot)
     const bandMax = toNumber(approvalPolicy.maxLoanAmount)
+    // The first loan starts at the band's flat firstLoanCap, but a band can also give a share of verified salary
+    // (approvalPolicy.firstLoanSalaryRatio), up to the band maximum: a flat 10,000 is far below what a 1.8 lakh
+    // salary and a 720 score deserve. A file with overdue keeps the flat cap.
+    const firstLoanFlatCap = toNumber(approvalPolicy.firstLoanCap)
+    const firstLoanSalaryRatio = toNumber(approvalPolicy.firstLoanSalaryRatio)
+    let firstLoanCap = firstLoanFlatCap
+    if (firstLoanFlatCap !== null && firstLoanSalaryRatio !== null && firstLoanSalaryRatio > 0 && salary !== null && salary > 0 && !overdueTier) {
+      const salaryBased = roundDownToNearest(salary * firstLoanSalaryRatio, roundingNearest)
+      firstLoanCap = Math.max(firstLoanFlatCap, bandMax !== null ? Math.min(bandMax, salaryBased) : salaryBased)
+    }
     const stepMultiplier = toNumber(ladder.stepMultiplier) ?? 1.5
     const salaryRatio = toNumber(ladder.salaryRatio)
-    const stepUps = Math.max(0, Math.floor(toNumber(snapshot.priorLoansClosedOnTime) || 0))
+    const priorStepUps = Math.max(0, Math.floor(toNumber(snapshot.priorLoansClosedOnTime) || 0))
+    const payday = paydayShadowPass ? null : evaluatePaydayLadder(schema?.globalPolicies?.paydayLadder, snapshot)
+    const stepUps = payday && payday.mode === 'LIVE' ? Math.max(priorStepUps, payday.steps) : priorStepUps
     let ladderCap = firstLoanCap
     if (ladderCap !== null) {
       for (let step = 0; step < stepUps; step += 1) {
@@ -620,16 +694,39 @@ function applyExposureCaps({ amount, segment, snapshot, schema, flags, incomePol
       }
       if (bandMax !== null) ladderCap = Math.min(ladderCap, bandMax)
       applyCap('EXPOSURE_LADDER', ladderCap, stepUps > 0
-        ? `Ticket capped by the exposure ladder after ${stepUps} loan(s) closed on time`
+        ? `Ticket capped by the exposure ladder after ${stepUps} loan(s) closed on time${stepUps > priorStepUps ? ' (incl. payday-loan repayment record)' : ''}`
         : 'First loan: ticket capped by the exposure ladder')
     }
-    const salary = toNumber(snapshot.monthlySalary ?? snapshot.totalSalary)
     let salaryCap = null
-    if (salaryRatio !== null && salary !== null && salary > 0) {
-      salaryCap = roundDownToNearest(salary * salaryRatio, roundingNearest)
-      applyCap('SALARY_RATIO_CAP', salaryCap, `Ticket capped at ${Math.round(salaryRatio * 100)}% of verified monthly salary`)
+    const appliedRatio = overdueTier && (salaryRatio === null || overdueTier.ratio < salaryRatio) ? overdueTier.ratio : salaryRatio
+    if (appliedRatio !== null && salary !== null && salary > 0) {
+      salaryCap = roundDownToNearest(salary * appliedRatio, roundingNearest)
+      applyCap(
+        overdueTier && appliedRatio === overdueTier.ratio ? overdueTier.code : 'SALARY_RATIO_CAP',
+        salaryCap,
+        overdueTier && appliedRatio === overdueTier.ratio
+          ? `Ticket capped at ${Math.round(appliedRatio * 100)}% of verified monthly salary: ${overdueTier.description}`
+          : `Ticket capped at ${Math.round(appliedRatio * 100)}% of verified monthly salary`
+      )
     }
-    exposure = { firstLoanCap, stepUps, ladderCap, salaryCap, bandMax }
+    let paydayReport = null
+    if (payday) {
+      paydayReport = { ...payday }
+      if (payday.mode === 'SHADOW' && payday.eligible && payday.steps > 0) {
+        // What the amount would be if the steps were applied (same caps, one more pass; never recurses again).
+        paydayReport.shadowAmount = applyExposureCaps({
+          amount, segment, schema, flags, incomePolicy,
+          snapshot: { ...snapshot, priorLoansClosedOnTime: Math.max(priorStepUps, payday.steps) },
+          paydayShadowPass: true
+        }).amount
+      }
+    }
+    exposure = {
+      payday: paydayReport,
+      firstLoanCap, firstLoanFlatCap, stepUps, ladderCap, salaryCap, bandMax,
+      salaryRatio: appliedRatio,
+      overdueRatioCode: overdueTier && appliedRatio === overdueTier.ratio ? overdueTier.code : null
+    }
   }
 
   capped = roundDownToNearest(capped, roundingNearest)
@@ -646,10 +743,14 @@ function evaluateFinncubeSchema(inputSnapshot, schema = FINNCUBE_RULE_SCHEMA_V2)
   // score-floor rules, which are written against this field so they SKIP for them.
   const bureauScore = toNumber(snapshot.cibilScore)
   snapshot.scoredCibilScore = bureauScore !== null && bureauScore > 0 ? bureauScore : null
-  // The live-loan ceiling is for scored borrowers. A no-score applicant is routed to the new-to-credit
-  // band by design, so the tradeline count never blocks them.
+  // The live-loan ceiling is for scored borrowers. A genuine no-score applicant is routed to the new-to-credit
+  // band by design, so the tradeline count never blocks them. The exception: CRIF itself leaves a file unscored
+  // when it holds more than 50 active accounts, which is the opposite of new-to-credit, so the ceiling applies.
   const activeLoans = toNumber(snapshot.activeLoansCount)
-  snapshot.scoredActiveLoansCount = snapshot.scoredCibilScore !== null ? activeLoans : null
+  const unscoredBecauseTooManyActive = snapshot.scoredCibilScore === null && snapshot.bureauNotScoredCode === 'MORE_THAN_50_ACTIVE'
+  snapshot.scoredActiveLoansCount = snapshot.scoredCibilScore !== null
+    ? activeLoans
+    : (unscoredBecauseTooManyActive ? Math.max(activeLoans ?? 0, 51) : null)
   const incomePolicy = resolveIncomePolicy(schema)
   const flags = []
   const fallbackMissingDataBehavior = schema?.globalPolicies?.defaultMissingDataBehavior || 'INSUFFICIENT_DATA'
@@ -992,9 +1093,29 @@ function evaluateFinncubeSchema(inputSnapshot, schema = FINNCUBE_RULE_SCHEMA_V2)
   let finalAmount = Number(exposureResult.amount)
   // Auto-cap replaces manual review for a first loan. A customer who already closed a loan on time
   // has repayment proof, so the exposure ladder (not this cap) sets their ticket.
-  const reviewCapApplies = autoReviewCap && autoReviewReasons.length > 0 && !(Number(snapshot.priorLoansClosedOnTime) > 0)
+  // Payday-loan repayment proof can lift it the same way (paydayLadder.liftsReviewCap, off by default):
+  // many bureau-heavy payday borrowers trip a review rule only because of how many small loans they take.
+  const paydayExposure = exposureResult.exposure?.payday || null
+  const paydayLiftsReviewCap = Boolean(
+    schema?.globalPolicies?.paydayLadder?.liftsReviewCap
+    && paydayExposure && paydayExposure.mode === 'LIVE' && paydayExposure.eligible && paydayExposure.steps > 0
+  )
+  const reviewCapApplies = autoReviewCap && autoReviewReasons.length > 0 && !(Number(snapshot.priorLoansClosedOnTime) > 0) && !paydayLiftsReviewCap
+  if (paydayLiftsReviewCap && autoReviewCap && autoReviewReasons.length > 0 && !(Number(snapshot.priorLoansClosedOnTime) > 0)) {
+    paydayExposure.liftedReviewCap = true
+  }
   if (reviewCapApplies) {
-    const reviewCap = toNumber(reviewHandling.cap)
+    // The cap is a floor plus a share of verified salary (reviewHandling.salaryRatio), bounded by maxCap, so a
+    // risky file gets a small ticket in proportion to its income rather than one flat number for everyone.
+    const reviewFloor = toNumber(reviewHandling.cap)
+    const reviewRatio = toNumber(reviewHandling.salaryRatio)
+    const reviewMax = toNumber(reviewHandling.maxCap)
+    const reviewSalary = toNumber(snapshot.monthlySalary ?? snapshot.totalSalary)
+    let reviewCap = reviewFloor
+    if (reviewRatio !== null && reviewRatio > 0 && reviewSalary !== null && reviewSalary > 0) {
+      const salaryBased = roundDownToNearest(reviewSalary * reviewRatio, toNumber(schema?.globalPolicies?.roundingPolicy?.nearest) || 1000)
+      reviewCap = Math.max(reviewFloor, reviewMax !== null ? Math.min(reviewMax, salaryBased) : salaryBased)
+    }
     if (finalAmount > reviewCap) finalAmount = reviewCap
     flags.push('AUTO_REVIEW_CAP')
     exposureResult.caps.push({ code: 'AUTO_REVIEW_CAP', cap: reviewCap })
@@ -1289,6 +1410,17 @@ function buildFinncubeUnderwritingSnapshot({ creditReport = {}, reqBody = {}, ex
     // (exposure ladder, PRIOR_LOAN_DPD_30). Missing values skip those rules.
     applicantAge: toNumber(reqBody.applicantAge ?? extra.applicantAge)
       ?? computeAgeYears(reqBody.dateOfBirth ?? extra.dateOfBirth ?? creditReport?.dateOfBirth ?? creditReport?.dob),
+    // Payday-loan repayment record from the bureau file (services/paydaySignals.js); null when unknown.
+    paydayClosedCount: toNumber(reqBody.paydayClosedCount ?? extra.paydayClosedCount),
+    paydayCleanRepaidCount: toNumber(reqBody.paydayCleanRepaidCount ?? extra.paydayCleanRepaidCount),
+    paydayLateCount: toNumber(reqBody.paydayLateCount ?? extra.paydayLateCount),
+    paydayRecentLateCount: toNumber(reqBody.paydayRecentLateCount ?? extra.paydayRecentLateCount),
+    paydayCleanRate: toNumber(reqBody.paydayCleanRate ?? extra.paydayCleanRate),
+    paydayMaxCleanTicket: toNumber(reqBody.paydayMaxCleanTicket ?? extra.paydayMaxCleanTicket),
+    paydayMedianCleanTicket: toNumber(reqBody.paydayMedianCleanTicket ?? extra.paydayMedianCleanTicket),
+    activeSmallLoansCount: toNumber(reqBody.activeSmallLoansCount ?? extra.activeSmallLoansCount),
+    paydayEstimatedSalaryRelaxed: toNumber(reqBody.paydayEstimatedSalaryRelaxed ?? extra.paydayEstimatedSalaryRelaxed),
+    bureauNotScoredCode: reqBody.bureauNotScoredCode ?? extra.bureauNotScoredCode ?? null,
     priorLoansDisbursed: toNumber(reqBody.priorLoansDisbursed ?? extra.priorLoansDisbursed),
     priorLoansClosedOnTime: toNumber(reqBody.priorLoansClosedOnTime ?? extra.priorLoansClosedOnTime),
     priorLoansClosedLate: toNumber(reqBody.priorLoansClosedLate ?? extra.priorLoansClosedLate),

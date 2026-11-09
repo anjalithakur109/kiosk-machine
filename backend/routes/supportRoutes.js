@@ -7,6 +7,8 @@
  */
 
 const { ENGINE_VERSIONS, buildSalaryRejectionMessage } = require('../businessRules/eligibilityRuleEngine')
+const { extractRawTradelines } = require('../services/paydaySignals')
+const { extractCrifScoreStatus } = require('../services/crifScoreStatus')
 
 function parseJsonObjectSafely(value) {
   if (!value) return null
@@ -1473,7 +1475,7 @@ function registerSupportRoutes(app, deps) {
             [user.id]
           ),
           db.query(
-            `SELECT provider_name, inquiry_ref_no, bureau_status, credit_score, applicant_name, report_generated_at, parsed_summary
+            `SELECT provider_name, inquiry_ref_no, bureau_status, credit_score, applicant_name, report_generated_at, parsed_summary, response_payload
              FROM credit_bureau_checks
              WHERE (user_id = ? OR pan_number = ?)
                AND (
@@ -1833,7 +1835,11 @@ function registerSupportRoutes(app, deps) {
               inquiryRefNo: latestCreditReport?.inquiry_ref_no || parsedCreditSummary?.inquiryRefNo || null,
               applicantName: latestCreditReport?.applicant_name || parsedCreditSummary?.applicantName || null,
               reportGeneratedAt: latestCreditReport?.report_generated_at || null,
-              dateOfBirth: panRows[0]?.dob || null
+              dateOfBirth: panRows[0]?.dob || null,
+              // Raw tradelines (with month-by-month history) for the payday repayment signals.
+              rawTradelines: extractRawTradelines(latestCreditReport?.response_payload),
+              // Why the pull has no score. New pulls store it in the summary; older ones are read from the payload.
+              notScoredCode: parsedCreditSummary?.notScoredCode || extractCrifScoreStatus(latestCreditReport?.response_payload).notScoredCode
             }
           : { dateOfBirth: panRows[0]?.dob || null }
         // Push_Data webhooks never carry transaction/salary data (see

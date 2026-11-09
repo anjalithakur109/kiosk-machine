@@ -19,7 +19,9 @@
     "reviewHandling": {
       "mode": "AUTO_CAP",
       "cap": 10000,
-      "description": "No manual review. A rule that would send the applicant to manual review approves a first loan automatically at this capped ticket instead; hard declines are unchanged. After a loan closed on time the exposure ladder sets the ticket."
+      "salaryRatio": 0.08,
+      "maxCap": 25000,
+      "description": "No manual review. A rule that would send the applicant to manual review approves a first loan automatically at a capped ticket instead: cap is the floor, raised to salaryRatio of verified salary up to maxCap; hard declines are unchanged. After a loan closed on time the exposure ladder sets the ticket."
     },
     "incomePolicy": {
       "minVerifiedSalary": 20000,
@@ -42,11 +44,43 @@
         "description": "One salary credit in the window: approve a capped ticket when the bureau is clean, otherwise manual review with a salary-slip prompt."
       }
     },
+    "paydayLadder": {
+      "enabled": true,
+      "mode": "LIVE",
+      "minCleanRepaid": 10,
+      "minCleanRate": 0.95,
+      "loansPerStep": 5,
+      "maxSteps": 2,
+      "maxActiveSmallLoans": 20,
+      "liftsReviewCap": true,
+      "description": "Repayment record of small, short loans (up to INR 50,000, closed within 45 days) on the bureau file. LIVE applies the steps to the exposure ladder (checks.exposure.payday records what was applied or what blocked it); set mode to SHADOW to only report what they would give. Never overrides a decline."
+    },
     "exposureLadder": {
       "enabled": true,
       "salaryRatio": 0.3,
+      "overdueSalaryRatios": [
+        {
+          "code": "OVERDUE_SALARY_RATIO_20",
+          "ratio": 0.2,
+          "description": "overdue on the bureau file (any overdue amount or an overdue account)",
+          "conditions": [
+            { "field": "overdueAmountLast3Months", "operator": ">", "value": 0 },
+            { "field": "overdueAccountsCount", "operator": ">=", "value": 1 }
+          ]
+        },
+        {
+          "code": "OVERDUE_SALARY_RATIO_10",
+          "ratio": 0.1,
+          "description": "heavy overdue on the bureau file (overdue above INR 50,000, DPD 21+ or 2+ overdue accounts)",
+          "conditions": [
+            { "field": "overdueAmountLast3Months", "operator": ">", "value": 50000 },
+            { "field": "maxDpdLast3Months", "operator": ">=", "value": 21 },
+            { "field": "overdueAccountsCount", "operator": ">=", "value": 2 }
+          ]
+        }
+      ],
       "stepMultiplier": 1.5,
-      "description": "First loan is capped per band and at 30% of verified monthly salary; every loan closed on time raises the cap by 1.5x up to the band maximum."
+      "description": "First loan is capped per band and at 30% of verified monthly salary (20% with overdue on the bureau file, 10% with heavy overdue); every loan closed on time raises the cap by 1.5x up to the band maximum."
     }
   },
   "globalRules": [
@@ -123,7 +157,7 @@
       "operator": "<=",
       "value": 50,
       "missingDataBehavior": "SKIP_RULE",
-      "description": "More than 50 live loans on the bureau file declines applicants who have a bureau score. No-score / new-to-credit applicants are not affected."
+      "description": "More than 50 live loans on the bureau file declines the applicant. This covers applicants CRIF left unscored precisely because of more than 50 active accounts; genuine no-score / new-to-credit applicants are not affected."
     },
     {
       "code": "OVERDUE_AMOUNT_OVER_1L",
@@ -430,6 +464,7 @@
         "selection": "PREFER_SALARY_ELIGIBLE_AMOUNT",
         "minLoanAmount": 10000,
         "firstLoanCap": 10000,
+        "firstLoanSalaryRatio": 0.15,
         "maxLoanAmount": 50000,
         "maxTenureDays": 45,
         "capRules": [
@@ -589,6 +624,7 @@
         "selection": "PREFER_SALARY_ELIGIBLE_AMOUNT",
         "minLoanAmount": 10000,
         "firstLoanCap": 10000,
+        "firstLoanSalaryRatio": 0.2,
         "maxLoanAmount": 80000,
         "maxTenureDays": 45
       },

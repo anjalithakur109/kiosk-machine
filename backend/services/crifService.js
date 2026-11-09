@@ -1,3 +1,4 @@
+const { extractCrifScoreStatus } = require('./crifScoreStatus')
 /**
  * CRIF service.
  *
@@ -556,6 +557,10 @@ function parseCrifResponseSummary(responseJson, rawText, fallbackInquiryRefNo, d
 
   return {
     creditScore: Number.isFinite(creditScore) ? creditScore : null,
+    // Why there is no score (CRIF does not score files with more than 50 active accounts, for example); the VALUE it
+    // returns in that case is a status code, not a score.
+    notScoredReason: extractCrifScoreStatus(responseJson).notScoredReason,
+    notScoredCode: extractCrifScoreStatus(responseJson).notScoredCode,
     applicantName: applicantName ? String(applicantName) : null,
     providerReferenceId: providerReferenceId ? String(providerReferenceId) : null,
     bureauStatus: bureauStatus ? String(bureauStatus) : null,
@@ -597,6 +602,8 @@ function extractApplicantAddressFromCrifPayload(payload) {
 function buildCrifSummaryForStorage(summary, parseNumberLike) {
   return {
     creditScore: Number.isFinite(Number(summary?.creditScore)) ? Number(summary.creditScore) : null,
+    notScoredReason: summary?.notScoredReason || null,
+    notScoredCode: summary?.notScoredCode || null,
     applicantName: summary?.applicantName || null,
     providerReferenceId: summary?.providerReferenceId || null,
     bureauStatus: summary?.bureauStatus || null,
@@ -787,6 +794,8 @@ async function fetchAndStoreCrifCreditReport(params) {
 
     return buildCrifClientResult({
       creditScore: Number.isFinite(Number(cached.credit_score)) ? Number(cached.credit_score) : null,
+      notScoredReason: cachedSummary?.notScoredReason || null,
+      notScoredCode: cachedSummary?.notScoredCode || null,
       bureauStatus: cached.bureau_status || null,
       inquiryRefNo: cached.inquiry_ref_no || null,
       applicantName: cached.applicant_name || cachedSummary?.applicantName || null,

@@ -1439,6 +1439,20 @@ function registerAuthRoutes(app, deps) {
           panVerification,
           sourceMobile: mobile
         })
+        // The bureau pull above ran before this user row existed, so its check was stored with no user_id
+        // (most checks in production are unlinked this way, which forces every report to match by mobile or
+        // PAN). Link this login's own pull now. Only unlinked rows for this exact mobile + PAN are touched,
+        // and a failure here must never block the login.
+        if (insertResult.insertId && panNumber) {
+          try {
+            await db.execute(
+              `UPDATE credit_bureau_checks SET user_id = ? WHERE user_id IS NULL AND mobile_number = ? AND pan_number = ?`,
+              [insertResult.insertId, mobile, panNumber]
+            )
+          } catch (linkError) {
+            console.error('[auth][crif] could not link the bureau check to the new user:', linkError.message)
+          }
+        }
         if ((!verifiedName || !isMeaningfulUserName(verifiedName)) && crifApplicantName && crifApplicantName !== fullName) {
           await updateUserRecordSafely(insertResult.insertId, { full_name: crifApplicantName }, {
             req,

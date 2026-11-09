@@ -8,6 +8,7 @@
  * - keep heuristics out of route files so the flow stays readable
  */
 const { analyzeAaSalaryDetailed, SALARY_RECENCY_DAYS } = require('../businessRules/salaryRuleEngine')
+const { derivePaydayRepaymentSignals } = require('./paydaySignals')
 
 const SMALL_CREDIT_LENDER_KEYWORDS = [
   'salary advance',
@@ -1100,7 +1101,12 @@ function deriveCrifUnderwritingSignals(creditReport = {}) {
     hasBureauLoanSignal,
     maxDpdLast3Months,
     netSurplusIncomeEstimateAmount: activeLoanBasedAmount,
-    ...bureauHygiene
+    ...bureauHygiene,
+    // Why the bureau gave no score (null when it scored or returned no score block). See services/crifScoreStatus.js.
+    bureauNotScoredCode: creditReport?.notScoredCode || null,
+    // Repayment record of the small, short loans (payday). Needs the raw tradelines (creditReport.rawTradelines);
+    // without them every field is null and the payday ladder reports "no data".
+    ...derivePaydayRepaymentSignals(creditReport?.rawTradelines)
   }
 }
 

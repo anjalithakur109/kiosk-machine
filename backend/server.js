@@ -16,6 +16,8 @@ const nodemailer = require('nodemailer');
 const { loadEnv } = require('./loadEnv');
 const { DEFAULT_OFFER_RULE_CONFIG, evaluateOfferFromCreditReport } = require('./businessRules/offerRuleEngine');
 const { ENGINE_VERSIONS, DEFAULT_ACTIVE_ENGINE_VERSION, DEFAULT_SHADOW_ENGINE_VERSION, buildFinncubeUnderwritingSnapshot, buildSalaryRejectionMessage, evaluateEligibilityDecision, getFriendlyDecisionReason, normalizeEngineVersion } = require('./businessRules/eligibilityRuleEngine');
+const { extractRawTradelines } = require('./services/paydaySignals');
+const { extractCrifScoreStatus } = require('./services/crifScoreStatus');
 const { analyzeAaSalaryDetailed, MIN_SALARY_CREDIT_AMOUNT, MAX_SALARY_LOOKBACK_MONTHS, SALARY_RECENCY_DAYS } = require('./businessRules/salaryRuleEngine');
 const { getRecentCamsSalarySignal, deriveCrifUnderwritingSignals } = require('./services/underwritingSignals');
 const { getCustomerLoanHistorySignals } = require('./services/loanHistorySignals');
@@ -9696,7 +9698,7 @@ async function recomputeOfferDecisionFromAaWebhook(payload = {}) {
     }
 
     const creditRows = await db.query(
-        `SELECT inquiry_ref_no, bureau_status, credit_score, applicant_name, report_generated_at, parsed_summary
+        `SELECT inquiry_ref_no, bureau_status, credit_score, applicant_name, report_generated_at, parsed_summary, response_payload
          FROM credit_bureau_checks
          WHERE (user_id = ? OR pan_number = ?)
            AND (
@@ -9719,7 +9721,11 @@ async function recomputeOfferDecisionFromAaWebhook(payload = {}) {
             inquiryRefNo: latestCreditReport?.inquiry_ref_no || parsedCreditSummary?.inquiryRefNo || null,
             applicantName: latestCreditReport?.applicant_name || parsedCreditSummary?.applicantName || null,
             reportGeneratedAt: latestCreditReport?.report_generated_at || null,
-            dateOfBirth: user?.dob || null
+            dateOfBirth: user?.dob || null,
+            // Raw tradelines (with month-by-month history) for the payday repayment signals.
+            rawTradelines: extractRawTradelines(latestCreditReport?.response_payload),
+            // Why the pull has no score. New pulls store it in the summary; older ones are read from the payload.
+            notScoredCode: parsedCreditSummary?.notScoredCode || extractCrifScoreStatus(latestCreditReport?.response_payload).notScoredCode
         }
         : { dateOfBirth: user?.dob || null };
 

@@ -44,6 +44,11 @@
         "description": "One salary credit in the window: approve a capped ticket when the bureau is clean, otherwise manual review with a salary-slip prompt."
       }
     },
+    "brePass": {
+      "maxUpliftOverAutoPct": 30,
+      "whenAutoNotApproved": "ALLOW",
+      "description": "A manual BRE pass (FULL_APPROVE) may lift an offer above the BRE's own automatic amount by at most this percentage; the ceiling is rounded down to the rounding step and never below the automatic amount. When the BRE did not approve at all there is no automatic amount to measure against: ALLOW keeps the pass amount, BLOCK removes it."
+    },
     "paydayLadder": {
       "enabled": true,
       "mode": "LIVE",
@@ -230,6 +235,22 @@
       "missingDataBehavior": "SKIP_RULE",
       "failureBehavior": "MANUAL_REVIEW",
       "description": "10 or more new accounts opened in 6 months require manual underwriting review."
+    },
+    {
+      "code": "SELF_EMPLOYED_NEW_ACCOUNTS_6M_3_PLUS",
+      "field": "selfEmployedNewAccountsLast6Months",
+      "operator": "<=",
+      "value": 2,
+      "missingDataBehavior": "SKIP_RULE",
+      "description": "A bureau-reported self-employed applicant who opened 3 or more new loan accounts in 6 months is stacking loans and is declined. Salaried applicants are not affected."
+    },
+    {
+      "code": "SELF_EMPLOYED_ENQUIRIES_6M_5_PLUS",
+      "field": "selfEmployedEnquiriesLast6Months",
+      "operator": "<=",
+      "value": 4,
+      "missingDataBehavior": "SKIP_RULE",
+      "description": "A bureau-reported self-employed applicant with 5 or more credit enquiries in 6 months is shopping for credit everywhere and is declined. Salaried applicants are not affected."
     }
   ],
   "inputContract": {
@@ -269,7 +290,9 @@
       "overdueAccountsCount",
       "delinquentLoansLast12Months",
       "enquiriesLast6Months",
-      "newAccountsLast6Months"
+      "newAccountsLast6Months",
+      "selfEmployedEnquiriesLast6Months",
+      "selfEmployedNewAccountsLast6Months"
     ]
   },
   "responseSchema": {

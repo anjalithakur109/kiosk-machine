@@ -790,9 +790,9 @@ function createLoanLedgerService({
     const interestDue = Math.max(0, reducingBalance.interestAccrued - reducingBalance.interestReceived)
     const penaltyDue = Math.max(0, lateInterestAccrued - reducingBalance.penaltyReceived)
     const expectedRepaymentAmount = sanctionedAmount + totalInterestCharge
-    const dueAmount = Number((principalDue + interestDue + penaltyDue).toFixed(2))
+    let dueAmount = Number((principalDue + interestDue + penaltyDue).toFixed(2))
     const overpaidAmount = Math.max(0, totalPaid - (expectedRepaymentAmount + lateInterestAccrued))
-    const paymentStatus = overpaidAmount > 0
+    let paymentStatus = overpaidAmount > 0
       ? 'OVERPAID'
       : dueAmount > 0
         ? (totalPaid > 0 ? 'PARTIAL' : 'UNPAID')
@@ -819,6 +819,34 @@ function createLoanLedgerService({
       || isDisbursedLoan
       || totalPaid > 0
 
+    // A collection action can settle the residual through an approved discount. That settlement
+    // is authoritative: do not keep the loan at PARTIAL merely because the payment event alone
+    // is smaller than the contractual amount. Restrict this override to CLOSED/RESOLVED cases
+    // with an auditable manual or payment-date settlement note; a terminal status by itself is
+    // not sufficient, since other workflows may use one without writing off the balance.
+    const collectionCaseRows = shouldMaintainCollectionCase
+      ? await db.query(
+        `SELECT status, notes
+         FROM collection_cases
+         WHERE loan_id = ?
+         LIMIT 1`,
+        [normalizedLoanId]
+      )
+      : []
+    const collectionCase = collectionCaseRows[0] || null
+    const collectionCaseStatus = String(collectionCase?.status || '').trim().toUpperCase()
+    const collectionCaseNotes = String(collectionCase?.notes || '')
+    const hasApprovedCollectionSettlement = ['CLOSED', 'RESOLVED'].includes(collectionCaseStatus)
+      && (
+        /Collection action by [^\n]*status=(CLOSED|RESOLVED)/i.test(collectionCaseNotes)
+        || /Auto-closed from payment-date settlement\./i.test(collectionCaseNotes)
+      )
+
+    if (hasApprovedCollectionSettlement) {
+      dueAmount = 0
+      paymentStatus = 'PAID'
+    }
+
     await db.execute(
       `UPDATE loan_journeys
        SET total_repayment_amount = ?,
@@ -843,7 +871,7 @@ function createLoanLedgerService({
     )
 
     if (shouldMaintainCollectionCase) {
-      let latestCollectionStatus = String(ledgerSnapshot?.latestCollection?.status || '').trim().toUpperCase()
+      let latestCollectionStatus = collectionCaseStatus || String(ledgerSnapshot?.latestCollection?.status || '').trim().toUpperCase()
       // Undo a stray close. The status is carried forward from the last ledger snapshot, and the
       // UPDATE below never overwrites CLOSED/RESOLVED (it normally means an agent decided it), so a
       // case closed by mistake stays closed for the life of the loan and the admin's Collections
@@ -853,9 +881,9 @@ function createLoanLedgerService({
       // which leaves its audit line in the case notes. Penalty alone does not reopen a case: the
       // admin's payment flow resolves a loan once principal and interest are covered.
       if (isDisbursedLoan && ['CLOSED', 'RESOLVED'].includes(latestCollectionStatus) && (principalDue + interestDue) > 1) {
-        const caseRows = await db.query('SELECT notes FROM collection_cases WHERE loan_id = ? LIMIT 1', [normalizedLoanId])
-        const closedByAgent = /Collection action by [^\n]*status=(CLOSED|RESOLVED)/i.test(String(caseRows[0]?.notes || ''))
-        if (!closedByAgent) {
+        const closedByAuthorizedSettlement = hasApprovedCollectionSettlement
+          || /Collection action by [^\n]*status=(CLOSED|RESOLVED)/i.test(collectionCaseNotes)
+        if (!closedByAuthorizedSettlement) {
           await db.execute(
             `UPDATE collection_cases SET status = 'OPEN'
              WHERE loan_id = ? AND UPPER(COALESCE(status, '')) IN ('CLOSED', 'RESOLVED')`,
@@ -864,6 +892,22 @@ function createLoanLedgerService({
           console.warn('[loan-ledger] reopened a collection case that was closed while money is still owed', { loanId: normalizedLoanId, dueAmount, totalPaid, previousStatus: latestCollectionStatus })
           latestCollectionStatus = ''
         }
+      }
+      if (hasApprovedCollectionSettlement) {
+        // Keep the collection case internally consistent with the loan closure. The generic
+        // reconciliation below intentionally preserves terminal cases, so it cannot clear an
+        // old residual on its own.
+        await db.execute(
+          `UPDATE collection_cases
+           SET total_outstanding = 0,
+               principal_outstanding = 0,
+               interest_outstanding = 0,
+               charges_outstanding = 0,
+               updated_at = CURRENT_TIMESTAMP
+           WHERE loan_id = ?
+             AND UPPER(COALESCE(status, '')) IN ('CLOSED', 'RESOLVED')`,
+          [normalizedLoanId]
+        )
       }
       const collectionStatus = isDisbursedLoan
         ? ((latestCollectionStatus && latestCollectionStatus !== 'WAITING_ON_CUSTOMER')

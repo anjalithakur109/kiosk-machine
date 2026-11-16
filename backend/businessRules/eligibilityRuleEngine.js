@@ -1433,7 +1433,10 @@ function buildFinncubeUnderwritingSnapshot({ creditReport = {}, reqBody = {}, ex
     overdueAccountsCount: toNumber(reqBody.overdueAccountsCount ?? extra.overdueAccountsCount),
     delinquentLoansLast12Months: toNumber(reqBody.delinquentLoansLast12Months ?? extra.delinquentLoansLast12Months),
     enquiriesLast6Months: toNumber(reqBody.enquiriesLast6Months ?? extra.enquiriesLast6Months),
-    newAccountsLast6Months: toNumber(reqBody.newAccountsLast6Months ?? extra.newAccountsLast6Months)
+    newAccountsLast6Months: toNumber(reqBody.newAccountsLast6Months ?? extra.newAccountsLast6Months),
+    // Same counters, but only non-zero for bureau-reported self-employed applicants (see deriveBureauHygieneSignals).
+    selfEmployedEnquiriesLast6Months: toNumber(reqBody.selfEmployedEnquiriesLast6Months ?? extra.selfEmployedEnquiriesLast6Months),
+    selfEmployedNewAccountsLast6Months: toNumber(reqBody.selfEmployedNewAccountsLast6Months ?? extra.selfEmployedNewAccountsLast6Months)
   }
 
   const effectiveSnapshot = baseSnapshot

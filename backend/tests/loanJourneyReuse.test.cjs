@@ -54,6 +54,55 @@ test('ledger sync treats a DISBURSED application as a live loan and keeps its ca
   assert.equal(db.executed.some((call) => /INSERT INTO collection_cases/.test(call.sql)), true)
 })
 
+test('ledger sync closes an auditable discount settlement instead of restoring PARTIAL', async () => {
+  const loan = pendingJourney({
+    stage: 'DISBURSED',
+    application_status: 'DISBURSED',
+    sanctioned_amount: 20000,
+    total_interest_charge: 5800,
+    total_repayment_amount: 25800,
+    tenure_days: 29,
+    interest_rate: 1,
+    disbursed_at: '2026-10-03T04:03:12.000Z',
+    repayment_date: '01-11-2026'
+  })
+  const executed = []
+  const db = {
+    query: async (sql) => {
+      if (/SELECT loan_id\s+FROM loan_journeys\s+WHERE loan_id = \?/.test(sql)) return [{ loan_id: loan.loan_id }]
+      if (sql.includes('la.application_status')) return [loan]
+      if (sql.includes('SUM(CASE WHEN entry_type = \'PAYMENT_EVENT\'')) {
+        return [{ total_paid: 23000, last_payment_at: '2026-10-31T01:03:04.000Z' }]
+      }
+      if (sql.includes('SELECT id, status, amount, metadata_json, created_at') && sql.includes('COLLECTION_SNAPSHOT')) {
+        return [{ id: 1, status: 'CLOSED', amount: 2600, metadata_json: '{}', created_at: '2026-10-31T01:03:04.000Z' }]
+      }
+      if (sql.includes('SELECT id, amount, metadata_json, created_at') && sql.includes("entry_type = 'PAYMENT_EVENT'")) {
+        return [{ id: 2, amount: 23000, metadata_json: '{}', created_at: '2026-10-31T01:03:04.000Z' }]
+      }
+      if (sql.includes('SELECT id, amount, metadata_json, created_at') && sql.includes("entry_type = 'DISBURSAL'")) {
+        return [{ id: 3, amount: 17640, metadata_json: '{}', created_at: '2026-10-03T04:03:12.000Z' }]
+      }
+      if (sql.includes('SELECT MAX(amount) AS amount')) {
+        return [{ amount: 23000, created_at: '2026-10-31T01:03:04.000Z' }]
+      }
+      if (sql.includes('SELECT status, notes') && sql.includes('FROM collection_cases')) {
+        return [{ status: 'CLOSED', notes: 'Collection action by Admin: status=CLOSED discount=2600' }]
+      }
+      return []
+    },
+    execute: async (sql, params) => { executed.push({ sql, params }); return { affectedRows: 1 } }
+  }
+
+  await createLoanLedgerService({ db }).syncLoanOperationalState('FC1')
+
+  const journeyUpdate = executed.find((call) => /UPDATE loan_journeys/.test(call.sql))
+  assert.equal(journeyUpdate.params[1], 'PAID')
+  assert.equal(journeyUpdate.params[3], 'PAID')
+  const zeroSettlementBalance = executed.find((call) => /SET total_outstanding = 0/.test(call.sql))
+  assert.deepEqual(zeroSettlementBalance.params, ['FC1'])
+})
+
 test('apply-loan reuses the pending application without consulting collection cases', async () => {
   const routes = new Map()
   const app = { all() {}, get() {}, post(path, handler) { routes.set(path, handler) } }

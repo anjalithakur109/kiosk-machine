@@ -521,6 +521,26 @@ function extractBureauMobilesFromCrifResponse(cirReport = {}, normalizeMobileFor
   return Array.from(collector)
 }
 
+// The occupation the bureau holds for the applicant (CRIF EMPLOYMENT-DETAILS, e.g. "SELF EMPLOYED",
+// "SALARIED"). Lenders report it per account, so entries can disagree; the most recently reported one wins.
+function extractBureauOccupation(cirReport = {}) {
+  const details = cirReport?.['REPORT-DATA']?.['STANDARD-DATA']?.['EMPLOYMENT-DETAILS']
+  if (!Array.isArray(details)) return null
+  const toTime = (value) => {
+    const match = String(value || '').match(/^(\d{2})-(\d{2})-(\d{4})$/)
+    return match ? Date.UTC(Number(match[3]), Number(match[2]) - 1, Number(match[1])) : 0
+  }
+  let best = null
+  for (const item of details) {
+    const detail = item?.['EMPLOYMENT-DETAIL'] || item || {}
+    const occupation = String(detail.OCCUPATION || '').trim().toUpperCase()
+    if (!occupation) continue
+    const reportedAt = Math.max(toTime(detail['LAST-REPORTED-DT']), toTime(detail['FIRST-REPORTED-DT']))
+    if (!best || reportedAt > best.reportedAt) best = { occupation, reportedAt }
+  }
+  return best ? best.occupation : null
+}
+
 function parseCrifResponseSummary(responseJson, rawText, fallbackInquiryRefNo, deps) {
   const { detectAndDecodeEmbeddedReport, findFirstNumericByKey, normalizeMobileForComparison, parseNumberLike } = deps
   const cirReport = responseJson?.['CIR-REPORT-FILE'] || {}
@@ -582,6 +602,7 @@ function parseCrifResponseSummary(responseJson, rawText, fallbackInquiryRefNo, d
     noCurrentOverdue: signals.noCurrentOverdue,
     goodRepaymentHistoryRecently: signals.goodRepaymentHistoryRecently,
     bureauMobiles,
+    bureauOccupation: extractBureauOccupation(cirReport),
     requestErrors: cirReport?.ERRORS || []
   }
 }
@@ -622,6 +643,7 @@ function buildCrifSummaryForStorage(summary, parseNumberLike) {
     noCurrentOverdue: typeof summary?.noCurrentOverdue === 'boolean' ? summary.noCurrentOverdue : null,
     goodRepaymentHistoryRecently: typeof summary?.goodRepaymentHistoryRecently === 'boolean' ? summary.goodRepaymentHistoryRecently : null,
     bureauMobiles: Array.isArray(summary?.bureauMobiles) ? summary.bureauMobiles : [],
+    bureauOccupation: summary?.bureauOccupation || null,
     requestErrors: Array.isArray(summary?.requestErrors) ? summary.requestErrors : [],
     decodedReportType: summary?.decodedReportType || null,
     hasReportHtml: Boolean(summary?.reportHtml),
@@ -652,6 +674,7 @@ function buildCrifClientResult(summary, extra = {}, parseNumberLike) {
     noCurrentOverdue: typeof summary?.noCurrentOverdue === 'boolean' ? summary.noCurrentOverdue : null,
     goodRepaymentHistoryRecently: typeof summary?.goodRepaymentHistoryRecently === 'boolean' ? summary.goodRepaymentHistoryRecently : null,
     bureauMobiles: Array.isArray(summary?.bureauMobiles) ? summary.bureauMobiles : [],
+    bureauOccupation: summary?.bureauOccupation || null,
     requestErrors: Array.isArray(summary?.requestErrors) ? summary.requestErrors : [],
     decodedReportType: summary?.decodedReportType || null,
     hasHtmlReport: Boolean(summary?.reportHtml),
@@ -814,6 +837,7 @@ async function fetchAndStoreCrifCreditReport(params) {
       noCurrentOverdue: typeof cachedSummary?.noCurrentOverdue === 'boolean' ? cachedSummary.noCurrentOverdue : null,
       goodRepaymentHistoryRecently: typeof cachedSummary?.goodRepaymentHistoryRecently === 'boolean' ? cachedSummary.goodRepaymentHistoryRecently : null,
       bureauMobiles: Array.isArray(cachedSummary?.bureauMobiles) ? cachedSummary.bureauMobiles : [],
+      bureauOccupation: cachedSummary?.bureauOccupation || null,
       requestErrors: cachedSummary?.requestErrors || [],
       reportHtml: cached.report_html || null,
       decodedReportType: cached.decoded_report_type || cachedSummary?.decodedReportType || null

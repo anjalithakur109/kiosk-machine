@@ -15,9 +15,10 @@ const os = require('os');
 const nodemailer = require('nodemailer');
 const { loadEnv } = require('./loadEnv');
 const { DEFAULT_OFFER_RULE_CONFIG, evaluateOfferFromCreditReport } = require('./businessRules/offerRuleEngine');
-const { ENGINE_VERSIONS, DEFAULT_ACTIVE_ENGINE_VERSION, DEFAULT_SHADOW_ENGINE_VERSION, buildFinncubeUnderwritingSnapshot, buildSalaryRejectionMessage, evaluateEligibilityDecision, getFriendlyDecisionReason, normalizeEngineVersion } = require('./businessRules/eligibilityRuleEngine');
+const { ENGINE_VERSIONS, DEFAULT_ACTIVE_ENGINE_VERSION, DEFAULT_SHADOW_ENGINE_VERSION, buildFinncubeUnderwritingSnapshot, FINNCUBE_RULE_SCHEMA_V3, buildSalaryRejectionMessage, evaluateEligibilityDecision, getFriendlyDecisionReason, normalizeEngineVersion } = require('./businessRules/eligibilityRuleEngine');
 const { extractRawTradelines } = require('./services/paydaySignals');
 const { extractCrifScoreStatus } = require('./services/crifScoreStatus');
+const { capManualPassAmount } = require('./services/brePassCap');
 const { analyzeAaSalaryDetailed, MIN_SALARY_CREDIT_AMOUNT, MAX_SALARY_LOOKBACK_MONTHS, SALARY_RECENCY_DAYS } = require('./businessRules/salaryRuleEngine');
 const { getRecentCamsSalarySignal, deriveCrifUnderwritingSignals } = require('./services/underwritingSignals');
 const { getCustomerLoanHistorySignals } = require('./services/loanHistorySignals');
@@ -9070,8 +9071,38 @@ function applyBrePassToDecision(decision = {}, brePassRow = null, { fallbackAmou
 
     nextDecision = applyBrePassDecisionOverridePayload(nextDecision, brePassRow);
 
+    // A manual pass may lift the offer above the BRE's own amount only by a bounded share of it
+    // (globalPolicies.brePass.maxUpliftOverAutoPct). existingAmount is the automatic amount, before the pass.
+    let brePassCap = null;
+    if (passMode === BRE_PASS_MODES.FULL_APPROVE) {
+        const passCap = capManualPassAmount({
+            passAmount: Number(nextDecision?.amount ?? nextDecision?.offeredAmount ?? 0),
+            autoAmount: existingAmount,
+            policy: FINNCUBE_RULE_SCHEMA_V3?.globalPolicies?.brePass,
+            nearest: FINNCUBE_RULE_SCHEMA_V3?.globalPolicies?.roundingPolicy?.nearest || 1000
+        });
+        if (passCap.capped) {
+            nextDecision = {
+                ...nextDecision,
+                amount: passCap.amount,
+                offeredAmount: passCap.amount,
+                ...(passCap.amount > 0 ? {} : { approved: false, decisionStatus: 'DECLINED' })
+            };
+        }
+        if (passCap.capped || passCap.reason) {
+            brePassCap = {
+                capped: passCap.capped,
+                autoAmount: passCap.autoAmount,
+                requestedAmount: passCap.requestedAmount,
+                ceiling: passCap.ceiling,
+                reason: passCap.reason
+            };
+        }
+    }
+
     return {
         ...nextDecision,
+        ...(brePassCap ? { brePassCap } : {}),
         brePassApplied: true,
         brePassId: brePassRow.id || null,
         brePassMode: passMode,

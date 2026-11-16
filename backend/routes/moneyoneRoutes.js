@@ -699,18 +699,26 @@ function registerMoneyoneRoutes(app, deps) {
         })
 
         let periodicData = null
-        if (sessionId) {
-          periodicData = await callFinduitApi({
-            endpointPath: FINDUIT_FETCH_PERIODIC_DATA_PATH,
-            method: 'POST',
-            token,
-            body: {
-              sessionId,
-              txnId: crypto.randomUUID(),
-              consentId,
-              fiuID: FINDUIT_FIU_ID
-            }
-          })
+        if (sessionId && requestPayload.skipPeriodicFetch !== true) {
+          try {
+            periodicData = await callFinduitApi({
+              endpointPath: FINDUIT_FETCH_PERIODIC_DATA_PATH,
+              method: 'POST',
+              token,
+              body: {
+                sessionId,
+                txnId: crypto.randomUUID(),
+                consentId,
+                fiuID: FINDUIT_FIU_ID
+              }
+            })
+          } catch (periodicError) {
+            // A stale session id must not throw away what GetConsentData already returned (or the
+            // webhook store holds), nor flip a healthy consent to FAILED.  Any other provider
+            // error still fails the request as before.
+            if (!/invalid\s*session/i.test(String(periodicError?.message || ''))) throw periodicError
+            console.warn('[MONEYONE_FI_DATA_STALE_SESSION] FetchPeriodicData rejected the session; using consent/stored data.', { userId, consentId, sessionId })
+          }
         }
 
         const items = [

@@ -135,6 +135,15 @@ check('3 overdue accounts → review', v3Review({ ...clean, cibilScore: 650, ove
 check('12 enquiries → review', v3Review({ ...clean, cibilScore: 760, enquiriesLast6Months: 12, ...aaSalary(80000) }), { status: 'MANUAL_REVIEW', ruleCode: 'ENQUIRIES_6M_10_PLUS' })
 check('12 new accounts → review', v3Review({ ...clean, cibilScore: 760, newAccountsLast6Months: 12, ...aaSalary(80000) }), { status: 'MANUAL_REVIEW', ruleCode: 'NEW_ACCOUNTS_6M_10_PLUS' })
 check('7 delinquent loans 12m → review', v3Review({ ...clean, cibilScore: 760, delinquentLoansLast12Months: 7, ...aaSalary(80000) }), { status: 'MANUAL_REVIEW', ruleCode: 'DELINQUENT_12M_OVER_5' })
+check('self-employed, 3 new accounts in 6m → decline', v3({ ...clean, cibilScore: 760, selfEmployedNewAccountsLast6Months: 3, ...aaSalary(80000) }), { status: 'DECLINED', ruleCode: 'SELF_EMPLOYED_NEW_ACCOUNTS_6M_3_PLUS' })
+check('self-employed, 2 new accounts in 6m → fine', v3({ ...clean, cibilScore: 760, selfEmployedNewAccountsLast6Months: 2, selfEmployedEnquiriesLast6Months: 4, ...aaSalary(80000) }), { status: 'APPROVED' })
+check('self-employed, 5 enquiries in 6m → decline', v3({ ...clean, cibilScore: 760, selfEmployedEnquiriesLast6Months: 5, ...aaSalary(80000) }), { status: 'DECLINED', ruleCode: 'SELF_EMPLOYED_ENQUIRIES_6M_5_PLUS' })
+const stackedAttrs = { accountSummary: { 'PERFORM-ATTRIBUTES': [{ 'ATTR-NAME': 'INQUIRIES-IN-LAST-SIX-MONTHS', 'ATTR-VALUE': '12' }, { 'ATTR-NAME': 'NEW-ACCOUNTS-IN-LAST-SIX-MONTHS', 'ATTR-VALUE': '8' }] } }
+const selfEmpHygiene = deriveBureauHygieneSignals({ ...stackedAttrs, bureauOccupation: 'SELF EMPLOYED' }, [])
+assert.equal(selfEmpHygiene.selfEmployedNewAccountsLast6Months, 8); assert.equal(selfEmpHygiene.selfEmployedEnquiriesLast6Months, 12)
+const salariedHygiene = deriveBureauHygieneSignals({ ...stackedAttrs, bureauOccupation: 'SALARIED' }, [])
+assert.equal(salariedHygiene.selfEmployedNewAccountsLast6Months, 0); assert.equal(salariedHygiene.selfEmployedEnquiriesLast6Months, 0)
+assert.equal(deriveBureauHygieneSignals(stackedAttrs, []).selfEmployedNewAccountsLast6Months, 0, 'occupation unknown → not treated as self-employed')
 check('hygiene fields missing → skipped', v3({ ...clean, cibilScore: 760, ...aaSalary(80000) }), { status: 'APPROVED' })
 
 // Signals from a CRIF summary block (the Abhishek report shape)
@@ -157,8 +166,8 @@ const crifReport = {
   ]
 }
 const hygiene = deriveBureauHygieneSignals(crifReport, crifReport.normalizedTradelines)
-assert.deepEqual(hygiene, { writtenOffAccountsCount: 9, worstDpdLast24Months: 999, overdueAccountsCount: 10, delinquentLoansLast12Months: 43, enquiriesLast6Months: 20, newAccountsLast6Months: 30 })
-assert.deepEqual(deriveBureauHygieneSignals({}, []), { writtenOffAccountsCount: null, worstDpdLast24Months: null, overdueAccountsCount: null, delinquentLoansLast12Months: null, enquiriesLast6Months: null, newAccountsLast6Months: null }, 'no report → every counter null, never zero')
+assert.deepEqual(hygiene, { writtenOffAccountsCount: 9, worstDpdLast24Months: 999, overdueAccountsCount: 10, delinquentLoansLast12Months: 43, enquiriesLast6Months: 20, newAccountsLast6Months: 30, bureauOccupation: null, selfEmployedEnquiriesLast6Months: 0, selfEmployedNewAccountsLast6Months: 0 }, 'no bureau occupation → self-employed counters are 0')
+assert.deepEqual(deriveBureauHygieneSignals({}, []), { writtenOffAccountsCount: null, worstDpdLast24Months: null, overdueAccountsCount: null, delinquentLoansLast12Months: null, enquiriesLast6Months: null, newAccountsLast6Months: null, bureauOccupation: null, selfEmployedEnquiriesLast6Months: null, selfEmployedNewAccountsLast6Months: null }, 'no report → every counter null, never zero')
 const fallbackOnly = deriveBureauHygieneSignals({}, [
   { isClosed: false, accountStatus: 'active', overdueAmount: 100, disbursedDate: '2026-09-01' },
   { isClosed: true, accountStatus: 'written off', overdueAmount: 0, disbursedDate: '2024-01-01' }

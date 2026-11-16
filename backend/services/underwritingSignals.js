@@ -993,13 +993,24 @@ function deriveBureauHygieneSignals(creditReport = {}, normalizedTradelines = []
       ? normalizedTradelines.filter((tradeline) => isWithinMonths(parseFlexibleDate(tradeline?.disbursedDate), 6)).length
       : null)
 
+  // Self-employed applicants who are stacking loans. Occupation comes from the bureau's own file (CRIF
+  // EMPLOYMENT-DETAILS), not what the customer typed. Not self-employed (or occupation unknown, e.g. a report
+  // cached before this field existed) -> 0, so the rule passes; a missing counter stays null -> rule skipped.
+  const bureauOccupation = String(creditReport?.bureauOccupation || '').trim().toUpperCase()
+  const isSelfEmployed = /SELF/.test(bureauOccupation)
+  const selfEmployedEnquiriesLast6Months = isSelfEmployed ? enquiriesLast6Months : (enquiriesLast6Months === null ? null : 0)
+  const selfEmployedNewAccountsLast6Months = isSelfEmployed ? newAccountsLast6Months : (newAccountsLast6Months === null ? null : 0)
+
   return {
     writtenOffAccountsCount,
     worstDpdLast24Months,
     overdueAccountsCount,
     delinquentLoansLast12Months,
     enquiriesLast6Months,
-    newAccountsLast6Months
+    newAccountsLast6Months,
+    bureauOccupation: bureauOccupation || null,
+    selfEmployedEnquiriesLast6Months,
+    selfEmployedNewAccountsLast6Months
   }
 }
 

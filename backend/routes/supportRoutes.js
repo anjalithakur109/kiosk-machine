@@ -341,6 +341,40 @@ function mapLoanProgressResponse(progressRow) {
   }
 }
 
+async function findLatestClosedLoanCutoff(db, userId, mobile) {
+  try {
+    const closedRows = await db.query(
+      `SELECT loan_id, stage, payment_status, disbursed_at, closed_at, created_at, updated_at
+       FROM loan_journeys
+       WHERE (user_id = ? OR mobile_number = ?)
+         AND (
+           UPPER(COALESCE(stage, '')) = 'CLOSED'
+           OR closed_at IS NOT NULL
+           OR UPPER(COALESCE(payment_status, '')) IN ('PAID', 'OVERPAID', 'CLOSED')
+         )
+         AND (
+           UPPER(COALESCE(stage, '')) = 'DISBURSED'
+           OR disbursed_at IS NOT NULL
+         )
+       ORDER BY COALESCE(closed_at, disbursed_at, updated_at, created_at) DESC, id DESC
+       LIMIT 1`,
+      [userId || null, mobile]
+    );
+    if (!closedRows?.length) return null;
+    const closedLoan = closedRows[0];
+    const cutoffDate = closedLoan.closed_at || closedLoan.disbursed_at || closedLoan.updated_at || closedLoan.created_at;
+    const cutoffMs = getDateValueMs(cutoffDate);
+    return {
+      loanId: closedLoan.loan_id,
+      cutoffDate,
+      cutoffMs
+    };
+  } catch (err) {
+    console.error('findLatestClosedLoanCutoff error:', err.message);
+    return null;
+  }
+}
+
 async function buildAaStatusPayload({
   db,
   user,
@@ -355,9 +389,10 @@ async function buildAaStatusPayload({
   SIMPLE_AA_STATUS,
   GENERAL_WEBHOOK_DB_NAME,
   isWithinLast24Hours,
-  logAaEvent
+  logAaEvent,
+  reloanCutoffMs = 0
 }) {
-  const latestCamsProfile = await getLatestCamsSalaryProfile({
+  let latestCamsProfile = await getLatestCamsSalaryProfile({
     mobileNumber: mobile,
     panNumber: user.pan_number || '',
     queryWebhookDb,
@@ -366,7 +401,7 @@ async function buildAaStatusPayload({
     buildCamsSalaryProfile
   })
 
-  const latestCamsPushDataRecord = await getLatestCamsPushDataRecord({
+  let latestCamsPushDataRecord = await getLatestCamsPushDataRecord({
     mobileNumber: user.mobile_number,
     panNumber: user.pan_number,
     queryWebhookDb
@@ -392,11 +427,6 @@ async function buildAaStatusPayload({
   } catch (error) {
     console.error('AA processed batch lookup error:', error.message)
   }
-  const hasStatementOnFile = Boolean(
-    latestProcessedBatch?.created_at
-    && isWithinLast24Hours(latestProcessedBatch.created_at)
-    && Number(latestProcessedBatch.total_transactions || 0) > 0
-  )
 
   const moneyoneSessionRows = await db.query(
     `SELECT consent_handle, consent_id, session_id, status, last_event_status, updated_at
@@ -407,7 +437,7 @@ async function buildAaStatusPayload({
     [user.id, mobile]
   )
   const latestMoneyoneSession = moneyoneSessionRows[0] || null
-  const effectiveMoneyoneSession = isStaleAaPreConsentSession(latestMoneyoneSession)
+  let effectiveMoneyoneSession = isStaleAaPreConsentSession(latestMoneyoneSession)
     ? null
     : latestMoneyoneSession
 
@@ -425,7 +455,44 @@ async function buildAaStatusPayload({
       effectiveMoneyoneSession?.session_id || null
     ]
   )
-  const latestFiDataLog = latestFiDataRows[0] || null
+  let latestFiDataLog = latestFiDataRows[0] || null
+
+  const isReloan = Number(reloanCutoffMs || 0) > 0
+  const cutoffMs = Number(reloanCutoffMs || 0)
+
+  if (isReloan && cutoffMs > 0) {
+    const profileCreatedMs = getDateValueMs(latestCamsProfile?.created_at || latestCamsProfile?.createdAt)
+    if (profileCreatedMs > 0 && profileCreatedMs <= cutoffMs) {
+      latestCamsProfile = null
+    }
+
+    const pushDataCreatedMs = getDateValueMs(latestCamsPushDataRecord?.created_at || latestCamsPushDataRecord?.createdAt)
+    if (pushDataCreatedMs > 0 && pushDataCreatedMs <= cutoffMs) {
+      latestCamsPushDataRecord = null
+    }
+
+    const batchCreatedMs = getDateValueMs(latestProcessedBatch?.created_at || latestProcessedBatch?.createdAt)
+    if (batchCreatedMs > 0 && batchCreatedMs <= cutoffMs) {
+      latestProcessedBatch = null
+    }
+
+    const sessionUpdatedMs = getDateValueMs(effectiveMoneyoneSession?.updated_at || effectiveMoneyoneSession?.created_at)
+    if (sessionUpdatedMs > 0 && sessionUpdatedMs <= cutoffMs) {
+      effectiveMoneyoneSession = null
+    }
+
+    const fiDataCreatedMs = getDateValueMs(latestFiDataLog?.created_at || latestFiDataLog?.createdAt)
+    if (fiDataCreatedMs > 0 && fiDataCreatedMs <= cutoffMs) {
+      latestFiDataLog = null
+    }
+  }
+
+  const hasStatementOnFile = Boolean(
+    latestProcessedBatch?.created_at
+    && isWithinLast24Hours(latestProcessedBatch.created_at)
+    && Number(latestProcessedBatch.total_transactions || 0) > 0
+    && (!isReloan || getDateValueMs(latestProcessedBatch.created_at) > cutoffMs)
+  )
 
   const simpleStatus = getSimpleAaStatus({
     camsProfile: latestCamsProfile,
@@ -441,6 +508,13 @@ async function buildAaStatusPayload({
   const hasFreshProfile = Boolean(mappedCamsProfile?.isFresh)
   const hasPushData = Boolean(latestCamsPushDataRecord?.created_at && hasAaVerificationArtifact(latestCamsPushDataRecord))
   const fiAttempted = Boolean(latestFiDataLog)
+
+  const aaVerifiedForReloan = isReloan && Boolean(
+    hasFreshProfile
+    || hasPushData
+    || hasStatementOnFile
+    || simpleStatus === SIMPLE_AA_STATUS.VERIFIED
+  )
 
   let phase = 'NOT_VERIFIED'
   let label = 'Not Verified'
@@ -524,7 +598,9 @@ async function buildAaStatusPayload({
     },
     updatedAt: mappedCamsProfile?.createdAt || latestCamsPushDataRecord?.created_at || latestProcessedBatch?.created_at || latestFiDataLog?.created_at || effectiveMoneyoneSession?.updated_at || null,
     camsProfile: mappedCamsProfile,
-    camsProfileRaw: latestCamsProfile
+    camsProfileRaw: latestCamsProfile,
+    isReloan,
+    aaVerifiedForReloan
   }
 }
 
@@ -1711,6 +1787,9 @@ function registerSupportRoutes(app, deps) {
           }
         }
         let aaStatusPayload = buildDefaultAaStatusPayload(GENERAL_WEBHOOK_DB_NAME)
+        const latestClosedCutoffInfo = await findLatestClosedLoanCutoff(db, user.id, mobile)
+        const reloanCutoffMs = latestClosedCutoffInfo?.cutoffMs || 0
+        const isReloan = Boolean(reloanCutoffMs > 0)
         try {
           aaStatusPayload = await buildAaStatusPayload({
             db,
@@ -1726,7 +1805,8 @@ function registerSupportRoutes(app, deps) {
             SIMPLE_AA_STATUS,
             GENERAL_WEBHOOK_DB_NAME,
             isWithinLast24Hours,
-            logAaEvent
+            logAaEvent,
+            reloanCutoffMs
           })
         } catch (error) {
           console.error('AA status payload build error:', error.message)
@@ -1871,7 +1951,12 @@ function registerSupportRoutes(app, deps) {
           console.error('AA salary signal lookup error:', error.message)
         }
 
-        const offerDecisionSalarySignal = resolveOfferDecisionSalarySignal(latestOfferSalaryRows[0] || null)
+        const latestOfferSalaryRow = latestOfferSalaryRows[0] || null
+        const offerSalaryCreatedMs = getDateValueMs(latestOfferSalaryRow?.created_at)
+        const validOfferSalaryRow = (isReloan && offerSalaryCreatedMs > 0 && offerSalaryCreatedMs <= reloanCutoffMs)
+          ? null
+          : latestOfferSalaryRow
+        const offerDecisionSalarySignal = resolveOfferDecisionSalarySignal(validOfferSalaryRow)
         // offerDecisionSalarySignal only carries salary fields (no bounce counts) -- when live
         // salary detection is empty, fall back to it for salary but keep aaSignals' bounce counts
         // (and any other live AA signals) instead of discarding them wholesale, which was
@@ -1933,6 +2018,12 @@ function registerSupportRoutes(app, deps) {
             sourceContext: 'user_data_current_offer',
             engineVersion: ACTIVE_BRE_ENGINE_VERSION
           })
+          if (isReloan && brePassRow) {
+            const brePassCreatedMs = getDateValueMs(brePassRow.created_at || brePassRow.createdAt)
+            if (brePassCreatedMs > 0 && brePassCreatedMs <= reloanCutoffMs) {
+              brePassRow = null
+            }
+          }
         } catch (error) {
           console.error('BRE pass lookup error:', error.message)
           brePassRow = null
@@ -2191,6 +2282,10 @@ function registerSupportRoutes(app, deps) {
                 }
               : null,
             has_disbursed_loan: hasDisbursedLoan,
+            is_reloan: isReloan,
+            isReloan: isReloan,
+            reloan_cutoff: latestClosedCutoffInfo?.cutoffDate || null,
+            aa_verified_for_reloan: Boolean(aaStatusPayload?.aaVerifiedForReloan),
             aa_status: {
               status: aaStatusPayload.status,
               phase: aaStatusPayload.phase,
@@ -2203,6 +2298,8 @@ function registerSupportRoutes(app, deps) {
               consentHandle: aaStatusPayload.consentHandle,
               hasFreshProfile: aaStatusPayload.hasFreshProfile,
               hasPushData: aaStatusPayload.hasPushData,
+              isReloan: isReloan,
+              aaVerifiedForReloan: Boolean(aaStatusPayload?.aaVerifiedForReloan),
               fiData: aaStatusPayload.fiData,
               updatedAt: aaStatusPayload.updatedAt
             },
@@ -2239,6 +2336,9 @@ function registerSupportRoutes(app, deps) {
       }
 
       const user = results[0]
+      const latestClosedCutoffInfo = await findLatestClosedLoanCutoff(db, user.id, mobile)
+      const reloanCutoffMs = latestClosedCutoffInfo?.cutoffMs || 0
+      const isReloan = Boolean(reloanCutoffMs > 0)
       const aaStatusPayload = await buildAaStatusPayload({
         db,
         user,
@@ -2253,7 +2353,8 @@ function registerSupportRoutes(app, deps) {
         SIMPLE_AA_STATUS,
         GENERAL_WEBHOOK_DB_NAME,
         isWithinLast24Hours,
-        logAaEvent
+        logAaEvent,
+        reloanCutoffMs
       })
 
       logAaEvent?.('AA_STATUS_RESPONSE', {
@@ -2272,6 +2373,8 @@ function registerSupportRoutes(app, deps) {
 
       res.json({
         success: true,
+        isReloan,
+        aaVerifiedForReloan: Boolean(aaStatusPayload.aaVerifiedForReloan),
         aaStatus: {
           status: aaStatusPayload.status,
           phase: aaStatusPayload.phase,
@@ -2284,6 +2387,8 @@ function registerSupportRoutes(app, deps) {
           consentHandle: aaStatusPayload.consentHandle,
           hasFreshProfile: aaStatusPayload.hasFreshProfile,
           hasPushData: aaStatusPayload.hasPushData,
+          isReloan,
+          aaVerifiedForReloan: Boolean(aaStatusPayload.aaVerifiedForReloan),
           fiData: aaStatusPayload.fiData,
           updatedAt: aaStatusPayload.updatedAt
         },

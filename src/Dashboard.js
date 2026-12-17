@@ -1359,17 +1359,19 @@ function Dashboard() {
         if (dashboardCongratsDismissedKey) {
             sessionStorage.setItem(dashboardCongratsDismissedKey, '1');
         }
+        const isReloan = Boolean((hasDisbursedLoan || isTerminalLoanJourney(latestLoanJourney)) && !hasPendingLoanJourney);
         // Anyone already eligible for an offer -- bre_pass override or normal engine decision --
         // has necessarily gone through a decision run where salary was resolved (the engine
         // declines with SALARY_NOT_FOUND otherwise). The backend falls back to that resolved
         // salary from offer_decision_audit_logs when this hint is absent, so re-asking company/
         // salary bracket here is a pointless extra step for anyone who's already approved.
-        if (user.currentOfferEligible) {
+        if (user.currentOfferEligible && !isReloan) {
             const resumeLoanJourneyId = String(latestLoanJourney?.loanId || '').trim();
             navigate('/apply-loan', {
                 state: {
                     requestedAmount: displayedCongratsAmount,
-                    restartAa: restartAaRequestedRef.current,
+                    restartAa: restartAaRequestedRef.current || isReloan,
+                    isReloan: isReloan,
                     resumeLoanJourney: hasPendingLoanJourney ? resumeLoanJourneyId : '',
                     salaryCompanyName: '',
                     salaryBracket: ''
@@ -1478,12 +1480,14 @@ function Dashboard() {
             })
         }).catch(() => {});
 
+        const isReloan = Boolean((hasDisbursedLoan || isTerminalLoanJourney(latestLoanJourney)) && !hasPendingLoanJourney);
         const resumeLoanJourneyId = String(latestLoanJourney?.loanId || '').trim();
         setShowSalaryHintModal(false);
         navigate('/apply-loan', {
             state: {
                 requestedAmount: displayedCongratsAmount,
-                restartAa: restartAaRequestedRef.current,
+                restartAa: restartAaRequestedRef.current || isReloan,
+                isReloan: isReloan,
                 resumeLoanJourney: hasPendingLoanJourney ? resumeLoanJourneyId : '',
                 salaryCompanyName: resolvedCompanyName,
                 salaryBracket: selectedSalaryBracket,

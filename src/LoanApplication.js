@@ -1693,7 +1693,7 @@ function LoanApplication() {
     const forceFreshStartRef = useRef(consumeLoanJourneyForceFreshStart());
     // "Link another bank account": start a fresh AA consent even though today's profile exists, and
     // keep the old (declined) decision from ending the session until the new statement has arrived.
-    const restartAaRequested = Boolean(location.state?.restartAa);
+    const restartAaRequested = Boolean(location.state?.restartAa || location.state?.isReloan);
     const aaRestartRef = useRef({ active: restartAaRequested, startedAt: restartAaRequested ? Date.now() : 0, stepApplied: false });
     const [showSalarySlipModal, setShowSalarySlipModal] = useState(false);
     const autoSaveTimeoutRef = useRef(null);
@@ -2554,16 +2554,33 @@ function LoanApplication() {
             </button>
         </div>
     );
-    const hasFreshAaProfile = isWithinLast24Hours(fetchedData?.camsProfile?.createdAt);
-    const hasRecoveredSalarySignal = Number(fetchedData?.currentOffer?.salaryAmount || 0) > 0;
+    const isReloan = Boolean(
+        location.state?.isReloan
+        || location.state?.restartAa
+        || fetchedData?.isReloan
+        || fetchedData?.is_reloan
+        || (fetchedData?.latestLoanJourney && (
+            String(fetchedData.latestLoanJourney.stage || '').toUpperCase() === 'CLOSED'
+            || ['PAID', 'OVERPAID', 'CLOSED'].includes(String(fetchedData.latestLoanJourney.payment_status || fetchedData.latestLoanJourney.paymentStatus || '').toUpperCase())
+            || Boolean(fetchedData.latestLoanJourney.closed_at)
+        ))
+        || (loanJourney && (
+            String(loanJourney.stage || '').toUpperCase() === 'CLOSED'
+            || ['PAID', 'OVERPAID', 'CLOSED'].includes(String(loanJourney.payment_status || loanJourney.paymentStatus || '').toUpperCase())
+            || Boolean(loanJourney.closed_at)
+        ))
+    );
+    const aaRestartActive = aaRestartRef.current.active || (isReloan && !fetchedData?.aaStatus?.aaVerifiedForReloan);
+    const hasFreshAaProfile = !aaRestartActive && isWithinLast24Hours(fetchedData?.camsProfile?.createdAt);
+    const hasRecoveredSalarySignal = !aaRestartActive && Number(fetchedData?.currentOffer?.salaryAmount || 0) > 0;
     const hasStrictAaVerified = isAaVerified({
         aaStatus: fetchedData?.aaStatus,
         hasFreshAaProfile,
         moneyOneState
-    });
+    }) && !aaRestartActive;
     // An approved offer (engine or admin BRE pass) already stands on whatever bank data the
-    // backend had; the AA step must not demand a new consent from that customer.
-    const hasVerifiedAaData = hasStrictAaVerified || hasRecoveredSalarySignal || hasBackendApprovedOffer;
+    // backend had; the AA step must not demand a new consent from that customer unless reloan/restart is active.
+    const hasVerifiedAaData = hasStrictAaVerified || (!aaRestartActive && !isReloan && (hasRecoveredSalarySignal || hasBackendApprovedOffer));
     const currentOfferDecisionStatus = String(fetchedData?.currentOffer?.decisionStatus || '').trim().toUpperCase();
     const currentOfferRuleCode = String(fetchedData?.currentOffer?.ruleCode || '').trim().toUpperCase();
     const isCurrentOfferPendingAa = currentOfferDecisionStatus === 'PENDING' || currentOfferRuleCode === 'AA_PENDING';
@@ -2579,7 +2596,7 @@ function LoanApplication() {
 
     useEffect(() => {
         const camsAccount = buildMoneyoneAccountFromCamsProfile(fetchedData?.camsProfile);
-        if (!camsAccount || !hasVerifiedAaData) return;
+        if (!camsAccount || !hasVerifiedAaData || aaRestartActive) return;
 
         setMoneyOneState((prev) => ({
             ...prev,
@@ -2590,7 +2607,7 @@ function LoanApplication() {
             selectedAccount: prev.selectedAccount || camsAccount
         }));
 
-    }, [fetchedData?.camsProfile, hasVerifiedAaData, moneyOneState.accountFetchBlocked]);
+    }, [fetchedData?.camsProfile, hasVerifiedAaData, aaRestartActive, moneyOneState.accountFetchBlocked]);
 
     const toggleFieldVisibility = (fieldName) => {
         setShowSensitiveFields((prev) => ({
@@ -3853,7 +3870,7 @@ function LoanApplication() {
                 const nextCurrentOffer = nextFetchedData.currentOffer || null;
                 if (aaRestartRef.current.active) {
                     const profileCreatedMs = new Date(nextFetchedData?.camsProfile?.createdAt || 0).getTime();
-                    if (profileCreatedMs > aaRestartRef.current.startedAt) aaRestartRef.current.active = false;
+                    if (profileCreatedMs > aaRestartRef.current.startedAt || nextFetchedData?.aaStatus?.aaVerifiedForReloan) aaRestartRef.current.active = false;
                 }
                 setFetchedData(isDemoUserPayload
                     ? {
@@ -3960,6 +3977,8 @@ function LoanApplication() {
                 // about to launch).
                 if (isTerminalJourney && terminalJourneyResetHandledIdRef.current !== latestLoanJourneyId) {
                     terminalJourneyResetHandledIdRef.current = latestLoanJourneyId;
+                    aaRestartRef.current = { active: true, startedAt: Date.now(), stepApplied: true };
+                    setMoneyOneState(DEFAULT_MONEYONE_STATE);
                     const completionKey = getJourneyCompletionStorageKey(mobile);
                     if (completionKey) {
                         try {
@@ -4272,7 +4291,7 @@ function LoanApplication() {
             }));
             if (aaRestartRef.current.active) {
                 const profileCreatedMs = new Date(data.camsProfile?.createdAt || 0).getTime();
-                if (profileCreatedMs > aaRestartRef.current.startedAt) aaRestartRef.current.active = false;
+                if (profileCreatedMs > aaRestartRef.current.startedAt || data.aaStatus?.aaVerifiedForReloan) aaRestartRef.current.active = false;
             }
 
             const restartAwaitingNewConsent = aaRestartRef.current.active && !moneyOneState.consentHandle && !moneyOneState.connecting;
@@ -4807,7 +4826,7 @@ function LoanApplication() {
         const aaHandle = String(moneyOneConfig.aaHandle || DEFAULT_MONEYONE_AA_HANDLE).trim() || DEFAULT_MONEYONE_AA_HANDLE;
         const useKioskJourneyWindow = isKioskBridgeAvailable();
 
-        if (hasFreshAaProfile && !aaRestartRef.current.active) {
+        if (hasFreshAaProfile && !aaRestartActive) {
             showPopup("Today's Account Aggregator details are already available. Bank AA is verified.", "success");
             return;
         }
@@ -7095,8 +7114,8 @@ function LoanApplication() {
                         <form className="bank-form" onSubmit={handleBankDetailsSubmit} noValidate>
                             <div className="moneyone-panel">
                                 {(() => {
-                                    const aaRestartActive = aaRestartRef.current.active;
-                                    const aaVerifiedToday = (hasStrictAaVerified || hasBackendApprovedOffer) && !aaRestartActive;
+                                    const aaRestartActive = aaRestartRef.current.active || (isReloan && !fetchedData?.aaStatus?.aaVerifiedForReloan);
+                                    const aaVerifiedToday = (hasStrictAaVerified || (hasBackendApprovedOffer && !isReloan)) && !aaRestartActive;
                                     const aaTrackingStartMs = moneyOneState.consentStartedAt
                                         ? new Date(moneyOneState.consentStartedAt).getTime()
                                         : 0;
@@ -7106,7 +7125,7 @@ function LoanApplication() {
                                     const aaStatusView = getAaStatusViewModel({
                                         aaStatus: aaRestartActive ? null : fetchedData?.aaStatus,
                                         hasFreshAaProfile: hasFreshAaProfile && !aaRestartActive,
-                                        verifiedByOffer: hasBackendApprovedOffer && !aaRestartActive,
+                                        verifiedByOffer: hasBackendApprovedOffer && !aaRestartActive && !isReloan,
                                         moneyOneState,
                                         trackingElapsedSeconds
                                     });
